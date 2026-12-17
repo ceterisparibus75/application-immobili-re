@@ -62,6 +62,7 @@ type StripeSubscriptionLike = Pick<Stripe.Subscription, "status"> & {
   metadata?: Stripe.Metadata | null;
   trial_end?: number | null;
   cancel_at?: number | null;
+  cancel_at_period_end?: boolean | null;
 };
 
 function fromUnix(value: unknown): Date | null {
@@ -85,7 +86,10 @@ export function stripeSubscriptionState(
     // Stripe 22 : la période est portée par l'élément de l'abonnement.
     currentPeriodEnd: fromUnix(item?.current_period_end),
     trialEnd: fromUnix(stripeSub.trial_end),
-    cancelAt: fromUnix(stripeSub.cancel_at),
+    // Résiliation programmée : date de fin connue (`cancel_at`), sinon fin de la période
+    // en cours quand seul `cancel_at_period_end` est posé (décision « Autoriser dès
+    // résiliation » du 17/12/2026 : le rattachement en dépend).
+    cancelAt: fromUnix(stripeSub.cancel_at) ?? (stripeSub.cancel_at_period_end ? fromUnix(item?.current_period_end) : null),
   };
 }
 

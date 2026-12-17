@@ -578,6 +578,48 @@ describe("rattachement d'une société (computeClaimImpact, relecture R12 point 
     const impact = await computeClaimImpact("u1", "X");
     expect(impact.allowed).toBe(false);
     expect(impact.message).toContain("un seul abonnement par propriétaire");
+    // Le conseil de résilier est gardé, avec la précision du 17/12/2026.
+    expect(impact.message).toContain("Résiliez l'abonnement de « SCI X »");
+    expect(impact.message).toContain("le rattachement est possible dès que la résiliation est programmée");
+  });
+
+  it("« Autoriser dès résiliation » (17/12/2026) : contrat propre à résiliation programmée, rattachement accepté ; quotas additionnés jusqu'à la fin, puis place dans l'ordre de rattachement", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+      { id: "C", name: "SCI C", ownerId: "u1", createdAt: day(3) },
+      { id: "D", name: "SCI D", ownerId: "u1", createdAt: day(4) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    const end = new Date(Date.now() + 25 * 86_400_000);
+    subs = [
+      sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }),
+      sub("X", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end, currentPeriodEnd: end }),
+    ];
+    expect(await computeClaimImpact("u1", "X")).toEqual({ allowed: true, covered: true });
+
+    // Rattachée : les deux contrats coexistent, quota Pro 3 + Starter 1 = 4.
+    Object.assign(societies[4], { ownerId: "u1", ownerAttachedAt: new Date() });
+    for (const id of ["A", "B", "C", "X"]) expect((await checkSubscriptionActive(id)).active).toBe(true);
+    expect(await checkSubscriptionActive("D")).toMatchObject({ active: false, status: "OVER_LIMIT" });
+
+    // Fin de période : la fiche de X passe à CANCELED (webhook) ; X prend sa place, en
+    // dernier (date de rattachement) — A, B, C restent couvertes, X et D en lecture seule.
+    Object.assign(subs[1], { status: "CANCELED", cancelAt: null });
+    for (const id of ["A", "B", "C"]) expect((await checkSubscriptionActive(id)).active).toBe(true);
+    expect(await checkSubscriptionActive("X")).toMatchObject({ active: false, status: "OVER_LIMIT" });
+  });
+
+  it("résiliation dont la date est déjà passée : n'est plus « programmée », refus tant que la fiche n'est pas à jour", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [
+      sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }),
+      sub("X", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: new Date(Date.now() - 1000) }),
+    ];
+    expect((await computeClaimImpact("u1", "X")).allowed).toBe(false);
   });
 
   it("sans abonnement : la société rattachée compte dans « une seule société à l'essai » (relecture R13)", async () => {

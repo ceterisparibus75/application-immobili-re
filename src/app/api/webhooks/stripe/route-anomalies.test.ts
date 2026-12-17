@@ -72,6 +72,37 @@ describe("webhook Stripe — anomalies du modèle « un abonnement par propriét
     expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ societyId: "A", entity: "Subscription", action: "UPDATE" }));
   });
 
+  it("résiliation annulée d'une société rattachée alors qu'un autre abonnement est en cours : appliquée sans coupure, alerte émise (17/12/2026)", async () => {
+    const end = new Date(Date.now() + 20 * 86_400_000);
+    const owner = { id: "B", name: "SCI B", createdAt: day(1), subscription: live("PRO", "sub_B") };
+    mocks.loadScope
+      .mockResolvedValueOnce(scope([owner, { id: "A", name: "SCI A", createdAt: day(2), ownerAttachedAt: day(9), subscription: { ...live("STARTER", "sub_A"), cancelAt: end } }]))
+      .mockResolvedValueOnce(scope([owner, { id: "A", name: "SCI A", createdAt: day(2), ownerAttachedAt: day(9), subscription: { ...live("STARTER", "sub_A"), cancelAt: null } }]));
+
+    expect((await POST(request())).status).toBe(200);
+    // État Stripe appliqué tel quel (aucune résiliation forcée, aucune coupure).
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ status: "ACTIVE", cancelAt: null }) }));
+    expect(mocks.reportError).toHaveBeenCalledTimes(1);
+    expect(String(mocks.reportError.mock.calls[0][1])).toContain("résiliation annulée");
+    expect(String(mocks.reportError.mock.calls[0][1])).not.toContain("second abonnement en cours");
+    expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ societyId: "A", entity: "Subscription" }));
+  });
+
+  it("résiliation programmée (cancel_at_period_end seul) : fin de période enregistrée comme date de fin, aucune alerte", async () => {
+    const periodEnd = 1_900_000_000;
+    const programmed = { ...stripeSub, cancel_at: null, cancel_at_period_end: true, items: { data: [{ price: { id: "price_starter" }, current_period_end: periodEnd }] } };
+    mocks.constructEvent.mockReturnValue({ id: "evt_2", type: "customer.subscription.updated", data: { object: programmed } });
+    mocks.retrieveSubscription.mockResolvedValue(programmed);
+    const owner = { id: "B", name: "SCI B", createdAt: day(1), subscription: live("PRO", "sub_B") };
+    mocks.loadScope
+      .mockResolvedValueOnce(scope([owner, { id: "A", name: "SCI A", createdAt: day(2), subscription: live("STARTER", "sub_A") }]))
+      .mockResolvedValueOnce(scope([owner, { id: "A", name: "SCI A", createdAt: day(2), subscription: { ...live("STARTER", "sub_A"), cancelAt: new Date(periodEnd * 1000) } }]));
+
+    expect((await POST(request())).status).toBe(200);
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ cancelAt: new Date(periodEnd * 1000) }) }));
+    expect(mocks.reportError).not.toHaveBeenCalled();
+  });
+
   it("second abonnement en cours pour le même propriétaire : appliqué, alerte émise", async () => {
     mocks.loadScope
       .mockResolvedValueOnce(scope([{ id: "A", name: "SCI A", createdAt: day(1), subscription: null }, { id: "B", name: "SCI B", createdAt: day(2), subscription: live("PRO", "sub_B") }]))

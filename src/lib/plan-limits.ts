@@ -16,6 +16,7 @@ import {
   loadOwnerScopeForSociety,
   loadOwnerScopeForUser,
   societyCountLabel,
+  isCancellationScheduled,
   type CoverageDb,
   type CoverageSociety,
   type OwnerCoverage,
@@ -774,8 +775,10 @@ export interface ClaimImpact {
  * une société déjà couverte. Sans place dans la formule, elle est rattachée en lecture
  * seule, avertissement accepté (`message`, contrôlé par le serveur).
  * Refus (relecture R13) :
- * - la société porte son propre contrat en cours alors que le propriétaire en a déjà un
- *   (second abonnement, même règle que `startNewSubscription`) ;
+ * - la société porte son propre contrat en cours, sans résiliation programmée, alors que
+ *   le propriétaire en a déjà un (second abonnement, même règle que
+ *   `startNewSubscription`) — accepté dès que la résiliation est programmée (décision
+ *   « Autoriser dès résiliation » du 17/12/2026) ;
  * - le propriétaire n'a aucun contrat en cours, possède déjà une société, et la société
  *   rattachée n'apporte pas d'abonnement payant (règle « une seule société à l'essai »).
  * `db` : relecture sous le verrou de facturation du propriétaire.
@@ -798,11 +801,15 @@ export async function computeClaimImpact(userId: string, societyId: string, db?:
   const claimedSub = claimed.subscription ?? null;
   const ownerHasContract = scope.societies.some((s) => hasContractInProgress(s.subscription));
 
-  if (ownerHasContract && hasContractInProgress(claimedSub)) {
+  // Décision « Autoriser dès résiliation » (17/12/2026) : un contrat propre dont la
+  // résiliation est programmée (date de fin connue) n'empêche plus le rattachement ;
+  // jusqu'à la fin de la période, les deux contrats coexistent (quotas additionnés,
+  // comme le cas hérité), puis la société prend sa place dans l'ordre de rattachement.
+  if (ownerHasContract && hasContractInProgress(claimedSub) && !isCancellationScheduled(claimedSub)) {
     return {
       allowed: false,
       covered: false,
-      message: `« ${name} » porte son propre abonnement en cours, et votre compte en a déjà un : un seul abonnement par propriétaire. Résiliez l'abonnement de « ${name} » (il reste actif jusqu'à la fin de la période payée) avant de la rattacher.`,
+      message: `« ${name} » porte son propre abonnement en cours, et votre compte en a déjà un : un seul abonnement par propriétaire. Résiliez l'abonnement de « ${name} » (il reste actif jusqu'à la fin de la période payée) : le rattachement est possible dès que la résiliation est programmée.`,
     };
   }
   if (!ownerHasContract && scope.societies.length > 0 && !isLivePaidSubscription(claimedSub)) {
