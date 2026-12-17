@@ -29,6 +29,7 @@ import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
 import type { AiConfirmLine } from "@/components/ai-confirm-dialog";
 import type { BuildingType, LotType } from "@/generated/prisma/client";
 import { endOfPeriodConfirmationSeries } from "@/lib/end-of-period-confirm";
+import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 
 type ExtractedLot = {
@@ -251,14 +252,16 @@ export default function NouvelImmeubleePage() {
         PARKING: "PARKING", CAVE: "CAVE", TERRASSE: "TERRASSE", ENTREPOT: "ENTREPOT",
       };
       const lotErrors: string[] = [];
-      // Une seule confirmation de fin de période pour toute la série de lots (relecture R17).
-      const runLot = endOfPeriodConfirmationSeries(confirmEndOfPeriod);
+      // Une seule confirmation de fin de période pour toute la série de lots (relecture R17),
+      // avec le nombre de lots restants ; un refus arrête la série (relecture R19).
+      const lotSeries = endOfPeriodConfirmationSeries(confirmEndOfPeriod);
+      let notCreated = 0;
       for (let i = 0; i < extractedLots.length; i++) {
         const lot = extractedLots[i];
         const lotType = (lotTypeMap[lot.lotType] ?? "LOCAL_COMMERCIAL") as LotType;
         const area = lot.area && lot.area > 0 ? lot.area : 1;
         const number = lot.number && lot.number.trim() ? lot.number.trim() : String(i + 1);
-        const lotResult = await runLot((acceptEndOfPeriodWarning) => createLot(activeSociety.id, {
+        const lotResult = await lotSeries.run((acceptEndOfPeriodWarning) => createLot(activeSociety.id, {
           buildingId,
           number,
           lotType,
@@ -267,13 +270,25 @@ export default function NouvelImmeubleePage() {
           description: lot.description ?? undefined,
           status: "VACANT",
         },
-          { acceptEndOfPeriodWarning }));
+          { acceptEndOfPeriodWarning }), extractedLots.length - i);
+        if (lotSeries.refused()) {
+          notCreated = extractedLots.length - i;
+          break;
+        }
         if (!lotResult.success) {
           lotErrors.push(`Lot ${number} : ${lotResult.error}`);
         }
       }
+      // Messages en toast : la page change aussitôt (un message d'erreur sur place serait perdu).
+      if (notCreated > 0) {
+        toast.warning(
+          `${notCreated > 1 ? `${notCreated} lots n'ont pas été créés` : "1 lot n'a pas été créé"} (avertissement de fin de période refusé) ; les lots déjà créés sont conservés. Vous pourrez les ajouter depuis la fiche de l'immeuble.`,
+          { duration: 15000 },
+        );
+      }
       if (lotErrors.length > 0) {
         setError(lotErrors.join("\n"));
+        toast.error(lotErrors.join("\n"), { duration: 15000 });
       }
     }
     setIsLoading(false);
