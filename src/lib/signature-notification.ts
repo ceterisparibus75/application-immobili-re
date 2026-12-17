@@ -12,8 +12,19 @@
  */
 export const SIGNATURE_LINK_PARAM = "signature";
 
-export function signatureRequestLink(request: { id: string; leaseId: string | null }): string {
-  const query = `?${SIGNATURE_LINK_PARAM}=${encodeURIComponent(request.id)}`;
+/**
+ * Motif ajouté au lien quand une même demande peut recevoir plusieurs avis de
+ * nature différente : chaque motif a sa propre clé de déduplication
+ * (relecture R14 : l'avis « Enveloppe DocuSign introuvable » était avalé par
+ * l'avis d'abandon déjà envoyé pour la même demande).
+ */
+export type SignatureLinkReason = "introuvable";
+
+export function signatureRequestLink(
+  request: { id: string; leaseId: string | null },
+  reason?: SignatureLinkReason
+): string {
+  const query = `?${SIGNATURE_LINK_PARAM}=${encodeURIComponent(request.id)}${reason ? `&motif=${reason}` : ""}`;
   return request.leaseId ? `/baux/${encodeURIComponent(request.leaseId)}${query}` : `/documents${query}`;
 }
 

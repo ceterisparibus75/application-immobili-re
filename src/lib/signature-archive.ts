@@ -16,7 +16,7 @@ import {
   SIGNATURE_STATUS_CHECK_RESET,
 } from "@/lib/signature-transitions";
 import { classifyEnvelopeReadError, type EnvelopeReadErrorKind } from "@/lib/docusign-errors";
-import { signatureRequestLink } from "@/lib/signature-notification";
+import { signatureRequestLink, type SignatureLinkReason } from "@/lib/signature-notification";
 import type { SignatureDocumentType, SignatureStatus } from "@/generated/prisma/client";
 
 /**
@@ -434,6 +434,8 @@ async function releaseMissingEnvelope(request: SignatureEnvelopeCheckRequest, no
     title: "Enveloppe DocuSign introuvable",
     message: `L'enveloppe DocuSign de « ${request.documentName} » n'existe pas chez DocuSign : la demande est passée en échec et le document peut être renvoyé à la signature.`,
     errorKey: "signature.enveloppe.introuvable.notification",
+    // Clé distincte de l'avis d'abandon de la même demande (relecture R14).
+    reason: "introuvable",
     since: new Date(0),
   });
   return true;
@@ -461,7 +463,7 @@ export function signatureAbandonEpisodeMinMs(): number {
  */
 async function notifySignatureManagers(
   request: { id: string; societyId: string; leaseId: string | null },
-  content: { title: string; message: string; errorKey: string; since: Date }
+  content: { title: string; message: string; errorKey: string; since: Date; reason?: SignatureLinkReason }
 ): Promise<void> {
   try {
     const managers = await prisma.userSociety.findMany({
@@ -474,12 +476,43 @@ async function notifySignatureManagers(
       type: "DOCUMENT_SIGNED",
       title: content.title,
       message: content.message,
-      link: signatureRequestLink(request),
+      link: signatureRequestLink(request, content.reason),
       since: content.since,
     });
   } catch (error) {
     reportError(content.errorKey, error, { signatureRequestId: request.id });
   }
+}
+
+/**
+ * Signalement des pannes générales de DocuSign (relecture R14) : elles ne
+ * comptent pas dans le recul des relectures, mais le support doit voir une
+ * panne longue. `reportError("signature.docusign.indisponible")` :
+ * - reprise quotidienne : un signalement par passage s'il y a eu au moins une
+ *   panne (nombre de demandes concernées, première erreur), donc un par jour ;
+ * - bouton et renvoi : au plus un signalement par instance toutes les 20 h
+ *   (mémoire du processus ; plusieurs instances peuvent chacune signaler une
+ *   fois, regroupées sous le même libellé).
+ */
+export const DOCUSIGN_OUTAGE_REPORT_INTERVAL_MS = SIGNATURE_STALE_SYNC_MS;
+let lastDocuSignOutageReportAt: number | null = null;
+
+export function reportDocuSignOutage(
+  error: unknown,
+  context: Record<string, unknown>,
+  now: Date,
+  options: { throttle: boolean } = { throttle: true }
+): boolean {
+  if (
+    options.throttle &&
+    lastDocuSignOutageReportAt !== null &&
+    Math.abs(now.getTime() - lastDocuSignOutageReportAt) < DOCUSIGN_OUTAGE_REPORT_INTERVAL_MS
+  ) {
+    return false;
+  }
+  lastDocuSignOutageReportAt = now.getTime();
+  reportError("signature.docusign.indisponible", error, context);
+  return true;
 }
 
 /**
@@ -508,6 +541,10 @@ export async function checkSignatureEnvelope(
     return { kind: "released" };
   }
   if (read.kind === "general") {
+    if (!options.countFailure) {
+      // Bouton ou renvoi : la reprise quotidienne fait son propre signalement.
+      reportDocuSignOutage(read.error, { signatureRequestId: request.id, source: "manuel" }, now);
+    }
     if (options.countFailure) {
       await prisma.signatureRequest.updateMany({
         where: { id: request.id, status: request.status, envelopeId: request.envelopeId },
@@ -632,6 +669,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     if (result.status === "error") summary.archiveErrors++;
   }
 
+  const outage: { first: { error: unknown } | null } = { first: null };
   const checkAndCount = async (request: SignatureEnvelopeCheckRequest, onRead: () => void) => {
     const check = await checkSignatureEnvelope(request, now, { countFailure: true });
     if (check.kind === "released") {
@@ -640,6 +678,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     }
     if (check.kind === "unavailable") {
       summary.statusUnavailable++;
+      outage.first ??= { error: check.error };
       console.error("[retryPendingSignatureWork] DocuSign indisponible", request.id, check.error);
       return;
     }
@@ -745,6 +784,11 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
       summary.statusErrors++;
       console.error("[retryPendingSignatureWork] mise à jour du statut", request.id, error);
     }
+  }
+
+  // Relecture R14 : panne générale signalée au support une fois par passage.
+  if (outage.first) {
+    reportDocuSignOutage(outage.first.error, { unavailable: summary.statusUnavailable, source: "reprise" }, now, { throttle: false });
   }
 
   return summary;

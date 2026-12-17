@@ -36,6 +36,7 @@ vi.mock("@/lib/env", () => ({
 }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
 vi.mock("@/lib/notifications-internal", () => ({ notifyRecipientsOnce: vi.fn(async () => 1) }));
+vi.mock("@/lib/non-blocking-log", () => ({ reportError: vi.fn() }));
 vi.mock("@/lib/action-society", () => ({
   requireSocietyActionContext: async () => ({ userId: "user" }),
   getOptionalSocietyActionContext: async () => ({ userId: "user" }),
@@ -55,6 +56,7 @@ import { createSignatureRequest, createSignatureRequestFromUrl, syncSignatureSta
 import { retryPendingSignatureWork, SIGNATURE_STATUS_CHECK_MAX_FAILURES } from "@/lib/signature-archive";
 import { notifyRecipientsOnce } from "@/lib/notifications-internal";
 import { DocuSignApiError } from "@/lib/docusign-errors";
+import { reportError } from "@/lib/non-blocking-log";
 
 /** Refus propre à l'enveloppe (compté dans le recul, A558). */
 const envelopeRefusal = () => new DocuSignApiError("DocuSign API GET /envelopes/x -> 400: {\"errorCode\":\"INVALID_REQUEST_PARAMETER\"}", 400);
@@ -479,7 +481,7 @@ describe("Relecture R13 et décisions du 16/12/2026 (enveloppes illisibles ou in
     expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: null });
     expect(String(store.rows[0].sendError)).toMatch(/^Enveloppe introuvable chez DocuSign/);
     expect(notifyRecipientsOnce).toHaveBeenCalledWith(
-      expect.objectContaining({ title: "Enveloppe DocuSign introuvable", link: "/baux/b?signature=r0" })
+      expect.objectContaining({ title: "Enveloppe DocuSign introuvable", link: "/baux/b?signature=r0&motif=introuvable" })
     );
     const { createAuditLog } = await import("@/lib/audit");
     expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ entityId: "r0", details: expect.objectContaining({ envelopeId: "env-r0" }) }));
@@ -558,5 +560,79 @@ describe("classement des erreurs de lecture d'enveloppe", () => {
     expect(classifyEnvelopeReadError(new DocuSignConfigError("x"))).toBe("general");
     expect(classifyEnvelopeReadError(new TypeError("fetch failed"))).toBe("general");
     expect(classifyEnvelopeReadError(api(400, '{"errorCode":"INVALID_REQUEST_PARAMETER"}'))).toBe("envelope");
+  });
+});
+
+describe("Relecture R14", () => {
+  const notFound = () => new DocuSignApiError("DocuSign API GET /envelopes/x -> 400: {\"errorCode\":\"ENVELOPE_DOES_NOT_EXIST\"}", 400);
+  const outage = () => new DocuSignApiError("DocuSign API GET -> 503: x", 503);
+  const row = (extra: Row = {}) => ({
+    id: "r0", societyId: "s", status: "FAILED", sendError: "x", documentName: "Bail.pdf", leaseId: "b", documentId: "b",
+    updatedAt: ago(30), createdAt: ago(31), envelopeId: "env-r0", statusCheckFailures: 5, statusCheckNextAt: null, ...extra,
+  });
+
+  it("abandon puis enveloppe introuvable (bouton) : l'avis « introuvable » a sa propre clé et n'est pas avalé", async () => {
+    store.rows.push(row());
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw envelopeRefusal();
+    });
+    await retryPendingSignatureWork(now);
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw notFound();
+    });
+    expect((await syncSignatureStatus("s", "r0")).data?.status).toBe("FAILED");
+    const calls = vi.mocked(notifyRecipientsOnce).mock.calls.map(([arg]) => [arg.title, arg.link]);
+    expect(calls).toEqual([
+      ["Vérification DocuSign interrompue", "/baux/b?signature=r0"],
+      ["Enveloppe DocuSign introuvable", "/baux/b?signature=r0&motif=introuvable"],
+    ]);
+    const { isSignatureActionLink } = await import("@/lib/signature-notification");
+    expect(isSignatureActionLink("/baux/b?signature=r0&motif=introuvable")).toBe(true);
+  });
+
+  it("le code « introuvable » est lu dans le JSON de la réponse, jamais cherché dans le texte", async () => {
+    const { classifyEnvelopeReadError, docuSignErrorCode } = await import("@/lib/docusign-errors");
+    // Corps fourni par le client DocuSign (champ `body`).
+    expect(classifyEnvelopeReadError(new DocuSignApiError("x", 404, '{"errorCode":"ENVELOPE_DOES_NOT_EXIST"}'))).toBe("not_found");
+    // Le code ailleurs que dans errorCode ne compte pas.
+    const inMessage = '{"errorCode":"INVALID_REQUEST_PARAMETER","message":"ENVELOPE_DOES_NOT_EXIST"}';
+    expect(classifyEnvelopeReadError(new DocuSignApiError(`DocuSign API GET -> 400: ${inMessage}`, 400))).toBe("envelope");
+    expect(classifyEnvelopeReadError(new DocuSignApiError("x", 400, inMessage))).toBe("envelope");
+    // Corps non JSON qui contient le code : jamais « introuvable ».
+    expect(classifyEnvelopeReadError(new DocuSignApiError("DocuSign API GET -> 404: ENVELOPE_DOES_NOT_EXIST", 404))).toBe("general");
+    expect(classifyEnvelopeReadError(new DocuSignApiError("x", 400, "<html>ENVELOPE_DOES_NOT_EXIST</html>"))).toBe("envelope");
+    expect(docuSignErrorCode(new DocuSignApiError("x", 400, '{"errorCode":"ENVELOPE_DOES_NOT_EXIST_X"}'))).toBe("ENVELOPE_DOES_NOT_EXIST_X");
+    expect(classifyEnvelopeReadError(new DocuSignApiError("x", 400, '{"errorCode":"ENVELOPE_DOES_NOT_EXIST_X"}'))).toBe("envelope");
+  });
+
+  it("une panne générale est signalée au support : une fois par passage de la reprise, au plus une fois par 20 h pour le bouton", async () => {
+    store.rows.push(row({ status: "SENT", statusCheckFailures: 0 }), row({ id: "r1", status: "SENT", envelopeId: "env-r1", statusCheckFailures: 0 }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw outage();
+    });
+    const outageReports = () => vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.docusign.indisponible");
+
+    await retryPendingSignatureWork(now);
+    expect(outageReports()).toHaveLength(1);
+    expect(outageReports()[0][2]).toMatchObject({ unavailable: 2, source: "reprise" });
+    await retryPendingSignatureWork(ago(-1));
+    expect(outageReports()).toHaveLength(2);
+
+    // Bouton : le dernier signalement (passage du lendemain) date de moins de 20 h.
+    vi.useFakeTimers({ now: ago(-1).getTime() + 60_000, toFake: ["Date"] });
+    try {
+      await syncSignatureStatus("s", "r0");
+      await syncSignatureStatus("s", "r1");
+      expect(outageReports()).toHaveLength(2);
+      vi.setSystemTime(ago(-2).getTime());
+      await syncSignatureStatus("s", "r0");
+      await syncSignatureStatus("s", "r1");
+      expect(outageReports()).toHaveLength(3);
+      expect(outageReports()[2][2]).toMatchObject({ source: "manuel" });
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });
