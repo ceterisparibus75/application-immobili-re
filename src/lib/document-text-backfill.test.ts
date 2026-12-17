@@ -1,19 +1,33 @@
 // Extraction de nuit du texte des PDF restés sans texte (décisions du 17/12/2026 :
-// « Extraire l'existant », « Lots jusqu'à 240 s », « Seulement si absent » ; revue
-// R18). La sélection SQL est testée sur PostgreSQL embarqué
+// « Extraire l'existant », « Lots jusqu'à 240 s », « Seulement si absent », « Selon
+// le message », « Erreurs du fichier » ; revues R18 et R19). La sélection SQL est testée sur PostgreSQL embarqué
 // (src/actions/document-postgres.test.ts) ; ici, le déroulé d'un passage.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { FormatError, InvalidPDFException, PasswordException } from "pdf-parse";
 import { prismaMock } from "@/test/mocks/prisma";
 
-const { downloadDocumentFile, readPdfText, consumeAiQuota } = vi.hoisted(() => ({
+const { downloadDocumentFile, readPdfText, consumeAiQuota, reportError } = vi.hoisted(() => ({
   downloadDocumentFile: vi.fn(),
   readPdfText: vi.fn(),
   consumeAiQuota: vi.fn(),
+  reportError: vi.fn(),
 }));
-vi.mock("@/lib/document-fulltext", () => ({ downloadDocumentFile, readPdfText }));
+vi.mock("@/lib/document-fulltext", async (importOriginal) => ({
+  // Vrai `isPdfFileError` (seules les vraies exceptions de pdf-parse sont des erreurs
+  // du fichier) et vraies constantes ; téléchargement et analyse simulés.
+  ...(await importOriginal<typeof import("@/lib/document-fulltext")>()),
+  downloadDocumentFile,
+  readPdfText,
+}));
 vi.mock("@/lib/ai-quota", () => ({ consumeAiQuota }));
+vi.mock("@/lib/non-blocking-log", () => ({ reportError }));
 
-import { runTextBackfill, TEXT_BACKFILL_MAX_DURATION_MS } from "./document-text-backfill";
+import {
+  runTextBackfill,
+  TEXT_BACKFILL_DOWNLOAD_TIMEOUT_MS,
+  TEXT_BACKFILL_MAX_DURATION_MS,
+  TEXT_BACKFILL_MAX_FILE_SIZE,
+} from "./document-text-backfill";
 
 const docs = (n: number, from = 1) => Array.from({ length: n }, (_, i) => ({ id: `d${i + from}`, storagePath: `documents/s/d${i + from}.pdf` }));
 const ok = { ok: true, buffer: Buffer.from("%PDF") };
@@ -31,13 +45,14 @@ describe("extraction de nuit du texte des PDF sans texte", () => {
     downloadDocumentFile.mockReset();
     readPdfText.mockReset();
     consumeAiQuota.mockReset();
+    reportError.mockReset();
     prismaMock.document.updateMany.mockResolvedValue({ count: 1 } as never);
   });
 
-  it("texte extrait, PDF scanné et PDF illisible marqués vides — jamais de quota IA", async () => {
+  it("texte extrait, PDF scanné et PDF invalide marqués vides — jamais de quota IA", async () => {
     batches(docs(3));
     downloadDocumentFile.mockResolvedValue(ok);
-    readPdfText.mockResolvedValueOnce("Bail commercial").mockResolvedValueOnce("").mockRejectedValueOnce(new Error("illisible"));
+    readPdfText.mockResolvedValueOnce("Bail commercial").mockResolvedValueOnce("").mockRejectedValueOnce(new InvalidPDFException("Invalid PDF structure."));
     const report = await runTextBackfill();
     expect(report).toMatchObject({ total: 3, batches: 1, extracted: 1, empty: 1, unreadable: 1, missing: 0, unavailable: 0, stoppedReason: null });
     expect(writes()).toEqual([
@@ -97,8 +112,69 @@ describe("extraction de nuit du texte des PDF sans texte", () => {
   it("stockage non configuré : arrêt immédiat, rien de tenté", async () => {
     batches(docs(2));
     downloadDocumentFile.mockResolvedValue({ ok: false, reason: "not-configured" });
-    expect(await runTextBackfill()).toMatchObject({ total: 0, stoppedReason: "storage-unavailable" });
+    expect(await runTextBackfill()).toMatchObject({ total: 0, stoppedReason: "storage-misconfigured" });
     expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("revue R19 — téléchargement de nuit limité à 60 s (le dépôt s'arrête à 30 s)", async () => {
+    batches(docs(1));
+    downloadDocumentFile.mockResolvedValue(ok);
+    readPdfText.mockResolvedValue("texte");
+    await runTextBackfill();
+    expect(TEXT_BACKFILL_DOWNLOAD_TIMEOUT_MS).toBe(60_000);
+    expect(downloadDocumentFile).toHaveBeenCalledWith("documents/s/d1.pdf", 60_000);
+  });
+
+  it("revue R19 — « Bucket not found », 404 nu, page HTML : arrêt immédiat, rien de marqué, signalé", async () => {
+    batches(docs(3));
+    const cause = { status: 400, message: "Bucket not found" };
+    downloadDocumentFile.mockResolvedValueOnce(ok).mockResolvedValueOnce({ ok: false, reason: "misconfigured", error: cause });
+    readPdfText.mockResolvedValue("texte");
+    const report = await runTextBackfill();
+    expect(report).toMatchObject({ total: 1, extracted: 1, missing: 0, stoppedReason: "storage-misconfigured" });
+    expect(downloadDocumentFile).toHaveBeenCalledTimes(2);
+    expect(marked()).toEqual([]);
+    expect(reportError).toHaveBeenCalledWith("cron/extract-document-text", cause, { documentId: "d2" });
+  });
+
+  it.each([
+    ["PDF invalide", () => new InvalidPDFException("Invalid PDF structure.")],
+    ["PDF protégé", () => new PasswordException("No password given")],
+    ["PDF corrompu", () => new FormatError("Bad FCHECK in flate stream")],
+  ])("revue R19 — %s : erreur du fichier, marqué traité", async (_label, make) => {
+    batches(docs(1));
+    downloadDocumentFile.mockResolvedValue(ok);
+    readPdfText.mockRejectedValue(make());
+    expect(await runTextBackfill()).toMatchObject({ total: 1, unreadable: 1, stoppedReason: null });
+    expect(marked()).toEqual(["d1"]);
+    expect(reportError).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["module introuvable", () => Object.assign(new Error("Cannot find module 'pdfjs-dist'"), { code: "MODULE_NOT_FOUND" })],
+    ["erreur inattendue", () => new TypeError("Cannot read properties of undefined")],
+  ])("revue R19 — %s : analyse impossible, arrêt sans rien marquer, signalé", async (_label, make) => {
+    batches(docs(3));
+    downloadDocumentFile.mockResolvedValue(ok);
+    const error = make();
+    readPdfText.mockResolvedValueOnce("texte").mockRejectedValue(error);
+    const report = await runTextBackfill();
+    expect(report).toMatchObject({ total: 1, extracted: 1, unreadable: 0, stoppedReason: "parser-unavailable" });
+    expect(readPdfText).toHaveBeenCalledTimes(2);
+    expect(marked()).toEqual([]);
+    expect(reportError).toHaveBeenCalledWith("cron/extract-document-text", error, { documentId: "d2" });
+  });
+
+  it("revue R19 — PDF de plus de 50 Mo : taille enregistrée, non analysé, rien de marqué", async () => {
+    batches(docs(2));
+    const big = { ok: true, buffer: { length: TEXT_BACKFILL_MAX_FILE_SIZE + 1 } };
+    downloadDocumentFile.mockResolvedValueOnce(big).mockResolvedValueOnce(ok);
+    readPdfText.mockResolvedValue("texte");
+    const report = await runTextBackfill();
+    expect(report).toMatchObject({ total: 2, tooLarge: 1, extracted: 1 });
+    expect(readPdfText).toHaveBeenCalledTimes(1);
+    expect(prismaMock.document.updateMany).toHaveBeenCalledWith({ where: { id: "d1" }, data: { fileSize: TEXT_BACKFILL_MAX_FILE_SIZE + 1 } });
+    expect(marked()).toEqual([]);
   });
 
   it("revue R18 — lots enchaînés, documents déjà tentés exclus de la sélection suivante", async () => {
@@ -111,7 +187,7 @@ describe("extraction de nuit du texte des PDF sans texte", () => {
     expect(third.values).toContainEqual(expect.arrayContaining(["d1", "d50"]));
   });
 
-  it("revue R18 — durée contrôlée avant chaque document : arrêt avant 240 s, rien commencé au-delà", async () => {
+  it("revues R18 et R19 — durée contrôlée avant chaque document : rien commencé après 200 s", async () => {
     batches(docs(25), docs(25, 26));
     downloadDocumentFile.mockResolvedValue(ok);
     readPdfText.mockResolvedValue("texte");
@@ -121,7 +197,8 @@ describe("extraction de nuit du texte des PDF sans texte", () => {
     const report = await runTextBackfill({ clock });
     expect(report.stoppedReason).toBe("time-limit");
     expect(report.extracted).toBeGreaterThan(0);
-    // Début à 0 ; contrôles à 10 s, 20 s… : le dernier document commencé l'est avant 240 s.
+    // Début à 0 ; contrôles à 10 s, 20 s… : le dernier document commencé l'est avant 200 s.
+    expect(TEXT_BACKFILL_MAX_DURATION_MS).toBe(200_000);
     expect(report.extracted).toBe(Math.floor(TEXT_BACKFILL_MAX_DURATION_MS / 10_000) - 2);
     expect(downloadDocumentFile).toHaveBeenCalledTimes(report.extracted);
   });

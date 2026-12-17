@@ -161,6 +161,11 @@ describe("décision « Extraire l'existant » — sélection de nuit (PostgreSQL
     await insert({ ...base, id: "S1", deletedAt: new Date() });
     await insert({ ...base, id: "S2", versionOf: "S1", versionNumber: 2 }); // d'un document supprimé
     await insert({ ...base, id: "N1", storagePath: null });
+    // Revue R19 : plus de 50 Mo exclus ; taille inconnue ou dans la limite retenue.
+    await insert({ ...base, id: "G1", fileSize: 50 * 1024 * 1024 + 1 });
+    await insert({ ...base, id: "G2", fileSize: 50 * 1024 * 1024 });
+    expect(await ids(textBackfillCandidatesSql(now))).toEqual(["G2", "V2", "W1"]);
+    await pg.db.exec(`DELETE FROM "Document" WHERE id IN ('G1', 'G2')`);
     expect(await ids(textBackfillCandidatesSql(now))).toEqual(["V2", "W1"]);
     // Documents déjà tentés pendant le passage : exclus du lot suivant (revue R18).
     expect(await ids(textBackfillCandidatesSql(now, 25, ["V2"]))).toEqual(["W1"]);

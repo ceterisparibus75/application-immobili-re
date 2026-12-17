@@ -14,28 +14,55 @@ import { prisma } from "@/lib/prisma";
 /** Longueur maximale conservée (caractères). */
 export const DOCUMENT_FULLTEXT_MAX_LENGTH = 100_000;
 
-/** Délai maximal d'un téléchargement depuis le stockage (revue R18). */
+/** Délai maximal d'un téléchargement depuis le stockage, au dépôt (revue R18). */
 export const DOCUMENT_DOWNLOAD_TIMEOUT_MS = 30_000;
+
+/**
+ * Pages analysées au plus (revue R19) : seuls 100 000 caractères sont gardés ;
+ * 60 pages de texte en donnent de l'ordre de 100 000 à 200 000. L'analyse d'un PDF
+ * de 10 000 pages passait de 96 s à 2,4 s (mesure de la relecture).
+ */
+export const DOCUMENT_FULLTEXT_MAX_PAGES = 60;
+
+/**
+ * Taille au-delà de laquelle un PDF n'est pas analysé (revue R19), au dépôt comme
+ * la nuit : 50 Mo (le dépôt accepte jusqu'à 100 Mo). Un tel fichier reste sans
+ * texte et n'est pas trouvable par son contenu.
+ */
+export const DOCUMENT_FULLTEXT_MAX_FILE_SIZE = 50 * 1024 * 1024;
 
 export type DocumentFileDownload =
   | { ok: true; buffer: Buffer }
-  /**
-   * `not-found` : le stockage répond que le fichier n'existe pas (404, ou 400
-   * « Object not found » de Supabase). `unavailable` : tout le reste — délai
-   * dépassé, erreur 5xx, limite de débit, erreur réseau — sans conclusion sur le
-   * fichier. `not-configured` : stockage non configuré.
-   */
-  | { ok: false; reason: "not-configured" | "not-found" | "unavailable" };
+  | { ok: false; reason: StorageErrorKind | "not-configured"; error?: unknown };
 
-/** Vrai si l'erreur du stockage signifie « fichier absent ». */
-export function isStorageNotFound(error: unknown): boolean {
-  if (!error || typeof error !== "object") return false;
-  const e = error as { status?: unknown; statusCode?: unknown; message?: unknown };
-  if (e.status === 404 || e.statusCode === "404" || e.statusCode === 404 || e.statusCode === "NoSuchKey") return true;
-  return typeof e.message === "string" && /object not found/i.test(e.message);
+/**
+ * Classement d'une erreur du stockage (décision « Selon le message » du
+ * 17/12/2026) :
+ * - `not-found` : fichier absent, reconnu au seul message « Object not found » ou
+ *   au code `NoSuchKey` (jamais à un 404 seul) ;
+ * - `misconfigured` : « Bucket not found » / `NoSuchBucket`, et toute autre
+ *   réponse 4xx non reconnue (404 nu, page HTML, réponse illisible, 401, 403…) :
+ *   la configuration est en cause, pas le fichier ;
+ * - `unavailable` : délai dépassé, 408, 429, 5xx, erreur réseau : passager.
+ * Limite connue : une clé qui n'est pas la clé de service, ou l'URL d'un autre
+ * projet Supabase, répondent elles aussi « Object not found » (objet masqué par la
+ * sécurité des lignes) — indiscernable d'un fichier réellement absent.
+ */
+export type StorageErrorKind = "not-found" | "misconfigured" | "unavailable";
+
+export function classifyStorageError(error: unknown): StorageErrorKind {
+  if (!error || typeof error !== "object") return "unavailable";
+  const e = error as { status?: unknown; statusCode?: unknown; code?: unknown; message?: unknown };
+  const message = typeof e.message === "string" ? e.message : "";
+  const codes = [e.statusCode, e.code].map((c) => (c === undefined || c === null ? "" : String(c)));
+  if (codes.includes("NoSuchKey") || /^\s*object not found\s*$/i.test(message)) return "not-found";
+  if (codes.includes("NoSuchBucket") || /bucket not found/i.test(message)) return "misconfigured";
+  const status = typeof e.status === "number" ? e.status : Number.NaN;
+  if (Number.isFinite(status) && status >= 400 && status < 500 && status !== 408 && status !== 429) return "misconfigured";
+  return "unavailable";
 }
 
-/** Télécharge un fichier du stockage (clé de service), en 30 s au plus. */
+/** Télécharge un fichier du stockage (clé de service), en `timeoutMs` au plus (30 s par défaut). */
 export async function downloadDocumentFile(
   storagePath: string,
   timeoutMs: number = DOCUMENT_DOWNLOAD_TIMEOUT_MS,
@@ -61,30 +88,54 @@ export async function downloadDocumentFile(
     });
     const result = await Promise.race([download, timeout]);
     if ("buffer" in result) return { ok: true, buffer: result.buffer };
-    return { ok: false, reason: isStorageNotFound(result.error) ? "not-found" : "unavailable" };
-  } catch {
-    return { ok: false, reason: "unavailable" };
+    return { ok: false, reason: classifyStorageError(result.error), error: result.error };
+  } catch (error) {
+    return { ok: false, reason: "unavailable", error };
   } finally {
     if (timer) clearTimeout(timer);
   }
 }
 
-/** Texte d'un PDF, tronqué ; chaîne vide si le PDF n'a pas de couche texte. Lève si le PDF est illisible. */
+/**
+ * Erreurs propres au fichier (décision « Erreurs du fichier » du 17/12/2026) :
+ * exceptions de pdf-parse 2 / pdf.js `InvalidPDFException` (pas un PDF, fichier
+ * tronqué), `PasswordException` (PDF protégé) et `FormatError` (structure
+ * corrompue). Reconnues par leur nom, que pdf-parse les ait converties
+ * (`getException`) ou que pdf.js les lève directement. Toute autre exception
+ * (module ou worker introuvable, erreur inattendue) n'est PAS une erreur du fichier.
+ */
+const PDF_FILE_ERROR_NAMES = new Set(["InvalidPDFException", "PasswordException", "FormatError"]);
+
+export function isPdfFileError(error: unknown): boolean {
+  return error instanceof Error && PDF_FILE_ERROR_NAMES.has(error.name);
+}
+
+/**
+ * Texte des 60 premières pages d'un PDF, tronqué à 100 000 caractères ; chaîne
+ * vide si le PDF n'a pas de couche texte. Lève si le PDF est illisible
+ * (`isPdfFileError`) ou si l'analyse elle-même échoue.
+ */
 export async function readPdfText(buffer: Buffer): Promise<string> {
   const { PDFParse } = await import("pdf-parse");
   const parser = new PDFParse({ data: buffer });
   try {
-    const result = await parser.getText();
+    const result = await parser.getText({ first: DOCUMENT_FULLTEXT_MAX_PAGES });
     return result.text?.trim().slice(0, DOCUMENT_FULLTEXT_MAX_LENGTH) ?? "";
   } finally {
     await parser.destroy().catch(() => undefined);
   }
 }
 
+/**
+ * Extraction au dépôt, en arrière-plan : mêmes bornes que la nuit (60 pages,
+ * 50 Mo), téléchargement limité à 30 s. Tout échec laisse `fullText` NULL : le
+ * document est repris par l'extraction de nuit (60 s de téléchargement), sauf s'il
+ * dépasse 50 Mo.
+ */
 export async function extractAndStoreFullText(documentId: string, storagePath: string): Promise<void> {
   try {
     const file = await downloadDocumentFile(storagePath);
-    if (!file.ok) return;
+    if (!file.ok || file.buffer.length > DOCUMENT_FULLTEXT_MAX_FILE_SIZE) return;
     const fullText = await readPdfText(file.buffer);
     if (fullText) {
       await prisma.document.update({ where: { id: documentId }, data: { fullText } });
