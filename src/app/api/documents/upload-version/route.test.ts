@@ -1,8 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
-const { requireActiveSocietyRouteContext, createAuditLog, createClient, upload, remove, scheduleDocumentAiReading } = vi.hoisted(() => ({
+const { requireActiveSocietyRouteContext, createAuditLog, createClient, upload, remove, scheduleDocumentAiReading, extractAndStoreFullText, runAfterResponse } = vi.hoisted(() => ({
   scheduleDocumentAiReading: vi.fn(),
+  extractAndStoreFullText: vi.fn(),
+  runAfterResponse: vi.fn((_label: string, task: () => Promise<unknown>) => { void task(); }),
   requireActiveSocietyRouteContext: vi.fn(),
   createAuditLog: vi.fn(),
   createClient: vi.fn(),
@@ -15,6 +17,8 @@ vi.mock("@/lib/audit", () => ({ createAuditLog }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 vi.mock("@supabase/supabase-js", () => ({ createClient }));
 vi.mock("@/lib/document-ai-trigger", () => ({ scheduleDocumentAiReading }));
+vi.mock("@/lib/document-fulltext", () => ({ extractAndStoreFullText }));
+vi.mock("@/lib/after-response", () => ({ runAfterResponse }));
 
 import { POST } from "./route";
 
@@ -147,5 +151,20 @@ describe("POST /api/documents/upload-version — numéro de version (audit A67)"
     prismaMock.$queryRaw.mockResolvedValue([] as never);
     await POST(makeRequest() as never);
     expect(scheduleDocumentAiReading).not.toHaveBeenCalled();
+    expect(extractAndStoreFullText).not.toHaveBeenCalled();
+  });
+
+  it("décision du 17/12/2026 : le texte d'une version PDF est extrait après la réponse", async () => {
+    extractAndStoreFullText.mockClear();
+    const res = await POST(makeRequest() as never);
+    const body = await res.json();
+    expect(runAfterResponse).toHaveBeenCalledWith("documents/upload-version.fulltext", expect.any(Function));
+    expect(extractAndStoreFullText).toHaveBeenCalledWith(body.version.id, expect.stringMatching(/^documents\/society-1\/versions\//));
+  });
+
+  it("version d'un autre format : pas d'extraction de texte", async () => {
+    extractAndStoreFullText.mockClear();
+    await POST(makeRequest("photo.png", "image/png") as never);
+    expect(extractAndStoreFullText).not.toHaveBeenCalled();
   });
 });

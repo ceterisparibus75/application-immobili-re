@@ -7,6 +7,8 @@ import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
 import { isAiSupportedDocumentMimeType, validateDocumentUploadMetadata } from "@/lib/document-upload-security";
 import { scheduleDocumentAiReading } from "@/lib/document-ai-trigger";
+import { extractAndStoreFullText } from "@/lib/document-fulltext";
+import { runAfterResponse } from "@/lib/after-response";
 
 /** Le document parent a disparu (supprimé) entre la lecture et le verrou. */
 class ParentDocumentGoneError extends Error {}
@@ -131,6 +133,11 @@ export async function POST(req: NextRequest) {
     });
 
     if (aiReading) scheduleDocumentAiReading(version.id, "documents/upload-version.analyze");
+    // Texte de la version pour la recherche dans le contenu (décision « Extraire
+    // chaque version » du 17/12/2026), comme au premier dépôt : PDF seulement.
+    if (meta.mimeType === "application/pdf") {
+      runAfterResponse("documents/upload-version.fulltext", () => extractAndStoreFullText(version.id, storagePath));
+    }
 
     return NextResponse.json({
       success: true,

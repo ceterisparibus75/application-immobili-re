@@ -54,42 +54,16 @@ export function isAiReadingStalled(
   return !aiLastErrorAt || new Date(aiLastErrorAt).getTime() < cutoff;
 }
 
-/** Requête de sélection de la tâche horaire (arguments de `prisma.document.findMany`). */
 /**
  * Documents dont la lecture IA a encore un objet (revue R15) : non supprimés, et,
  * pour une version, document d'origine non supprimé. Partagé par la lecture
- * (`runDocumentAiReading`) et la reprise horaire (`aiRetryCandidatesQuery`).
+ * (`runDocumentAiReading`) ; même règle en SQL pour la reprise horaire
+ * (`aiRetryCandidatesSql`, `src/lib/document-ai-retry-candidates.ts`).
  */
 export const DOCUMENT_AI_READABLE_WHERE = {
   deletedAt: null,
   OR: [{ versionOf: null }, { parentDocument: { deletedAt: null } }],
 };
-
-export function aiRetryCandidatesQuery(now: Date = new Date()) {
-  const staleCutoff = aiPendingStaleCutoff(now);
-  return {
-    where: {
-      OR: [
-        { aiStatus: "error" },
-        // Lecture jamais lancée ou interrompue (audit A66).
-        {
-          aiStatus: "pending",
-          createdAt: { lt: staleCutoff },
-          OR: [{ aiLastErrorAt: null }, { aiLastErrorAt: { lt: staleCutoff } }],
-        },
-      ],
-      aiRetryCount: { lt: DOCUMENT_AI_MAX_ATTEMPTS },
-      storagePath: { not: null },
-      mimeType: { in: DOCUMENT_AI_RETRY_MIME_TYPES },
-      // Supprimé, ou version d'un document supprimé : plus de reprise (revue R15).
-      deletedAt: null,
-      AND: [{ OR: DOCUMENT_AI_READABLE_WHERE.OR }],
-    },
-    orderBy: [{ aiRetryCount: "asc" as const }, { aiLastErrorAt: "asc" as const }, { id: "asc" as const }],
-    select: { id: true },
-    take: DOCUMENT_AI_RETRY_BATCH_SIZE,
-  };
-}
 
 /** Données d'écriture d'un échec de lecture. */
 export function aiReadingFailureData(now: Date = new Date()) {

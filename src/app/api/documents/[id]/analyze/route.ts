@@ -35,7 +35,7 @@ export async function POST(
     const { id } = await params;
     documentId = id;
 
-    const result = await runDocumentAiReading(id, societyId, { skipIfRead: isInternal });
+    const result = await runDocumentAiReading(id, societyId, { skipIfRead: isInternal, skipIfSuperseded: isInternal });
     if (!result.ok) {
       return NextResponse.json(
         result.code ? { error: result.error, code: result.code } : { error: result.error },

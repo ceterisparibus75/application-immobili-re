@@ -9,7 +9,8 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
-import { aiRetryCandidatesQuery, aiTransportFailureUpdate } from "@/lib/document-ai-retry";
+import { aiTransportFailureUpdate } from "@/lib/document-ai-retry";
+import { aiRetryCandidatesSql } from "@/lib/document-ai-retry-candidates";
 import { cronJsonResponse } from "@/lib/cron-result";
 
 export const maxDuration = 300; // 5 minutes max
@@ -34,7 +35,9 @@ export async function GET(req: NextRequest) {
     // supprimés) essayés moins de 3 fois,
     // les moins essayés d'abord ; 20 par passage. Chaque échec de la route
     // d'analyse incrémente le compteur : au 3e, la tâche abandonne le document.
-    const failedDocs = await prisma.document.findMany(aiRetryCandidatesQuery());
+    // Version remplacée par une plus récente : plus reprise (décision du 17/12/2026,
+    // `src/lib/document-ai-retry-candidates.ts`).
+    const failedDocs = await prisma.$queryRaw<Array<{ id: string }>>(aiRetryCandidatesSql());
 
     if (failedDocs.length === 0) {
       return NextResponse.json({ success: true, retried: 0, message: "Aucun document à retraiter" });
