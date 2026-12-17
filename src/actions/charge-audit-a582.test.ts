@@ -68,7 +68,7 @@ beforeEach(() => {
   mockAuthSession(UserRole.ADMIN_SOCIETE);
   lease = {
     id: "L",
-    leaseType: "COMMERCIAL",
+    leaseType: "COMMERCIAL_369",
     status: "EN_COURS",
     startDate: new Date("2025-01-01"),
     entryDate: null,
@@ -225,7 +225,7 @@ describe("A585 — part récupérable du budget", () => {
     lease.leaseType = "HABITATION";
     db.charge.findMany.mockResolvedValue([charge("TEOM", 300), charge("Taxe foncière", 2400)] as never);
     expect((await budget()).actualCharges).toBe(300);
-    lease.leaseType = "COMMERCIAL";
+    lease.leaseType = "COMMERCIAL_369";
     expect((await budget()).actualCharges).toBe(2700);
   });
 
@@ -237,5 +237,50 @@ describe("A585 — part récupérable du budget", () => {
     db.charge.findMany.mockResolvedValue([charge("Entretien", 1000)] as never);
     const r = await getChargeBudgetSummary(S, 2026, B);
     expect(r.data!.buildings[0]).toMatchObject({ actualCharges: 500, theoreticalCharges: 1000 });
+  });
+});
+
+describe("Relecture R17 — budget et détail identiques", () => {
+  const charge = (name: string, amount: number, extra: object = {}) => ({
+    categoryId: name, buildingId: B, amount, periodStart: start, periodEnd: end, date: start,
+    category: { id: name, name, nature: "RECUPERABLE", recoverableRate: 100, allocationMethod: "NB_LOTS", allocationKeys: [], ...extra },
+  });
+
+  it("catégorie au compteur sans clé : imputée à personne au budget (la régularisation la refuse), avertissement exact", async () => {
+    db.charge.findMany.mockResolvedValue([charge("Eau", 1000, { allocationMethod: "COMPTEUR" }), charge("Entretien", 200)] as never);
+    const r = await getChargeBudgetSummary(S, 2026, B);
+    expect(r.data!.buildings[0]).toMatchObject({ actualCharges: 200, theoreticalCharges: 1200 });
+    expect(r.data!.buildings[0]!.warnings.join(" ")).toMatch(/Clé de répartition requise pour : Eau/);
+  });
+
+  it("décompte finalisé : le budget reprend les charges du décompte, même après correction d'une charge", async () => {
+    regs = [{ leaseId: "L", fiscalYear: 2026, isFinalized: true, totalCharges: 1500, totalProvisions: 1200, balance: 300 }];
+    db.charge.findMany.mockResolvedValue([charge("Entretien", 2000)] as never);
+    const totals = await budget();
+    const rows = await detail();
+    expect(totals).toMatchObject({ actualCharges: 1500, totalProvisions: 1200, balance: -300 });
+    expect(rows.reduce((s, r) => s + r.totalChargesAllocated, 0)).toBe(totals.actualCharges);
+    expect(rows.reduce((s, r) => s + r.totalProvisions, 0)).toBe(totals.totalProvisions);
+  });
+
+  it("bail dont seul un lot secondaire est dans l'immeuble : même part au budget et au détail, provisions sur l'immeuble principal", async () => {
+    lease.lotId = "autre";
+    lease.lot = { id: "autre", number: "9", buildingId: "A", building: { id: "A" } };
+    lease.leaseLots = [{ lotId: "lot" }];
+    regs = [{
+      leaseId: "L", fiscalYear: 2026, isFinalized: true, totalCharges: 900, totalProvisions: 1200, balance: -300,
+      details: { buildings: [{ buildingId: "A", totalCharges: 600 }, { buildingId: B, totalCharges: 300 }] },
+    }];
+    const totals = await budget();
+    const rows = await detail();
+    expect(totals).toMatchObject({ actualCharges: 300, totalProvisions: 0 });
+    expect(rows).toMatchObject([{ secondaryBuilding: true, totalChargesAllocated: 300, totalProvisions: 0 }]);
+  });
+
+  it("les avertissements du budget nomment le locataire", async () => {
+    lease.leaseType = "HABITATION";
+    db.charge.findMany.mockResolvedValue([charge("Taxe foncière", 2400)] as never);
+    const r = await getChargeBudgetSummary(S, 2026, B);
+    expect(r.data!.buildings[0]!.warnings.join(" ")).toContain("Jean Nouveau");
   });
 });

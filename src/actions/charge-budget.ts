@@ -13,6 +13,7 @@ import {
   fetchCalledProvisionsByLease,
   leaseOccupancyInPeriod,
   recoverableRateFor,
+  regularizationChargesForBuilding,
   regularizationChargesQuery,
   roundMoney,
 } from "@/actions/charge-shared";
@@ -113,6 +114,7 @@ export async function getChargeBudgetSummary(
           endDate: true,
           exitDate: true,
           lotId: true,
+          tenant: { select: { entityType: true, firstName: true, lastName: true, companyName: true } },
           lot: { select: { building: { select: { id: true } } } },
           leaseLots: { select: { lotId: true } },
           amendments: lotAmendmentsSelect,
@@ -121,10 +123,11 @@ export async function getChargeBudgetSummary(
       }),
       prisma.chargeRegularization.findMany({
         where: { societyId, fiscalYear: year, isFinalized: true },
-        select: { leaseId: true, totalProvisions: true },
+        select: { leaseId: true, totalProvisions: true, totalCharges: true, details: true },
       }),
     ]);
 
+    const finalizedByLease = new Map((regularizations ?? []).map((r) => [r.leaseId, r]));
     const finalizedProvisions = new Map((regularizations ?? []).map((r) => [r.leaseId, r.totalProvisions]));
     const occupying = (leases ?? [])
       .map((lease) => ({ lease, occupancy: leaseOccupancyInPeriod(lease, yearStart, yearEnd) }))
@@ -145,6 +148,12 @@ export async function getChargeBudgetSummary(
     const provisionsOf = (leaseId: string) => finalizedProvisions.get(leaseId) ?? called.get(leaseId) ?? 0;
 
     const lotIdsOf = (lease: (typeof occupying)[number]["lease"]) => [lease.lotId, ...(lease.leaseLots ?? []).map((ll) => ll.lotId)];
+    const tenantLabelOf = (lease: (typeof occupying)[number]["lease"]) => {
+      const t = lease.tenant;
+      if (!t) return "le locataire";
+      const name = t.entityType === "PERSONNE_MORALE" ? (t.companyName ?? "") : `${t.firstName ?? ""} ${t.lastName ?? ""}`.trim();
+      return name || "le locataire";
+    };
 
     const rows: BuildingBudgetRow[] = buildings.map((b) => {
       const buildingCharges = (charges ?? []).filter((c) => c.buildingId === b.id);
@@ -157,15 +166,29 @@ export async function getChargeBudgetSummary(
 
       // Part imputable : calcul de la régularisation sur les baux occupant un
       // lot de l'immeuble (provisions sans objet ici).
+      //  - Catégorie à clé explicite (compteur, personnalisée) sans clé : la
+      //    régularisation refuse le calcul ; le budget ne l'impute à personne
+      //    (sinon `lotAllocationRate` la répartirait aux tantièmes) et le signale.
+      //  - Bail portant un décompte FINALISÉ : charges du décompte (montants
+      //    arrêtés), comme le détail par locataire, et non un recalcul.
       const buildingLots = (lots ?? []).filter((l) => l.buildingId === b.id);
       const buildingLotIds = new Set(buildingLots.map((l) => l.id));
+      const missingKey = categoriesMissingKey(buildingCharges);
+      const missingKeyNames = new Set(missingKey);
+      const imputableCharges = buildingCharges.filter((c) => !missingKeyNames.has(c.category.name));
+      const inBuilding = occupying.filter(({ lease }) =>
+        lotIdsOf(lease).some((id) => buildingLotIds.has(id)) || lease.lot.building.id === b.id
+      );
+      const finalizedCharges = inBuilding
+        .filter(({ lease }) => finalizedByLease.has(lease.id))
+        .reduce((sum, { lease }) => sum + regularizationChargesForBuilding(finalizedByLease.get(lease.id)!, b.id, lease.lot.building.id), 0);
       const { results, warnings } = computeBuildingRegularization({
         periodStart: yearStart,
         periodEnd: yearEnd,
-        charges: buildingCharges,
+        charges: imputableCharges,
         buildingLots,
-        leases: occupying
-          .filter(({ lease, occupancy }) => occupancy !== null && lotIdsOf(lease).some((id) => buildingLotIds.has(id)))
+        leases: inBuilding
+          .filter(({ lease, occupancy }) => occupancy !== null && !finalizedByLease.has(lease.id) && lotIdsOf(lease).some((id) => buildingLotIds.has(id)))
           .map(({ lease }) => ({
             id: lease.id,
             leaseType: lease.leaseType,
@@ -181,13 +204,13 @@ export async function getChargeBudgetSummary(
               yearEnd,
             ),
             calledProvisions: 0,
+            tenantLabel: tenantLabelOf(lease),
           })),
       });
-      const actualCharges = roundMoney(results.reduce((s, r) => s + r.totalCharges, 0));
-      const missingKey = categoriesMissingKey(buildingCharges);
+      const actualCharges = roundMoney(results.reduce((s, r) => s + r.totalCharges, 0) + finalizedCharges);
       const rowWarnings = [
         ...(missingKey.length > 0
-          ? [`Clé de répartition requise pour : ${missingKey.join(", ")} — ces charges ne sont imputées à aucun locataire tant que la clé n'est pas saisie.`]
+          ? [`Clé de répartition requise pour : ${missingKey.join(", ")} — ces charges ne sont imputées à aucun locataire tant que la clé n'est pas saisie (la régularisation de l'immeuble est refusée dans ce cas).`]
           : []),
         ...new Set(warnings),
       ];
