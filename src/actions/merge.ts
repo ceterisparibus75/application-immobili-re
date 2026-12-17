@@ -12,6 +12,7 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { MergeConflictError } from "@/lib/merge-relations";
+import { activeTenantIds, lockLeasesOfTenants, lockTenants } from "@/lib/tenant-locks";
 import type { Prisma } from "@/generated/prisma/client";
 
 type Tx = Prisma.TransactionClient;
@@ -283,6 +284,17 @@ export async function mergeLots(
   }
 }
 
+function tenantLabel(tenant: {
+  entityType: string;
+  companyName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+}): string {
+  return tenant.entityType === "PERSONNE_MORALE"
+    ? (tenant.companyName ?? "")
+    : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
+}
+
 /**
  * Fusionne un locataire source dans un locataire cible.
  * Chaque relation est transférée ou fusionnée selon `TENANT_MERGE_RELATIONS`
@@ -308,6 +320,22 @@ export async function mergeTenants(
     if (!target) return { success: false, error: "Locataire cible introuvable" };
 
     await prisma.$transaction(async (tx: Tx) => {
+      // Concurrence (A587-A588) : les deux locataires puis leurs baux sont
+      // verrouillés FOR NO KEY UPDATE par identifiant croissant (ordre unique
+      // de src/lib/tenant-locks.ts, quel que soit le sens de la fusion), puis
+      // relus sous verrou. Une fusion en sens inverse, un archivage ou une
+      // autre fusion validés depuis la lecture initiale font refuser celle-ci ;
+      // un ajout de mandataire (même verrou) attend ou est refusé.
+      await lockTenants(tx, [sourceId, targetId]);
+      await lockLeasesOfTenants(tx, [sourceId, targetId]);
+      const stillActive = await activeTenantIds(tx, societyId, [sourceId, targetId]);
+      const gone = [source, target].filter((t) => !stillActive.has(t.id));
+      if (gone.length > 0) {
+        throw new MergeConflictError(
+          `Fusion impossible : ${gone.map((t) => `le locataire « ${tenantLabel(t)} »`).join(" et ")} ${gone.length > 1 ? "ont été archivés ou fusionnés" : "a été archivé ou fusionné"} entre-temps (autre fusion ou archivage en cours). Rechargez la page et vérifiez la fiche conservée avant de recommencer.`
+        );
+      }
+
       const move = { where: { tenantId: sourceId }, data: { tenantId: targetId } };
       await tx.lease.updateMany(move);
       await tx.leaseTenantHistory.updateMany(move);
@@ -367,13 +395,18 @@ export async function mergeTenants(
       }
 
       // Fiche de l'annuaire (une par locataire) : transférée si la cible
-      // n'en a pas, sinon conservée et liée au locataire archivé.
+      // n'en a pas.
       const [sourceContact, targetContact] = await Promise.all([
         tx.contact.findUnique({ where: { tenantId: sourceId }, select: { id: true } }),
         tx.contact.findUnique({ where: { tenantId: targetId }, select: { id: true } }),
       ]);
+      // Sinon (A589), la fiche de la source reste liée au locataire archivé
+      // pour l'historique, mais sort de l'annuaire actif : un seul contact
+      // actif par locataire actif.
       if (sourceContact && !targetContact) {
         await tx.contact.update({ where: { id: sourceContact.id }, data: { tenantId: targetId } });
+      } else if (sourceContact) {
+        await tx.contact.update({ where: { id: sourceContact.id }, data: { isActive: false } });
       }
 
       // En dernier : archivage du locataire source (RGPD + piste d'audit).
@@ -391,12 +424,8 @@ export async function mergeTenants(
     // Effets externes (journal, caches) après validation de la transaction.
     // La fusion n'envoie aucun courriel et ne touche à aucun compte
     // d'authentification externe (le portail s'authentifie par code).
-    const sourceName = source.entityType === "PERSONNE_MORALE"
-      ? (source.companyName ?? "")
-      : `${source.firstName ?? ""} ${source.lastName ?? ""}`.trim();
-    const targetName = target.entityType === "PERSONNE_MORALE"
-      ? (target.companyName ?? "")
-      : `${target.firstName ?? ""} ${target.lastName ?? ""}`.trim();
+    const sourceName = tenantLabel(source);
+    const targetName = tenantLabel(target);
 
     await createAuditLog({
       societyId,

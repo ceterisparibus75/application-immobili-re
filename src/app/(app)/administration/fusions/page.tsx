@@ -53,7 +53,9 @@ const MERGE_RELATIONS: Record<EntityType, MergeRelationMap> = {
 
 /** Sort de l'entité source après la fusion. */
 function sourceFate(type: EntityType): string {
-  if (type === "tenant") return "Le locataire source est archivé (il reste consultable dans les archives).";
+  if (type === "tenant") {
+    return "Le locataire source est archivé (il reste consultable dans les archives). Si la cible a déjà une fiche d'annuaire, celle de la source est conservée mais retirée de l'annuaire. Si l'une des deux fiches a été fusionnée ou archivée entre-temps, la fusion est refusée sans rien déplacer.";
+  }
   return type === "building"
     ? "L'immeuble source, vidé, est ensuite supprimé."
     : "Le lot source, vidé, est ensuite supprimé.";

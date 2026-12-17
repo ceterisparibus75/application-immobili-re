@@ -41,6 +41,7 @@ type ContactData = {
   city: string | null;
   postalCode: string | null;
   notes: string | null;
+  tenantId: string | null;
 };
 
 export default function ModifierContactPage() {
@@ -72,15 +73,22 @@ export default function ModifierContactPage() {
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
 
+    // Fiche liée à un locataire (A590) : nom, société, courriel et téléphones
+    // viennent du locataire, ils ne sont pas envoyés (absents = inchangés).
+    const fromTenant = Boolean(contact.tenantId);
     const result = await updateContact(activeSociety.id, {
       id: contact.id,
       contactType: data.contactType as "PRESTATAIRE" | "NOTAIRE" | "EXPERT" | "SYNDIC" | "AGENCE" | "LOCATAIRE" | "AUTRE",
-      name: data.name,
-      company: data.company || null,
+      ...(fromTenant
+        ? {}
+        : {
+            name: data.name,
+            company: data.company || null,
+            email: data.email || null,
+            phone: data.phone || null,
+            mobile: data.mobile || null,
+          }),
       specialty: data.specialty || null,
-      email: data.email || null,
-      phone: data.phone || null,
-      mobile: data.mobile || null,
       addressLine1: data.addressLine1 || null,
       city: data.city || null,
       postalCode: data.postalCode || null,
@@ -104,6 +112,9 @@ export default function ModifierContactPage() {
     return <div className="text-sm text-destructive p-6">Contact introuvable</div>;
   }
 
+  const fromTenant = Boolean(contact.tenantId);
+  const tenantHint = fromTenant ? "Repris de la fiche du locataire" : undefined;
+
   return (
     <div className="space-y-6 max-w-2xl">
       <div className="flex items-center gap-4">
@@ -121,6 +132,17 @@ export default function ModifierContactPage() {
       {error && (
         <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">
           {error}
+        </div>
+      )}
+
+      {fromTenant && (
+        <div role="note" className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
+          Ce contact est la fiche d&apos;annuaire d&apos;un locataire : le nom, la société, le courriel et les
+          téléphones sont repris de la fiche du locataire et ne se modifient que là (la synchronisation les
+          rétablirait).{" "}
+          <Link href={`/locataires/${contact.tenantId}/modifier`} className="font-medium text-foreground underline">
+            Modifier la fiche du locataire
+          </Link>
         </div>
       )}
 
@@ -148,6 +170,8 @@ export default function ModifierContactPage() {
                   name="name"
                   defaultValue={contact.name}
                   required
+                  readOnly={fromTenant}
+                  title={tenantHint}
                 />
               </div>
             </div>
@@ -158,6 +182,8 @@ export default function ModifierContactPage() {
                   id="company"
                   name="company"
                   defaultValue={contact.company ?? ""}
+                  readOnly={fromTenant}
+                  title={tenantHint}
                 />
               </div>
               <div className="space-y-2">
@@ -185,6 +211,8 @@ export default function ModifierContactPage() {
                   name="phone"
                   type="tel"
                   defaultValue={contact.phone ?? ""}
+                  readOnly={fromTenant}
+                  title={tenantHint}
                 />
               </div>
               <div className="space-y-2">
@@ -194,6 +222,8 @@ export default function ModifierContactPage() {
                   name="mobile"
                   type="tel"
                   defaultValue={contact.mobile ?? ""}
+                  readOnly={fromTenant}
+                  title={tenantHint}
                 />
               </div>
             </div>
@@ -204,6 +234,8 @@ export default function ModifierContactPage() {
                 name="email"
                 type="email"
                 defaultValue={contact.email ?? ""}
+                readOnly={fromTenant}
+                title={tenantHint}
               />
             </div>
             <div className="space-y-2">

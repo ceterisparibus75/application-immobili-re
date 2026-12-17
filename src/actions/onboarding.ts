@@ -33,6 +33,16 @@ export interface OnboardingProgress {
   allRequiredDone: boolean;
 }
 
+function bankAccountDescription(activeAccounts: number, connectedAccounts: number): string {
+  if (activeAccounts === 0) {
+    return "Compte relié à votre banque (synchronisation automatique) ou saisi à la main (import des relevés), pour rapprocher les virements des paiements locataires. Un compte archivé ne compte pas.";
+  }
+  if (connectedAccounts > 0) {
+    return "Compte relié à votre banque : les opérations arrivent automatiquement et se rapprochent des paiements locataires.";
+  }
+  return "Compte saisi sans connexion bancaire : importez vos relevés pour rapprocher les paiements, ou connectez la banque depuis Banque pour la synchronisation automatique.";
+}
+
 /**
  * Calcule l'état d'onboarding pour la société active.
  *
@@ -46,7 +56,7 @@ export async function getOnboardingProgress(
   try {
     await requireSocietyActionContext(societyId, "LECTURE");
 
-    const [society, activeLeaseCount, bankAccountCount, sentInvoiceCount] = await Promise.all([
+    const [society, activeLeaseCount, bankAccountCount, connectedBankAccountCount, sentInvoiceCount] = await Promise.all([
       prisma.society.findUnique({
         where: { id: societyId },
         select: {
@@ -57,7 +67,9 @@ export async function getOnboardingProgress(
         },
       }),
       prisma.lease.count({ where: { societyId, status: "EN_COURS", deletedAt: null } }),
-      prisma.bankAccount.count({ where: { societyId } }),
+      // Comptes actifs seulement (A591) : un compte archivé ne compte pas.
+      prisma.bankAccount.count({ where: { societyId, isActive: true } }),
+      prisma.bankAccount.count({ where: { societyId, isActive: true, connectionId: { not: null } } }),
       prisma.invoice.count({
         where: {
           societyId,
@@ -91,9 +103,11 @@ export async function getOnboardingProgress(
         done: activeLeaseCount > 0,
       },
       {
+        // Un compte actif suffit, relié à la banque ou saisi à la main (import
+        // de relevés) ; l'état de la connexion est précisé (A591).
         key: "bank_account",
-        title: "Reliez un compte bancaire",
-        description: "Rapprochement automatique des virements avec les paiements locataires.",
+        title: "Ajoutez un compte bancaire",
+        description: bankAccountDescription(bankAccountCount, connectedBankAccountCount),
         href: "/banque",
         ctaLabel: "Ajouter un compte",
         done: bankAccountCount > 0,
