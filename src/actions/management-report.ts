@@ -10,7 +10,10 @@ import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
-import { createManagementReportSchema } from "@/validations/management-report";
+import {
+  completeManagementReportSchema,
+  createManagementReportSchema,
+} from "@/validations/management-report";
 import { analyzeManagementReport } from "@/lib/management-report-ai";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -24,10 +27,26 @@ import { consumeAiQuota } from "@/lib/ai-quota";
 import { getNextInvoiceNumber } from "@/actions/invoice-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
+import { holdersForPeriod, primaryLotIdAt, tenantHistoriesSelect } from "@/lib/lease-state-at";
+import {
+  MANAGEMENT_REPORT_REQUIRED_FIELDS,
+  managementReportBlockingReason,
+  missingManagementReportFields,
+  parseReportAmount,
+  parseReportDate,
+  withManualFields,
+  type ManagementReportRequiredField,
+} from "@/lib/management-report-completeness";
 
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
+
+/** Refus métier levé dans une transaction : annule la transaction, message affiché tel quel. */
+class ManagementReportRefusal extends Error {}
+
+const ALREADY_RECONCILED = "Ce compte rendu est déjà rapproché";
+const NOT_FOUND = "Compte rendu de gestion introuvable";
 
 function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) =>
@@ -122,7 +141,7 @@ export async function getManagementReportById(
       },
     });
 
-    if (!report) return { success: false, error: "Compte rendu de gestion introuvable" };
+    if (!report) return { success: false, error: NOT_FOUND };
 
     return { success: true, data: { report } };
   } catch (error) {
@@ -142,7 +161,7 @@ export async function uploadAndAnalyzeReport(
   leaseId: string,
   fileUrl: string,
   fileStoragePath: string
-): Promise<ActionResult<{ id: string; report: unknown }>> {
+): Promise<ActionResult<{ id: string; report: unknown; missingFields: ManagementReportRequiredField[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -208,18 +227,24 @@ export async function uploadAndAnalyzeReport(
     if (aiQuotaError) return { success: false, error: aiQuotaError };
     const aiResult = await analyzeManagementReport(fileBuffer, mimeType, leaseContext);
 
-    // Create the ManagementReport
+    // Création du compte rendu. Les colonnes sont obligatoires : une date ou
+    // un montant absent (ou illisible) de la lecture garde une valeur de
+    // remplacement (jour du traitement, 0) mais reste « inconnu »
+    // (`aiRawResponse` porte null) et bloque la confirmation tant que
+    // l'utilisateur ne l'a pas saisi (A575, `management-report-completeness.ts`).
+    const today = new Date();
+    const placeholderDay = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
     const report = await prisma.managementReport.create({
       data: {
         societyId,
         leaseId,
-        periodStart: aiResult.periodStart ? new Date(aiResult.periodStart) : new Date(),
-        periodEnd: aiResult.periodEnd ? new Date(aiResult.periodEnd) : new Date(),
-        grossRent: aiResult.grossRent ?? 0,
-        chargesAmount: aiResult.chargesAmount ?? null,
-        feeAmountHT: aiResult.feeAmountHT ?? 0,
-        feeAmountTTC: aiResult.feeAmountTTC ?? 0,
-        netTransfer: aiResult.netTransfer ?? 0,
+        periodStart: parseReportDate(aiResult.periodStart) ?? placeholderDay,
+        periodEnd: parseReportDate(aiResult.periodEnd) ?? placeholderDay,
+        grossRent: parseReportAmount(aiResult.grossRent) ?? 0,
+        chargesAmount: parseReportAmount(aiResult.chargesAmount),
+        feeAmountHT: parseReportAmount(aiResult.feeAmountHT) ?? 0,
+        feeAmountTTC: parseReportAmount(aiResult.feeAmountTTC) ?? 0,
+        netTransfer: parseReportAmount(aiResult.netTransfer) ?? 0,
         reportFileUrl: storageViewUrl(storagePath),
         reportFileStoragePath: storagePath,
         aiAnalyzed: true,
@@ -239,7 +264,7 @@ export async function uploadAndAnalyzeReport(
 
     revalidatePath(`/baux/${leaseId}`);
 
-    return { success: true, data: { id: report.id, report } };
+    return { success: true, data: { id: report.id, report, missingFields: missingManagementReportFields(report) } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -259,46 +284,94 @@ export async function confirmManagementReport(
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    // 1. Fetch the report with lease context
-    const report = await prisma.managementReport.findFirst({
+    // Lecture préalable (société, bail, refus rapide). Elle ne vaut pas
+    // autorisation : deux sessions peuvent lire le même compte rendu non
+    // rapproché (A573) — la réservation conditionnelle ci-dessous tranche.
+    const found = await prisma.managementReport.findFirst({
       where: { id: reportId, societyId },
-      include: {
-        lease: {
-          include: {
-            tenant: {
-              select: {
-                id: true,
-                firstName: true,
-                lastName: true,
-                companyName: true,
+      select: { id: true, leaseId: true, isReconciled: true },
+    });
+    if (!found) return { success: false, error: NOT_FOUND };
+    if (found.isReconciled) return { success: false, error: ALREADY_RECONCILED };
+    const leaseId = found.leaseId;
+
+    const result = await prisma.$transaction(async (tx) => {
+      // 1. Verrou du bail (FOR NO KEY UPDATE, ordre parent → enfant) : un
+      //    avenant ou un transfert simultané attend la fin de la confirmation,
+      //    l'historique lu plus bas reste celui de la facture émise.
+      const lockedLease = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "Lease" WHERE "id" = ${leaseId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if (!lockedLease || lockedLease.length === 0) throw new ManagementReportRefusal("Bail introuvable");
+
+      // 2. Réservation du compte rendu AVANT toute numérotation (A573) :
+      //    mise à jour conditionnelle ; une confirmation concurrente attend le
+      //    verrou de ligne puis ne trouve plus de ligne non rapprochée.
+      const reserved = await tx.managementReport.updateMany({
+        where: { id: reportId, societyId, isReconciled: false },
+        data: { isReconciled: true, reconciledAt: new Date() },
+      });
+      if (reserved.count === 0) throw new ManagementReportRefusal(ALREADY_RECONCILED);
+
+      // 3. Relecture sous verrou : montants et dates éventuellement saisis
+      //    entre-temps, historique du bail.
+      const report = await tx.managementReport.findFirst({
+        where: { id: reportId, societyId },
+        include: {
+          lease: {
+            select: {
+              tenantId: true,
+              vatRate: true,
+              lot: { select: { id: true, number: true } },
+              tenantHistories: tenantHistoriesSelect,
+              amendments: {
+                where: { amendmentType: "AVENANT_LOT" },
+                select: { effectiveDate: true, createdAt: true, otherChanges: true },
               },
-            },
-            lot: {
-              select: { id: true, number: true },
             },
           },
         },
-      },
-    });
+      });
+      if (!report) throw new ManagementReportRefusal(NOT_FOUND);
 
-    if (!report) return { success: false, error: "Compte rendu de gestion introuvable" };
+      // 4. Champs inconnus, dates incohérentes, virement nul (A575).
+      const blocking = managementReportBlockingReason(report);
+      if (blocking) throw new ManagementReportRefusal(blocking);
 
-    // 2. Verify not already reconciled
-    if (report.isReconciled) {
-      return { success: false, error: "Ce compte rendu est deja rapproche" };
-    }
+      // 5. Titulaire et lot de la période du compte rendu, jamais ceux
+      //    d'aujourd'hui (A574, `lease-state-at.ts`).
+      const holders = holdersForPeriod(report.lease, report.periodStart, report.periodEnd);
+      if (holders.length > 1) {
+        const change = holders[1]!.start.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
+        throw new ManagementReportRefusal(
+          `La période du compte rendu couvre plusieurs titulaires du bail (changement au ${change}) : ` +
+            "ventilez-la par titulaire (un compte rendu par période de titularité) avant de la confirmer."
+        );
+      }
+      const tenantId = holders[0]?.tenantId ?? report.lease.tenantId;
+      const currentLot = report.lease.lot;
+      const lotAmendments = report.lease.amendments ?? [];
+      const lotIdStart = primaryLotIdAt(currentLot.id, lotAmendments, report.periodStart);
+      const lotIdEnd = primaryLotIdAt(currentLot.id, lotAmendments, report.periodEnd);
+      if (lotIdStart !== lotIdEnd) {
+        throw new ManagementReportRefusal(
+          "Le lot principal du bail a changé pendant la période du compte rendu : ventilez-la avant de la confirmer."
+        );
+      }
+      let lotNumber = currentLot.number;
+      if (lotIdStart !== currentLot.id) {
+        const lotAtPeriod = await tx.lot.findFirst({
+          where: { id: lotIdStart, building: { societyId } },
+          select: { number: true },
+        });
+        if (!lotAtPeriod) throw new ManagementReportRefusal("Lot du bail sur la période introuvable");
+        lotNumber = lotAtPeriod.number;
+      }
 
-    const periodLabel = formatPeriodLabel(report.periodStart, report.periodEnd);
-    const lotNumber = report.lease.lot.number;
-    const tenantId = report.lease.tenantId;
-    const leaseId = report.leaseId;
-    const vatRate = report.lease.vatRate ?? 20;
+      const periodLabel = formatPeriodLabel(report.periodStart, report.periodEnd);
+      const vatRate = report.lease.vatRate ?? 20;
+      // TVA des honoraires de gestion (TTC - HT)
+      const managementFeeVAT = report.feeAmountTTC - report.feeAmountHT;
 
-    // Management fee VAT (feeAmountTTC - feeAmountHT)
-    const managementFeeVAT = report.feeAmountTTC - report.feeAmountHT;
-
-    // 3-4. Create invoice + payment inside a transaction
-    const result = await prisma.$transaction(async (tx) => {
       const invoiceNumber = await getNextInvoiceNumber(societyId, tx);
 
       // Build invoice lines
@@ -383,17 +456,13 @@ export async function confirmManagementReport(
         },
       });
 
-      // 5. Update the ManagementReport as reconciled
+      // 6. Référence du règlement sur le compte rendu (déjà réservé).
       await tx.managementReport.update({
         where: { id: reportId },
-        data: {
-          isReconciled: true,
-          reconciledPaymentId: payment.id,
-          reconciledAt: new Date(),
-        },
+        data: { reconciledPaymentId: payment.id },
       });
 
-      return { invoiceId: invoice.id, paymentId: payment.id };
+      return { invoiceId: invoice.id, paymentId: payment.id, netTransfer: report.netTransfer };
     });
 
     // 6. Audit log
@@ -407,7 +476,7 @@ export async function confirmManagementReport(
         action: "confirm",
         invoiceId: result.invoiceId,
         paymentId: result.paymentId,
-        netTransfer: report.netTransfer,
+        netTransfer: result.netTransfer,
       },
     });
 
@@ -419,12 +488,93 @@ export async function confirmManagementReport(
     revalidatePath("/facturation");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: result };
+    return { success: true, data: { invoiceId: result.invoiceId, paymentId: result.paymentId } };
   } catch (error) {
+    if (error instanceof ManagementReportRefusal) return { success: false, error: error.message };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[confirmManagementReport]", error);
     return { success: false, error: "Erreur lors de la confirmation du compte rendu de gestion" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4 bis. completeManagementReport — saisie des champs avant confirmation (A575)
+// ---------------------------------------------------------------------------
+
+export async function completeManagementReport(
+  societyId: string,
+  reportId: string,
+  input: unknown
+): Promise<ActionResult<{ report: unknown; missingFields: ManagementReportRequiredField[] }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+
+    const parsed = completeManagementReportSchema.safeParse(input);
+    if (!parsed.success) {
+      return {
+        success: false,
+        error: parsed.error.errors.map((e: { message: string }) => e.message).join(", "),
+      };
+    }
+    const values = parsed.data;
+    const provided = (Object.keys(values) as Array<keyof typeof values>).filter((k) => values[k] !== undefined);
+    if (provided.length === 0) return { success: false, error: "Aucune valeur à enregistrer" };
+
+    const updated = await prisma.$transaction(async (tx) => {
+      // Même ligne que la confirmation : une saisie et une confirmation
+      // simultanées s'exécutent l'une après l'autre.
+      const locked = await tx.$queryRaw<Array<{ id: string }>>`
+        SELECT "id" FROM "ManagementReport" WHERE "id" = ${reportId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if (!locked || locked.length === 0) throw new ManagementReportRefusal(NOT_FOUND);
+      const current = await tx.managementReport.findFirst({ where: { id: reportId, societyId } });
+      if (!current) throw new ManagementReportRefusal(NOT_FOUND);
+      if (current.isReconciled) throw new ManagementReportRefusal(ALREADY_RECONCILED);
+
+      const data: Prisma.ManagementReportUpdateInput = {};
+      if (values.periodStart !== undefined) data.periodStart = parseReportDate(values.periodStart) ?? undefined;
+      if (values.periodEnd !== undefined) data.periodEnd = parseReportDate(values.periodEnd) ?? undefined;
+      if ((values.periodStart && !data.periodStart) || (values.periodEnd && !data.periodEnd)) {
+        throw new ManagementReportRefusal("Date inexistante");
+      }
+      if (values.grossRent !== undefined) data.grossRent = values.grossRent;
+      if (values.chargesAmount !== undefined) data.chargesAmount = values.chargesAmount;
+      if (values.feeAmountHT !== undefined) data.feeAmountHT = values.feeAmountHT;
+      if (values.feeAmountTTC !== undefined) data.feeAmountTTC = values.feeAmountTTC;
+      if (values.netTransfer !== undefined) data.netTransfer = values.netTransfer;
+
+      const start = (data.periodStart as Date | undefined) ?? current.periodStart;
+      const end = (data.periodEnd as Date | undefined) ?? current.periodEnd;
+      if (end.getTime() < start.getTime()) {
+        throw new ManagementReportRefusal("La fin de période précède son début");
+      }
+      if (current.aiAnalyzed) {
+        const required = provided.filter((k): k is ManagementReportRequiredField =>
+          (MANAGEMENT_REPORT_REQUIRED_FIELDS as readonly string[]).includes(k)
+        );
+        data.aiRawResponse = withManualFields(current.aiRawResponse, required) as Prisma.InputJsonValue;
+      }
+      return tx.managementReport.update({ where: { id: reportId }, data });
+    });
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "ManagementReport",
+      entityId: reportId,
+      details: { action: "complete", fields: provided },
+    });
+
+    revalidatePath(`/baux/${updated.leaseId}`);
+
+    return { success: true, data: { report: updated, missingFields: missingManagementReportFields(updated) } };
+  } catch (error) {
+    if (error instanceof ManagementReportRefusal) return { success: false, error: error.message };
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[completeManagementReport]", error);
+    return { success: false, error: "Erreur lors de l'enregistrement du compte rendu de gestion" };
   }
 }
 
@@ -507,15 +657,28 @@ export async function deleteManagementReport(
       where: { id: reportId, societyId },
     });
 
-    if (!report) return { success: false, error: "Compte rendu de gestion introuvable" };
+    if (!report) return { success: false, error: NOT_FOUND };
 
     if (report.isReconciled) {
-      return { success: false, error: "Impossible de supprimer un compte rendu deja rapproche" };
+      return { success: false, error: "Impossible de supprimer un compte rendu déjà rapproché" };
     }
 
-    await prisma.managementReport.delete({
-      where: { id: reportId },
+    // La condition « non rapproché » est vérifiée à l'écriture (A576) : une
+    // confirmation concurrente qui a réservé la ligne fait échouer la
+    // suppression, même si la lecture ci-dessus l'a vue non rapprochée.
+    const deleted = await prisma.managementReport.deleteMany({
+      where: { id: reportId, societyId, isReconciled: false },
     });
+    if (deleted.count === 0) {
+      const still = await prisma.managementReport.findFirst({
+        where: { id: reportId, societyId },
+        select: { isReconciled: true },
+      });
+      return {
+        success: false,
+        error: still?.isReconciled ? "Impossible de supprimer un compte rendu déjà rapproché" : NOT_FOUND,
+      };
+    }
 
     await createAuditLog({
       societyId,

@@ -2,8 +2,19 @@
 
 import { useState } from "react";
 import { useSociety } from "@/providers/society-provider";
-import { uploadAndAnalyzeReport, confirmManagementReport } from "@/actions/management-report";
+import {
+  uploadAndAnalyzeReport,
+  confirmManagementReport,
+  completeManagementReport,
+} from "@/actions/management-report";
+import {
+  MANAGEMENT_REPORT_FIELD_LABELS,
+  managementReportBlockingReason,
+  type ManagementReportRequiredField,
+} from "@/lib/management-report-completeness";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Loader2, Upload, CheckCircle2, AlertTriangle } from "lucide-react";
@@ -12,6 +23,7 @@ import { useRouter } from "next/navigation";
 
 interface AnalysisResult {
   id: string;
+  missingFields: ManagementReportRequiredField[];
   report: {
     id: string;
     periodStart: string;
@@ -21,12 +33,48 @@ interface AnalysisResult {
     feeAmountHT: number;
     feeAmountTTC: number;
     netTransfer: number;
+    aiAnalyzed: boolean;
     aiConfidence: number | null;
     aiRawResponse: {
       alerts?: string[];
       [key: string]: unknown;
     } | null;
   };
+}
+
+// Champs modifiables avant confirmation (A575) : les champs obligatoires et les charges.
+const EDITABLE_FIELDS = [
+  "periodStart",
+  "periodEnd",
+  "grossRent",
+  "chargesAmount",
+  "feeAmountHT",
+  "feeAmountTTC",
+  "netTransfer",
+] as const;
+type EditableField = (typeof EDITABLE_FIELDS)[number];
+
+const EDITABLE_LABELS: Record<EditableField, string> = {
+  ...MANAGEMENT_REPORT_FIELD_LABELS,
+  chargesAmount: "Charges",
+};
+
+function emptyEdit(): Record<EditableField, string> {
+  return Object.fromEntries(EDITABLE_FIELDS.map((f) => [f, ""])) as Record<EditableField, string>;
+}
+
+/** Valeurs du formulaire de saisie : un champ inconnu reste vide, jamais prérempli par la valeur de remplacement. */
+function editFromReport(analysis: AnalysisResult): Record<EditableField, string> {
+  const missing = new Set<string>(analysis.missingFields);
+  const r = analysis.report;
+  const out = emptyEdit();
+  for (const field of EDITABLE_FIELDS) {
+    if (missing.has(field)) continue;
+    const value = r[field];
+    if (value == null) continue;
+    out[field] = field === "periodStart" || field === "periodEnd" ? String(value).slice(0, 10) : String(value);
+  }
+  return out;
 }
 
 export function CRGUploadForm({ leaseId }: { leaseId: string }) {
@@ -37,8 +85,46 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
   const [isConfirming, setIsConfirming] = useState(false);
   const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [edit, setEdit] = useState<Record<EditableField, string>>(emptyEdit());
 
   const societyId = activeSociety?.id;
+
+  function showAnalysis(next: AnalysisResult) {
+    setAnalysis(next);
+    setEdit(editFromReport(next));
+  }
+
+  async function handleSave(e: React.FormEvent) {
+    e.preventDefault();
+    if (!analysis || !societyId) return;
+    setIsSaving(true);
+    setError(null);
+    try {
+      const values: Record<string, string | number | null> = {};
+      for (const field of EDITABLE_FIELDS) {
+        const raw = edit[field].trim();
+        if (raw === "") {
+          if (field === "chargesAmount") values[field] = null;
+          continue;
+        }
+        values[field] = field === "periodStart" || field === "periodEnd" ? raw : Number(raw.replace(",", "."));
+      }
+      const result = await completeManagementReport(societyId, analysis.id, values);
+      if (!result.success || !result.data) {
+        throw new Error(result.error || "Erreur lors de l'enregistrement");
+      }
+      showAnalysis({
+        id: analysis.id,
+        report: result.data.report as AnalysisResult["report"],
+        missingFields: result.data.missingFields,
+      });
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Une erreur est survenue");
+    } finally {
+      setIsSaving(false);
+    }
+  }
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -94,7 +180,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
         throw new Error(result.error || "Erreur lors de l'analyse");
       }
 
-      setAnalysis(result.data as AnalysisResult);
+      showAnalysis(result.data as AnalysisResult);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Une erreur est survenue");
     } finally {
@@ -131,8 +217,22 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
     return `${fmt(start)} - ${fmt(end)}`;
   };
 
+  const missing = new Set<string>(analysis?.missingFields ?? []);
+  const missingPeriod = missing.has("periodStart") || missing.has("periodEnd");
+  const amountOrUnknown = (field: "grossRent" | "feeAmountTTC" | "netTransfer") =>
+    !analysis || missing.has(field) ? "Non lu : à saisir" : formatCurrency(analysis.report[field]);
+  const blocking = analysis
+    ? managementReportBlockingReason({
+        aiAnalyzed: analysis.report.aiAnalyzed,
+        aiRawResponse: analysis.report.aiRawResponse,
+        periodStart: new Date(analysis.report.periodStart),
+        periodEnd: new Date(analysis.report.periodEnd),
+        netTransfer: analysis.report.netTransfer,
+      })
+    : null;
+
   const confidenceLabel = (score: number) => {
-    if (score >= 0.8) return { text: "Elevee", variant: "success" as const };
+    if (score >= 0.8) return { text: "Élevée", variant: "success" as const };
     if (score >= 0.5) return { text: "Moyenne", variant: "warning" as const };
     return { text: "Faible", variant: "destructive" as const };
   };
@@ -158,7 +258,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
                 disabled={isUploading}
               />
               <p className="mt-1 text-xs text-muted-foreground">
-                Formats acceptes : PDF, JPG, PNG
+                Formats acceptés : PDF, JPG, PNG
               </p>
             </div>
             <Button type="submit" disabled={!file || isUploading || !societyId}>
@@ -194,7 +294,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
           <CardHeader>
             <CardTitle className="flex items-center gap-2 text-base">
               <CheckCircle2 className="h-4 w-4 text-success" />
-              Resultat de l&apos;analyse
+              Résultat de l&apos;analyse
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
@@ -202,7 +302,9 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
             <div>
               <p className="text-sm text-muted-foreground">Période</p>
               <p className="text-sm font-medium">
-                {formatPeriod(analysis.report.periodStart, analysis.report.periodEnd)}
+                {missingPeriod
+                  ? "Non lue : à saisir"
+                  : formatPeriod(analysis.report.periodStart, analysis.report.periodEnd)}
               </p>
             </div>
 
@@ -210,7 +312,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
             <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
               <div>
                 <p className="text-xs text-muted-foreground">Loyer brut</p>
-                <p className="text-sm font-medium">{formatCurrency(analysis.report.grossRent)}</p>
+                <p className="text-sm font-medium">{amountOrUnknown("grossRent")}</p>
               </div>
               {analysis.report.chargesAmount != null && (
                 <div>
@@ -222,15 +324,11 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
               )}
               <div>
                 <p className="text-xs text-muted-foreground">Honoraires TTC</p>
-                <p className="text-sm font-medium">
-                  {formatCurrency(analysis.report.feeAmountTTC)}
-                </p>
+                <p className="text-sm font-medium">{amountOrUnknown("feeAmountTTC")}</p>
               </div>
               <div>
                 <p className="text-xs text-muted-foreground">Virement net</p>
-                <p className="text-lg font-bold text-success">
-                  {formatCurrency(analysis.report.netTransfer)}
-                </p>
+                <p className="text-lg font-bold text-success">{amountOrUnknown("netTransfer")}</p>
               </div>
             </div>
 
@@ -258,7 +356,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
               (analysis.report.aiRawResponse.alerts as string[]).length > 0 && (
                 <div className="rounded-md border border-danger-border bg-danger-soft p-3">
                   <p className="text-xs font-medium text-danger mb-1">
-                    Alertes detectees
+                    Alertes détectées
                   </p>
                   <ul className="list-disc list-inside space-y-0.5">
                     {(analysis.report.aiRawResponse.alerts as string[]).map(
@@ -272,8 +370,51 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
                 </div>
               )}
 
+            {/* Saisie des champs non lus ou à corriger (A575) */}
+            {blocking && (
+              <div className="rounded-md border border-warning-border bg-warning-soft p-3">
+                <p className="text-sm text-warning">{blocking}</p>
+              </div>
+            )}
+            <form onSubmit={handleSave} className="space-y-3 rounded-md border p-3">
+              <p className="text-sm font-medium">Vérifier ou saisir les valeurs du compte rendu</p>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                {EDITABLE_FIELDS.map((field) => {
+                  const isDate = field === "periodStart" || field === "periodEnd";
+                  const inputId = `crg-${field}`;
+                  return (
+                    <div key={field} className="space-y-1">
+                      <Label htmlFor={inputId}>
+                        {EDITABLE_LABELS[field]}
+                        {missing.has(field) && <span className="ml-1 text-danger">(non lu)</span>}
+                      </Label>
+                      <Input
+                        id={inputId}
+                        type={isDate ? "date" : "number"}
+                        step={isDate ? undefined : "0.01"}
+                        min={isDate ? undefined : "0"}
+                        value={edit[field]}
+                        onChange={(e) => setEdit((prev) => ({ ...prev, [field]: e.target.value }))}
+                        disabled={isSaving}
+                      />
+                    </div>
+                  );
+                })}
+              </div>
+              <Button type="submit" variant="outline" disabled={isSaving}>
+                {isSaving ? (
+                  <>
+                    <Loader2 className="mr-2 h-4 w-4 animate-spin" />
+                    Enregistrement...
+                  </>
+                ) : (
+                  "Enregistrer les valeurs"
+                )}
+              </Button>
+            </form>
+
             {/* Confirm button */}
-            <Button onClick={handleConfirm} disabled={isConfirming} className="w-full sm:w-auto">
+            <Button onClick={handleConfirm} disabled={isConfirming || Boolean(blocking)} className="w-full sm:w-auto">
               {isConfirming ? (
                 <>
                   <Loader2 className="mr-2 h-4 w-4 animate-spin" />

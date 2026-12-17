@@ -263,19 +263,20 @@ describe("deleteManagementReport", () => {
 
     const result = await deleteManagementReport(SOCIETY_ID, REPORT_ID);
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/rapproche/);
+    expect(result.error).toMatch(/déjà rapproché/);
   });
 
   it("supprime le relevé avec succès", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.managementReport.findFirst.mockResolvedValue(makeReport() as never);
-    prismaMock.managementReport.delete.mockResolvedValue(makeReport() as never);
+    prismaMock.managementReport.deleteMany.mockResolvedValue({ count: 1 } as never);
 
     const result = await deleteManagementReport(SOCIETY_ID, REPORT_ID);
     expect(result.success).toBe(true);
-    expect(prismaMock.managementReport.delete).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: REPORT_ID } })
-    );
+    // Condition « non rapproché » vérifiée à l'écriture (A576).
+    expect(prismaMock.managementReport.deleteMany).toHaveBeenCalledWith({
+      where: { id: REPORT_ID, societyId: SOCIETY_ID, isReconciled: false },
+    });
   });
 
   it("retourne ForbiddenError si rôle insuffisant (ligne 531)", async () => {
@@ -441,7 +442,7 @@ describe("confirmManagementReport", () => {
 
     const result = await confirmManagementReport(SOCIETY_ID, REPORT_ID);
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/rapproche/);
+    expect(result.error).toMatch(/déjà rapproché/);
   });
 
   it("confirme le relevé et crée facture + paiement avec succès", async () => {
@@ -478,6 +479,7 @@ describe("confirmManagementReport", () => {
     prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: PAYMENT_ID } as never);
     prismaMock.managementReport.update.mockResolvedValue({} as never);
+    prismaMock.managementReport.updateMany.mockResolvedValue({ count: 1 } as never);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (cb: any) => cb(prismaMock));
@@ -504,12 +506,17 @@ describe("confirmManagementReport", () => {
         data: expect.objectContaining({ invoiceId: INVOICE_ID, amount: 1056 }),
       })
     );
-    expect(prismaMock.managementReport.update).toHaveBeenCalledWith(
+    // Réservation conditionnelle avant la numérotation (A573), puis référence du règlement.
+    expect(prismaMock.managementReport.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: REPORT_ID },
+        where: { id: REPORT_ID, societyId: SOCIETY_ID, isReconciled: false },
         data: expect.objectContaining({ isReconciled: true }),
       })
     );
+    expect(prismaMock.managementReport.update).toHaveBeenCalledWith({
+      where: { id: REPORT_ID },
+      data: { reconciledPaymentId: PAYMENT_ID },
+    });
   });
 
   it("inclut une ligne de charges dans la facture si chargesAmount > 0 (lignes 334-337)", async () => {
@@ -523,6 +530,7 @@ describe("confirmManagementReport", () => {
     prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: PAYMENT_ID } as never);
     prismaMock.managementReport.update.mockResolvedValue({} as never);
+    prismaMock.managementReport.updateMany.mockResolvedValue({ count: 1 } as never);
 
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (cb: any) => cb(prismaMock));
@@ -547,6 +555,7 @@ describe("confirmManagementReport", () => {
     prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: PAYMENT_ID } as never);
     prismaMock.managementReport.update.mockResolvedValue({} as never);
+    prismaMock.managementReport.updateMany.mockResolvedValue({ count: 1 } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (cb: any) => cb(prismaMock));
 
@@ -564,13 +573,15 @@ describe("confirmManagementReport", () => {
     prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({ id: PAYMENT_ID } as never);
     prismaMock.managementReport.update.mockResolvedValue({} as never);
+    prismaMock.managementReport.updateMany.mockResolvedValue({ count: 1 } as never);
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (cb: any) => cb(prismaMock));
 
     const result = await confirmManagementReport(SOCIETY_ID, REPORT_ID);
     expect(result.success).toBe(true);
     // Plus de « lecture puis mise à jour » de la société (non atomique).
-    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(1);
+    // Deux requêtes brutes : verrou du bail (FOR NO KEY UPDATE) puis attribution du numéro.
+    expect(prismaMock.$queryRaw).toHaveBeenCalledTimes(2);
     expect(prismaMock.society.update).not.toHaveBeenCalled();
     expect(prismaMock.invoice.create).toHaveBeenCalledWith(
       expect.objectContaining({
