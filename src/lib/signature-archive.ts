@@ -15,7 +15,13 @@ import {
   SIGNATURE_STATUS_CHECK_MAX_FAILURES,
   SIGNATURE_STATUS_CHECK_RESET,
 } from "@/lib/signature-transitions";
-import { classifyEnvelopeReadError, isDocuSignUnavailableError, type EnvelopeReadErrorKind } from "@/lib/docusign-errors";
+import {
+  classifyEnvelopeReadError,
+  docuSignOutageLabel,
+  isDocuSignAccessRefused,
+  isDocuSignUnavailableError,
+  type EnvelopeReadErrorKind,
+} from "@/lib/docusign-errors";
 import { signatureRequestLink, type SignatureLinkReason } from "@/lib/signature-notification";
 import type { SignatureDocumentType, SignatureStatus } from "@/generated/prisma/client";
 
@@ -514,7 +520,10 @@ export function reportDocuSignOutage(
     return false;
   }
   lastDocuSignOutageReportAt = now.getTime();
-  reportError("signature.docusign.indisponible", error, context);
+  reportError("signature.docusign.indisponible", error, {
+    ...context,
+    nature: isDocuSignAccessRefused(error) ? "acces_refuse" : "sans_reponse",
+  });
   return true;
 }
 
@@ -533,13 +542,17 @@ export const UNCERTAIN_SEND_BLOCKED_TOLERANCE_MS = 60 * 60 * 1000;
  * blocage et invite à vérifier dans DocuSign ou à contacter le support ; un
  * `reportError("signature.envoi-incertain.bloque")` suit la même règle
  * (réservation `blockedNoticeSentAt`, décision du 17/12/2026 « Un avis par
- * panne »).
+ * panne »). Décision « Deux libellés » : le texte dit « DocuSign ne répond
+ * pas » pour une panne, « DocuSign refuse l'accès de l'application :
+ * contactez le support » pour un refus d'authentification ou une
+ * configuration illisible (`error` = erreur du passage qui émet l'avis).
  * Retourne true si l'avis vient d'être créé.
  */
 async function notifyBlockedUncertainSend(
   request: { id: string; societyId: string; status: SignatureStatus; documentName: string; leaseId: string | null },
   since: Date,
-  now: Date
+  now: Date,
+  error: unknown
 ): Promise<boolean> {
   if (request.status !== "CREATING" && request.status !== "FAILED") return false;
   // Tolérance d'une heure : une tâche quotidienne qui passe un peu plus tôt
@@ -563,13 +576,20 @@ async function notifyBlockedUncertainSend(
     data: { blockedNoticeSentAt: now },
   });
   if (claimed.count !== 1) return false;
-  reportError("signature.envoi-incertain.bloque", new Error("Envoi incertain bloqué par une panne de DocuSign"), {
-    signatureRequestId: request.id,
-    unavailableSince: since.toISOString(),
-  });
+  const accessRefused = isDocuSignAccessRefused(error);
+  reportError(
+    "signature.envoi-incertain.bloque",
+    new Error(accessRefused ? "Envoi incertain bloqué : DocuSign refuse l'accès" : "Envoi incertain bloqué par une panne de DocuSign"),
+    {
+      signatureRequestId: request.id,
+      unavailableSince: since.toISOString(),
+      nature: accessRefused ? "acces_refuse" : "sans_reponse",
+    }
+  );
+  const advice = accessRefused ? "" : " Vérifiez l'enveloppe directement dans DocuSign ou contactez le support.";
   await notifySignatureManagers(request, {
     title: "Envoi en signature bloqué",
-    message: `L'envoi de « ${request.documentName} » à DocuSign n'a pas pu être vérifié depuis le ${since.toLocaleDateString("fr-FR")} : DocuSign ne répond pas. Le document reste bloqué pour éviter un double envoi. Vérifiez l'enveloppe directement dans DocuSign ou contactez le support.`,
+    message: `L'envoi de « ${request.documentName} » à DocuSign n'a pas pu être vérifié depuis le ${since.toLocaleDateString("fr-FR")}. ${docuSignOutageLabel(error)}. Le document reste bloqué pour éviter un double envoi.${advice}`,
     errorKey: "signature.envoi-incertain.bloque.notification",
     reason: "bloque",
     // Fenêtre = début de la panne en cours : un nouvel épisode prévient de nouveau.
@@ -595,7 +615,8 @@ async function touchUnattachedAttempt(request: { id: string; status: SignatureSt
  */
 async function recordUnattachedOutage(
   request: { id: string; societyId: string; status: SignatureStatus; documentName: string; leaseId: string | null; statusUnavailableSince: Date | null },
-  now: Date
+  now: Date,
+  error: unknown
 ): Promise<boolean> {
   const since = request.statusUnavailableSince ?? now;
   if (!request.statusUnavailableSince) {
@@ -604,7 +625,7 @@ async function recordUnattachedOutage(
       data: { statusUnavailableSince: now },
     });
   }
-  return notifyBlockedUncertainSend(request, since, now);
+  return notifyBlockedUncertainSend(request, since, now, error);
 }
 
 /**
@@ -793,7 +814,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
       summary.statusUnavailable++;
       outage.first ??= { error: check.error };
       console.error("[retryPendingSignatureWork] DocuSign indisponible", request.id, check.error);
-      if (await notifyBlockedUncertainSend(request, check.since, now)) summary.blockedNotified++;
+      if (await notifyBlockedUncertainSend(request, check.since, now, check.error)) summary.blockedNotified++;
       return;
     }
     if (check.kind === "envelope_error") {
@@ -900,7 +921,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
         summary.statusUnavailable++;
         outage.first ??= { error };
         try {
-          if (await recordUnattachedOutage(request, now)) summary.blockedNotified++;
+          if (await recordUnattachedOutage(request, now, error)) summary.blockedNotified++;
         } catch (recordError) {
           console.error("[retryPendingSignatureWork] panne non enregistrée", request.id, recordError);
         }
