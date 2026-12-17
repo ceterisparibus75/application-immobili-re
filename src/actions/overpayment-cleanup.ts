@@ -28,13 +28,16 @@ import {
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import {
   isOverpaymentConfirmable,
+  OVERPAYMENT_CONFIRMABLE_STATUSES,
   type OverpaymentConfirmableStatus,
 } from "@/lib/labels/overpayment-effect";
 import {
   evaluateOverpaymentLines,
   loadOverpaymentEffectData,
   previewOverpaymentGroup,
+  type OverpaymentEffectData,
   type OverpaymentEffectStatus,
+  type OverpaymentLine,
 } from "@/lib/overpayment-effect";
 
 const BUGGY_LABEL = "Avoir — trop-perçu sur virement";
@@ -132,6 +135,26 @@ function eligibleWhere(societyIds: string[]) {
 
 const cents = (v: number) => Math.round(v * 100) / 100;
 
+/** Identifiants par requête `IN` (bien sous la limite de 65 535 paramètres de PostgreSQL). */
+const ID_CHUNK = 10_000;
+
+function chunks<T>(items: T[], size: number): T[][] {
+  const out: T[][] = [];
+  for (let i = 0; i < items.length; i += size) out.push(items.slice(i, i + size));
+  return out;
+}
+
+type DetailRow = {
+  id: string;
+  societyId: string;
+  tenantId: string;
+  dueDate: Date;
+  notes: string | null;
+  reference: string | null;
+  reconciledBankTransactionId: string | null;
+  tenant: { displayName: string | null } | null;
+};
+
 /**
  * Liste les TenantBalanceAdjustment « trop-perçu » de l'ancien rapprochement,
  * groupés par société. Un ADMIN_SOCIETE ne voit que sa société ; un
@@ -201,14 +224,12 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
       };
       groups.push(group);
       // Limite des lignes à confirmer propre à la société et au motif (relecture R19).
-      const confirmRemaining: Record<OverpaymentConfirmableStatus, number> = {
-        VIREMENT_INTROUVABLE: DISPLAY_LIMIT,
-        PAIEMENT_LIE: DISPLAY_LIMIT,
-      };
-      const confirmLines: Record<OverpaymentConfirmableStatus, Array<{ id: string; tenantId: string; transactionId: string | null; amount: number }>> = {
-        VIREMENT_INTROUVABLE: [],
-        PAIEMENT_LIE: [],
-      };
+      const confirmRemaining = Object.fromEntries(
+        OVERPAYMENT_CONFIRMABLE_STATUSES.map((status) => [status, DISPLAY_LIMIT]),
+      ) as Record<OverpaymentConfirmableStatus, number>;
+      const confirmLines = Object.fromEntries(
+        OVERPAYMENT_CONFIRMABLE_STATUSES.map((status) => [status, []]),
+      ) as unknown as Record<OverpaymentConfirmableStatus, OverpaymentLine[]>;
 
       const rows = await prisma.tenantBalanceAdjustment.findMany({
         where: eligibleWhere([t.societyId]),
@@ -225,6 +246,9 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
         else byTenant.set(r.tenantId, [r]);
       }
       let batch: typeof rows = [];
+      // Données du lot, réutilisées par l'aperçu quand la société tient en un seul lot.
+      let batches = 0;
+      let batchData: OverpaymentEffectData | null = null;
       const flush = async () => {
         if (batch.length === 0) return;
         const lines = batch.map((r) => ({
@@ -234,6 +258,8 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
           amount: Number(r.amount),
         }));
         const data = await loadOverpaymentEffectData(t.societyId, lines);
+        batches += 1;
+        batchData = data;
         for (const [id, effect] of evaluateOverpaymentLines(data, lines, { cumulative: false })) effects.set(id, effect);
         batch = [];
       };
@@ -274,11 +300,14 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
       group.totalCredited = cents(group.totalCredited);
 
       // Aperçu cumulé de chaque confirmation de groupe : mêmes lignes, même ordre et même
-      // calcul que la suppression (le serveur ne charge que les lignes demandées).
-      for (const reason of Object.keys(confirmLines) as OverpaymentConfirmableStatus[]) {
+      // calcul que la suppression. Quand toute la société tient en un seul lot, ses
+      // données couvrent déjà ces lignes (virements, reprises et locataires concernés) :
+      // pas de rechargement (relecture R20). Sinon, chargement des seules lignes, comme
+      // le serveur.
+      for (const reason of OVERPAYMENT_CONFIRMABLE_STATUSES) {
         const lines = confirmLines[reason];
         if (lines.length === 0) continue;
-        const data = await loadOverpaymentEffectData(t.societyId, lines);
+        const data = batches === 1 && batchData ? batchData : await loadOverpaymentEffectData(t.societyId, lines);
         previews.push({ group, reason, preview: previewOverpaymentGroup(data, lines, reason), lineCount: lines.length });
       }
     }
@@ -288,12 +317,11 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
       ...p.preview.tenants.map((x) => x.tenantId),
       ...p.preview.excluded.map((x) => x.tenantId),
     ]))];
-    const tenantNames = new Map(
-      previewTenantIds.length > 0
-        ? ((await prisma.tenant.findMany({ where: { id: { in: previewTenantIds } }, select: { id: true, displayName: true } })) ?? [])
-            .map((x) => [x.id, x.displayName ?? "—"] as const)
-        : [],
-    );
+    const tenantNames = new Map<string, string>();
+    for (const ids of chunks(previewTenantIds, ID_CHUNK)) {
+      const found = (await prisma.tenant.findMany({ where: { id: { in: ids } }, select: { id: true, displayName: true } })) ?? [];
+      for (const x of found) tenantNames.set(x.id, x.displayName ?? "—");
+    }
     for (const { group, reason, preview, lineCount } of previews) {
       group.confirmPreview[reason] = {
         lineCount,
@@ -311,10 +339,12 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
       };
     }
 
-    // Détail (locataire, notes) des seules lignes montrées.
-    const details = shown.size > 0
-      ? await prisma.tenantBalanceAdjustment.findMany({
-          where: { id: { in: [...shown.keys()] } },
+    // Détail (locataire, notes) des seules lignes montrées, lu par tranches : jamais plus
+    // de 65 535 paramètres dans une requête PostgreSQL (relecture R20).
+    const details: DetailRow[] = [];
+    for (const ids of chunks([...shown.keys()], ID_CHUNK)) {
+      const part = await prisma.tenantBalanceAdjustment.findMany({
+          where: { id: { in: ids } },
           select: {
             id: true,
             societyId: true,
@@ -325,9 +355,10 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
             reconciledBankTransactionId: true,
             tenant: { select: { displayName: true } },
           },
-          orderBy: [{ dueDate: "asc" }, { id: "asc" }],
-        })
-      : [];
+        });
+      details.push(...(part ?? []));
+    }
+    details.sort((a, b) => a.dueDate.getTime() - b.dueDate.getTime() || (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
     const byId = new Map<string, OverpaymentAdjustment>();
     for (const r of details) {
       const e = shown.get(r.id);

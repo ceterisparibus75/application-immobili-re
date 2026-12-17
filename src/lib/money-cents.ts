@@ -46,3 +46,17 @@ export function sameAmount(a: number, b: number): boolean {
 export function linesBalanceInCents(lines: ReadonlyArray<{ debit: number; credit: number }>): boolean {
   return sumCents(lines.map((line) => line.debit)) === sumCents(lines.map((line) => line.credit));
 }
+
+/**
+ * Solde : somme de montants signés, chaque montant arrondi au centime AVANT
+ * l'addition (règle unique des soldes, décision du 17/12/2026 « Centimes
+ * partout ») : compte locataire (`computeTenantBalances`), relevé du compte
+ * (`getTenantAccountStatement`), « Solde précédent » des PDF
+ * (`computeInvoicePreviousBalance`), reste dû d'une facture
+ * (`invoiceOutstanding`). Le résultat est déjà au centime et ne dépend pas de
+ * l'ordre des additions. Un montant historique à plus de deux décimales
+ * (929,028 €) compte pour son arrondi (929,03 €).
+ */
+export function signedBalance(amounts: Iterable<number>): number {
+  return fromCents(sumCents(amounts));
+}

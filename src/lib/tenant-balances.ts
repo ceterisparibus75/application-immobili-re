@@ -1,10 +1,10 @@
 import { prisma } from "@/lib/prisma";
+import { signedBalance } from "@/lib/money-cents";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
 import {
   loadBankTransactionShares,
   tenantShareOfTransaction,
-  toCents,
   type BankTransactionShare,
 } from "@/lib/tenant-bank-share";
 
@@ -37,28 +37,29 @@ export function tenantBalanceFromComponents(
     removedFlows?: Set<string>;
   },
 ): number {
-  // Centimes entiers (relecture R19) : résultat indépendant de l'ordre des additions.
-  let balance = 0;
+  // Règle unique des soldes (`signedBalance`) : chaque montant arrondi au centime
+  // avant l'addition, résultat indépendant de l'ordre des additions.
+  const amounts: number[] = [];
   // Reprises (signe brut).
   for (const adj of c.adjustments) {
     if (opts.excludedAdjustmentIds?.has(adj.id)) continue;
-    balance += toCents(adj.amount);
+    amounts.push(adj.amount);
   }
   // Factures : totalTTC en débit, avoirs en crédit (les paiements sont soustraits
   // via les virements et les paiements manuels — évite les Payment echo legacy).
-  for (const amount of c.invoices) balance += toCents(amount);
+  for (const amount of c.invoices) amounts.push(amount);
   // Virements en crédit (part du locataire uniquement, anomalie A02).
   const flows = opts.removedFlows ? c.flows.filter((txId) => !opts.removedFlows!.has(txId)) : c.flows;
-  for (const txId of flows) balance -= toCents(opts.shareOf(txId));
+  for (const txId of flows) amounts.push(-opts.shareOf(txId));
   // Paiements manuels non-écho en crédit.
   const flowRefs = new Set(
     flows.map((txId) => opts.txReference(txId)?.trim()).filter((r): r is string => Boolean(r && r.length > 0)),
   );
   for (const p of c.payments) {
     if (p.reference && p.virement && flowRefs.has(p.reference)) continue; // écho legacy d'un virement déjà comptabilisé
-    balance -= toCents(p.amount);
+    amounts.push(-p.amount);
   }
-  return balance / 100;
+  return signedBalance(amounts);
 }
 
 /**
@@ -316,17 +317,19 @@ export async function computeInvoicePreviousBalance(
   const invoices = (invoicesRaw ?? []).filter((inv) => !isNeutralizedCreditNote(inv));
   const adjustments = adjustmentsRaw ?? [];
 
+  // Montants signés, additionnés en centimes (règle unique `signedBalance`).
+  const amounts: number[] = [];
   // Adjustments comptés au signe brut (débits/crédits nets).
-  let balance = adjustments.reduce((sum, adj) => sum + Number(adj.amount), 0);
+  for (const adj of adjustments) amounts.push(Number(adj.amount));
 
   // Factures : totalTTC en débit (les paiements sont soustraits ci-dessous
   // via bankFlows/manualPayments, pas via inv.payments directement pour
   // éviter les echos legacy).
   for (const inv of invoices) {
     if (inv.invoiceType === "AVOIR") {
-      balance -= getCreditNoteAmount(inv.totalTTC);
+      amounts.push(-getCreditNoteAmount(inv.totalTTC));
     } else {
-      balance += inv.totalTTC;
+      amounts.push(inv.totalTTC);
     }
   }
 
@@ -375,7 +378,7 @@ export async function computeInvoicePreviousBalance(
   for (const flow of bankFlowByTx.values()) {
     if (flow.amount > 0) {
       const share = shares.get(flow.id);
-      balance -= share ? tenantShareOfTransaction(share, tenantId) : 0;
+      amounts.push(-(share ? tenantShareOfTransaction(share, tenantId) : 0));
       if (flow.reference) bankFlowRefs.add(flow.reference.trim());
     }
   }
@@ -393,7 +396,7 @@ export async function computeInvoicePreviousBalance(
       ) {
         continue;
       }
-      balance -= p.amount;
+      amounts.push(-p.amount);
     }
   }
 
@@ -403,7 +406,8 @@ export async function computeInvoicePreviousBalance(
   const current = opts.excludeInvoiceId ? invoices.find((inv) => inv.id === opts.excludeInvoiceId) : undefined;
   if (current) {
     const signedTotal = current.invoiceType === "AVOIR" ? -getCreditNoteAmount(current.totalTTC) : current.totalTTC;
-    balance -= signedTotal - current.payments.reduce((sum, p) => sum + p.amount, 0);
+    amounts.push(-signedTotal);
+    for (const p of current.payments) amounts.push(p.amount);
   }
-  return Math.round(balance * 100) / 100;
+  return signedBalance(amounts);
 }

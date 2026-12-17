@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { createAuditLog } from "@/lib/audit";
-import { computeTenantBalances } from "@/lib/tenant-balances";
+import { computeInvoicePreviousBalance, computeTenantBalances } from "@/lib/tenant-balances";
 import { deleteOverpaymentAdjustments, listOverpaymentAdjustments } from "@/actions/overpayment-cleanup";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -413,6 +413,74 @@ describe("nettoyage des trop-perçus : confirmation spécifique", () => {
     expect(list.find((g) => g.societyId === S)!.confirmable).toHaveLength(5000);
     expect(list.find((g) => g.societyId === S2)!.confirmable.map((a) => a.id)).toEqual(["vz"]);
   }, 30_000);
+
+  it("R20 : ligne écartée d'un groupe — l'aperçu annonce 1 retenue, 1 écartée (crédit réel), comme la suppression réelle", async () => {
+    // Virement de 1 000 € (réf. RX) : 500 € à A, 400 € à C ; reprises rapprochées de 150 € pour B et D,
+    // qui ont chacun un paiement manuel « virement » de référence RX : la marge ne couvre qu'une ligne.
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: "RX" });
+    paidInvoice(d, "tA", "x1", 500);
+    paidInvoice(d, "tC", "x1", 400);
+    for (const [tenant, paid] of [["tB", 120], ["tD", 80]] as const) {
+      d.invoices!.push({ id: "i-" + tenant, societyId: S, tenantId: tenant, totalTTC: 300, invoiceType: "APPEL_LOYER", status: "PARTIELLEMENT_PAYE" });
+      d.payments!.push({ id: "p-" + tenant, invoiceId: "i-" + tenant, amount: paid, method: "Virement", reference: "RX" });
+    }
+    const lb = ghost("tB", "x1", -150, { isReconciled: true });
+    const ld = ghost("tD", "x1", -150, { isReconciled: true });
+    d.adj!.push(lb, ld);
+    installDb(d);
+    const g = (await listOverpaymentAdjustments()).data![0];
+    const ids = g.confirmable.filter((a) => a.effect === "PAIEMENT_LIE").map((a) => a.id);
+    expect(ids.sort()).toEqual([lb.id, ld.id].sort());
+    const preview = g.confirmPreview.PAIEMENT_LIE!;
+    expect([preview.lineCount, preview.acceptedCount]).toEqual([2, 1]);
+    expect(preview.excluded.map((x) => x.status)).toEqual(["CREDIT_REEL"]);
+    const before = new Map(await Promise.all(["tB", "tD"].map(async (t) => [t, await balance(t)] as const)));
+    const r = await deleteOverpaymentAdjustments(S, ids, { confirm: "PAIEMENT_LIE" });
+    expect(r.data).toMatchObject({ deleted: 1, refused: 1, refusedByReason: { CREDIT_REEL: 1 } });
+    for (const t of preview.tenants) {
+      expect(t.balanceBefore).toBe(before.get(t.tenantId));
+      expect(t.balanceAfter).toBe(await balance(t.tenantId));
+    }
+  });
+
+  it("R20 (motif à part) : reste revendiqué par un autre locataire — confirmation propre, seul le solde de la ligne change", async () => {
+    // Virement de 1 000 € rapproché pour 700 € à A seul (A reçoit le reste) ; doublon de 300 € de A,
+    // ancienne reprise de 300 € de B.
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 700);
+    const la = ghost("tA", "x1", -300);
+    const lb = ghost("tB", "x1", -300);
+    d.adj!.push(la, lb);
+    installDb(d);
+    const g = (await listOverpaymentAdjustments()).data![0];
+    expect(g.adjustments).toHaveLength(0);
+    expect(g.confirmableByReason).toEqual({ RESTE_REVENDIQUE: 1 });
+    expect(g.confirmable.map((a) => [a.id, a.balanceBefore, a.balanceAfter])).toEqual([[la.id, -600, -300]]);
+    expect(g.blockedByReason).toEqual({ AUTRE_LOCATAIRE: 1 });
+    expect(g.confirmPreview.RESTE_REVENDIQUE!.tenants.map((t) => [t.tenantId, t.balanceBefore, t.balanceAfter])).toEqual([["tA", -600, -300]]);
+    // Ni la sélection ordinaire ni une autre confirmation ne la suppriment.
+    expect((await deleteOverpaymentAdjustments(S, [la.id])).data?.refusedByReason).toEqual({ RESTE_REVENDIQUE: 1 });
+    expect((await deleteOverpaymentAdjustments(S, [la.id], { confirm: "PAIEMENT_LIE" })).data?.deleted).toBe(0);
+    // La reprise de B reste un crédit désigné, même avec cette confirmation.
+    const r = await deleteOverpaymentAdjustments(S, [la.id, lb.id], { confirm: "RESTE_REVENDIQUE" });
+    expect(r.data).toMatchObject({ deleted: 1, refused: 1, refusedByReason: { AUTRE_LOCATAIRE: 1 } });
+    expect([await balance("tA"), await balance("tB")]).toEqual([-300, -300]);
+    expect(vi.mocked(createAuditLog).mock.calls.at(-1)![0].details).toMatchObject({ confirmation: "RESTE_REVENDIQUE", reasons: { RESTE_REVENDIQUE: 1 } });
+  });
+
+  it("R20 (centimes partout) : montants historiques à trois décimales — même solde dans la liste, le calcul et le « Solde précédent »", async () => {
+    const d = empty();
+    for (let i = 0; i < 5; i++) d.invoices!.push({ id: "i929-" + i, societyId: S, tenantId: "tA", totalTTC: 929.028, invoiceType: "APPEL_LOYER", status: "ENVOYEE" });
+    const v = ghost("tA", "absent", -10);
+    d.adj!.push(v);
+    installDb(d);
+    expect(await balance("tA")).toBe(4635.15);
+    expect(await computeInvoicePreviousBalance(S, "tA")).toBe(4635.15);
+    const line = await lineOf(v.id);
+    expect([line.balanceBefore, line.balanceAfter]).toEqual([4635.15, 4645.15]);
+  });
 
   it("« Crédit réel » et « Crédit désigné » restent refusés même avec une confirmation", async () => {
     const d = empty();
