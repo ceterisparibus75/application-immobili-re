@@ -30,6 +30,7 @@
 // unique ; la démonstration appelle les étapes elle-même pour créer ses
 // autres données dans la même transaction.
 
+import { assertNoBillingChangeForSociety, BillingChangeInProgressError } from "@/lib/society-subscription";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cleanLotNumber, findLotWithSameNumber } from "@/lib/lot-number";
@@ -312,6 +313,16 @@ export async function createLeaseInTransaction(
     // A210 : plafond de lots recompté sous verrou consultatif par société (comme l'import en masse, A86).
     if (prepared.maxLots !== null) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`lot-limit:${societyId}`}))`;
+    }
+    // Changement d'abonnement en cours (relecture R14, point 7), sous le verrou
+    // `lot-limit:` quand il est pris : refus immédiat, à réessayer.
+    try {
+      await assertNoBillingChangeForSociety(tx, societyId);
+    } catch (error) {
+      if (error instanceof BillingChangeInProgressError) throw new LeaseCreationError(error.message);
+      throw error;
+    }
+    if (prepared.maxLots !== null) {
       const count = await tx.lot.count({ where: { building: { societyId } } });
       if (count >= prepared.maxLots) throw new LeaseCreationError(lotLimitMessage(prepared.maxLots, prepared.planName));
     }

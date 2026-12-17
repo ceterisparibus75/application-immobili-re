@@ -271,10 +271,21 @@ export async function checkSubscriptionActive(societyId: string): Promise<Subscr
   if (stale.length > 0) {
     const refreshed = new Map<string, SubscriptionRow>();
     for (const s of stale) {
-      const row = s.id === societyId && subscription
-        ? subscription
-        : await prisma.subscription.findUnique({ where: { societyId: s.id } });
-      if (row?.stripeSubscriptionId) refreshed.set(s.id, await refreshFromStripe(row));
+      // Relecture notée seulement si elle a réussi (relecture R14, point 5) : un échec
+      // Stripe laisse le contrôle suivant relire, sans attendre l'intervalle.
+      let succeeded = false;
+      try {
+        const row = s.id === societyId && subscription
+          ? subscription
+          : await prisma.subscription.findUnique({ where: { societyId: s.id } });
+        if (row?.stripeSubscriptionId) {
+          const result = await refreshFromStripe(row);
+          refreshed.set(s.id, result.row);
+          succeeded = result.ok;
+        }
+      } finally {
+        if (!succeeded) forgetStripeRefresh(s.subscription!.stripeSubscriptionId!);
+      }
     }
     societies = societies.map((s) => {
       const row = refreshed.get(s.id);
@@ -353,13 +364,22 @@ type SubscriptionRow = NonNullable<Awaited<ReturnType<typeof prisma.subscription
 const STRIPE_REFRESH_INTERVAL_MS = 60_000;
 const lastStripeRefresh = new Map<string, number>();
 
-/** true si le contrat peut être relu maintenant (et note la relecture). */
+/**
+ * true si le contrat peut être relu maintenant. La relecture est notée dès ce moment
+ * (deux contrôles simultanés ne relisent pas tous deux le même contrat), puis oubliée
+ * par `forgetStripeRefresh` si elle échoue.
+ */
 function claimStripeRefresh(stripeSubscriptionId: string, now: Date): boolean {
   const last = lastStripeRefresh.get(stripeSubscriptionId);
   if (last !== undefined && now.getTime() - last < STRIPE_REFRESH_INTERVAL_MS) return false;
   if (lastStripeRefresh.size > 5000) lastStripeRefresh.clear();
   lastStripeRefresh.set(stripeSubscriptionId, now.getTime());
   return true;
+}
+
+/** Relecture en échec : le contrôle suivant pourra relire le contrat. */
+function forgetStripeRefresh(stripeSubscriptionId: string): void {
+  lastStripeRefresh.delete(stripeSubscriptionId);
 }
 
 /** Tests : oublie les relectures notées. */
@@ -384,11 +404,11 @@ function needsStripeRefresh(sub: CoverageSociety["subscription"], now: Date): bo
  * webhook a remplacé l'abonnement courant entre-temps, rien n'est recopié. En cas
  * d'erreur Stripe, la ligne de la base est rendue telle quelle.
  */
-async function refreshFromStripe(subscription: SubscriptionRow): Promise<SubscriptionRow> {
+async function refreshFromStripe(subscription: SubscriptionRow): Promise<{ row: SubscriptionRow; ok: boolean }> {
   try {
     const stripeSub = await getStripe().subscriptions.retrieve(subscription.stripeSubscriptionId!);
     const state = stripeSubscriptionState(stripeSub, subscription.planId);
-    if (!subscriptionStateChanged(subscription, state)) return subscription;
+    if (!subscriptionStateChanged(subscription, state)) return { row: subscription, ok: true };
     const data = {
       status: state.status,
       planId: state.planId,
@@ -402,10 +422,10 @@ async function refreshFromStripe(subscription: SubscriptionRow): Promise<Subscri
       where: { id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId },
       data,
     });
-    return (result?.count ?? 0) > 0 ? { ...subscription, ...data } : subscription;
+    return { row: (result?.count ?? 0) > 0 ? { ...subscription, ...data } : subscription, ok: true };
   } catch {
     // En cas d'erreur Stripe, continuer avec les données locales
-    return subscription;
+    return { row: subscription, ok: false };
   }
 }
 

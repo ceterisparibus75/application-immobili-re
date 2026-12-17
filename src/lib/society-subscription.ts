@@ -4,6 +4,7 @@
  * partagé par `createSociety`, `createPersonalSociety`, `claimSociety`, l'ouverture d'un
  * abonnement et le changement de formule.
  */
+import { randomUUID } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import type { SocietyLimitCheck } from "@/lib/plan-limits";
 import type { CoverageDb } from "@/lib/subscription-coverage";
@@ -74,45 +75,133 @@ export async function lockOwnerBilling(
 // Un appel Stripe (changement de formule, ouverture d'un paiement) peut durer plusieurs
 // secondes : il ne se fait plus dans une transaction ouverte (épuisement du pool de
 // connexions, relecture R13). À la place, une réservation courte et durable est posée
-// sous le verrou du propriétaire, puis retirée après l'appel ; elle expire seule au bout
-// de 2 minutes si le traitement est interrompu. La création et le rattachement de
-// société, un second changement ou une seconde souscription la vérifient sous le même
-// verrou et refusent avec « Un changement d'abonnement est en cours… ».
+// sous le verrou du propriétaire, puis retirée après l'appel. La création et le
+// rattachement de société, l'ajout de lots ou d'utilisateurs, un second changement ou une
+// seconde souscription la vérifient sous le même verrou et refusent tout de suite avec
+// « Un changement d'abonnement est en cours… ».
 // Support sans migration : la table `VerificationToken` (inutilisée par l'application,
-// aucune authentification par lien) — identifiant `mygestia:owner-billing-change`.
+// aucune authentification par lien), identifiant `mygestia:owner-billing-change`.
+//
+// Relecture R14 (point 1) : chaque réservation porte une valeur unique
+// (`owner-billing-change:<propriétaire>#<aléa>`) et n'est retirée que si cette valeur est
+// encore la sienne : un traitement dont la réservation a expiré ne retire jamais celle du
+// traitement suivant. Elle est recherchée par l'identifiant ET le préfixe du propriétaire.
 
 const RESERVATION_IDENTIFIER = "mygestia:owner-billing-change";
-const RESERVATION_TTL_MS = 2 * 60 * 1000;
 
-function reservationToken(ownerKey: string): string {
-  return `owner-billing-change:${ownerKey}`;
+/**
+ * Durée de vie d'une réservation : 6 minutes. Elle dépasse la durée maximale d'un
+ * traitement qui la tient : client Stripe borné à 20 s par essai et 1 nouvel essai
+ * (`src/lib/stripe.ts`), soit environ 41 s par appel et 2 minutes pour les 3 appels d'un
+ * changement de formule ; et surtout la durée maximale d'une action serveur sur Vercel
+ * (300 s par défaut, la page Compte › Abonnement ne la modifie pas), au-delà de laquelle
+ * le traitement est interrompu. Contrepartie : après une interruption, ou quand Stripe a
+ * changé sans que la base suive, le propriétaire attend au plus 6 minutes (ou le webhook).
+ */
+export const RESERVATION_TTL_MS = 6 * 60 * 1000;
+
+/** Suffixe d'une réservation laissée à retirer par le webhook (Stripe modifié, base pas encore à jour). */
+const AWAITING_WEBHOOK_SUFFIX = "#attente-webhook";
+
+function reservationPrefix(ownerKey: string): string {
+  return `owner-billing-change:${ownerKey}#`;
 }
+
+/** Réservation posée par un traitement : à rendre à `releaseBillingChange`. */
+export type BillingReservation = { ownerKey: string; token: string };
 
 type ReservationDb = Pick<Prisma.TransactionClient, "verificationToken">;
 
 /** Refuse (`BillingChangeInProgressError`) si un changement d'abonnement du propriétaire est en cours. */
 export async function assertNoBillingChangeInProgress(db: ReservationDb, ownerKey: string): Promise<void> {
-  const row = await db.verificationToken.findUnique({ where: { token: reservationToken(ownerKey) } });
-  if (row?.expires && row.expires.getTime() > Date.now()) throw new BillingChangeInProgressError();
+  const row = await db.verificationToken.findFirst({
+    where: {
+      identifier: RESERVATION_IDENTIFIER,
+      token: { startsWith: reservationPrefix(ownerKey) },
+      expires: { gt: new Date() },
+    },
+  });
+  if (row) throw new BillingChangeInProgressError();
 }
 
 /** Pose la réservation (à appeler sous le verrou du propriétaire, après les contrôles). */
-export async function reserveBillingChange(db: ReservationDb, ownerKey: string): Promise<void> {
+export async function reserveBillingChange(db: ReservationDb, ownerKey: string): Promise<BillingReservation> {
   await assertNoBillingChangeInProgress(db, ownerKey);
-  const token = reservationToken(ownerKey);
-  await db.verificationToken.deleteMany({ where: { token } });
+  const prefix = reservationPrefix(ownerKey);
+  // Réservations expirées du même propriétaire (traitements interrompus) : nettoyées.
+  await db.verificationToken.deleteMany({ where: { identifier: RESERVATION_IDENTIFIER, token: { startsWith: prefix } } });
+  const token = `${prefix}${randomUUID()}`;
   await db.verificationToken.create({
     data: { identifier: RESERVATION_IDENTIFIER, token, expires: new Date(Date.now() + RESERVATION_TTL_MS) },
   });
+  return { ownerKey, token };
 }
 
-/** Retire la réservation (après l'appel Stripe, succès ou échec). Jamais bloquant. */
-export async function releaseBillingChange(db: ReservationDb, ownerKey: string): Promise<void> {
+/**
+ * Retire la réservation SI elle est encore la sienne (après l'appel Stripe, succès ou
+ * échec sans modification chez Stripe). Jamais bloquant.
+ */
+export async function releaseBillingChange(db: ReservationDb, reservation: BillingReservation): Promise<void> {
   try {
-    await db.verificationToken.deleteMany({ where: { token: reservationToken(ownerKey) } });
+    await db.verificationToken.deleteMany({ where: { identifier: RESERVATION_IDENTIFIER, token: reservation.token } });
   } catch (error) {
     console.error("[abonnement] réservation non retirée (elle expirera seule)", error);
   }
+}
+
+/**
+ * Stripe a été modifié mais la base n'a pas pu suivre (relecture R14, point 2) : la
+ * réservation n'est PAS retirée ; elle est marquée pour que le webhook la retire après
+ * avoir écrit le nouvel état, sinon elle expire seule. Jamais bloquant.
+ */
+export async function leaveBillingChangeToWebhook(db: ReservationDb, reservation: BillingReservation): Promise<void> {
+  try {
+    await db.verificationToken.updateMany({
+      where: { identifier: RESERVATION_IDENTIFIER, token: reservation.token },
+      data: { token: `${reservation.token}${AWAITING_WEBHOOK_SUFFIX}` },
+    });
+  } catch (error) {
+    console.error("[abonnement] réservation non marquée (elle expirera seule)", error);
+  }
+}
+
+/**
+ * Webhook : l'état Stripe vient d'être écrit en base ; les réservations laissées en
+ * attente du webhook pour ce propriétaire sont retirées. Une réservation d'un changement
+ * EN COURS (non marquée) n'est jamais touchée. Jamais bloquant.
+ */
+export async function releaseBillingChangesAwaitingWebhook(db: ReservationDb, ownerKey: string): Promise<void> {
+  try {
+    await db.verificationToken.deleteMany({
+      where: {
+        identifier: RESERVATION_IDENTIFIER,
+        token: { startsWith: reservationPrefix(ownerKey), endsWith: AWAITING_WEBHOOK_SUFFIX },
+      },
+    });
+  } catch (error) {
+    console.error("[abonnement] réservation en attente du webhook non retirée (elle expirera seule)", error);
+  }
+}
+
+/** Clé de facturation d'une société : son propriétaire, sinon la société seule. */
+export function billingOwnerKey(societyId: string, ownerId: string | null | undefined): string {
+  return ownerId ?? `societe:${societyId}`;
+}
+
+/**
+ * Ajout de lots ou d'utilisateurs (relecture R14, point 7) : refuse
+ * (`BillingChangeInProgressError`) si un changement d'abonnement du propriétaire de la
+ * société est en cours. Appelé sous le verrou EXISTANT de l'ajout (`lot-limit:` ou
+ * `user-limit:<société>`), sans prendre le verrou du propriétaire : l'ordre des verrous
+ * ne change pas. Limite connue (CLAUDE.md) : un ajout dont la transaction croise, à la
+ * milliseconde, celle qui pose la réservation n'est pas vu par le calcul des conséquences.
+ */
+export async function assertNoBillingChangeForSociety(
+  db: Pick<Prisma.TransactionClient, "society" | "verificationToken">,
+  societyId: string
+): Promise<void> {
+  const society = await db.society.findUnique({ where: { id: societyId }, select: { ownerId: true } });
+  await assertNoBillingChangeInProgress(db, billingOwnerKey(societyId, society?.ownerId));
 }
 
 /**

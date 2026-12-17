@@ -17,8 +17,11 @@ import {
   assertNoBillingChangeInProgress,
   BillingChangeInProgressError,
   lockOwnerBilling,
+  leaveBillingChangeToWebhook,
   releaseBillingChange,
   reserveBillingChange,
+  billingOwnerKey,
+  type BillingReservation,
 } from "@/lib/society-subscription";
 import {
   isBillableStripeStatus,
@@ -507,9 +510,9 @@ async function startNewSubscription(
   // COURTE : contrôles en base et réservation « changement en cours » ; deux clics
   // simultanés, ou deux sociétés du même propriétaire, sont ainsi sérialisés (le second
   // voit la réservation). Elle est retirée après l'ouverture du paiement.
-  const ownerKey = scope?.ownerId ?? `societe:${societyId}`;
+  const ownerKey = billingOwnerKey(societyId, scope?.ownerId);
   const prepared = await prisma.$transaction(
-    async (tx): Promise<{ error: string } | { existingSub: LocalSubscriptionRow & { stripeCustomerId: string }; others: LocalSubscriptionRow[] }> => {
+    async (tx): Promise<{ error: string } | { existingSub: LocalSubscriptionRow & { stripeCustomerId: string }; others: LocalSubscriptionRow[]; reservation: BillingReservation }> => {
       await lockOwnerBilling(tx, ownerKey);
       await assertNoBillingChangeInProgress(tx, ownerKey);
       const existingSub = await tx.subscription.findUnique({ where: { societyId } });
@@ -526,13 +529,13 @@ async function startNewSubscription(
           return { error: SECOND_SUBSCRIPTION_REFUSED(member ? owned?.name ?? null : null) };
         }
       }
-      await reserveBillingChange(tx, ownerKey);
-      return { existingSub: existingSub as LocalSubscriptionRow & { stripeCustomerId: string }, others };
+      const reservation = await reserveBillingChange(tx, ownerKey);
+      return { existingSub: existingSub as LocalSubscriptionRow & { stripeCustomerId: string }, others, reservation };
     },
     { maxWait: 5_000, timeout: 15_000 }
   );
   if ("error" in prepared) return { success: false, error: prepared.error };
-  const { existingSub, others } = prepared;
+  const { existingSub, others, reservation } = prepared;
 
   try {
     // Abonnement encore facturable chez Stripe (webhook pas encore traité), pour les
@@ -595,14 +598,14 @@ async function startNewSubscription(
     });
     return { success: true, data: { url } };
   } finally {
-    await releaseBillingChange(prisma, ownerKey);
+    await releaseBillingChange(prisma, reservation);
   }
 }
 
 /** Résultat d'une souscription ou d'un changement de formule (`notice` : information à afficher). */
 type PlanChangeOutcome = { url?: string; updated?: boolean; notice?: string };
 
-/** Stripe a appliqué le changement mais la base n'a pas pu être mise à jour tout de suite (le webhook rattrape). */
+/** Stripe a appliqué le changement mais la base n'a pas pu être mise à jour tout de suite (le webhook écrira le nouvel état). */
 const STRIPE_CHANGED_DISPLAY_PENDING = "Votre formule a été modifiée chez Stripe ; l'affichage sera mis à jour sous peu.";
 
 const STRIPE_CHECK_FAILED =
@@ -697,11 +700,12 @@ export async function changeSubscriptionPlan(
     // État relu chez Stripe enregistré AVANT de calculer les conséquences (audit A534) :
     // un paiement régularisé, ou un changement fait ailleurs, dont le webhook n'est pas
     // encore arrivé ne doit pas fausser le contrôle des plafonds. Écriture conditionnelle
-    // (un webhook qui a remplacé l'abonnement entre-temps n'est pas écrasé).
+    // (un webhook qui a remplacé l'abonnement, ou l'a passé à CANCELED, entre-temps n'est
+    // pas écrasé).
     const remoteState = stripeSubscriptionState(stripeSub, existingSub.planId);
     if (subscriptionStateChanged(existingSub, remoteState)) {
       await prisma.subscription.updateMany({
-        where: { id: existingSub.id, stripeSubscriptionId: existingSub.stripeSubscriptionId },
+        where: { id: existingSub.id, stripeSubscriptionId: existingSub.stripeSubscriptionId, status: { not: "CANCELED" } },
         data: {
           planId: remoteState.planId,
           status: remoteState.status,
@@ -725,27 +729,35 @@ export async function changeSubscriptionPlan(
     // Relecture R13 : aucune transaction n'est tenue pendant les appels Stripe (pool de
     // connexions). Sous le verrou de facturation du propriétaire, dans une transaction
     // COURTE, les conséquences sont calculées avec cette transaction et une réservation
-    // « changement en cours » est posée ; la création ou le rattachement de société et un
-    // second changement la voient et attendent. Elle est retirée après l'appel Stripe.
+    // « changement en cours » est posée ; la création ou le rattachement de société, l'ajout
+    // de lots ou d'utilisateurs et un second changement la voient et sont refusés tout de
+    // suite. Elle est retirée après l'appel Stripe (sauf Stripe modifié sans base à jour).
     const owner = await prisma.society.findUnique({ where: { id: societyId }, select: { ownerId: true } });
-    const ownerKey = owner?.ownerId ?? `societe:${societyId}`;
+    const ownerKey = billingOwnerKey(societyId, owner?.ownerId);
     const currentPlanId = currentPlanOf(existingSub, currentItem.price.id);
-    const refusal = await prisma.$transaction(
-      async (tx): Promise<string | null> => {
+    const prepared = await prisma.$transaction(
+      async (tx): Promise<{ refusal: string } | { reservation: BillingReservation }> => {
         await lockOwnerBilling(tx, ownerKey);
         await assertNoBillingChangeInProgress(tx, ownerKey);
         // Règle 6 (16/12/2026) : conséquences calculées AVANT tout appel de modification —
         // sociétés du propriétaire qui ne seraient plus couvertes, lots et utilisateurs
         // au-delà des limites. Toute conséquence bloque (jamais de suspension silencieuse).
         const impact = await computePlanChangeImpact(societyId, planId, context.userId, tx);
-        if (impact.blocked) return planChangeRefusal(impact);
-        await reserveBillingChange(tx, ownerKey);
-        return null;
+        if (impact.blocked) return { refusal: planChangeRefusal(impact) };
+        return { reservation: await reserveBillingChange(tx, ownerKey) };
       },
       { maxWait: 5_000, timeout: 15_000 }
     );
-    if (refusal) return { success: false, error: refusal };
+    if ("refusal" in prepared) return { success: false, error: prepared.refusal };
+    const { reservation } = prepared;
 
+    // Relecture R14 (point 2) : dès que Stripe a accepté la modification, toute erreur
+    // qui suit (relecture, métadonnées, écriture en base) donne le message d'information
+    // et la réservation n'est PAS retirée — elle reste jusqu'au webhook (qui la retire
+    // après avoir écrit le nouvel état) ou jusqu'à son expiration : aucune création de
+    // société ne se glisse entre-temps sur l'ancienne formule.
+    let stripeChanged = false;
+    let leaveToWebhook = false;
     try {
       // always_invoice : Stripe émet immédiatement une facture proratisée
       // → upgrade : tente de débiter la différence immédiatement (peut nécessiter 3DS)
@@ -771,6 +783,7 @@ export async function changeSubscriptionPlan(
           metadata: { societyId, planId },
         });
       }
+      stripeChanged = true;
 
       // Vérifier le statut de la facture de prorata pour détecter un besoin d'authentification 3DS
       const updatedSub = await getStripe().subscriptions.retrieve(existingSub.stripeSubscriptionId!, {
@@ -824,31 +837,35 @@ export async function changeSubscriptionPlan(
       const periodEnd = typeof rawItem?.current_period_end === "number"
         ? new Date(rawItem.current_period_end * 1000) : null;
 
-      // Réécriture conditionnelle (aucune transaction pendant l'appel Stripe) : si un
-      // webhook a remplacé l'abonnement entre-temps, rien n'est écrasé ; le webhook et la
-      // synchronisation rattrapent tout écart.
-      let written = 0;
-      try {
-        const result = await prisma.subscription.updateMany({
-          where: { societyId, stripeSubscriptionId: existingSub.stripeSubscriptionId },
-          data: {
-            planId: resolvedPlanId as "STARTER" | "PRO" | "ENTERPRISE",
-            stripePriceId: updatedPriceId,
-            status: newStatus as "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE",
-            currentPeriodEnd: periodEnd,
-          },
-        });
-        written = result?.count ?? 0;
-      } catch (error) {
-        console.error("[changeSubscriptionPlan] écriture en base après Stripe", error);
-      }
+      // Réécriture conditionnelle (aucune transaction pendant l'appel Stripe) : rien n'est
+      // écrit si un webhook a remplacé l'abonnement entre-temps, ni sur une fiche que le
+      // webhook a passée à CANCELED (résiliation reçue pendant le changement, relecture
+      // R14 point 4). Dans ces cas, l'écart est laissé au webhook et à la synchronisation.
+      const result = await prisma.subscription.updateMany({
+        where: { societyId, stripeSubscriptionId: existingSub.stripeSubscriptionId, status: { not: "CANCELED" } },
+        data: {
+          planId: resolvedPlanId as "STARTER" | "PRO" | "ENTERPRISE",
+          stripePriceId: updatedPriceId,
+          status: newStatus as "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE",
+          currentPeriodEnd: periodEnd,
+        },
+      });
       await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
-      if (written === 0) {
+      if ((result?.count ?? 0) === 0) {
+        // Aucune ligne touchée : un webhook a DÉJÀ écrit un état plus récent (abonnement
+        // remplacé ou résilié) ; rien n'attend plus le webhook, la réservation est retirée.
         return { success: true, data: { updated: true, notice: STRIPE_CHANGED_DISPLAY_PENDING } };
       }
       return { success: true, data: { updated: true } };
+    } catch (error) {
+      if (!stripeChanged) throw error;
+      console.error("[changeSubscriptionPlan] Stripe modifié, suite en échec", error);
+      leaveToWebhook = true;
+      await invalidateApiAccessCache().catch(() => undefined);
+      return { success: true, data: { updated: true, notice: STRIPE_CHANGED_DISPLAY_PENDING } };
     } finally {
-      await releaseBillingChange(prisma, ownerKey);
+      if (leaveToWebhook) await leaveBillingChangeToWebhook(prisma, reservation);
+      else await releaseBillingChange(prisma, reservation);
     }
   } catch (error) {
     if (error instanceof BillingChangeInProgressError) return { success: false, error: error.message };

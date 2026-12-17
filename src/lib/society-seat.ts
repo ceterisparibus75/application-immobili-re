@@ -8,6 +8,7 @@
 // Sans "use server" : simples fonctions serveur importées par les actions.
 import type { Prisma } from "@/generated/prisma/client";
 import { checkSubscriptionActive, checkUserLimit, type UserSeatLimit } from "@/lib/plan-limits";
+import { assertNoBillingChangeForSociety, BillingChangeInProgressError } from "@/lib/society-subscription";
 
 /** Motif du refus, ou `null` si une place peut être occupée dans la société. */
 export async function newMemberRefusal(societyId: string): Promise<string | null> {
@@ -62,7 +63,7 @@ export class SeatLimitError extends Error {
  * `userId` nul = compte pas encore créé, donc nouvelle place.
  */
 export async function reserveSeatUnderLock(
-  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "userSociety">,
+  tx: Pick<Prisma.TransactionClient, "$executeRaw" | "userSociety" | "society" | "verificationToken">,
   params: { societyId: string; userId: string | null; seatLimit: UserSeatLimit },
 ): Promise<{ alreadyMember: boolean }> {
   const { societyId, userId, seatLimit } = params;
@@ -74,6 +75,14 @@ export async function reserveSeatUnderLock(
       })
     : null;
   if (member) return { alreadyMember: true };
+  // Changement d'abonnement en cours (relecture R14, point 7) : refus immédiat, sous le
+  // verrou `user-limit:` déjà pris (même message que la création de société).
+  try {
+    await assertNoBillingChangeForSociety(tx, societyId);
+  } catch (error) {
+    if (error instanceof BillingChangeInProgressError) throw new SeatLimitError(error.message);
+    throw error;
+  }
   const refusal = await seatLimitRefusalUnderLock(tx, societyId, seatLimit);
   if (refusal) throw new SeatLimitError(refusal);
   return { alreadyMember: false };

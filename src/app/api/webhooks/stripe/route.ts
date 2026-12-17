@@ -23,6 +23,7 @@ import {
 import type { PlanId } from "@/lib/stripe";
 import { reportError } from "@/lib/non-blocking-log";
 import { createAuditLog } from "@/lib/audit";
+import { billingOwnerKey, releaseBillingChangesAwaitingWebhook } from "@/lib/society-subscription";
 
 /** Événements traités ci-dessous, qui peuvent changer l'abonnement d'une société. */
 const SUBSCRIPTION_EVENT_TYPES = new Set<string>([
@@ -208,7 +209,9 @@ async function handleSubscriptionDeleted(event: EventContext, subscription: Stri
       societyId: existing.societyId,
       reason: "l'abonnement courant a changé pendant le traitement",
     });
+    return;
   }
+  await releaseReservationsAwaitingWebhook(existing.societyId);
 }
 
 async function handleInvoiceEvent(event: EventContext, invoiceObj: unknown) {
@@ -304,6 +307,7 @@ async function applyStripeSubscription(
     await prisma.subscription.create({
       data: { societyId, ...data, trialUsed: hasTrialFromStripe },
     });
+    await releaseReservationsAwaitingWebhook(societyId);
     await alertOwnerBillingAnomalies(event, societyId, subscription.id, coverageBefore);
     return;
   }
@@ -319,7 +323,22 @@ async function applyStripeSubscription(
     },
   });
   if (result.count !== 1) throw new StripeSubscriptionConflictError(societyId);
+  await releaseReservationsAwaitingWebhook(societyId);
   await alertOwnerBillingAnomalies(event, societyId, subscription.id, coverageBefore);
+}
+
+/**
+ * État Stripe écrit en base : la réservation « changement en cours » qu'un changement de
+ * formule a laissée au webhook (Stripe modifié, base pas encore à jour, relecture R14
+ * point 2) est retirée. Celle d'un changement encore en cours n'est pas touchée.
+ */
+async function releaseReservationsAwaitingWebhook(societyId: string): Promise<void> {
+  try {
+    const society = await prisma.society.findUnique({ where: { id: societyId }, select: { ownerId: true } });
+    await releaseBillingChangesAwaitingWebhook(prisma, billingOwnerKey(societyId, society?.ownerId));
+  } catch (error) {
+    console.error("[webhook stripe] réservation en attente non retirée (elle expirera seule)", error);
+  }
 }
 
 async function ownerScopeOrNull(societyId: string): Promise<OwnerScope | null> {

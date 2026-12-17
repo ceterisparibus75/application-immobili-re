@@ -142,7 +142,7 @@ describe("computeOwnerCoverage — simulation", () => {
 
 // ─── Décisions réelles sur une base simulée ────────────────────────────────
 
-type FakeSociety = { id: string; name: string; ownerId: string | null; createdAt: Date; ownerAttachedAt?: Date | null; isDemo?: boolean; siret?: string };
+type FakeSociety = { id: string; name: string; ownerId: string | null; createdAt: Date; ownerAttachedAt?: Date | null; isDemo?: boolean; siret?: string; superAdmin?: boolean };
 type FakeSub = { id: string; societyId: string; planId: string; status: string; stripeSubscriptionId: string | null; trialEnd: Date | null; stripePriceId: string | null; currentPeriodEnd: Date | null; cancelAt: Date | null; trialUsed: boolean };
 
 let societies: FakeSociety[] = [];
@@ -176,7 +176,7 @@ beforeEach(() => {
         name: s.name,
         createdAt: s.createdAt,
         ownerAttachedAt: s.ownerAttachedAt ?? null,
-        proprietaire: s.siret ? { siret: s.siret, userId: s.ownerId } : null,
+        proprietaire: s.siret ? { siret: s.siret, userId: s.ownerId, user: { userSocieties: s.superAdmin === false ? [] : [{ id: `us-${s.id}` }] } } : null,
         subscription: subs.find((x) => x.societyId === s.id) ?? null,
       }))) as never);
   prismaMock.subscription.findUnique.mockImplementation((async (args: { where: { societyId: string } }) =>
@@ -379,6 +379,15 @@ describe("propriétaire mandataire : quota normal (décision du 16/12/2026)", ()
     expect(refused.message).toContain("une seule société");
   });
 
+  it("SIRET du mandataire sans titulaire SUPER_ADMIN : société non exemptée, rôle lu dans la même requête (relecture R14, point 3)", async () => {
+    societies = [{ id: "MTG", name: "MTG Holding", ownerId: "u1", createdAt: day(1), siret: "MANDATAIRE", superAdmin: false }];
+    subs = [sub("MTG", "STARTER", "TRIALING", { trialEnd: new Date(Date.now() + 86_400_000) })];
+    const refused = await checkSocietyLimit("u1");
+    expect(refused.allowed).toBe(false);
+    // Aucune lecture du rôle par une autre requête (autre connexion du pool sous verrou).
+    expect(isUserSuperAdmin).not.toHaveBeenCalled();
+  });
+
   it("avec un abonnement Pro : les autres sociétés suivent le quota de 3, la société exemptée en plus", async () => {
     societies = [
       { id: "MTG", name: "MTG Holding", ownerId: "u1", createdAt: day(1), siret: "MANDATAIRE" },
@@ -449,6 +458,27 @@ describe("relecture Stripe avant décision (relecture R12, points 8 et 9)", () =
     expect(await checkSubscriptionActive("B")).toMatchObject({ active: true, status: "ACTIVE" });
     expect(retrieve).toHaveBeenCalledWith("sub_A");
     expect(subs[0].status).toBe("ACTIVE");
+  });
+
+  it("relecture Stripe en échec : non notée, le contrôle suivant relit sans attendre (relecture R14, point 5)", async () => {
+    const retrieve = vi.fn()
+      .mockRejectedValueOnce(new Error("Stripe injoignable"))
+      .mockResolvedValue({ id: "sub_A", status: "active", items: { data: [] }, metadata: {} });
+    vi.mocked(getStripe).mockReturnValue({ subscriptions: { retrieve } } as never);
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
+    subs = [sub("A", "PRO", "PAST_DUE", { stripeSubscriptionId: "sub_A" })];
+    expect((await checkSubscriptionActive("A")).active).toBe(false);
+    expect(await checkSubscriptionActive("A")).toMatchObject({ active: true, status: "ACTIVE" });
+    expect(retrieve).toHaveBeenCalledTimes(2);
+  });
+
+  it("relecture réussie : notée, le contrôle suivant ne relit pas dans l'intervalle", async () => {
+    const retrieve = stripeSpy("past_due");
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
+    subs = [sub("A", "PRO", "PAST_DUE", { stripeSubscriptionId: "sub_A" })];
+    await checkSubscriptionActive("A");
+    await checkSubscriptionActive("A");
+    expect(retrieve).toHaveBeenCalledTimes(1);
   });
 });
 

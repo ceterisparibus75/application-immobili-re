@@ -335,7 +335,7 @@ export default function DepannagePage() {
               <li>Chaque société couverte doit tenir dans les limites de la formule (lots, utilisateurs) : sinon la souscription, le réabonnement ou le changement de formule est refusé, et le message indique la société à réduire.</li>
               <li>Rattacher une société existante : elle passe toujours après vos autres sociétés, qui restent couvertes. Si votre formule est complète, elle est rattachée en lecture seule, après votre accord (l&apos;écran vous le demande avant de valider).</li>
               <li>Le rattachement est refusé si la société porte encore son propre abonnement alors que votre compte en a déjà un (un seul abonnement par propriétaire), ou si vous n&apos;avez pas d&apos;abonnement payant et gérez déjà une société.</li>
-              <li>Pendant un changement d&apos;abonnement, la création ou le rattachement d&apos;une société attend quelques secondes : le message « Un changement d&apos;abonnement est en cours, réessayez dans un instant » s&apos;affiche alors.</li>
+              <li>Pendant un changement d&apos;abonnement, la création ou le rattachement d&apos;une société, l&apos;ajout d&apos;un lot ou d&apos;un utilisateur est refusé tout de suite avec le message « Un changement d&apos;abonnement est en cours, réessayez dans un instant » : rien n&apos;est créé, réessayez une fois le changement terminé (quelques secondes en général, au plus quelques minutes si Stripe a été modifié et que l&apos;affichage n&apos;est pas encore à jour).</li>
             </ul>
           </div>
 
