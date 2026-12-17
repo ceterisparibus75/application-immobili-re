@@ -40,7 +40,7 @@ function bankAccountDescription(activeAccounts: number, connectedAccounts: numbe
   if (connectedAccounts > 0) {
     return "Compte relié à votre banque : les opérations arrivent automatiquement et se rapprochent des paiements locataires.";
   }
-  return "Compte saisi sans connexion bancaire : importez vos relevés pour rapprocher les paiements, ou connectez la banque depuis Banque pour la synchronisation automatique.";
+  return "Compte sans connexion bancaire active (saisi à la main, ou connexion expirée ou en erreur) : importez vos relevés pour rapprocher les paiements, ou connectez ou reconnectez la banque depuis Banque pour la synchronisation automatique.";
 }
 
 /**
@@ -69,7 +69,9 @@ export async function getOnboardingProgress(
       prisma.lease.count({ where: { societyId, status: "EN_COURS", deletedAt: null } }),
       // Comptes actifs seulement (A591) : un compte archivé ne compte pas.
       prisma.bankAccount.count({ where: { societyId, isActive: true } }),
-      prisma.bankAccount.count({ where: { societyId, isActive: true, connectionId: { not: null } } }),
+      // « Relié » = connexion bancaire en état actif (revue R17, M8) : une
+      // connexion expirée ou en erreur ne synchronise plus rien.
+      prisma.bankAccount.count({ where: { societyId, isActive: true, connection: { is: { status: "active" } } } }),
       prisma.invoice.count({
         where: {
           societyId,

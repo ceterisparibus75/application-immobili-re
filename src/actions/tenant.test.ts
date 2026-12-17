@@ -205,6 +205,8 @@ describe("deactivateTenant", () => {
 
   it("désactive le locataire si aucun bail actif", async () => {
     prismaMock.lease.count.mockResolvedValue(0);
+    // Relecture sous verrou (revue R17, M2) : locataire encore actif.
+    prismaMock.tenant.findMany.mockResolvedValue([{ id: TENANT_ID }] as never);
     prismaMock.tenant.update.mockResolvedValue({ id: TENANT_ID } as never);
     prismaMock.contact.updateMany.mockResolvedValue({ count: 0 });
 
@@ -334,7 +336,9 @@ describe("deleteTenant", () => {
       leases: [],
     } as never);
     prismaMock.invoice.count.mockResolvedValue(3 as never);
-    prismaMock.$transaction.mockResolvedValue([]);
+    // Transaction interactive (revue R17, I1-I2) : relecture sous verrou, fiche active et sans bail.
+    prismaMock.tenant.findMany.mockResolvedValue([{ id: TENANT_ID }] as never);
+    prismaMock.lease.count.mockResolvedValue(0 as never);
 
     const result = await deleteTenant(SOCIETY_ID, TENANT_ID);
     expect(result.success).toBe(true);
@@ -358,7 +362,9 @@ describe("deleteTenant", () => {
       leases: [],
     } as never);
     prismaMock.invoice.count.mockResolvedValue(0 as never);
-    prismaMock.$transaction.mockResolvedValue([]);
+    // Transaction interactive (revue R17, I1-I2) : relecture sous verrou, fiche active et sans bail.
+    prismaMock.tenant.findMany.mockResolvedValue([{ id: TENANT_ID }] as never);
+    prismaMock.lease.count.mockResolvedValue(0 as never);
 
     const result = await deleteTenant(SOCIETY_ID, TENANT_ID);
     expect(result.success).toBe(true);
@@ -638,7 +644,7 @@ describe("syncTenantsToContacts", () => {
     prismaMock.tenant.findMany.mockResolvedValueOnce([] as never);
     const result = await syncTenantsToContacts(SOCIETY_ID);
     expect(result.success).toBe(true);
-    expect(result.data).toEqual({ created: 0, updated: 0, deactivated: 0, pendingOverwrites: [] });
+    expect(result.data).toEqual({ created: 0, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 });
   });
 
   it("crée un contact si aucun contact existant", async () => {
@@ -655,7 +661,7 @@ describe("syncTenantsToContacts", () => {
 
     const result = await syncTenantsToContacts(SOCIETY_ID);
     expect(result.success).toBe(true);
-    expect(result.data).toEqual({ created: 1, updated: 0, deactivated: 0, pendingOverwrites: [] });
+    expect(result.data).toEqual({ created: 1, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 });
     expect(prismaMock.contact.create).toHaveBeenCalledOnce();
   });
 
@@ -677,7 +683,7 @@ describe("syncTenantsToContacts", () => {
 
     const result = await syncTenantsToContacts(SOCIETY_ID);
     expect(result.success).toBe(true);
-    expect(result.data).toEqual({ created: 0, updated: 1, deactivated: 0, pendingOverwrites: [] });
+    expect(result.data).toEqual({ created: 0, updated: 1, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 });
     expect(prismaMock.contact.update).toHaveBeenCalledOnce();
   });
 
@@ -711,7 +717,7 @@ describe("syncTenantsToContacts", () => {
 
     prismaMock.tenant.findMany.mockResolvedValueOnce(tenants as never);
     const confirmed = await syncTenantsToContacts(SOCIETY_ID, { confirmOverwrites: true });
-    expect(confirmed.data).toEqual({ created: 0, updated: 1, deactivated: 0, pendingOverwrites: [] });
+    expect(confirmed.data).toEqual({ created: 0, updated: 1, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 });
     expect(prismaMock.contact.update).toHaveBeenCalledWith({
       where: { id: "contact-existing" },
       data: expect.objectContaining({ email: "jean@example.com", phone: null }),
@@ -1321,7 +1327,7 @@ describe("syncTenantsToContacts — PERSONNE_MORALE (lignes 847-864)", () => {
 
     const result = await syncTenantsToContacts(SOCIETY_ID);
     expect(result.success).toBe(true);
-    expect(result.data).toEqual({ created: 1, updated: 0, deactivated: 0, pendingOverwrites: [] });
+    expect(result.data).toEqual({ created: 1, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 });
     expect(prismaMock.contact.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({
@@ -1440,7 +1446,7 @@ describe("syncTenantsToContacts — PERSONNE_PHYSIQUE noms null (ligne 859 right
 
     const result = await syncTenantsToContacts(SOCIETY_ID);
     expect(result.success).toBe(true);
-    expect(result.data).toEqual({ created: 1, updated: 0, deactivated: 0, pendingOverwrites: [] });
+    expect(result.data).toEqual({ created: 1, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 });
     expect(prismaMock.contact.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ name: "—" }),

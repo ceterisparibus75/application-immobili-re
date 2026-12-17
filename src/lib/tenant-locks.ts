@@ -1,24 +1,38 @@
 import { Prisma } from "@/generated/prisma/client";
+import { prisma } from "@/lib/prisma";
 
 /**
- * Verrous de ligne des locataires (audit A587-A588, 17/12/2026).
+ * Verrous de ligne des locataires (audit A587-A588 et revue R17, 17/12/2026).
  *
- * Toute opération qui suppose un locataire actif et peut croiser une fusion
- * (fusion elle-même, ajout d'un mandataire) se fait dans une
- * `prisma.$transaction` qui :
- *   1. verrouille les locataires concernés `FOR NO KEY UPDATE`, triés par
- *      identifiant (pas d'interblocage entre deux fusions en sens inverse) ;
- *   2. verrouille ensuite, pour une fusion, les baux de ces locataires, triés
- *      par identifiant — ordre unique : locataires, puis baux ;
- *   3. relit sous verrou que chaque locataire est encore actif (`deletedAt`
- *      nul) et refuse sinon.
+ * Ordre unique : le locataire d'abord, toujours. Chemins couverts :
+ *   - `mergeTenants` : les deux locataires `FOR NO KEY UPDATE` (triés par
+ *     identifiant), puis leurs baux `FOR NO KEY UPDATE` (triés), puis relecture
+ *     des deux fiches actives ;
+ *   - `addTenantMandataire`, `deleteTenant`, `deactivateTenant` : le locataire
+ *     `FOR NO KEY UPDATE`, puis relecture (fiche active, baux en cours) avant
+ *     toute écriture (accès portail, fiche d'annuaire, locataire) ;
+ *   - création d'un bail sur un locataire existant (`createLeaseInTransaction`) :
+ *     après le verrou des lots, le locataire `FOR SHARE` puis relecture — elle
+ *     attend une fusion en cours et refuse une fiche archivée ;
+ *   - appels de loyer (`generateInvoiceFromLease`, `generateBatchInvoices`,
+ *     tâche `generate-drafts`) : le bail `FOR SHARE` et son titulaire relu
+ *     (`createRentCallUnderLeaseLock`) — un changement de titulaire pendant la
+ *     génération (fusion) fait refuser l'appel.
  * `FOR NO KEY UPDATE` laisse passer les insertions qui référencent la ligne
- * (verrou `FOR KEY SHARE` des clés étrangères : création d'une facture, d'un
- * bail…) mais sérialise les opérations qui prennent ce même verrou. Jamais de
- * verrou sur la société.
+ * (verrou `FOR KEY SHARE` des clés étrangères) ; `FOR SHARE` est compatible
+ * avec lui-même (plusieurs créations simultanées) mais attend une fusion.
+ * Jamais de verrou sur la société.
+ *
+ * Non couverts (risques résiduels connus, voir CLAUDE.md « Import en masse et
+ * fusions ») : les autres créations qui référencent un locataire (facture
+ * manuelle, avoir, régularisation, document, ticket…) et une part d'appel
+ * destinée à un ancien titulaire fusionné pendant la génération.
  */
 
 type RawClient = Pick<Prisma.TransactionClient, "$queryRaw">;
+
+/** Délais des transactions courtes qui peuvent attendre une fusion (verrou de locataire). */
+export const TENANT_LOCK_TX_OPTIONS = { timeout: 30_000, maxWait: 10_000 };
 
 /** Verrouille les locataires (ordre stable par identifiant). */
 export async function lockTenants(tx: RawClient, tenantIds: string[]): Promise<void> {
@@ -26,6 +40,11 @@ export async function lockTenants(tx: RawClient, tenantIds: string[]): Promise<v
   if (ids.length === 0) return;
   await tx.$queryRaw`
     SELECT "id" FROM "Tenant" WHERE "id" IN (${Prisma.join(ids)}) ORDER BY "id" FOR NO KEY UPDATE`;
+}
+
+/** Verrou partagé du locataire (création d'un bail) : attend une fusion en cours. */
+export async function shareLockTenant(tx: RawClient, tenantId: string): Promise<void> {
+  await tx.$queryRaw`SELECT "id" FROM "Tenant" WHERE "id" = ${tenantId} FOR SHARE`;
 }
 
 /** Verrouille les baux des locataires (à appeler après `lockTenants`). */
@@ -50,4 +69,37 @@ export async function activeTenantIds(
     select: { id: true },
   });
   return new Set((rows ?? []).map((r) => r.id));
+}
+
+/** Le titulaire du bail a changé pendant la génération d'un appel de loyer. */
+export class LeaseTenantChangedError extends Error {
+  constructor() {
+    super(
+      "Le locataire de ce bail a changé pendant la génération (fusion de locataires ou changement de titulaire) : aucun appel n'a été créé pour ce bail. Relancez la génération.",
+    );
+    this.name = "LeaseTenantChangedError";
+  }
+}
+
+/**
+ * Crée un appel de loyer sous verrou partagé du bail (revue R17, M1) : le bail
+ * est verrouillé `FOR SHARE` à condition d'avoir encore le titulaire lu au
+ * début de la génération (une fusion en cours, qui le tient
+ * `FOR NO KEY UPDATE`, est attendue, puis la condition est relue) ; sinon la
+ * création est refusée. Les tests (src/test/mocks/prisma.ts) renvoient par
+ * défaut « titulaire inchangé ».
+ */
+export async function createRentCallUnderLeaseLock<T>(
+  leaseId: string,
+  expectedTenantId: string,
+  create: (tx: Prisma.TransactionClient) => Promise<T>,
+): Promise<T> {
+  return prisma.$transaction(async (tx) => {
+    // Une ligne verrouillée par la fusion est attendue, puis la condition est
+    // réévaluée sur la version validée : titulaire changé = aucune ligne.
+    const rows = await tx.$queryRaw<Array<{ id: string }>>`
+      SELECT "id" FROM "Lease" WHERE "id" = ${leaseId} AND "tenantId" = ${expectedTenantId} FOR SHARE`;
+    if (!Array.isArray(rows) || rows.length === 0) throw new LeaseTenantChangedError();
+    return create(tx);
+  }, TENANT_LOCK_TX_OPTIONS);
 }

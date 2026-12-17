@@ -15,16 +15,26 @@ function display(value: string | null): string {
   return value === null ? "(vide)" : `« ${value} »`;
 }
 
-function OverwriteList({ items }: { items: PendingContactOverwrite[] }) {
+function SyncSummary({ items, deactivations }: { items: PendingContactOverwrite[]; deactivations: number }) {
   const listed = items.slice(0, MAX_LISTED);
   const rest = items.length - listed.length;
   return (
     <span className="block space-y-2 text-sm">
-      <span className="block">
-        Ces fiches d&apos;annuaire ont des valeurs différentes de celles du locataire. La synchronisation
-        les remplacera par celles de la fiche du locataire ; pour garder une valeur, annulez et
-        modifiez la fiche du locataire.
-      </span>
+      {deactivations > 0 && (
+        <span className="block">
+          {deactivations > 1
+            ? `${deactivations} fiches de locataires archivés ou fusionnés seront retirées de l'annuaire`
+            : "Une fiche de locataire archivé ou fusionné sera retirée de l'annuaire"}{" "}
+          (conservée{deactivations > 1 ? "s" : ""}, avec leurs notes, mais plus affichée{deactivations > 1 ? "s" : ""} dans la liste des contacts).
+        </span>
+      )}
+      {items.length > 0 && (
+        <span className="block">
+          Ces fiches d&apos;annuaire ont des valeurs différentes de celles du locataire. La synchronisation
+          les remplacera par celles de la fiche du locataire ; pour garder une valeur, annulez et
+          modifiez la fiche du locataire.
+        </span>
+      )}
       <span className="block space-y-1">
         {listed.map((item) => (
           <span key={item.contactId} className="block">
@@ -50,17 +60,21 @@ export function SyncTenantsButton({ societyId }: { societyId: string }) {
     setLoading(true);
     let result = await syncTenantsToContacts(societyId);
 
-    // Valeurs de fiches liées qui seraient remplacées (A590) : rien n'a été
-    // écrit, la synchronisation attend une confirmation explicite.
+    // Valeurs de fiches liées qui seraient remplacées (A590) et fiches qui
+    // seraient retirées de l'annuaire (revue R17, M6) : rien n'a été écrit, la
+    // synchronisation attend une confirmation explicite.
     const pending = result.success ? (result.data?.pendingOverwrites ?? []) : [];
-    if (pending.length > 0) {
+    const deactivations = result.success ? (result.data?.pendingDeactivations ?? 0) : 0;
+    if (pending.length > 0 || deactivations > 0) {
       setLoading(false);
       const ok = await confirm({
-        title: pending.length > 1
-          ? `Remplacer les valeurs de ${pending.length} fiches d'annuaire ?`
-          : "Remplacer les valeurs d'une fiche d'annuaire ?",
-        description: <OverwriteList items={pending} />,
-        confirmLabel: "Remplacer et synchroniser",
+        title: pending.length === 0
+          ? "Retirer de l'annuaire les fiches de locataires archivés ?"
+          : pending.length > 1
+            ? `Remplacer les valeurs de ${pending.length} fiches d'annuaire ?`
+            : "Remplacer les valeurs d'une fiche d'annuaire ?",
+        description: <SyncSummary items={pending} deactivations={deactivations} />,
+        confirmLabel: pending.length > 0 ? "Remplacer et synchroniser" : "Synchroniser",
         destructive: true,
       });
       if (!ok) {
@@ -108,7 +122,7 @@ export function SyncTenantsButton({ societyId }: { societyId: string }) {
       ) : (
         <RefreshCw className="h-3.5 w-3.5" />
       )}
-      {done ? "Synchronisé" : "Sync locataires"}
+      {done ? "Synchronisé" : "Synchroniser les locataires"}
     </Button>
   );
 }

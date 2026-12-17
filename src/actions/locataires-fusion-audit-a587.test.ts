@@ -19,7 +19,7 @@ import { getContacts, updateContact } from "@/actions/contact";
 import { mergeTenants } from "@/actions/merge";
 import { addTenantMandataire, listTenantMandataires } from "@/actions/tenant-mandataire";
 import { getOnboardingProgress } from "@/actions/onboarding";
-import { deleteTenant, syncTenantsToContacts } from "@/actions/tenant-mutations";
+import { deactivateTenant, deleteTenant, syncTenantsToContacts } from "@/actions/tenant-mutations";
 
 /**
  * Scénarios de l'audit A587 à A591 (locataires, annuaire, fusions, prise en
@@ -205,6 +205,9 @@ describe("A589 — fiches d'annuaire après fusion", () => {
     const data = db();
     const archived = data.tenant.find((t) => t.id === "a")!;
     Object.assign(archived, { deletedAt: new Date("2026-12-01"), isActive: false });
+    const preview = await syncTenantsToContacts("s");
+    expect(preview.data).toMatchObject({ pendingDeactivations: 1, deactivated: 0 });
+    expect(data.contact.find((c) => c.id === CONTACT_A)?.isActive).toBe(true);
     const result = await syncTenantsToContacts("s", { confirmOverwrites: true });
     expect(result.success).toBe(true);
     expect(result.data?.deactivated).toBe(1);
@@ -223,7 +226,83 @@ describe("A589 — fiches d'annuaire après fusion", () => {
   });
 });
 
+describe("revue R17 — suppression et désactivation pendant une fusion (I1, I2, M2)", () => {
+  function firstTenantLockOrder(): number {
+    const i = rawSql().findIndex((q) => q.includes('FROM "Tenant"') && q.includes("FOR NO KEY UPDATE"));
+    return i < 0 ? Infinity : p.$queryRaw.mock.invocationCallOrder[i];
+  }
+
+  it("suppression : un bail en cours reçu entre le contrôle et l'archivage (fusion) fait refuser, sans rien écrire", async () => {
+    const data = db();
+    // Contrôle initial (hors transaction) : aucun bail ; la fusion valide
+    // ensuite le transfert du bail de A vers B, avant le verrou de B.
+    p.tenant.findFirst.mockResolvedValueOnce({ ...data.tenant[1], leases: [] } as never);
+    Object.assign(data.lease[0], { tenantId: "b", status: "EN_COURS", deletedAt: null });
+    const result = await deleteTenant("s", "b");
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/rattaché entre-temps/);
+    expect(data.tenant[1].deletedAt).toBeNull();
+    expect(data.contact.find((c) => c.id === CONTACT_B)?.isActive).toBe(true);
+  });
+
+  it("suppression : fiche archivée ou fusionnée entre-temps → refus", async () => {
+    const data = db();
+    p.tenant.findFirst.mockResolvedValueOnce({ ...data.tenant[0], leases: [] } as never);
+    Object.assign(data.tenant[0], { deletedAt: new Date(), isActive: false });
+    const result = await deleteTenant("s", "a");
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/archivé ou fusionné/);
+  });
+
+  it("suppression : le locataire est verrouillé AVANT l'accès portail et la fiche d'annuaire (ordre de la fusion)", async () => {
+    const data = db();
+    data.lease = [];
+    p.tenant.findFirst.mockResolvedValueOnce({ ...data.tenant[0], leases: [] } as never);
+    expect((await deleteTenant("s", "a")).success).toBe(true);
+    const lock = firstTenantLockOrder();
+    expect(lock).toBeLessThan(p.tenantPortalAccess.updateMany.mock.invocationCallOrder[0]);
+    expect(lock).toBeLessThan(p.contact.updateMany.mock.invocationCallOrder[0]);
+    expect(lock).toBeLessThan(p.tenant.update.mock.invocationCallOrder[0]);
+  });
+
+  it("désactivation : un bail en cours reçu entre-temps fait refuser ; verrou du locataire avant toute écriture", async () => {
+    const data = db();
+    // Contrôle initial hors transaction : aucun bail (count), puis la fusion
+    // transfère le bail de A vers B.
+    p.lease.count.mockResolvedValueOnce(0 as never);
+    Object.assign(data.lease[0], { tenantId: "b", status: "EN_COURS", deletedAt: null, societyId: "s" });
+    const refused = await deactivateTenant("s", "b");
+    expect(refused.success).toBe(false);
+    expect(refused.error).toMatch(/entre-temps/);
+    expect(data.tenant[1].isActive).toBe(true);
+
+    data.lease = [];
+    expect((await deactivateTenant("s", "b")).success).toBe(true);
+    expect(data.tenant[1].isActive).toBe(false);
+    expect(data.contact.find((c) => c.id === CONTACT_B)?.isActive).toBe(false);
+    expect(firstTenantLockOrder()).toBeLessThan(p.tenant.update.mock.invocationCallOrder[0]);
+  });
+});
+
 describe("A590 — courriel retiré d'une fiche liée puis synchronisation", () => {
+  it("revue R17 (M4) : le type de contact d'une fiche liée ne se change pas sur la fiche", async () => {
+    const data = db();
+    const result = await updateContact("s", { id: CONTACT_A, contactType: "PRESTATAIRE" });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/type de contact/);
+    expect(data.contact[0].contactType).toBe("LOCATAIRE");
+  });
+
+  it("revue R17 (M4) : un type différent (fiche antérieure) est annoncé par la synchronisation", async () => {
+    const data = db();
+    data.contact[0].contactType = "AUTRE";
+    const preview = await syncTenantsToContacts("s");
+    expect(preview.data?.pendingOverwrites[0].fields).toEqual([
+      { field: "contactType", label: "type de contact", current: "Autre", next: "Locataire" },
+    ]);
+    expect(data.contact[0].contactType).toBe("AUTRE");
+  });
+
   it("la fiche liée refuse de modifier un champ repris du locataire et renvoie vers sa fiche", async () => {
     const data = db();
     const result = await updateContact("s", { id: CONTACT_A, email: null });
@@ -271,7 +350,7 @@ describe("A590 — courriel retiré d'une fiche liée puis synchronisation", () 
   it("des fiches déjà à jour ne demandent aucune confirmation et ne sont pas réécrites", async () => {
     db();
     const result = await syncTenantsToContacts("s");
-    expect(result.data).toMatchObject({ created: 0, updated: 0, deactivated: 0, pendingOverwrites: [] });
+    expect(result.data).toMatchObject({ created: 0, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 });
     expect(p.contact.update).not.toHaveBeenCalled();
   });
 });
@@ -284,6 +363,12 @@ describe("A591 — étape « compte bancaire » de la prise en main", () => {
       invoice: [{ id: "f", societyId: "s", sentAt: new Date(), invoiceType: "APPEL_LOYER" }],
     });
     p.society.findUnique.mockResolvedValue({ siret: "12345678901234", email: "s@exemple.fr", senderStatus: "verified" } as never);
+    // Filtre de relation `connection: { is: { status } }` non résolu par la base en mémoire.
+    const count = p.bankAccount.count.getMockImplementation()!;
+    p.bankAccount.count.mockImplementation((async (q: { where: Record<string, unknown> }) => {
+      if (!q?.where?.connection) return count(q as never);
+      return bankAccount.filter((a) => a.isActive && a.connectionStatus === "active").length;
+    }) as never);
   }
 
   it("un unique compte archivé ne valide pas l'étape : la prise en main reste affichée", async () => {
@@ -298,13 +383,20 @@ describe("A591 — étape « compte bancaire » de la prise en main", () => {
     const step = (await getOnboardingProgress("s")).data?.steps.find((s) => s.key === "bank_account");
     expect(step?.done).toBe(true);
     expect(step?.title).toBe("Ajoutez un compte bancaire");
-    expect(step?.description).toMatch(/sans connexion bancaire/);
+    expect(step?.description).toMatch(/sans connexion bancaire active/);
   });
 
   it("un compte actif relié à la banque : description de la synchronisation", async () => {
-    onboardingDb([{ id: "ba", societyId: "s", isActive: true, connectionId: "cx" }]);
+    onboardingDb([{ id: "ba", societyId: "s", isActive: true, connectionId: "cx", connectionStatus: "active" }]);
     const step = (await getOnboardingProgress("s")).data?.steps.find((s) => s.key === "bank_account");
     expect(step?.done).toBe(true);
     expect(step?.description).toMatch(/relié à votre banque/);
+  });
+
+  it("une connexion expirée n'est pas annoncée « reliée » (revue R17, M8)", async () => {
+    onboardingDb([{ id: "ba", societyId: "s", isActive: true, connectionId: "cx", connectionStatus: "expired" }]);
+    const step = (await getOnboardingProgress("s")).data?.steps.find((s) => s.key === "bank_account");
+    expect(step?.done).toBe(true);
+    expect(step?.description).toMatch(/sans connexion bancaire active/);
   });
 });

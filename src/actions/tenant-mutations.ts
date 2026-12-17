@@ -40,6 +40,7 @@ import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { emitWebhookEvent } from "@/lib/webhooks/delivery";
 import { serializeTenant } from "@/lib/public-api/serializers";
+import { activeTenantIds, lockTenants, TENANT_LOCK_TX_OPTIONS } from "@/lib/tenant-locks";
 import {
   contactDataFromTenant,
   tenantSyncedFieldChanges,
@@ -124,7 +125,6 @@ export async function createTenant(
       data: {
         societyId,
         tenantId: tenant.id,
-        contactType: "LOCATAIRE",
         ...contactDataFromTenant(tenant),
       },
     });
@@ -251,6 +251,9 @@ export async function updateTenant(
   }
 }
 
+const TENANT_GONE_MESSAGE =
+  "Ce locataire a été archivé ou fusionné avec une autre fiche entre-temps : rien n'a été modifié. Rechargez la page.";
+
 export async function deactivateTenant(
   societyId: string,
   tenantId: string
@@ -268,16 +271,26 @@ export async function deactivateTenant(
       };
     }
 
-    await prisma.tenant.update({
-      where: { id: tenantId },
-      data: { isActive: false },
-    });
-
-    // Désactiver la fiche contact associée
-    await prisma.contact.updateMany({
-      where: { tenantId },
-      data: { isActive: false },
-    });
+    // Concurrence avec une fusion (revue R17, M2) : le locataire est
+    // verrouillé en premier (même verrou et même ordre que `mergeTenants` :
+    // locataire, puis fiche d'annuaire), puis relu avec ses baux en cours.
+    // Une fusion qui vient de lui transférer un bail en cours fait refuser.
+    const refusal = await prisma.$transaction(async (tx) => {
+      await lockTenants(tx, [tenantId]);
+      const active = await activeTenantIds(tx, societyId, [tenantId]);
+      if (!active.has(tenantId)) return TENANT_GONE_MESSAGE;
+      const leasesNow = await tx.lease.count({
+        where: { societyId, tenantId, status: "EN_COURS", deletedAt: null },
+      });
+      if (leasesNow > 0) {
+        return `Impossible : ${leasesNow} bail(aux) actif(s) pour ce locataire (rattaché(s) entre-temps, par exemple par une fusion). Rechargez la page.`;
+      }
+      await tx.tenant.update({ where: { id: tenantId }, data: { isActive: false } });
+      // Désactiver la fiche contact associée
+      await tx.contact.updateMany({ where: { tenantId }, data: { isActive: false } });
+      return null;
+    }, TENANT_LOCK_TX_OPTIONS);
+    if (refusal) return { success: false, error: refusal };
 
     await createAuditLog({
       societyId,
@@ -399,16 +412,32 @@ export async function deleteTenant(
       return { success: false, error: "Impossible de supprimer un locataire ayant un bail actif. Résiliez d'abord ses baux." };
     }
 
-    // Les factures comptables restent conservees ; l'action archive le locataire.
-    const accountingInvoices = await prisma.invoice.count({
-      where: { tenantId, status: { not: "BROUILLON" } },
-    });
+    // Concurrence avec une fusion (revue R17, I1-I2) : le locataire est
+    // verrouillé EN PREMIER (même verrou et même ordre que `mergeTenants` :
+    // locataire, accès portail, fiche d'annuaire, locataire), puis relu sous
+    // verrou avec ses baux en cours. Une fusion validée entre-temps (fiche
+    // archivée, ou bail en cours reçu de la source) fait refuser ; l'ordre
+    // unique « locataire d'abord » exclut l'interblocage.
+    const refusal = await prisma.$transaction(async (tx) => {
+      await lockTenants(tx, [tenantId]);
+      const active = await activeTenantIds(tx, societyId, [tenantId]);
+      if (!active.has(tenantId)) return TENANT_GONE_MESSAGE;
+      const leasesNow = await tx.lease.count({
+        where: { tenantId, status: "EN_COURS", deletedAt: null },
+      });
+      if (leasesNow > 0) {
+        return "Impossible de supprimer un locataire ayant un bail actif : un bail lui a été rattaché entre-temps (par exemple par une fusion). Rechargez la page.";
+      }
 
-    await prisma.$transaction([
-      prisma.tenantPortalAccess.updateMany({ where: { tenantId }, data: { isActive: false } }),
+      // Les factures comptables restent conservées ; l'action archive le locataire.
+      const accountingInvoices = await tx.invoice.count({
+        where: { tenantId, status: { not: "BROUILLON" } },
+      });
+
+      await tx.tenantPortalAccess.updateMany({ where: { tenantId }, data: { isActive: false } });
       // Fiche d'annuaire conservée (historique) mais retirée de l'annuaire actif (A589).
-      prisma.contact.updateMany({ where: { tenantId, isActive: true }, data: { isActive: false } }),
-      prisma.tenant.update({
+      await tx.contact.updateMany({ where: { tenantId, isActive: true }, data: { isActive: false } });
+      await tx.tenant.update({
         where: { id: tenantId },
         data: {
           isActive: false,
@@ -418,8 +447,10 @@ export async function deleteTenant(
             ? `Archivage avec ${accountingInvoices} facture(s) comptable(s) conservée(s)`
             : "Suppression utilisateur",
         },
-      }),
-    ]);
+      });
+      return null;
+    }, TENANT_LOCK_TX_OPTIONS);
+    if (refusal) return { success: false, error: refusal };
 
     await createAuditLog({
       societyId,
@@ -562,6 +593,11 @@ export type SyncTenantsToContactsResult = {
    * `confirmOverwrites: true` après confirmation de l'utilisateur.
    */
   pendingOverwrites: PendingContactOverwrite[];
+  /**
+   * Fiches de locataires archivés qui seraient retirées de l'annuaire actif
+   * (revue R17, M6). Non nul sans confirmation = rien n'a été écrit.
+   */
+  pendingDeactivations: number;
 };
 
 /**
@@ -571,7 +607,9 @@ export type SyncTenantsToContactsResult = {
  * (fusions et archivages antérieurs, A589). Une fiche liée dont un champ repris
  * du locataire diffère (courriel retiré à la main avant le correctif A590,
  * par exemple) n'est remplacée qu'après confirmation : sans
- * `confirmOverwrites`, l'action n'écrit rien et liste ces remplacements.
+ * `confirmOverwrites`, l'action n'écrit rien et liste ces remplacements ainsi
+ * que le nombre de fiches qui seraient retirées de l'annuaire (« tout ou
+ * rien », choix soumis à l'utilisateur).
  */
 export async function syncTenantsToContacts(
   societyId: string,
@@ -596,44 +634,46 @@ export async function syncTenantsToContacts(
         continue;
       }
       const changes = tenantSyncedFieldChanges(tenant.contact, data);
-      const typeChanged = tenant.contact.contactType !== "LOCATAIRE";
       const activeChanged = tenant.contact.isActive !== tenant.isActive;
-      if (changes.length === 0 && !typeChanged && !activeChanged) continue;
+      if (changes.length === 0 && !activeChanged) continue;
       toUpdate.push({ contactId: tenant.contact.id, data });
       if (changes.length > 0) {
         pendingOverwrites.push({ contactId: tenant.contact.id, name: tenant.contact.name, fields: changes });
       }
     }
 
-    if (pendingOverwrites.length > 0 && !options.confirmOverwrites) {
-      return { success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites } };
-    }
-
-    for (const item of toCreate) {
-      await prisma.contact.create({
-        data: { societyId, tenantId: item.tenantId, contactType: "LOCATAIRE", ...item.data },
-      });
-    }
-    for (const item of toUpdate) {
-      await prisma.contact.update({
-        where: { id: item.contactId },
-        data: { contactType: "LOCATAIRE", ...item.data },
-      });
-    }
-
     // Fiches de locataires archivés restées actives : conservées (historique)
-    // mais retirées de l'annuaire actif.
+    // mais retirées de l'annuaire actif — annoncées avant tout retrait.
     const archived = await prisma.tenant.findMany({
       where: { societyId, deletedAt: { not: null } },
       select: { id: true },
     });
     const archivedIds = (archived ?? []).map((t) => t.id);
-    const deactivated = archivedIds.length === 0
+    const staleWhere = { tenantId: { in: archivedIds }, isActive: true };
+    const pendingDeactivations = archivedIds.length === 0 ? 0 : await prisma.contact.count({ where: staleWhere });
+
+    if ((pendingOverwrites.length > 0 || pendingDeactivations > 0) && !options.confirmOverwrites) {
+      return {
+        success: true,
+        data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites, pendingDeactivations },
+      };
+    }
+
+    for (const item of toCreate) {
+      await prisma.contact.create({
+        data: { societyId, tenantId: item.tenantId, ...item.data },
+      });
+    }
+    for (const item of toUpdate) {
+      await prisma.contact.update({
+        where: { id: item.contactId },
+        data: item.data,
+      });
+    }
+
+    const deactivated = pendingDeactivations === 0
       ? 0
-      : (await prisma.contact.updateMany({
-          where: { tenantId: { in: archivedIds }, isActive: true },
-          data: { isActive: false },
-        })).count;
+      : (await prisma.contact.updateMany({ where: staleWhere, data: { isActive: false } })).count;
 
     revalidatePath("/contacts");
     revalidatePath("/locataires");
@@ -641,7 +681,7 @@ export async function syncTenantsToContacts(
 
     return {
       success: true,
-      data: { created: toCreate.length, updated: toUpdate.length, deactivated, pendingOverwrites: [] },
+      data: { created: toCreate.length, updated: toUpdate.length, deactivated, pendingOverwrites: [], pendingDeactivations: 0 },
     };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
