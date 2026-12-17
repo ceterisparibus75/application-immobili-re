@@ -1236,3 +1236,59 @@ describe("Décision « Erreur ordinaire » : 403 à la recherche d'un envoi sans
     expect(store.rows[0]).toMatchObject({ status: "CREATING" });
   });
 });
+
+describe("Relecture R21 : refus de recherche, demandes FAILED et départ du budget", () => {
+  const forbidden = () => new DocuSignApiError("DocuSign API GET /envelopes -> 403: x", 403, '{"errorCode":"USER_LACKS_PERMISSIONS"}');
+  const refusals = () => vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.reprise.recherche-refusee");
+  const base = (extra: Row = {}) => ({
+    id: "c1", societyId: "s", status: "CREATING", sendError: null, documentName: "Bail.pdf", leaseId: "b", documentId: "b",
+    signerName: "Ancien", updatedAt: ago(1), createdAt: ago(1), envelopeId: null, statusCheckFailures: 0,
+    statusCheckNextAt: null, statusUnavailableSince: null, blockedNoticeSentAt: null, ...extra,
+  });
+
+  it("limite documentée : un avis « bloqué » déjà parti rend le refus de recherche muet (seul le bouton le révèle)", async () => {
+    store.rows.push(base({ blockedNoticeSentAt: ago(2) }));
+    orderedFindMany();
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => {
+      throw forbidden();
+    });
+    await retryPendingSignatureWork(now);
+    expect(refusals()).toHaveLength(0);
+    const sync = await syncSignatureStatus("s", "c1");
+    expect(sync.error).toMatch(/DocuSign refuse la recherche de cet envoi/);
+  });
+
+  it("une demande FAILED ne réserve pas la colonne et n'est pas signalée chaque jour", async () => {
+    store.rows.push(base({ status: "FAILED", sendError: "x" }));
+    orderedFindMany();
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => {
+      throw forbidden();
+    });
+    for (let day = 0; day < 3; day++) await retryPendingSignatureWork(ago(-day));
+    expect(store.rows[0].blockedNoticeSentAt).toBeNull();
+    expect(refusals()).toHaveLength(0);
+    expect(vi.mocked(reportError).mock.calls.some(([label]) => label === "signature.reprise.rattachement")).toBe(false);
+  });
+
+  it("renvoi d'un document dont la recherche d'un envoi FAILED est refusée : message durable, jamais « Réessayez dans quelques minutes »", async () => {
+    store.rows.push(base({ status: "FAILED", sendError: "x" }));
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => {
+      throw forbidden();
+    });
+    const result = await send();
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/DocuSign refuse la recherche d'un envoi précédent de ce document/);
+    expect(result.error).not.toMatch(/Réessayez dans quelques minutes/);
+    expect(provider.createEnvelope).not.toHaveBeenCalled();
+  });
+
+  it("budget mesuré depuis le début de la route : rien n'est appelé si la marge est déjà consommée", async () => {
+    const { SIGNATURE_RETRY_BUDGET_MS } = await import("@/lib/signature-archive");
+    store.rows.push(base({ status: "SENT", envelopeId: "env-c1", updatedAt: ago(2) }));
+    orderedFindMany();
+    const t = 1_000_000;
+    const summary = await retryPendingSignatureWork(now, 20, { clock: () => t, startedAt: t - SIGNATURE_RETRY_BUDGET_MS });
+    expect(provider.getEnvelopeStatus).not.toHaveBeenCalled();
+    expect(summary.skipped).toBe(1);
+  });
+});

@@ -15,6 +15,9 @@ const DIAGNOSTIC_ALERT_DAYS = 30;
 const DAY_MS = 24 * 60 * 60 * 1000;
 
 export async function GET(req: NextRequest) {
+  // Début de la route : point de départ du budget de temps de la reprise des
+  // signatures (relecture R21), qui passe après les autres tâches.
+  const routeStartedAt = Date.now();
   const authHeader = req.headers.get("authorization");
   if (!env.CRON_SECRET) {
     return NextResponse.json({ error: "CRON_SECRET non configuré" }, { status: 500 });
@@ -159,7 +162,7 @@ export async function GET(req: NextRequest) {
     // Un échec ici ne compromet pas les alertes déjà créées.
     let signatures: Awaited<ReturnType<typeof retryPendingSignatureWork>> | { error: string };
     try {
-      signatures = await retryPendingSignatureWork(now);
+      signatures = await retryPendingSignatureWork(now, undefined, { startedAt: routeStartedAt });
     } catch (error) {
       console.error("[cron/lease-alerts] reprise des signatures", error);
       signatures = { error: "Reprise des signatures en échec" };
