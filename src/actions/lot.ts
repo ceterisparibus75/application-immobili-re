@@ -37,8 +37,10 @@ export async function createLot(
     acceptEndOfPeriodWarning?: boolean;
     /**
      * Série de créations (immeuble et lots lus par l'IA) : nombre de lots que la série
-     * ajoutera encore, celui-ci compris — l'avertissement de fin de période annonce le
-     * total après la série (relecture R20, m-6). Borné à 1..500, sert au seul texte.
+     * ajoutera encore, celui-ci compris. Il ne change PAS le moment de la question (elle
+     * tombe au lot qui franchit le plafond de l'état final, décision « Question au
+     * dépassement » du 17/12/2026 ; les lots déjà créés sont gardés) : il sert au total
+     * annoncé, recalculé à ce moment-là (« en comptera 60 »). Borné à 1..500.
      */
     seriesRemaining?: number;
   }
@@ -53,7 +55,7 @@ export async function createLot(
     if (!lotCheck.allowed) return { success: false, error: lotCheck.message };
     // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
     const seriesAdding = Math.min(500, Math.max(1, Math.trunc(Number(options?.seriesRemaining) || 1)));
-    const endWarning = options?.acceptEndOfPeriodWarning ? null : await lotEndOfPeriodWarning(societyId, seriesAdding);
+    const endWarning = options?.acceptEndOfPeriodWarning ? null : await lotEndOfPeriodWarning(societyId, 1, seriesAdding);
     if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
 
     const parsed = createLotSchema.safeParse(input);
