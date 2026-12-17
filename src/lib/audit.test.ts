@@ -8,6 +8,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 import { createAuditLog, getAuditLogs, getAuditLogsForExport, TECHNICAL_AUDIT_ENTITIES } from "./audit";
 import { SYNC_CURSOR_ENTITY } from "./einvoicing-sync";
 import { DIGEST_SNAPSHOT_ENTITY } from "./digest-indexation-snapshot";
+import { REPORT_SCHEDULE_CLAIM_ENTITY } from "./reports/schedule-claim";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const USER_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -284,7 +285,9 @@ describe("entités techniques masquées du journal de la société (revue advers
   }
 
   it("liste les registres techniques du curseur de facturation électronique et du résumé quotidien", () => {
-    expect(TECHNICAL_AUDIT_ENTITIES).toEqual(expect.arrayContaining([SYNC_CURSOR_ENTITY, DIGEST_SNAPSHOT_ENTITY]));
+    expect(TECHNICAL_AUDIT_ENTITIES).toEqual(
+      expect.arrayContaining([SYNC_CURSOR_ENTITY, DIGEST_SNAPSHOT_ENTITY, REPORT_SCHEDULE_CLAIM_ENTITY])
+    );
   });
 
   it("getAuditLogs ne renvoie ni les curseurs de synchronisation ni les instantanés du résumé quotidien", async () => {

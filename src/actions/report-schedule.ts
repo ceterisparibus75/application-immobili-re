@@ -235,6 +235,10 @@ export async function updateReportSchedule(
         if (!done && !(seen && seen.isActive)) {
           return { success: false, error: "La planification a été modifiée entre-temps. Rechargez la page puis réessayez." };
         }
+        if (!done) {
+          // Relecture R18 : déjà active (double clic) — rien n'a changé, rien n'est journalisé.
+          return { success: true };
+        }
         await createAuditLog({
           societyId,
           userId: context.userId,

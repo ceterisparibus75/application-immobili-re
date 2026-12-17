@@ -48,6 +48,10 @@ const { nextRunAfterSend: realNextRunAfterSend } =
   await vi.importActual<typeof import("@/lib/reports/consolidated")>("@/lib/reports/consolidated");
 const nextAfterApril = () => realNextRunAfterSend("MENSUEL", new Date("2026-04-01T08:00:00.000Z"), new Date());
 
+/** Entrées « rien à signaler » du journal (hors notes techniques de réservation, R18). */
+const nothingToReportLogs = () =>
+  prismaMock.auditLog.create.mock.calls.filter(([args]) => (args as { data: { entity: string } }).data.entity === "ReportSchedule");
+
 /** Mises à jour qui avancent la planification (dernier envoi enregistré). */
 const lastSentUpdates = () =>
   prismaMock.reportSchedule.updateMany.mock.calls.filter(([args]) => args && "lastSentAt" in (args.data as object));
@@ -660,15 +664,18 @@ describe("GET /api/cron/send-reports", () => {
         state.isActive = false;
         return { filename: "r.pdf", buffer: Buffer.from("pdf"), includedTypes: ["SUIVI_MENSUEL"], failedTypes: [], emptyTypes: ["SUIVI_MENSUEL"], isEmpty: true };
       });
-      prismaMock.auditLog.create.mockImplementation((async () => {
-        // Journalisé seulement APRÈS l'avancement de l'échéance.
-        expect([state.nextRunAt.getFullYear(), state.nextRunAt.getMonth(), state.nextRunAt.getDate()]).toEqual([2027, 0, 1]);
+      prismaMock.auditLog.create.mockImplementation((async ({ data }: { data: { entity: string } }) => {
+        // « Rien à signaler » journalisé seulement APRÈS l'avancement de l'échéance (la note
+        // technique de réservation, R18, est écrite avant la réservation).
+        if (data.entity === "ReportSchedule") {
+          expect([state.nextRunAt.getFullYear(), state.nextRunAt.getMonth(), state.nextRunAt.getDate()]).toEqual([2027, 0, 1]);
+        }
         return {};
       }) as never);
       const body = await run();
       expect(state).toMatchObject({ isActive: false, lastSentAt: null });
       expect([state.nextRunAt.getFullYear(), state.nextRunAt.getMonth(), state.nextRunAt.getDate()]).toEqual([2027, 0, 1]);
-      expect(prismaMock.auditLog.create).toHaveBeenCalledTimes(1);
+      expect(nothingToReportLogs()).toHaveLength(1);
       expect(body).toMatchObject({ nothingToReport: 1, changedDuringSend: 1 });
       expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-paused-during-send", expect.any(Error), expect.anything());
     });
@@ -683,7 +690,7 @@ describe("GET /api/cron/send-reports", () => {
       prismaMock.reportSchedule.updateMany.mockImplementation((async (args: { where: { id: string } }) =>
         args.where.id === state.id ? realUpdate(args as never) : { count: 0 }) as never);
       const body = await run();
-      expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
+      expect(nothingToReportLogs()).toHaveLength(0);
       expect(body).toMatchObject({ nothingToReport: 0, changedDuringSend: 1 });
       expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-changed", expect.any(Error), expect.anything());
     });
@@ -832,5 +839,80 @@ describe("GET /api/cron/send-reports", () => {
         expect(state.nextRunAt.getTime()).toBeGreaterThan(new Date("2027-01-04T08:00:05Z").getTime());
       });
     }
+  });
+  describe("relecture R18 — arrêt de la tâche juste après la réservation d'un rattrapage", () => {
+    type Proof = { entityId: string; recipientEmail: string; status: string };
+    type Log = { entity: string; entityId: string; details: Record<string, unknown> };
+    let state: { id: string; isActive: boolean; nextRunAt: Date; lastSentAt: Date | null };
+    let proofs: Proof[];
+    let logs: Log[];
+    let crash: boolean;
+
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof import("@/lib/reports/consolidated")>("@/lib/reports/consolidated");
+      computeReportYear.mockImplementation(actual.computeReportYear);
+      computeNextRunAt.mockImplementation(actual.computeNextRunAt);
+      proofs = [];
+      logs = [];
+      crash = false;
+      prismaMock.reportSchedule.findMany.mockImplementation((async () =>
+        state.isActive && state.nextRunAt <= new Date()
+          ? [{ name: "Suivi", societyId: "soc-1", frequency: "MENSUEL", reportTypes: ["SUIVI_MENSUEL"], recipients: ["a@test.fr"], society: { name: "SCI" }, ...state }]
+          : []) as never);
+      prismaMock.reportSchedule.updateMany.mockImplementation((async ({ where, data }: {
+        where: { id: string; isActive?: boolean; nextRunAt?: Date };
+        data: Partial<typeof state>;
+      }) => {
+        if (crash && data.nextRunAt && where.nextRunAt && where.nextRunAt.getTime() > Date.now()) {
+          // Fonction arrêtée après la réservation : plus aucune écriture (ni levée ni avance).
+          throw new Error("Fonction arrêtée");
+        }
+        if (where.isActive !== undefined && where.isActive !== state.isActive) return { count: 0 };
+        if (where.nextRunAt && where.nextRunAt.getTime() !== state.nextRunAt.getTime()) return { count: 0 };
+        Object.assign(state, data);
+        return { count: 1 };
+      }) as never);
+      prismaMock.auditLog.create.mockImplementation((async ({ data }: { data: Log }) => {
+        logs.push(data);
+        return data;
+      }) as never);
+      prismaMock.auditLog.findMany.mockImplementation((async ({ where }: {
+        where: { entity: string; entityId: string; details: { path: string[]; equals: string } };
+      }) =>
+        logs
+          .filter((l) => l.entity === where.entity && l.entityId === where.entityId && l.details[where.details.path[0]] === where.details.equals)
+          .reverse()) as never);
+      prismaMock.emailDeliveryProof.findMany.mockImplementation((async ({ where }: { where: { entityId: string } }) => {
+        if (crash) throw new Error("Fonction arrêtée");
+        return proofs.filter((p) => p.entityId === where.entityId);
+      }) as never);
+      sendConsolidatedReportEmail.mockImplementation(async (params: { to: string; proofContext: { entityId: string } }) => {
+        proofs.push({ entityId: params.proofContext.entityId, recipientEmail: params.to, status: "SENT" });
+        return { success: true };
+      });
+    });
+
+    it("réactivé le 31/12, arrêt le 01/01 après la réservation : décembre part quand même, puis janvier, une fois chacun", async () => {
+      state = { id: "sched-1", isActive: true, nextRunAt: new Date("2026-12-01T08:00:00Z"), lastSentAt: null };
+
+      vi.setSystemTime(new Date("2027-01-01T08:00:05Z"));
+      crash = true;
+      await run();
+      crash = false;
+      // La réservation a basculé l'échéance dans janvier (heure du passage + 6 h)…
+      expect(state.nextRunAt.getTime()).toBeGreaterThan(new Date("2027-01-01T08:00:05Z").getTime());
+
+      for (const day of ["2027-01-02", "2027-01-03", "2027-01-04"]) {
+        vi.setSystemTime(new Date(`${day}T08:00:05Z`));
+        await run();
+      }
+
+      // … mais la reprise retrouve l'échéance d'origine : décembre n'est pas perdu.
+      const periods = sendConsolidatedReportEmail.mock.calls.map(([p]) => (p as { proofContext: { entityId: string } }).proofContext.entityId);
+      expect(periods).toEqual(["sched-1:M:2026-12", "sched-1:M:2027-01"]);
+      expect(generateConsolidatedReport.mock.calls.map((c) => c[2])).toEqual([2026, 2027]);
+      // Trace technique, masquée du journal des sociétés.
+      expect(logs.every((l) => l.entity === "ReportScheduleClaim")).toBe(true);
+    });
   });
 });

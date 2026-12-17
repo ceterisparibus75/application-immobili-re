@@ -15,6 +15,7 @@ import {
 import { classifyRecipientProofs, normalizeRecipient } from "@/lib/report-delivery-proofs";
 import { REPORT_NOTHING_TO_REPORT_EVENT, SCHEDULE_CLAIM_MS } from "@/lib/reports/schedule-sending";
 import { createAuditLog } from "@/lib/audit";
+import { recordScheduleClaim, resolveScheduleDueDate } from "@/lib/reports/schedule-claim";
 import { sendConsolidatedReportEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
@@ -128,8 +129,13 @@ export async function GET(req: NextRequest) {
       // la valeur lue) : un passage concurrent qui a lu la même échéance n'obtient rien.
       // Clé de période calculée sur l'échéance LUE, avant la réservation : une reprise de
       // la même échéance (réservation levée) retrouve la même clé, même un autre mois.
-      const periodKey = reportSchedulePeriodKey(schedule.frequency, schedule.nextRunAt);
+      // Relecture R18 : échéance d'ORIGINE — une valeur de réservation restée après un arrêt
+      // de la tâche retrouve l'échéance notée avant la réservation (`schedule-claim.ts`).
+      const dueDate = await resolveScheduleDueDate(schedule);
+      const periodKey = reportSchedulePeriodKey(schedule.frequency, dueDate);
       const claimUntil = new Date(now.getTime() + SCHEDULE_CLAIM_MS);
+      // Note écrite AVANT la réservation : un arrêt juste après ne perd pas l'échéance.
+      await recordScheduleClaim(schedule, claimUntil, dueDate);
       const claim = await prisma.reportSchedule.updateMany({
         where: { id: schedule.id, isActive: true, nextRunAt: schedule.nextRunAt },
         data: { nextRunAt: claimUntil },
@@ -142,7 +148,7 @@ export async function GET(req: NextRequest) {
       // Rien n'a été remis : l'échéance redevient due (retentée au prochain passage).
       const release = () =>
         prisma.reportSchedule
-          .updateMany({ where: { id: schedule.id, nextRunAt: claimUntil }, data: { nextRunAt: schedule.nextRunAt } })
+          .updateMany({ where: { id: schedule.id, nextRunAt: claimUntil }, data: { nextRunAt: dueDate } })
           .catch((releaseError) => reportError("cron/send-reports.release-failed", releaseError, context));
 
       try {
@@ -173,11 +179,11 @@ export async function GET(req: NextRequest) {
           // 3. Exercice du rapport : A563 — tiré de l'échéance LUE (comme la clé de période),
           // jamais de la date du passage. Toute reprise de la même échéance produit le même
           // exercice, la même période et le même nom de fichier.
-          const year = computeReportYear(schedule.frequency, schedule.nextRunAt);
+          const year = computeReportYear(schedule.frequency, dueDate);
 
           // 4. Générer le rapport consolidé (fusion PDF). Lève si aucune section n'a pu être générée.
           const result = await generateConsolidatedReport(schedule.societyId, schedule.reportTypes, year, {
-            periodLabel: reportScheduleFileLabel(schedule.frequency, schedule.nextRunAt),
+            periodLabel: reportScheduleFileLabel(schedule.frequency, dueDate),
           });
           missingSections = result.failedTypes;
 
@@ -277,7 +283,7 @@ export async function GET(req: NextRequest) {
         // à l'échéance suivante SANS dernier envoi, l'historique note « rien à signaler ».
         if (emptyReport) {
           const moveOn = (where: { id: string; nextRunAt: Date; isActive?: boolean }) =>
-            prisma.reportSchedule.updateMany({ where, data: { nextRunAt: nextRunAfterSend(schedule.frequency, schedule.nextRunAt, now) } });
+            prisma.reportSchedule.updateMany({ where, data: { nextRunAt: nextRunAfterSend(schedule.frequency, dueDate, now) } });
           const moved = await moveOn({ id: schedule.id, nextRunAt: claimUntil, isActive: true });
           if (moved.count === 0) {
             // R15 (17/12/2026), comme A446 : mise en pause pendant la génération — seconde
@@ -318,7 +324,7 @@ export async function GET(req: NextRequest) {
             // passe à la période suivante SANS dater de dernier envoi (aucune réussite).
             await prisma.reportSchedule.updateMany({
               where: { id: schedule.id, nextRunAt: claimUntil },
-              data: { nextRunAt: nextRunAfterSend(schedule.frequency, schedule.nextRunAt, now) },
+              data: { nextRunAt: nextRunAfterSend(schedule.frequency, dueDate, now) },
             });
           } else {
             await release();
@@ -329,7 +335,7 @@ export async function GET(req: NextRequest) {
         const advance = (where: { id: string; nextRunAt: Date; isActive?: boolean }) =>
           prisma.reportSchedule.updateMany({
             where,
-            data: { lastSentAt: now, nextRunAt: nextRunAfterSend(schedule.frequency, schedule.nextRunAt, now) },
+            data: { lastSentAt: now, nextRunAt: nextRunAfterSend(schedule.frequency, dueDate, now) },
           });
         const advanced = await advance({ id: schedule.id, nextRunAt: claimUntil, isActive: true });
         if (advanced.count === 0) {

@@ -382,6 +382,8 @@ describe("report schedule actions", () => {
 
       expect(result).toEqual({ success: true });
       expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledTimes(1);
+      // Relecture R18 : rien n'a changé (déjà active) — aucune entrée de journal en double.
+      expect(createAuditLog).not.toHaveBeenCalled();
     });
 
     it("relecture R17 — fin d'un envoi réservé entre la lecture et l'écriture : relecture et second essai sur la nouvelle échéance", async () => {
