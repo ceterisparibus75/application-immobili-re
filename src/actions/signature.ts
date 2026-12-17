@@ -285,8 +285,14 @@ const SEND_UNCONFIRMED_MESSAGE =
 const PRIOR_SEND_CHECK_FAILED_MESSAGE =
   "Impossible de vérifier auprès de DocuSign qu'un envoi précédent de ce document n'a pas abouti : aucune enveloppe n'a été créée. Réessayez dans quelques minutes.";
 
+const PRIOR_SEND_SEARCH_REFUSED_MESSAGE =
+  "DocuSign refuse la recherche d'un envoi précédent de ce document : aucune enveloppe n'a été créée. Vérifiez dans DocuSign ou contactez le support.";
+
 /** Décisions « Deux libellés » et « Troisième libellé » : échec de la vérification préalable. */
 function priorSendCheckFailedMessage(error: unknown): string {
+  // Relecture R21 : un refus de la recherche est durable, « Réessayez dans
+  // quelques minutes » serait trompeur.
+  if (isDocuSignSearchRefusal(error)) return PRIOR_SEND_SEARCH_REFUSED_MESSAGE;
   if (docuSignFailureNature(error) === "sans_reponse") return PRIOR_SEND_CHECK_FAILED_MESSAGE;
   return `Impossible de vérifier qu'un envoi précédent de ce document n'a pas abouti : ${docuSignOutageLabel(error)}. Aucune enveloppe n'a été créée.`;
 }

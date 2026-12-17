@@ -611,10 +611,16 @@ async function notifyBlockedUncertainSend(
  * recherche d'un envoi sans enveloppe par un refus (403 ou autre 4xx). Ce
  * n'est pas une panne : aucun début de panne, aucun avis ; la réponse de
  * DocuSign termine une éventuelle panne en cours (`statusUnavailableSince`
- * effacé, relecture R15). Le support est prévenu UNE fois par demande :
- * réservation atomique de `blockedNoticeSentAt` (dernier signalement émis
- * pour la demande) là où il est nul — une panne ultérieure (début postérieur)
- * peut toujours donner son avis « Envoi en signature bloqué ».
+ * effacé, relecture R15). Pour une demande `CREATING` (bloquante), le support
+ * est prévenu UNE fois par demande : réservation atomique de
+ * `blockedNoticeSentAt` (dernier signalement émis pour la demande) là où il
+ * est nul — une panne ultérieure (début postérieur) peut toujours donner son
+ * avis « Envoi en signature bloqué ». Limite assumée (décision « Garder,
+ * documenter ») : si un avis « Envoi en signature bloqué » est déjà parti
+ * pour la demande, la colonne est remplie et le refus n'est pas signalé ;
+ * seul le bouton de la fiche le révèle. Une demande `FAILED` (non bloquante,
+ * renvoyable) ne réserve jamais la colonne (relecture R21) : le refus est
+ * seulement journalisé, et le renvoi l'annonce.
  */
 async function recordSearchRefusal(
   request: { id: string; status: SignatureStatus },
@@ -625,8 +631,12 @@ async function recordSearchRefusal(
     where: { id: request.id, status: request.status, envelopeId: null, statusUnavailableSince: { not: null } },
     data: { statusUnavailableSince: null },
   });
+  if (request.status !== "CREATING") {
+    console.error("[retryPendingSignatureWork] recherche refusée par DocuSign (demande non bloquante)", request.id, error);
+    return;
+  }
   const claimed = await prisma.signatureRequest.updateMany({
-    where: { id: request.id, status: request.status, envelopeId: null, blockedNoticeSentAt: null },
+    where: { id: request.id, status: "CREATING", envelopeId: null, blockedNoticeSentAt: null },
     data: { blockedNoticeSentAt: now },
   });
   if (claimed.count === 1) {
@@ -850,14 +860,16 @@ const ENVELOPE_CHECK_SELECT = {
 export async function retryPendingSignatureWork(
   now = new Date(),
   limit = 20,
-  options: { clock?: () => number } = {}
+  options: { clock?: () => number; startedAt?: number } = {}
 ) {
   // Relecture R19 : budget de temps (horloge réelle, `now` pouvant être une
   // date de référence) et arrêt des appels à DocuSign dès la première coupure
   // (délai dépassé, réseau, configuration ou jeton refusés) : les envois
   // incertains restants sont alors traités comme en panne, sans appel.
   const clock = options.clock ?? Date.now;
-  const startedAt = clock();
+  // Relecture R21 : le budget part du début de la route (`startedAt`), pas du
+  // début de la reprise — les tâches qui la précèdent ne mangent pas la marge.
+  const startedAt = options.startedAt ?? clock();
   // `halted` : coupure constatée sur une LECTURE (ou recherche) — arrête les
   // appels du passage. `archiveHalted` : coupure du téléchargement d'un PDF
   // signé — n'arrête que les archivages (relecture R20 : un PDF trop long à

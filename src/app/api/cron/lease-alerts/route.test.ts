@@ -18,8 +18,24 @@ beforeEach(() => {
 });
 
 import { GET } from "./route";
+import { retryPendingSignatureWork } from "@/lib/signature-archive";
 
 describe("GET /api/cron/lease-alerts", () => {
+  it("le budget de la reprise des signatures part du début de la route (relecture R21)", async () => {
+    const routeStart = Date.now();
+    prismaMock.lease.findMany.mockImplementation((async () => {
+      vi.advanceTimersByTime(90_000); // tâches précédentes longues
+      return [];
+    }) as never);
+    const response = await GET(
+      new Request("http://localhost/api/cron/lease-alerts", { headers: { Authorization: "Bearer cron-secret" } }) as never
+    );
+    expect(response.status).toBe(200);
+    const [, , options] = vi.mocked(retryPendingSignatureWork).mock.calls[0] as unknown as [Date, number | undefined, { startedAt: number }];
+    expect(options.startedAt).toBe(routeStart);
+    expect(Date.now() - options.startedAt).toBeGreaterThanOrEqual(90_000);
+  });
+
   it("retourne 500 si CRON_SECRET non configuré", async () => {
     delete process.env.CRON_SECRET;
     const response = await GET(new Request("http://localhost/api/cron/lease-alerts") as never);
