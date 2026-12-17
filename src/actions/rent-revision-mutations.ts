@@ -58,6 +58,7 @@ import {
   REVISION_UNCERTAIN_RETRY_WINDOW_MS,
   computeRevisionRecordGap,
   markDatedDemandProofCheck,
+  proofReferenceDate,
   revisionSendReservationDecision,
   type RevisionProofForRecord,
 } from "@/lib/revision-notification-record";
@@ -1425,25 +1426,20 @@ async function retryUncertainRevisionSend(input: {
     };
   }
 
-  // Relecture R16 (I1) : plusieurs reprises simultanées reçoivent la même réponse de Resend ;
-  // seul l'appelant dont l'écriture conditionnelle a fait passer la preuve de SENDING à SENT
-  // enregistre, classe le courrier et journalise. Les autres s'arrêtent là.
-  if (result.proofTransitioned !== true) {
-    revalidateRevisionPaths(societyId, revision.lease.id);
-    return {
-      success: true,
-      data: {
-        sent: true,
-        letterStored: Boolean(attachments),
-        warning:
-          "Envoi confirmé par la messagerie : il avait déjà été pris en compte (autre reprise simultanée ou confirmation reçue entre-temps). Le locataire ne reçoit qu'un seul courriel. Si « Reprendre l'enregistrement » s'affiche sur la révision, utilisez-le.",
-      },
-    };
-  }
-
-  // Accepté : la révision est mise à jour depuis les preuves (date de référence d'origine).
+  // Relecture R16 (I1), revue R17 (I-B) : plusieurs reprises simultanées, ou le webhook, peuvent
+  // confirmer le même envoi. Le journal « accepté » n'est écrit que par l'appelant dont
+  // l'écriture conditionnelle a fait passer la preuve de SENDING à SENT (ou dont la mise à jour
+  // de la preuve a échoué : la réponse de la messagerie fait foi). TOUS les appelants passent
+  // ensuite par `recordRevisionFromProofs`, qui désigne un seul gagnant pour l'enregistrement,
+  // le classement du courrier et le journal d'enregistrement.
+  const proofUpdateFailed = result.proofTransitioned !== true && Boolean(result.proofError);
+  const confirmedHere = result.proofTransitioned === true || proofUpdateFailed;
   const warnings: string[] = [
-    "Envoi confirmé par la messagerie : le renvoi a repris le même envoi, le locataire ne reçoit qu'un seul courriel.",
+    result.proofTransitioned === true
+      ? "Envoi confirmé par la messagerie : le renvoi a repris le même envoi, le locataire ne reçoit qu'un seul courriel."
+      : proofUpdateFailed
+        ? "Envoi confirmé par la messagerie (le locataire ne reçoit qu'un seul courriel), mais sa preuve d'envoi n'a pas pu être mise à jour : elle reste affichée « en attente » jusqu'à la confirmation de la messagerie."
+        : "Envoi confirmé par la messagerie : sa confirmation avait déjà été reçue (autre reprise simultanée ou avis de la messagerie). Le locataire ne reçoit qu'un seul courriel.",
   ];
   let recordPending = false;
   try {
@@ -1456,46 +1452,41 @@ async function retryUncertainRevisionSend(input: {
       p.id === proof.id && !p.providerMessageId ? { ...p, providerMessageId: result.emailId ?? "accepte" } : { ...p },
     );
     const recorded = await recordRevisionFromProofs({ societyId, userId, revision, proofs });
-    if (!recorded.success) warnings.push(recorded.error ?? "");
-    else if (recorded.data?.warning) warnings.push(recorded.data.warning);
+    if (!recorded.success) {
+      warnings.push(recorded.error ?? "");
+      recordPending = true;
+    } else if (recorded.data?.concurrent) {
+      warnings.push("Son enregistrement est en cours par une autre action : actualisez la page dans quelques instants.");
+    } else if (recorded.data?.warning) {
+      warnings.push(recorded.data.warning);
+    } else if (!recorded.data?.updated && !confirmedHere) {
+      warnings.push("La révision était déjà à jour.");
+    }
   } catch (error) {
     console.error("[sendRevisionNotification] Renvoi accepté, enregistrement non abouti :", error);
     recordPending = true;
   }
-  if (attachments) {
+  if (confirmedHere) {
     try {
-      await fileRevisionLetterDocument({
+      await createAuditLog({
         societyId,
-        leaseId: revision.lease.id,
-        tenantId: revision.lease.tenantId,
-        fileName: attachments[0].filename,
-        storagePath: attachments[0].storagePath,
-        fileSize: attachments[0].content.length,
-        description: `Courrier de révision de loyer envoyé par email le ${formatDateFr(proof.sentAt)} (envoi confirmé le ${formatDateFr(new Date())})`,
+        userId,
+        action: "SEND_EMAIL",
+        entity: "RentRevision",
+        entityId: revision.id,
+        details: {
+          to: proof.recipientEmail,
+          type: "REVISION_NOTIFICATION",
+          outcome: "accepted",
+          retryOfProofId: proof.id,
+          resendEmailId: result.emailId ?? null,
+          proofUpdateFailed,
+          recordPending,
+        },
       });
     } catch (error) {
-      console.error("[sendRevisionNotification] Courriel envoyé, courrier non classé dans les documents :", error);
-      warnings.push("Le courrier envoyé n'a pas pu être classé dans les documents ; il reste joint à la preuve d'envoi.");
+      console.error("[sendRevisionNotification] Journal d'audit non écrit :", error);
     }
-  }
-  try {
-    await createAuditLog({
-      societyId,
-      userId,
-      action: "SEND_EMAIL",
-      entity: "RentRevision",
-      entityId: revision.id,
-      details: {
-        to: proof.recipientEmail,
-        type: "REVISION_NOTIFICATION",
-        outcome: "accepted",
-        retryOfProofId: proof.id,
-        resendEmailId: result.emailId ?? null,
-        recordPending,
-      },
-    });
-  } catch (error) {
-    console.error("[sendRevisionNotification] Journal d'audit non écrit :", error);
   }
   revalidateRevisionPaths(societyId, revision.lease.id);
   if (recordPending) {
@@ -1661,7 +1652,14 @@ export async function resumeRevisionNotificationRecord(
       }
     }
 
-    return await recordRevisionFromProofs({ societyId, userId: context.userId, revision, proofs });
+    const recorded = await recordRevisionFromProofs({ societyId, userId: context.userId, revision, proofs });
+    if (recorded.success && recorded.data?.concurrent) {
+      return {
+        success: true,
+        data: { updated: false, warning: "L'enregistrement de cet envoi est déjà en cours par une autre action : actualisez la page dans quelques instants." },
+      };
+    }
+    return recorded;
   } catch (error) {
     return handleActionError(error, "resumeRevisionNotificationRecord", "Erreur lors de la reprise de l'enregistrement");
   }
@@ -1678,7 +1676,7 @@ async function recordRevisionFromProofs(input: {
   userId: string;
   revision: RevisionLetterRecord;
   proofs: RevisionProofForRecord[];
-}): Promise<ActionResult<{ updated: boolean; warning?: string }>> {
+}): Promise<ActionResult<{ updated: boolean; warning?: string; concurrent?: boolean }>> {
   const { societyId, revision, proofs } = input;
   const regime = resolveIndexationRegime(revision.lease);
   const context = { userId: input.userId };
@@ -1703,6 +1701,49 @@ async function recordRevisionFromProofs(input: {
   let updated = false;
   let datedDemandReason: string | null = null;
   let invoices: DatedDemandInvoice[] = [];
+  let filingWarning: string | null = null;
+  // Relecture R17 (I-B) : le courrier envoyé est classé dans la GED par cette fonction, quel
+  // que soit le chemin de la confirmation (reprise, webhook puis « Reprendre l'enregistrement »).
+  // Un seul appelant l'emporte : l'écriture conditionnelle de `notificationFileUrl` (encore à
+  // la valeur lue) le désigne ; il classe le courrier, écrit la demande et journalise. Un appel
+  // concurrent qui la perd s'arrête là, sans rien écrire (un seul document, un seul journal).
+  if (gap.fileUrl) {
+    const letterProof = [...proofs].reverse().find((p) => p.attachmentStoragePath === gap.fileUrl) ?? null;
+    const content = await downloadRevisionLetterFile(societyId, gap.fileUrl);
+    if (!content) {
+      // Courrier illisible : rien n'est rattaché, une reprise ultérieure pourra le classer.
+      filingWarning = "Le courrier envoyé n'a pas pu être relu dans le stockage : il n'est ni rattaché à la révision ni classé dans les documents ; « Reprendre l'enregistrement » réessaiera.";
+    } else {
+      const claimed = await prisma.rentRevision.updateMany({
+        where: { id: revision.id, notificationFileUrl: revision.notificationFileUrl },
+        data: { notificationFileUrl: gap.fileUrl },
+      });
+      if ((claimed?.count ?? 0) !== 1) {
+        return { success: true, data: { updated: false, concurrent: true } };
+      }
+      updated = true;
+      const evidence = (letterProof?.evidence ?? {}) as Record<string, unknown>;
+      const fileName =
+        typeof evidence.pdfFileName === "string" && evidence.pdfFileName
+          ? evidence.pdfFileName
+          : (gap.fileUrl.split("/").pop() ?? "courrier-revision.pdf");
+      const sentOn = letterProof ? (proofReferenceDate(letterProof.evidence) ?? letterProof.sentAt) : new Date();
+      try {
+        await fileRevisionLetterDocument({
+          societyId,
+          leaseId: revision.lease.id,
+          tenantId: revision.lease.tenantId,
+          fileName,
+          storagePath: gap.fileUrl,
+          fileSize: content.length,
+          description: `Courrier de révision de loyer envoyé par email le ${formatDateFr(sentOn)}`,
+        });
+      } catch (error) {
+        console.error("[recordRevisionFromProofs] Courrier non classé dans les documents :", error);
+        filingWarning = "Le courrier envoyé n'a pas pu être classé dans les documents ; il reste joint à la preuve d'envoi.";
+      }
+    }
+  }
   if (gap.demand?.datedDemand) {
     // Nouvelle demande datée (décision B du 17/12/2026) : date de demande ET date d'effet.
     const applied = await applyDatedDemandWithRegularization(societyId, {
@@ -1714,19 +1755,22 @@ async function recordRevisionFromProofs(input: {
       proofId: gap.demand.proofId,
       newRentHT: revision.newRentHT,
     });
-    updated = applied.written;
-    if (!applied.written) datedDemandReason = applied.reason ?? "La révision a changé depuis l'envoi.";
-    else invoices = applied.invoices;
+    if (applied.written) {
+      updated = true;
+      invoices = applied.invoices;
+    } else if (!(await demandAlreadyRecorded(revision.id, gap.demand.notifiedAt))) {
+      datedDemandReason = applied.reason ?? "La révision a changé depuis l'envoi.";
+    }
   } else if (gap.demand) {
     const written = await prisma.rentRevision.updateMany({
       where: { id: revision.id, notifiedAt: null },
       data: { notifiedAt: gap.demand.notifiedAt, notificationProofId: gap.demand.proofId },
     });
-    updated = (written?.count ?? 0) > 0;
+    if ((written?.count ?? 0) > 0) updated = true;
   }
-  if (gap.fileUrl) {
-    await prisma.rentRevision.update({ where: { id: revision.id }, data: { notificationFileUrl: gap.fileUrl } });
-    updated = true;
+  // Rien d'écrit (demande enregistrée entre-temps par un autre appel) : aucun journal.
+  if (!updated && !datedDemandReason) {
+    return { success: true, data: { updated: false, ...(filingWarning ? { warning: filingWarning } : {}) } };
   }
 
   await createAuditLog({
@@ -1769,5 +1813,12 @@ async function recordRevisionFromProofs(input: {
           .filter(Boolean)
           .join(" ")
       : gap.demandConflict;
-  return { success: true, data: { updated, ...(warning ? { warning } : {}) } };
+  const allWarnings = [warning, filingWarning].filter(Boolean).join(" ");
+  return { success: true, data: { updated, ...(allWarnings ? { warning: allWarnings } : {}) } };
+}
+
+/** La demande datée de `notifiedAt` est-elle déjà enregistrée (par un appel concurrent) ? */
+async function demandAlreadyRecorded(revisionId: string, notifiedAt: Date): Promise<boolean> {
+  const current = await prisma.rentRevision.findFirst({ where: { id: revisionId }, select: { notifiedAt: true } });
+  return Boolean(current?.notifiedAt && current.notifiedAt.getTime() === notifiedAt.getTime());
 }

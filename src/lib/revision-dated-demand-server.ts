@@ -225,9 +225,9 @@ export type DatedDemandInvoice = {
   periodEnd: Date | null;
   /** Montant facturé (TTC). */
   billedTTC: number;
-  /** Montant dû après la nouvelle date d'effet (facturé moins l'écart dû à la révision), ou null. */
+  /** Montant dû après la nouvelle date d'effet (recalcul du moteur des appels), ou null. */
   dueTTC: number | null;
-  /** Facturé moins dû (TTC), limité à l'effet du déplacement de la date d'effet. Null si non calculable. */
+  /** Facturé moins dû après révision (TTC) : positif = trop facturé, négatif = reste dû. Null si non calculable. */
   gapTTC: number | null;
   /** Un avoir émis existe déjà pour cet appel : l'écart est à vérifier (il n'est pas déduit). */
   hasCreditNote: boolean;
@@ -241,8 +241,6 @@ type InvoiceSnapshot = {
   periodStart: Date | null;
   periodEnd: Date | null;
   totalTTC: number;
-  /** Montant recalculé AVANT l'écriture (révision à l'ancienne date d'effet). */
-  dueBeforeTTC: number | null;
 };
 
 async function draftTTC(societyId: string, leaseId: string, periodStart: Date | null, periodEnd: Date | null): Promise<number | null> {
@@ -253,8 +251,8 @@ async function draftTTC(societyId: string, leaseId: string, periodStart: Date | 
 }
 
 /**
- * Relevé des appels émis AVANT l'écriture de la nouvelle date d'effet (relecture R16 m5) :
- * montant recalculé par le moteur des appels à l'ancienne date d'effet.
+ * Relevé des appels émis depuis l'ancienne date d'effet, fait AVANT l'écriture de la nouvelle
+ * (la sélection porte sur l'ancienne date d'effet).
  */
 async function snapshotDatedDemandInvoices(input: {
   societyId: string;
@@ -273,22 +271,19 @@ async function snapshotDatedDemandInvoices(input: {
     orderBy: { periodStart: "asc" },
     select: { id: true, invoiceNumber: true, periodStart: true, periodEnd: true, totalTTC: true },
   });
-  const snapshot: InvoiceSnapshot[] = [];
-  for (const invoice of invoices) {
-    snapshot.push({ ...invoice, dueBeforeTTC: await draftTTC(input.societyId, input.leaseId, invoice.periodStart, invoice.periodEnd) });
-  }
-  return snapshot;
+  return invoices;
 }
 
 /**
  * Appels « à régulariser » APRÈS l'écriture (décision « Signaler à régulariser » du
  * 17/12/2026 ; relecture R16 m5) : le loyer révisé n'est dû qu'à compter de la demande
- * (art. 17-1, I de la loi du 6 juillet 1989). Pour chaque appel émis depuis l'ancienne date
- * d'effet, l'écart est la différence entre le montant recalculé à l'ancienne date d'effet
- * (relevé avant l'écriture) et celui recalculé à la nouvelle : seul l'effet de la révision
- * compte (une ligne ajoutée à la main ou une provision modifiée n'apparaît pas comme un écart).
- * Montant dû affiché = facturé moins cet écart. Un avoir déjà émis pour l'appel est signalé,
- * jamais déduit. Aucune facture n'est modifiée.
+ * (art. 17-1, I de la loi du 6 juillet 1989). Décision « Facturé moins dû après » de
+ * l'utilisateur du 17/12/2026 (relecture R17, remplace le calcul avant/après de R16) : pour
+ * chaque appel émis depuis l'ancienne date d'effet, l'écart est le montant facturé moins le
+ * montant recalculé par le moteur des appels à la nouvelle date d'effet. Juste quel que soit
+ * le loyer auquel l'appel a été émis ; les lignes ajoutées à la main sur l'appel entrent dans
+ * l'écart. Un avoir déjà émis pour l'appel est signalé, jamais déduit. Aucune facture n'est
+ * modifiée.
  */
 async function regularizationFromSnapshot(
   societyId: string,
@@ -304,7 +299,7 @@ async function regularizationFromSnapshot(
   const result: DatedDemandInvoice[] = [];
   for (const invoice of snapshot) {
     const dueAfter = await draftTTC(societyId, leaseId, invoice.periodStart, invoice.periodEnd);
-    const gapTTC = invoice.dueBeforeTTC === null || dueAfter === null ? null : round2(invoice.dueBeforeTTC - dueAfter);
+    const gapTTC = dueAfter === null ? null : round2(invoice.totalTTC - dueAfter);
     if (gapTTC !== null && Math.abs(gapTTC) < 0.01) continue;
     result.push({
       id: invoice.id,
@@ -312,7 +307,7 @@ async function regularizationFromSnapshot(
       periodStart: invoice.periodStart,
       periodEnd: invoice.periodEnd,
       billedTTC: invoice.totalTTC,
-      dueTTC: gapTTC === null ? null : round2(invoice.totalTTC - gapTTC),
+      dueTTC: dueAfter,
       gapTTC,
       hasCreditNote: credited.has(invoice.id),
     });
@@ -321,8 +316,8 @@ async function regularizationFromSnapshot(
 }
 
 /**
- * Écrit la nouvelle demande datée (`applyDatedDemand`) entre deux relevés des appels émis
- * (avant / après), pour chiffrer les appels « à régulariser » (relecture R16 m5). Une panne
+ * Écrit la nouvelle demande datée (`applyDatedDemand`) après avoir relevé les appels émis
+ * depuis l'ancienne date d'effet, puis chiffre ceux « à régulariser » (facturé moins dû après). Une panne
  * des relevés n'empêche jamais l'écriture (liste vide, journalisée).
  */
 export async function applyDatedDemandWithRegularization(
@@ -362,7 +357,8 @@ export function datedDemandRegularizationMessage(
     const credit = i.hasCreditNote ? ", un avoir a déjà été émis pour cet appel : écart à vérifier" : "";
     if (i.gapTTC === null || i.dueTTC === null) return `${label} (facturé ${formatEuro(i.billedTTC)} TTC, montant dû non calculable${credit})`;
     const sign = i.gapTTC > 0 ? "+" : "−";
-    return `${label} (facturé ${formatEuro(i.billedTTC)}, dû ${formatEuro(i.dueTTC)}, écart ${sign}${formatEuro(Math.abs(i.gapTTC))} TTC${credit})`;
+    const meaning = i.gapTTC > 0 ? "trop facturé" : "reste dû";
+    return `${label} (facturé ${formatEuro(i.billedTTC)}, dû ${formatEuro(i.dueTTC)}, écart ${sign}${formatEuro(Math.abs(i.gapTTC))} TTC : ${meaning} ${formatEuro(Math.abs(i.gapTTC))}${credit})`;
   });
   const total = invoices.reduce((sum, i) => sum + (i.gapTTC ?? 0), 0);
   return (

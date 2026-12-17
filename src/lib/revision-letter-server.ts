@@ -253,7 +253,11 @@ export async function uploadRevisionLetter(input: {
   }
 }
 
-/** Classe dans la GED le courrier d'un envoi ACCEPTÉ par la messagerie. */
+/**
+ * Classe dans la GED le courrier d'un envoi ACCEPTÉ par la messagerie. Idempotent par chemin
+ * de stockage (relecture R17) : un courrier déjà classé n'est pas classé une seconde fois
+ * (envoi d'origine, reprise « Renvoyer », « Reprendre l'enregistrement »).
+ */
 export async function fileRevisionLetterDocument(input: {
   societyId: string;
   leaseId: string;
@@ -263,6 +267,11 @@ export async function fileRevisionLetterDocument(input: {
   fileSize: number;
   description: string;
 }): Promise<string> {
+  const existing = await prisma.document.findFirst({
+    where: { societyId: input.societyId, storagePath: input.storagePath },
+    select: { id: true },
+  });
+  if (existing) return existing.id;
   const document = await prisma.document.create({
     data: {
       societyId: input.societyId,

@@ -391,7 +391,7 @@ export type SendMailOptions = {
    */
   reservedProofId?: string;
   /**
-   * Reprise d'un envoi à l'issue incertaine (« Renvoyer » dans les 24 heures, décision du
+   * Reprise d'un envoi à l'issue incertaine (« Renvoyer » dans les 23 heures, décision du
    * 17/12/2026, relecture R15) : la preuve existe et a déjà été complétée ; le courriel part
    * avec LA MÊME clé d'idempotence (`mygestia-proof-<id>`) et le même contenu, pour que
    * Resend écarte le doublon si le premier envoi est parti. Aucune preuve n'est créée ni
@@ -817,7 +817,7 @@ export async function sendRevisionNotificationEmail(
 }
 
 /**
- * « Renvoyer » un envoi de révision à l'issue incertaine, dans les 24 heures (décision du
+ * « Renvoyer » un envoi de révision à l'issue incertaine, dans les 23 heures (décision du
  * 17/12/2026, relecture R15) : renvoie EXACTEMENT le courriel d'origine (destinataire, objet,
  * HTML conservé sur la preuve, réponse à, copies, pièce jointe relue dans le stockage) avec la
  * même clé d'idempotence : Resend écarte le doublon si le premier est parti.
