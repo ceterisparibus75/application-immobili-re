@@ -30,6 +30,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
+  fileRevisionLetter,
   markRevisionNotified,
   previewRevisionDatedDemand,
   recalculateRevision,
@@ -105,6 +106,8 @@ export type RevisionActionTarget = {
   notificationFileUrl: string | null;
   /** Envoi accepté non reflété par la révision (calculé côté serveur depuis les preuves d'envoi) */
   notificationRecordPending?: boolean;
+  /** Courrier envoyé rattaché mais absent des documents (relecture R19). */
+  letterToFile?: boolean;
   /**
    * Validée, effet passé sans demande enregistrée : alerte. Habitation : l'envoi vaut nouvelle
    * demande datée (décision B du 17/12/2026) ; triennale : courriel informatif.
@@ -317,6 +320,18 @@ export function RevisionActions({
     }
   }
 
+  async function handleFileLetter() {
+    setBusy("file");
+    const result = await fileRevisionLetter(societyId, revision.id);
+    setBusy(null);
+    if (result.success) {
+      toast.success(result.data?.warning ?? "Courrier classé dans les documents");
+      router.refresh();
+    } else {
+      toast.error(result.error ?? "Classement impossible");
+    }
+  }
+
   async function handleMarkNotified() {
     if (!notifiedDate) {
       toast.error("Indiquez la date de notification");
@@ -364,6 +379,15 @@ export function RevisionActions({
           )}
         </p>
       )}
+      {revision.letterToFile && (
+        <p className="mb-2 flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-soft/50 p-2 text-xs text-warning">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            Courrier à classer dans les documents : le courrier envoyé est rattaché à la révision (lien « Courrier envoyé »)
+            mais n&apos;a pas pu être classé dans les documents du bail et du locataire. Utilisez « Classer le courrier ».
+          </span>
+        </p>
+      )}
       {revision.notificationUncertain && (
         <p className="mb-2 flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-soft/50 p-2 text-xs text-warning">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
@@ -406,6 +430,12 @@ export function RevisionActions({
               Renoncer
             </Button>
           </>
+        )}
+        {revision.letterToFile && (
+          <Button variant="outline" size="sm" className={btn} onClick={handleFileLetter} disabled={busy !== null}>
+            {busy === "file" ? spinner : <FileText className="mr-1 h-3.5 w-3.5" />}
+            Classer le courrier
+          </Button>
         )}
         {showResume && (
           <Button variant="outline" size="sm" className={btn} onClick={handleResumeRecord} disabled={busy !== null}>

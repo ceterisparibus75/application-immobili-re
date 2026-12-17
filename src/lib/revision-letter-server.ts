@@ -253,10 +253,16 @@ export async function uploadRevisionLetter(input: {
   }
 }
 
+/** Espace des verrous consultatifs du classement des courriers (distinct de celui des envois, 74535). */
+const REVISION_LETTER_FILING_LOCK_NAMESPACE = 74536;
+
 /**
- * Classe dans la GED le courrier d'un envoi ACCEPTÉ par la messagerie. Idempotent par chemin
- * de stockage (relecture R17) : un courrier déjà classé n'est pas classé une seconde fois
- * (envoi d'origine, reprise « Renvoyer », « Reprendre l'enregistrement »).
+ * Classe dans la GED le courrier d'un envoi ACCEPTÉ par la messagerie. Idempotent et sans
+ * doublon par chemin de stockage (relectures R17 et R19) : dans une transaction courte, un
+ * verrou consultatif sur le chemin (`pg_advisory_xact_lock(74536, hashtext(société:chemin))`)
+ * sérialise les appels ; un courrier déjà classé sous ce chemin n'est pas classé une seconde
+ * fois (envoi d'origine, reprise « Renvoyer », « Reprendre l'enregistrement », « Classer le
+ * courrier »). Renvoie l'identifiant du document et s'il vient d'être créé.
  */
 export async function fileRevisionLetterDocument(input: {
   societyId: string;
@@ -267,27 +273,63 @@ export async function fileRevisionLetterDocument(input: {
   fileSize: number;
   description: string;
 }): Promise<string> {
-  const existing = await prisma.document.findFirst({
-    where: { societyId: input.societyId, storagePath: input.storagePath },
-    select: { id: true },
-  });
-  if (existing) return existing.id;
-  const document = await prisma.document.create({
-    data: {
-      societyId: input.societyId,
-      leaseId: input.leaseId,
-      tenantId: input.tenantId,
-      fileName: input.fileName,
-      fileUrl: input.storagePath,
-      storagePath: input.storagePath,
-      fileSize: input.fileSize,
-      mimeType: "application/pdf",
-      category: "courrier",
-      description: input.description,
+  return (await fileRevisionLetterDocumentOnce(input)).id;
+}
+
+export async function fileRevisionLetterDocumentOnce(input: {
+  societyId: string;
+  leaseId: string;
+  tenantId: string;
+  fileName: string;
+  storagePath: string;
+  fileSize: number;
+  description: string;
+}): Promise<{ id: string; created: boolean }> {
+  return prisma.$transaction(
+    async (tx) => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REVISION_LETTER_FILING_LOCK_NAMESPACE}::int, hashtext(${`${input.societyId}:${input.storagePath}`}))`;
+      const existing = await tx.document.findFirst({
+        where: { societyId: input.societyId, storagePath: input.storagePath },
+        select: { id: true },
+      });
+      if (existing) return { id: existing.id, created: false };
+      const document = await tx.document.create({
+        data: {
+          societyId: input.societyId,
+          leaseId: input.leaseId,
+          tenantId: input.tenantId,
+          fileName: input.fileName,
+          fileUrl: input.storagePath,
+          storagePath: input.storagePath,
+          fileSize: input.fileSize,
+          mimeType: "application/pdf",
+          category: "courrier",
+          description: input.description,
+        },
+        select: { id: true },
+      });
+      return { id: document.id, created: true };
     },
-    select: { id: true },
+    { maxWait: 5_000, timeout: 15_000 },
+  );
+}
+
+/**
+ * Courriers rattachés à une révision (`notificationFileUrl`) mais absents de la GED : état
+ * « courrier à classer » (décision « Indicateur « à classer » » de l'utilisateur du 17/12/2026,
+ * relecture R19), calculé à la lecture, sans colonne. Seuls les chemins des courriers de
+ * révision de la société sont examinés. Renvoie l'ensemble des chemins à classer.
+ */
+export async function revisionLettersToFile(societyId: string, paths: Array<string | null>): Promise<Set<string>> {
+  const prefix = revisionLetterStoragePrefix(societyId);
+  const candidates = [...new Set(paths.filter((p): p is string => typeof p === "string" && p.startsWith(prefix)))];
+  if (candidates.length === 0) return new Set();
+  const filed = await prisma.document.findMany({
+    where: { societyId, storagePath: { in: candidates } },
+    select: { storagePath: true },
   });
-  return document.id;
+  const filedPaths = new Set((filed ?? []).map((d) => d.storagePath));
+  return new Set(candidates.filter((p) => !filedPaths.has(p)));
 }
 
 /**

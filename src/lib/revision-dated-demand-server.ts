@@ -360,11 +360,16 @@ export function datedDemandRegularizationMessage(
     const meaning = i.gapTTC > 0 ? "trop facturé" : "reste dû";
     return `${label} (facturé ${formatEuro(i.billedTTC)}, dû ${formatEuro(i.dueTTC)}, écart ${sign}${formatEuro(Math.abs(i.gapTTC))} TTC : ${meaning} ${formatEuro(Math.abs(i.gapTTC))}${credit})`;
   });
-  const total = invoices.reduce((sum, i) => sum + (i.gapTTC ?? 0), 0);
+  // Relecture R19 (m-4) : les appels qui ont déjà un avoir (écart « à vérifier ») n'entrent pas
+  // dans l'écart total ; leur nombre est indiqué à part.
+  const total = invoices.reduce((sum, i) => sum + (i.hasCreditNote ? 0 : (i.gapTTC ?? 0)), 0);
+  const credited = invoices.filter((i) => i.hasCreditNote).length;
   return (
     `${invoices.length} appel(s) de loyer émis depuis le ${formatDateFr(plan.previousEffectiveDate)} sont à régulariser : ` +
     `le loyer révisé n'est dû qu'à compter de la demande (${formatDateFr(plan.effectiveDate)}). ${items.join(" ; ")}.` +
-    (Math.abs(total) >= 0.01 ? ` Écart total (facturé moins dû) : ${total > 0 ? "+" : "−"}${formatEuro(Math.abs(round2(total)))} TTC.` : "") +
+    (Math.abs(total) >= 0.01
+      ? ` Écart total (facturé moins dû)${credited > 0 ? `, hors ${credited} appel(s) ayant déjà un avoir, à vérifier à part` : ""} : ${total > 0 ? "+" : "−"}${formatEuro(Math.abs(round2(total)))} TTC.`
+      : "") +
     ` Aucune correction automatique : voir « Impact facturation ».`
   );
 }

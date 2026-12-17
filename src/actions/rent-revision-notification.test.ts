@@ -52,6 +52,7 @@ vi.mock("@supabase/supabase-js", () => ({
 }))
 
 import {
+  fileRevisionLetter,
   markRevisionNotified,
   previewRevisionDatedDemand,
   resumeRevisionNotificationRecord,
@@ -61,6 +62,7 @@ import { getSocietyRevisions } from "./rent-revision-list"
 import { computeValidatedEffectiveDate } from "@/lib/rent-revision-proposal"
 import { REVISION_SEND_RESERVATION_SUBJECT } from "@/lib/revision-notification-record"
 import { createAuditLog } from "@/lib/audit"
+import { datedDemandRegularizationMessage } from "@/lib/revision-dated-demand-server"
 
 const REVISION_ID = "clh3x2z4k0000qh8g7z1y2v3t"
 const LEASE_ID = "clh3x2z4k0001qh8g7z1y2v3t"
@@ -835,6 +837,33 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
     expect(r.data![0].lastAcceptedSendAt).toBeNull()
     expect(r.data![0].notificationRecordPending).toBe(false)
   })
+
+  it("liste (R19) : courrier rattaché absent des documents : « à classer » ; classé : non", async () => {
+    vi.useRealTimers()
+    const row = (id: string, path: string) => ({
+      id, status: "PROPOSEE", scheduledDate: d(2026, 7, 1), effectiveDate: d(2026, 7, 1), previousRentHT: 1000, newRentHT: 1040,
+      indexType: "IRL", baseIndexValue: 100, newIndexValue: 104, formula: null, source: null, createdAt: d(2026, 6, 1),
+      notifiedAt: d(2026, 6, 20), notificationFileUrl: path, validatedAt: null, validatedBy: null, rejectedAt: null, rejectedById: null,
+      rejectionReason: null,
+      lease: {
+        id: LEASE_ID, status: "EN_COURS", currentRentHT: 1000, leaseType: "HABITATION", indexationRegime: "LOI_1989",
+        tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
+        lot: { number: "A1", building: { name: "Imm", city: "Paris" } },
+      },
+    })
+    prismaMock.rentRevision.findMany.mockResolvedValue([
+      row("rev-x", "leases/society-1/revisions/2026/a-classer.pdf"),
+      row("rev-y", "leases/society-1/revisions/2026/classe.pdf"),
+    ] as never)
+    prismaMock.document.findMany.mockResolvedValue([{ storagePath: "leases/society-1/revisions/2026/classe.pdf" }] as never)
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never)
+    prismaMock.user.findMany.mockResolvedValue([] as never)
+    mockAuthSession(UserRole.LECTURE)
+    const r = await getSocietyRevisions(SOCIETY_ID, {})
+    const byId = new Map(r.data!.map((x) => [x.id, x.letterToFile]))
+    expect(byId.get("rev-x")).toBe(true)
+    expect(byId.get("rev-y")).toBe(false)
+  })
 })
 
 // Relecture adverse R15 (17/12/2026), scénarios inversés.
@@ -1113,6 +1142,123 @@ describe("R16 — reprises simultanées, « Marquer notifiée », preuve fournie
       expect.objectContaining({ where: { societyId: SOCIETY_ID, storagePath: LETTER_PATH } }),
     )
     expect(prismaMock.document.create).not.toHaveBeenCalled()
+  })
+
+  it("F1 (R19) : classement en panne après le rattachement : courrier « à classer », puis « Reprendre » et « Classer le courrier » le classent une fois", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    storage.files.set(LETTER_PATH, Buffer.from("%PDF origine"))
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([sentProofRow()] as never)
+    const wins = conditionalRevisionWrites()
+    prismaMock.document.create.mockRejectedValueOnce(new Error("base indisponible"))
+    const first = await resumeRevisionNotificationRecord(SOCIETY_ID, REVISION_ID)
+    expect(first.success).toBe(true)
+    expect(first.data?.warning).toContain("Courrier à classer dans les documents")
+    expect(wins).toEqual({ file: 1, demand: 1 })
+    // La révision garde le rattachement : la reprise suivante classe le courrier resté à classer.
+    prismaMock.rentRevision.findFirst.mockResolvedValue(
+      revisionRow({ indexType: "IRL", notifiedAt: new Date("2026-09-10T08:00:00Z"), notificationFileUrl: LETTER_PATH },
+        { leaseType: "HABITATION", indexationRegime: "LOI_1989" }) as never,
+    )
+    prismaMock.document.create.mockResolvedValue({ id: "doc-1" } as never)
+    const second = await resumeRevisionNotificationRecord(SOCIETY_ID, REVISION_ID)
+    expect(second.success).toBe(true)
+    expect(second.data?.warning).toContain("Courrier classé dans les documents")
+    expect(prismaMock.document.create).toHaveBeenCalledTimes(2) // 1 échec, 1 réussite
+    expect(prismaMock.$executeRaw).toHaveBeenCalled() // verrou sur le chemin du courrier
+    // « Classer le courrier » : déjà classé, aucun second document.
+    prismaMock.document.findFirst.mockResolvedValue({ id: "doc-1" } as never)
+    const third = await fileRevisionLetter(SOCIETY_ID, REVISION_ID)
+    expect(third.success).toBe(true)
+    expect(third.data?.filed).toBe(false)
+    expect(prismaMock.document.create).toHaveBeenCalledTimes(2)
+  })
+
+  it("F1 (R19) : « Classer le courrier » classe un courrier resté à classer et le journalise", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(
+      revisionRow({ indexType: "IRL", notifiedAt: new Date("2026-09-10T08:00:00Z"), notificationFileUrl: LETTER_PATH },
+        { leaseType: "HABITATION", indexationRegime: "LOI_1989" }) as never,
+    )
+    storage.files.set(LETTER_PATH, Buffer.from("%PDF origine"))
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([sentProofRow()] as never)
+    const r = await fileRevisionLetter(SOCIETY_ID, REVISION_ID)
+    expect(r.success).toBe(true)
+    expect(r.data?.filed).toBe(true)
+    expect(prismaMock.document.create.mock.calls[0][0]).toMatchObject({ data: { storagePath: LETTER_PATH, fileName: "revision.pdf" } })
+    expect(auditCalls().filter(([e]) => e.details.action === "file_revision_letter")).toHaveLength(1)
+  })
+
+  it("F2 (R19) : « Renvoyer » accepté, classement puis demande en panne : les deux avertissements remontent", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    await retryReadyProof()
+    let status = "SENDING"
+    prismaMock.emailDeliveryProof.findMany.mockImplementation((async () =>
+      status === "SENDING" ? [{ ...uncertainRow("2026-09-10T08:00:00Z"), attachmentStoragePath: LETTER_PATH }] : [sentProofRow()]) as never)
+    retry.mockImplementation(async () => {
+      status = "SENT"
+      return { success: true, emailId: "em-1", proofId: "pu", proofTransitioned: true }
+    })
+    prismaMock.rentRevision.updateMany.mockImplementation((async (args: { where: Record<string, unknown> }) => {
+      if ("notifiedAt" in args.where) throw new Error("panne de la base")
+      return { count: 1 }
+    }) as never)
+    prismaMock.document.create.mockRejectedValueOnce(new Error("base indisponible"))
+    const r = await sendRevisionNotification(SOCIETY_ID, REVISION_ID, { resend: true })
+    expect(r.success).toBe(true)
+    expect(r.data?.recordPending).toBe(true)
+    expect(r.data?.warning).toContain("ne le renvoyez pas")
+    expect(r.data?.warning).toContain("Reprendre l'enregistrement")
+    expect(r.data?.warning).toContain("Courrier à classer dans les documents")
+    expect(auditCalls().filter(([e]) => e.details.action === "resume_notification_record" && e.details.demandError)).toHaveLength(1)
+  })
+
+  it("m-1 (R19) : prise perdue sur un instantané périmé, tout déjà fait : « déjà enregistré », pas « en cours »", async () => {
+    prismaMock.rentRevision.findFirst
+      .mockResolvedValueOnce(habitation() as never)
+      .mockResolvedValue({ notificationFileUrl: LETTER_PATH, notifiedAt: new Date("2026-09-10T08:00:00Z") } as never)
+    storage.files.set(LETTER_PATH, Buffer.from("%PDF origine"))
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([sentProofRow()] as never)
+    prismaMock.rentRevision.updateMany.mockResolvedValue({ count: 0 } as never)
+    const r = await resumeRevisionNotificationRecord(SOCIETY_ID, REVISION_ID)
+    expect(r.success).toBe(true)
+    expect(r.data?.warning).toContain("déjà enregistré")
+    expect(prismaMock.document.create).not.toHaveBeenCalled()
+  })
+
+  it("m-2 (R19) : « Renvoyer » d'un envoi déjà confirmé par le webhook : tentative journalisée à part", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    await retryReadyProof()
+    let calls = 0
+    prismaMock.emailDeliveryProof.findMany.mockImplementation((async () =>
+      ++calls === 1 ? [{ ...uncertainRow("2026-09-10T08:00:00Z"), attachmentStoragePath: LETTER_PATH }] : [sentProofRow()]) as never)
+    retry.mockResolvedValue({ success: true, emailId: "em-1", proofId: "pu", proofTransitioned: false })
+    conditionalRevisionWrites()
+    await sendRevisionNotification(SOCIETY_ID, REVISION_ID, { resend: true })
+    expect(acceptedJournals()).toHaveLength(0)
+    expect(auditCalls().filter(([e]) => e.details.outcome === "accepted_already_confirmed")).toHaveLength(1)
+  })
+
+  it("m-3 (R19) : PDF illisible : demande enregistrée, aucun chemin de courrier inscrit au journal", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([sentProofRow()] as never)
+    conditionalRevisionWrites()
+    const r = await resumeRevisionNotificationRecord(SOCIETY_ID, REVISION_ID)
+    expect(r.success).toBe(true)
+    expect(r.data?.warning).toContain("n'a pas pu être relu")
+    const [journal] = resumeJournals()
+    expect(journal[0].details.notificationFileUrl).toBeNull()
+    expect(journal[0].details.notifiedAt).toBeTruthy()
+  })
+
+  it("m-4 (R19) : l'écart total exclut les appels qui ont déjà un avoir, signalés à part", () => {
+    const msg = datedDemandRegularizationMessage(
+      [
+        { id: "a", invoiceNumber: "AL-09", periodStart: null, periodEnd: null, billedTTC: 1040, dueTTC: 1028, gapTTC: 12, hasCreditNote: true },
+        { id: "b", invoiceNumber: "AL-10", periodStart: null, periodEnd: null, billedTTC: 1090, dueTTC: 1040, gapTTC: 50, hasCreditNote: false },
+      ],
+      { previousEffectiveDate: d(2026, 9, 1), effectiveDate: d(2026, 9, 10) },
+    )
+    expect(msg).toContain("un avoir a déjà été émis pour cet appel : écart à vérifier")
+    expect(msg).toContain("Écart total (facturé moins dû), hors 1 appel(s) ayant déjà un avoir, à vérifier à part : +50,00 € TTC")
   })
 
   it("m-d (R17) : mise à jour de la preuve en échec après acceptation : enregistrement fait, jamais « déjà pris en compte »", async () => {
