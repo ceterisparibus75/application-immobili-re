@@ -608,3 +608,24 @@ describe("décisions D2 et D3 (17/12/2026) — synchronisation fiche par fiche, 
     expect(data.contact.find((c) => c.id === "fiche-z")?.email).toBe("z@exemple.fr");
   });
 });
+
+describe("relecture R19 — bilan de la synchronisation", () => {
+  it("fiche cochée dont le locataire a été fusionné entre l'annonce et la réponse : non modifiée, signalée (noLongerLinked)", async () => {
+    const data = db();
+    data.contact[0].email = null; // divergence annoncée sur la fiche de « a »
+    const announced = { contactId: CONTACT_A, fields: [{ field: "email" as const, current: null, next: "a@exemple.fr" }] };
+    expect((await mergeTenants("s", "a", "b")).success).toBe(true); // fusion entre l'annonce et la réponse
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [announced], keep: [], deactivate: [] } });
+    expect(result.data).toMatchObject({ replaced: 0, noLongerLinked: [{ contactId: CONTACT_A, name: "Jean Test" }] });
+    expect(data.contact.find((c) => c.id === CONTACT_A)?.email).toBeNull();
+  });
+
+  it("les fiches gardées renvoyées à chaque réponse sont comptées une fois (total, pas incrément)", async () => {
+    const data = db();
+    data.contact[0].email = null;
+    data.contact[1].phone = "06 00 00 00 00";
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [CONTACT_A, CONTACT_B], deactivate: [] } });
+    expect(result.data?.kept).toBe(2);
+  });
+});
+

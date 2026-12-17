@@ -601,8 +601,18 @@ export type SyncTenantsToContactsResult = {
   updated: number;
   /** Fiches cochées dont les valeurs ont été remplacées par celles du locataire. */
   replaced: number;
-  /** Fiches annoncées laissées décochées : gardées telles quelles. */
+  /**
+   * Fiches gardées telles quelles : toutes celles de `confirmation.keep` encore
+   * divergentes (le client y renvoie à chaque réponse les fiches gardées aux
+   * annonces précédentes : total, pas un incrément).
+   */
   kept: number;
+  /**
+   * Fiches cochées non modifiées parce qu'elles ne sont plus liées à un
+   * locataire actif de la société (locataire fusionné ou archivé entre
+   * l'annonce et la réponse) — signalées dans le bilan.
+   */
+  noLongerLinked: PendingContactDeactivation[];
   /** Fiches de locataires archivés retirées de l'annuaire actif (A589). */
   deactivated: number;
   /**
@@ -733,7 +743,7 @@ export async function syncTenantsToContacts(
       return {
         success: true,
         data: {
-          created: 0, pendingCreations: toCreate.length, updated: 0, replaced: 0, kept: 0, deactivated: 0,
+          created: 0, pendingCreations: toCreate.length, updated: 0, replaced: 0, kept: 0, noLongerLinked: [], deactivated: 0,
           pendingOverwrites: divergent.map(announcementOf),
           pendingDeactivations: staleAnnouncements,
           changedSinceAnnouncement: false,
@@ -756,6 +766,7 @@ export async function syncTenantsToContacts(
     const replaceById = new Map((confirmation?.replace ?? []).map((r) => [r.contactId, r]));
     const keepIds = new Set(confirmation?.keep ?? []);
     const reannounce: PendingContactOverwrite[] = [];
+    const noLongerLinked: PendingContactDeactivation[] = [];
     let replaced = 0;
     let kept = 0;
     for (const item of divergent) {
@@ -767,6 +778,8 @@ export async function syncTenantsToContacts(
           updated++;
         } else if (outcome.status === "changee") {
           reannounce.push(outcome.pending);
+        } else {
+          noLongerLinked.push({ contactId: item.contact.id, name: item.contact.name });
         }
       } else if (keepIds.has(item.contact.id)) {
         // Gardée telle quelle ; seul l'état actif suit le locataire.
@@ -779,6 +792,18 @@ export async function syncTenantsToContacts(
         // Divergence apparue depuis l'annonce : annoncée, rien n'est remplacé.
         reannounce.push(announcementOf(item));
       }
+    }
+    // Fiches cochées dont le locataire a été fusionné ou archivé avant cette
+    // lecture : absentes des fiches divergentes, signalées dans le bilan
+    // (seulement celles de locataires archivés de la société).
+    const seen = new Set(divergent.map((d) => d.contact.id));
+    const unseen = [...replaceById.keys()].filter((id) => !seen.has(id));
+    if (unseen.length > 0 && archivedIds.length > 0) {
+      const gone = (await prisma.contact.findMany({
+        where: { id: { in: unseen }, tenantId: { in: archivedIds } },
+        select: { id: true, name: true },
+      })) ?? [];
+      for (const c of gone) noLongerLinked.push({ contactId: c.id, name: c.name });
     }
 
     // Retraits : seulement ceux annoncés ; ceux apparus depuis sont annoncés.
@@ -804,6 +829,7 @@ export async function syncTenantsToContacts(
         updated,
         replaced,
         kept,
+        noLongerLinked,
         deactivated,
         pendingOverwrites: reannounce,
         pendingDeactivations: newRemovals,

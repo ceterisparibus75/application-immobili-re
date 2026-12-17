@@ -26,7 +26,7 @@ function result(overrides: Record<string, unknown>) {
     success: true,
     data: {
       created: 0, pendingCreations: 0, updated: 0, replaced: 0, kept: 0, deactivated: 0,
-      pendingOverwrites: [], pendingDeactivations: [], changedSinceAnnouncement: false,
+      pendingOverwrites: [], pendingDeactivations: [], noLongerLinked: [], changedSinceAnnouncement: false,
       ...overrides,
     },
   };
@@ -96,7 +96,8 @@ describe("« Synchroniser les locataires » — fiche par fiche (décisions D2 e
     sync
       .mockResolvedValueOnce(result({ pendingOverwrites: [FICHE_1, FICHE_2] }))
       .mockResolvedValueOnce(result({ kept: 1, changedSinceAnnouncement: true, pendingOverwrites: [changed] }))
-      .mockResolvedValueOnce(result({ updated: 1, replaced: 1 }));
+      // Total des fiches gardées (c2, renvoyée à chaque réponse).
+      .mockResolvedValueOnce(result({ updated: 1, replaced: 1, kept: 1 }));
     renderButton();
     fireEvent.click(await screen.findByRole("checkbox", { name: "Remplacer les valeurs de la fiche Jean Test" }));
     fireEvent.click(screen.getByRole("button", { name: "Synchroniser et remplacer 1 fiche" }));
@@ -126,4 +127,26 @@ describe("« Synchroniser les locataires » — fiche par fiche (décisions D2 e
     expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(sync).toHaveBeenCalledTimes(1);
   });
+
+  it("relecture R19 : fiches gardées sur deux tours comptées une seule fois ; fiche plus liée à un locataire actif signalée", async () => {
+    const FICHE_3 = { ...FICHE_1, contactId: "c3", name: "Paul Exemple" };
+    sync
+      .mockResolvedValueOnce(result({ pendingOverwrites: [FICHE_1, FICHE_2, FICHE_3] }))
+      // Tour 1 : c1 cochée mais son locataire a été fusionné ; c2 gardée ; c3 réannoncée.
+      .mockResolvedValueOnce(result({ kept: 1, noLongerLinked: [{ contactId: "c1", name: "Jean Test" }], changedSinceAnnouncement: true, pendingOverwrites: [FICHE_3] }))
+      // Tour 2 : c3 gardée aussi ; le serveur renvoie le total des fiches gardées (c2, c3).
+      .mockResolvedValueOnce(result({ kept: 2 }));
+    renderButton();
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Remplacer les valeurs de la fiche Jean Test" }));
+    fireEvent.click(screen.getByRole("button", { name: "Synchroniser et remplacer 1 fiche" }));
+    await screen.findByRole("dialog", { name: "Des fiches ont changé depuis l'annonce" });
+    fireEvent.click(screen.getByRole("button", { name: "Synchroniser" }));
+    await waitFor(() => expect(sync).toHaveBeenLastCalledWith("s", { confirmation: { replace: [], keep: ["c2", "c3"], deactivate: [] } }));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith(
+        "2 gardées telles quelles, 1 fiche cochée non modifiée car plus liée à un locataire actif (fusionné ou archivé entre-temps) : Jean Test",
+      ),
+    );
+  });
 });
+
