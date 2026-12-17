@@ -4,8 +4,11 @@
 -- À exécuter par l'utilisateur dans Supabase › SQL Editor, seulement si la section 1 de
 -- scripts/20261216_controle_planifications_societes_inactives.sql renvoie plus de 0.
 -- Idempotent : une seconde exécution ne modifie aucune ligne. Aucune suppression ; seul
--- « isActive » passe à false (la prochaine échéance est recalculée si la planification
--- est un jour réactivée, `updateReportSchedule`). Aucun changement de schéma.
+-- « isActive » passe à false. Si la planification est un jour réactivée
+-- (`updateReportSchedule`, décision du 17/12/2026 « Rattraper la période ») : une échéance
+-- manquée de la période en cours est gardée et le rapport part au passage suivant ; les
+-- périodes antérieures sont sautées (échéance ramenée au 1er de la période en cours).
+-- Aucun changement de schéma.
 
 SET lock_timeout = '5s';
 
