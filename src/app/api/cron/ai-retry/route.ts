@@ -15,6 +15,18 @@ import { cronJsonResponse } from "@/lib/cron-result";
 
 export const maxDuration = 300; // 5 minutes max
 
+/** Refus de la route d'analyse qui ne sont pas des échecs (`runDocumentAiReading`). */
+const SKIP_CODES = new Set<string | null>(["SUPERSEDED", "ALREADY_READ"]);
+
+async function responseCode(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.json()) as { code?: unknown };
+    return typeof body.code === "string" ? body.code : null;
+  } catch {
+    return null;
+  }
+}
+
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
   if (!env.CRON_SECRET) {
@@ -46,6 +58,7 @@ export async function GET(req: NextRequest) {
     const appUrl = env.AUTH_URL ?? "http://localhost:3000";
     let retried = 0;
     let failed = 0;
+    let skipped = 0;
 
     for (const doc of failedDocs) {
       const attemptStartedAt = new Date();
@@ -61,6 +74,11 @@ export async function GET(req: NextRequest) {
         if (res.ok) {
           reachedRoute = true;
           retried++;
+        } else if (res.status === 409 && SKIP_CODES.has(await responseCode(res))) {
+          // Revue R17 (M3) : version remplacée ou document déjà lu entre la sélection
+          // et l'appel — la route a répondu, rien à faire : ni échec ni essai compté.
+          reachedRoute = true;
+          skipped++;
         } else {
           failed++;
           console.error(`[cron/ai-retry] Doc ${doc.id} failed:`, res.status);
@@ -86,7 +104,7 @@ export async function GET(req: NextRequest) {
     }
 
     // A248 : tout en échec → HTTP 500, échec partiel → HTTP 207.
-    return cronJsonResponse({ total: failedDocs.length, retried, failed }, { succeeded: retried, failed });
+    return cronJsonResponse({ total: failedDocs.length, retried, failed, skipped }, { succeeded: retried, failed });
   } catch (error) {
     console.error("[cron/ai-retry]", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

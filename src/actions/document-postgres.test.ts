@@ -1,0 +1,144 @@
+// @vitest-environment node
+// Revue R17 (17/12/2026) : comportement réel sur PostgreSQL embarqué (PGlite, toutes
+// les migrations appliquées) de la modification d'une fiche sous valeurs attendues
+// (B1, I1) et des deux requêtes SQL de la GED (M5) : recherche dans le texte de la
+// dernière version et sélection de la reprise horaire des lectures IA.
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
+import type { PgliteDatabase } from "@/test/pglite-database";
+
+const holder = vi.hoisted(() => ({ prisma: null as unknown }));
+vi.mock("@/lib/prisma", () => ({
+  get prisma() {
+    return holder.prisma;
+  },
+}));
+vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
+vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
+vi.mock("@/lib/action-society", () => ({
+  requireSocietyActionContext: vi.fn(async () => ({ userId: "u1", role: "GESTIONNAIRE" })),
+  getOptionalSocietyActionContext: vi.fn(async () => ({ userId: "u1", role: "GESTIONNAIRE" })),
+  UnauthenticatedActionError: class extends Error {},
+}));
+
+import { createPgliteDatabase } from "@/test/pglite-database";
+import { updateDocument } from "./document";
+import { documentContentSearchSql } from "@/lib/document-content-search";
+import { aiRetryCandidatesSql } from "@/lib/document-ai-retry-candidates";
+
+let pg: PgliteDatabase;
+
+beforeAll(async () => {
+  pg = await createPgliteDatabase();
+  holder.prisma = pg.prisma;
+}, 240_000);
+
+afterAll(async () => {
+  await pg?.close();
+});
+
+type Row = Record<string, unknown>;
+async function insert(row: Row) {
+  const full: Row = { societyId: "s1", fileName: `${row.id}.pdf`, fileUrl: `/f/${row.id}`, ...row };
+  const keys = Object.keys(full);
+  await pg.db.query(
+    `INSERT INTO "Document" (${keys.map((k) => `"${k}"`).join(", ")}) VALUES (${keys.map((_, i) => `$${i + 1}`).join(", ")})`,
+    Object.values(full),
+  );
+}
+async function ids(sql: { text: string; values: unknown[] }) {
+  return (await pg.db.query<{ id: string }>(sql.text, sql.values)).rows.map((r) => r.id).sort();
+}
+
+describe("revue R17 — modification d'une fiche sur PostgreSQL", () => {
+  beforeEach(async () => {
+    await pg.db.exec(`DELETE FROM "Document"`);
+  });
+
+  it("B1 — premier tag d'un document jamais édité (userTags NULL en base)", async () => {
+    await insert({ id: "d1" });
+    const raw = await pg.db.query<{ userTags: string[] | null }>(`SELECT "userTags" FROM "Document" WHERE id = 'd1'`);
+    expect(raw.rows[0].userTags).toBeNull();
+    const r = await updateDocument("s1", "d1", { userTags: ["bail"], expected: { userTags: [] } });
+    expect(r).toMatchObject({ success: true });
+    const after = await pg.db.query<{ userTags: string[] }>(`SELECT "userTags" FROM "Document" WHERE id = 'd1'`);
+    expect(after.rows[0].userTags).toEqual(["bail"]);
+  });
+
+  it("B1 — catégorie NULL affichée « autre » : le changement passe", async () => {
+    await insert({ id: "d1" });
+    const r = await updateDocument("s1", "d1", { category: "bail", expected: { category: "autre" } });
+    expect(r).toMatchObject({ success: true });
+  });
+
+  it("tags réellement changés ailleurs : conflit, rien d'écrit", async () => {
+    await insert({ id: "d1", userTags: ["autre-tag"] });
+    const r = await updateDocument("s1", "d1", { userTags: ["bail"], expected: { userTags: [] } });
+    expect(r).toMatchObject({ success: false, data: { conflict: true } });
+    const after = await pg.db.query<{ userTags: string[] }>(`SELECT "userTags" FROM "Document" WHERE id = 'd1'`);
+    expect(after.rows[0].userTags).toEqual(["autre-tag"]);
+  });
+
+  it("I1 — description historique de 600 caractères raccourcie", async () => {
+    await insert({ id: "d1", description: "x".repeat(600) });
+    const r = await updateDocument("s1", "d1", { description: "Courte", expected: { description: "x".repeat(600) } });
+    expect(r).toMatchObject({ success: true });
+  });
+});
+
+describe("revue R17 — recherche dans le texte de la dernière version (PostgreSQL)", () => {
+  beforeAll(async () => {
+    await pg.db.exec(`DELETE FROM "Document"`);
+    await insert({ id: "A", fullText: "loyer 800 euros" });
+    await insert({ id: "A2", versionOf: "A", versionNumber: 2, fullText: "loyer 900 euros" });
+    await insert({ id: "B", fullText: "taux 100% fixe", tenantId: "t1" });
+    await insert({ id: "B2", versionOf: "B", versionNumber: 2, fullText: null });
+    await insert({ id: "C", fullText: "ancien texte" });
+    await insert({ id: "C2", versionOf: "C", versionNumber: 2, fullText: "nouveau texte", deletedAt: new Date() });
+    await insert({ id: "D", societyId: "s2", fullText: "loyer 900 euros" });
+    await insert({ id: "E", fullText: "taux 1000 fixe" });
+    await insert({ id: "H", fullText: "bail fixe", tenantId: "t1" });
+  });
+  const search = (q: string, tenantId?: string) => ids(documentContentSearchSql({ societyId: "s1", q, tenantId, limit: 501 }));
+
+  it("texte de la v2 trouvé, texte remplacé de la v1 non trouvé", async () => {
+    expect(await search("900")).toEqual(["A"]);
+    expect(await search("800")).toEqual([]);
+  });
+
+  it("v2 scannée (sans texte) et v1 texte : rien par le contenu", async () => {
+    expect(await search("100% fixe")).toEqual([]);
+  });
+
+  it("v2 supprimée : la v1 est la dernière version", async () => {
+    expect(await search("ancien")).toEqual(["C"]);
+    expect(await search("nouveau")).toEqual([]);
+  });
+
+  it("autre société : rien ; jokers échappés ; filtre locataire", async () => {
+    expect(await search("euros")).toEqual(["A"]);
+    expect(await search("100%")).toEqual([]);
+    expect(await search("fixe")).toEqual(["E", "H"]);
+    expect(await search("fixe", "t1")).toEqual(["H"]);
+  });
+});
+
+describe("revue R17 — reprise horaire des lectures IA (PostgreSQL)", () => {
+  it("dernières versions seulement, ni supprimées ni orphelines, moins de 3 essais, « pending » récent exclu", async () => {
+    await pg.db.exec(`DELETE FROM "Document"`);
+    const old = new Date("2026-01-01");
+    const now = new Date("2026-12-17T10:00:00Z");
+    const base = { aiStatus: "error", storagePath: "x", mimeType: "application/pdf", createdAt: old };
+    await insert({ ...base, id: "P" });
+    await insert({ ...base, id: "P2", versionOf: "P", versionNumber: 2 });
+    await insert({ ...base, id: "P3", versionOf: "P", versionNumber: 3 });
+    await insert({ ...base, id: "Q" });
+    await insert({ ...base, id: "Q2", versionOf: "Q", versionNumber: 2, aiStatus: "done", deletedAt: new Date() });
+    await insert({ ...base, id: "R", aiStatus: "done", deletedAt: new Date() });
+    await insert({ ...base, id: "R2", versionOf: "R", versionNumber: 2 });
+    await insert({ ...base, id: "S", aiStatus: "pending" });
+    await insert({ ...base, id: "S2", aiStatus: "pending", createdAt: now });
+    await insert({ ...base, id: "T", aiRetryCount: 3 });
+    await insert({ ...base, id: "U", mimeType: "text/plain" });
+    expect(await ids(aiRetryCandidatesSql(now))).toEqual(["P3", "Q", "S"]);
+  });
+});

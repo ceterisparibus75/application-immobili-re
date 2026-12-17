@@ -1,6 +1,7 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import type { Prisma } from "@/generated/prisma/client";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
@@ -26,8 +27,17 @@ const updateDocumentSchema = documentEditFieldsSchema.extend({
    * Contrôle de concurrence facultatif (revue R15) : valeurs que l'écran tenait
    * pour à jour, pour chaque champ envoyé. Si l'un d'eux a changé en base
    * entre-temps (autre utilisateur, recatégorisation groupée…), rien n'est écrit.
+   * Sans bornes de longueur (revue R17, I1) : une valeur historique plus longue
+   * que les limites de saisie (description de plus de 500 caractères déposée par
+   * une ancienne route) doit pouvoir être remplacée. Les bornes ne valent que pour
+   * les nouvelles valeurs.
    */
-  expected: documentEditFieldsSchema.optional(),
+  expected: z.object({
+    category: z.string().optional(),
+    description: z.string().optional().nullable(),
+    expiresAt: z.string().optional().nullable(),
+    userTags: z.array(z.string()).optional(),
+  }).optional(),
 });
 
 type DocumentEditInput = z.infer<typeof documentEditFieldsSchema>;
@@ -49,19 +59,32 @@ function documentEditData(fields: DocumentEditInput) {
   return data;
 }
 
-/** Conditions d'écriture : chaque valeur attendue doit être encore celle de la base. */
-function documentExpectedWhere(expected: DocumentEditInput | undefined) {
+/**
+ * Conditions d'écriture : chaque valeur attendue doit être encore celle de la base.
+ * Valeurs vides (revue R17, B1) : les colonnes `category`, `description` et
+ * `userTags` sont nullables et les routes de dépôt ne les renseignent pas toujours ;
+ * Prisma lit `userTags` NULL comme [] et l'écran affiche « autre » pour une
+ * catégorie NULL. Une valeur attendue vide accepte donc NULL : tags [] → NULL ou
+ * tableau vide, catégorie « autre » → NULL ou « autre », description vide → NULL
+ * ou chaîne vide.
+ */
+function documentExpectedWhere(expected: z.infer<typeof updateDocumentSchema>["expected"]) {
   if (!expected) return {};
   const values = documentEditData(expected);
-  return {
-    ...(values.category !== undefined ? { category: values.category } : {}),
-    // Description vide : NULL ou chaîne vide selon l'historique de la ligne.
-    ...(values.description !== undefined
-      ? values.description === null ? { AND: [{ OR: [{ description: null }, { description: "" }] }] } : { description: values.description }
-      : {}),
-    ...(values.expiresAt !== undefined ? { expiresAt: values.expiresAt } : {}),
-    ...(values.userTags !== undefined ? { userTags: { equals: values.userTags } } : {}),
-  };
+  const and: Prisma.DocumentWhereInput[] = [];
+  if (values.category !== undefined) {
+    and.push(values.category === "autre" ? { OR: [{ category: null }, { category: "autre" }] } : { category: values.category });
+  }
+  if (values.description !== undefined) {
+    and.push(values.description === null ? { OR: [{ description: null }, { description: "" }] } : { description: values.description });
+  }
+  if (values.expiresAt !== undefined) and.push({ expiresAt: values.expiresAt });
+  if (values.userTags !== undefined) {
+    and.push(values.userTags.length === 0
+      ? { OR: [{ userTags: { equals: null } }, { userTags: { isEmpty: true } }] }
+      : { userTags: { equals: values.userTags } });
+  }
+  return and.length > 0 ? { AND: and } : {};
 }
 
 type DocumentListFilters = {

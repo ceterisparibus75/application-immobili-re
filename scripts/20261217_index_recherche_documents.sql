@@ -24,11 +24,27 @@
 -- Ordre de grandeur : quelques secondes pour quelques dizaines de Mo de texte,
 -- de l'ordre de la minute au-delà de quelques centaines de Mo (chaque document
 -- porte au plus 100 000 caractères).
+--
+-- SCHÉMA DE pg_trgm (lecture seule, à lancer d'abord) :
+--   SELECT extnamespace::regnamespace AS schema_pg_trgm FROM pg_extension WHERE extname = 'pg_trgm';
+-- Aucune ligne : l'extension sera créée ci-dessous. Schéma « public » : rien à
+-- signaler. Autre schéma (par exemple « extensions ») : la classe d'opérateurs
+-- gin_trgm_ops doit être trouvée par le search_path de la session ; si l'ordre
+-- CREATE INDEX échoue (« operator class "gin_trgm_ops" does not exist »), le
+-- relancer avec le nom qualifié (extensions.gin_trgm_ops) et le signaler. Passer
+-- ce script dans le SQL Editor AVANT le déploiement évite que la migration ait à
+-- créer l'index (elle constate alors qu'il existe et ne fait rien).
 
 SET lock_timeout = '5s';
 
--- Déjà présente en production si scripts/20261215_index_listes_paginees.sql a été passé.
-CREATE EXTENSION IF NOT EXISTS pg_trgm;
+-- Déjà présente en production si scripts/20261215_index_listes_paginees.sql a été
+-- passé. Même bloc que la migration : catalogue testé d'abord.
+DO $$
+BEGIN
+  IF NOT EXISTS (SELECT 1 FROM pg_extension WHERE extname = 'pg_trgm') THEN
+    EXECUTE 'CREATE EXTENSION IF NOT EXISTS pg_trgm';
+  END IF;
+END $$;
 
 DO $$
 BEGIN
