@@ -213,12 +213,25 @@ export async function fillReservedEmailDeliveryProof(
 /**
  * Rattache l'identifiant Resend à une preuve créée avant l'envoi (A230). Le
  * statut ne passe à SENT que s'il est encore SENDING : un événement immédiat
- * (livré, rejeté…) déjà appliqué n'est pas écrasé.
+ * (livré, rejeté…) déjà appliqué n'est pas écrasé. Renvoie le nombre de preuves que CET
+ * appel a fait passer à SENT (relecture R16 : seul cet appelant classe et journalise une
+ * reprise).
  */
-export async function markEmailDeliveryProofSent(proofId: string, providerMessageId: string | null): Promise<void> {
+export async function markEmailDeliveryProofSent(
+  proofId: string,
+  providerMessageId: string | null,
+  options: { keepSentAt?: boolean } = {},
+): Promise<number> {
   const { count } = await prisma.emailDeliveryProof.updateMany({
     where: { id: proofId, status: "SENDING" },
-    data: { status: "SENT", providerMessageId, sentAt: new Date() },
+    // Relecture R16 (m1) : le motif « Issue incertaine » ne survit pas au passage à SENT ; une
+    // reprise (`keepSentAt`) garde la date d'envoi d'origine.
+    data: {
+      status: "SENT",
+      providerMessageId,
+      errorMessage: null,
+      ...(options.keepSentAt ? {} : { sentAt: new Date() }),
+    },
   });
   if (count === 0 && providerMessageId) {
     await prisma.emailDeliveryProof.updateMany({
@@ -226,6 +239,8 @@ export async function markEmailDeliveryProofSent(proofId: string, providerMessag
       data: { providerMessageId },
     });
   }
+  // Nombre de preuves passées de SENDING à SENT par CET appel (0 : déjà fait par un autre).
+  return count;
 }
 
 /** Envoi refusé par Resend (ou exception) : la preuve créée avant l'envoi passe en échec avec le motif. */

@@ -217,7 +217,7 @@ export async function applyDatedDemand(input: {
   }
 }
 
-/** Appel de loyer émis à régulariser après une nouvelle demande datée (relecture R15). */
+/** Appel de loyer émis à régulariser après une nouvelle demande datée (relecture R15, R16). */
 export type DatedDemandInvoice = {
   id: string;
   invoiceNumber: string | null;
@@ -225,30 +225,42 @@ export type DatedDemandInvoice = {
   periodEnd: Date | null;
   /** Montant facturé (TTC). */
   billedTTC: number;
-  /** Montant dû à la nouvelle date d'effet (TTC), ou null si non calculable. */
+  /** Montant dû après la nouvelle date d'effet (facturé moins l'écart dû à la révision), ou null. */
   dueTTC: number | null;
-  /** Facturé moins dû (TTC) : positif = trop facturé. Null si non calculable. */
+  /** Facturé moins dû (TTC), limité à l'effet du déplacement de la date d'effet. Null si non calculable. */
   gapTTC: number | null;
+  /** Un avoir émis existe déjà pour cet appel : l'écart est à vérifier (il n'est pas déduit). */
+  hasCreditNote: boolean;
 };
 
 const round2 = (n: number): number => Math.round(n * 100) / 100;
 
+type InvoiceSnapshot = {
+  id: string;
+  invoiceNumber: string | null;
+  periodStart: Date | null;
+  periodEnd: Date | null;
+  totalTTC: number;
+  /** Montant recalculé AVANT l'écriture (révision à l'ancienne date d'effet). */
+  dueBeforeTTC: number | null;
+};
+
+async function draftTTC(societyId: string, leaseId: string, periodStart: Date | null, periodEnd: Date | null): Promise<number | null> {
+  if (!periodStart) return null;
+  const { computeRentInvoiceDraft } = await import("@/actions/invoice-shared");
+  const draft = await computeRentInvoiceDraft(societyId, leaseId, periodStart, periodEnd);
+  return draft ? round2(draft.totalTTC) : null;
+}
+
 /**
- * Appels de loyer émis (ni brouillon ni annulés) depuis l'ancienne date d'effet, APRÈS
- * l'écriture de la nouvelle date d'effet (décision « Signaler à régulariser » du 17/12/2026,
- * relecture R15) : le loyer révisé n'est dû qu'à compter de la demande (art. 17-1, I de la
- * loi du 6 juillet 1989). Pour chacun, le montant dû est recalculé par le moteur des appels
- * (`computeRentInvoiceDraft`, qui lit la révision à sa nouvelle date d'effet et les paliers
- * reportés) ; ceux dont le montant facturé diffère du montant dû sont « à régulariser », avec
- * l'écart facturé moins dû (TTC). Les appels dont le montant dû ne peut pas être calculé sont
- * aussi listés (écart inconnu). Aucune facture n'est modifiée.
+ * Relevé des appels émis AVANT l'écriture de la nouvelle date d'effet (relecture R16 m5) :
+ * montant recalculé par le moteur des appels à l'ancienne date d'effet.
  */
-export async function datedDemandInvoices(input: {
+async function snapshotDatedDemandInvoices(input: {
   societyId: string;
   leaseId: string;
   previousEffectiveDate: Date;
-  effectiveDate: Date;
-}): Promise<{ toRegularize: DatedDemandInvoice[] }> {
+}): Promise<InvoiceSnapshot[]> {
   const invoices = await prisma.invoice.findMany({
     where: {
       societyId: input.societyId,
@@ -261,26 +273,76 @@ export async function datedDemandInvoices(input: {
     orderBy: { periodStart: "asc" },
     select: { id: true, invoiceNumber: true, periodStart: true, periodEnd: true, totalTTC: true },
   });
-  const { computeRentInvoiceDraft } = await import("@/actions/invoice-shared");
-  const toRegularize: DatedDemandInvoice[] = [];
+  const snapshot: InvoiceSnapshot[] = [];
   for (const invoice of invoices) {
-    const draft = invoice.periodStart
-      ? await computeRentInvoiceDraft(input.societyId, input.leaseId, invoice.periodStart, invoice.periodEnd)
-      : null;
-    const dueTTC = draft ? round2(draft.totalTTC) : null;
-    const gapTTC = dueTTC === null ? null : round2(invoice.totalTTC - dueTTC);
+    snapshot.push({ ...invoice, dueBeforeTTC: await draftTTC(input.societyId, input.leaseId, invoice.periodStart, invoice.periodEnd) });
+  }
+  return snapshot;
+}
+
+/**
+ * Appels « à régulariser » APRÈS l'écriture (décision « Signaler à régulariser » du
+ * 17/12/2026 ; relecture R16 m5) : le loyer révisé n'est dû qu'à compter de la demande
+ * (art. 17-1, I de la loi du 6 juillet 1989). Pour chaque appel émis depuis l'ancienne date
+ * d'effet, l'écart est la différence entre le montant recalculé à l'ancienne date d'effet
+ * (relevé avant l'écriture) et celui recalculé à la nouvelle : seul l'effet de la révision
+ * compte (une ligne ajoutée à la main ou une provision modifiée n'apparaît pas comme un écart).
+ * Montant dû affiché = facturé moins cet écart. Un avoir déjà émis pour l'appel est signalé,
+ * jamais déduit. Aucune facture n'est modifiée.
+ */
+async function regularizationFromSnapshot(
+  societyId: string,
+  leaseId: string,
+  snapshot: InvoiceSnapshot[],
+): Promise<DatedDemandInvoice[]> {
+  if (snapshot.length === 0) return [];
+  const creditNotes = await prisma.invoice.findMany({
+    where: { societyId, creditNoteForId: { in: snapshot.map((i) => i.id) }, status: { notIn: ["BROUILLON", "ANNULEE"] } },
+    select: { creditNoteForId: true },
+  });
+  const credited = new Set(creditNotes.map((c) => c.creditNoteForId));
+  const result: DatedDemandInvoice[] = [];
+  for (const invoice of snapshot) {
+    const dueAfter = await draftTTC(societyId, leaseId, invoice.periodStart, invoice.periodEnd);
+    const gapTTC = invoice.dueBeforeTTC === null || dueAfter === null ? null : round2(invoice.dueBeforeTTC - dueAfter);
     if (gapTTC !== null && Math.abs(gapTTC) < 0.01) continue;
-    toRegularize.push({
+    result.push({
       id: invoice.id,
       invoiceNumber: invoice.invoiceNumber,
       periodStart: invoice.periodStart,
       periodEnd: invoice.periodEnd,
       billedTTC: invoice.totalTTC,
-      dueTTC,
+      dueTTC: gapTTC === null ? null : round2(invoice.totalTTC - gapTTC),
       gapTTC,
+      hasCreditNote: credited.has(invoice.id),
     });
   }
-  return { toRegularize };
+  return result;
+}
+
+/**
+ * Écrit la nouvelle demande datée (`applyDatedDemand`) entre deux relevés des appels émis
+ * (avant / après), pour chiffrer les appels « à régulariser » (relecture R16 m5). Une panne
+ * des relevés n'empêche jamais l'écriture (liste vide, journalisée).
+ */
+export async function applyDatedDemandWithRegularization(
+  societyId: string,
+  input: Parameters<typeof applyDatedDemand>[0],
+): Promise<{ written: boolean; reason?: string; invoices: DatedDemandInvoice[] }> {
+  let snapshot: InvoiceSnapshot[] | null = null;
+  try {
+    snapshot = await snapshotDatedDemandInvoices({ societyId, leaseId: input.leaseId, previousEffectiveDate: input.previousEffectiveDate });
+  } catch (error) {
+    console.error("[revisions] Appels de loyer non relevés avant la demande datée :", error);
+  }
+  const applied = await applyDatedDemand(input);
+  if (!applied.written || !snapshot) return { ...applied, invoices: [] };
+  try {
+    return { ...applied, invoices: await regularizationFromSnapshot(societyId, input.leaseId, snapshot) };
+  } catch (error) {
+    console.error("[revisions] Appels de loyer à régulariser non relevés :", error);
+    return { ...applied, invoices: [] };
+  }
 }
 
 const formatEuro = (n: number) =>
@@ -297,9 +359,10 @@ export function datedDemandRegularizationMessage(
   if (invoices.length === 0) return null;
   const items = invoices.map((i) => {
     const label = i.invoiceNumber ?? "sans numéro";
-    if (i.gapTTC === null || i.dueTTC === null) return `${label} (facturé ${formatEuro(i.billedTTC)} TTC, montant dû non calculable)`;
+    const credit = i.hasCreditNote ? ", un avoir a déjà été émis pour cet appel : écart à vérifier" : "";
+    if (i.gapTTC === null || i.dueTTC === null) return `${label} (facturé ${formatEuro(i.billedTTC)} TTC, montant dû non calculable${credit})`;
     const sign = i.gapTTC > 0 ? "+" : "−";
-    return `${label} (facturé ${formatEuro(i.billedTTC)}, dû ${formatEuro(i.dueTTC)}, écart ${sign}${formatEuro(Math.abs(i.gapTTC))} TTC)`;
+    return `${label} (facturé ${formatEuro(i.billedTTC)}, dû ${formatEuro(i.dueTTC)}, écart ${sign}${formatEuro(Math.abs(i.gapTTC))} TTC${credit})`;
   });
   const total = invoices.reduce((sum, i) => sum + (i.gapTTC ?? 0), 0);
   return (

@@ -163,7 +163,7 @@ export function RevisionActions({
   const isDatedDemand = Boolean(revision.effectWithoutDemand) && revision.regime === "LOI_1989";
   // Décision A du 17/12/2026 : un envoi déjà accepté n'est renvoyé que par « Renvoyer ».
   // Relecture R15 : un envoi à l'issue incertaine se reprend aussi par « Renvoyer » (même envoi
-  // pendant 24 heures, la messagerie écarte le doublon ; nouvel envoi au-delà).
+  // pendant 23 heures, la messagerie écarte le doublon ; nouvel envoi au-delà).
   const uncertainSend = revision.notificationUncertain ?? null;
   const alreadySent = Boolean(revision.notifiedAt || revision.lastAcceptedSendAt || uncertainSend);
   const btn = size === "xs" ? "h-7 text-xs" : "text-xs";
@@ -355,8 +355,8 @@ export function RevisionActions({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             {revision.notificationUncertain.toVerify
-              ? `Envoi du ${formatDate(revision.notificationUncertain.since)} à vérifier. ${PROOF_TO_VERIFY_MESSAGE} Plus de 24 heures après cet envoi, « Renvoyer » adresse un nouvel envoi.`
-              : `Envoi du ${formatDate(revision.notificationUncertain.since)} en attente de confirmation de la messagerie : le courriel a pu partir. Vérifiez sa preuve d'envoi ; pour l'adresser, utilisez « Renvoyer » : dans les 24 heures qui suivent cet envoi, le renvoi reprend le même envoi et la messagerie écarte le doublon si le premier est parti.`}
+              ? `Envoi du ${formatDate(revision.notificationUncertain.since)} à vérifier. ${PROOF_TO_VERIFY_MESSAGE} Plus de 23 heures après cet envoi, « Renvoyer » adresse un nouvel envoi.`
+              : `Envoi du ${formatDate(revision.notificationUncertain.since)} en attente de confirmation de la messagerie : le courriel a pu partir. Vérifiez sa preuve d'envoi ; pour l'adresser, utilisez « Renvoyer » : dans les 23 heures qui suivent cet envoi, le renvoi reprend le même envoi et la messagerie écarte le doublon si le premier est parti ; la demande reste datée du jour de l'envoi d'origine.`}
           </span>
         </p>
       )}
@@ -523,9 +523,9 @@ export function RevisionActions({
                   conservée. Si la messagerie refuse le courriel, rien n&apos;est envoyé ni enregistré et le message
                   « Courriel refusé par la messagerie » l&apos;indique : vous pouvez renvoyer après correction. Si elle
                   ne répond pas à temps, l&apos;issue est incertaine : vérifiez la preuve d&apos;envoi, puis utilisez
-                  « Renvoyer » — dans les 24 heures, le renvoi reprend le même envoi (même contenu) et la messagerie
+                  « Renvoyer » — dans les 23 heures, le renvoi reprend le même envoi (même contenu) et la messagerie
                   écarte le doublon si le premier est parti ; au-delà, c&apos;est un nouvel envoi.
-                  {uncertainSend ? ` Envoi incertain du ${formatDate(uncertainSend.since)} : il sera repris tel quel s'il date de moins de 24 heures.` : ""}
+                  {uncertainSend ? ` Envoi incertain du ${formatDate(uncertainSend.since)} : il sera repris tel quel s'il date de moins de 23 heures, et la demande restera datée de ce jour-là.` : ""}
                   {revision.notifiedAt
                     ? ` La date de notification initiale (${formatDate(revision.notifiedAt)}) est conservée.`
                     : isPending && revision.regime === "LOI_1989"

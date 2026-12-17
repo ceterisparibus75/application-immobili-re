@@ -1,6 +1,11 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
-import { createEmailDeliveryProof, applyResendDeliveryEvent, fillReservedEmailDeliveryProof } from "./email-delivery-proof";
+import {
+  createEmailDeliveryProof,
+  applyResendDeliveryEvent,
+  fillReservedEmailDeliveryProof,
+  markEmailDeliveryProofSent,
+} from "./email-delivery-proof";
 import { EMAIL_PROOF_RESERVATION_SUBJECT } from "./email-delivery-proof-filters";
 
 describe("email-delivery-proof", () => {
@@ -227,5 +232,23 @@ describe("fillReservedEmailDeliveryProof", () => {
   it("réservation périmée (aucune ligne modifiée) : false, rien ne doit partir", async () => {
     prismaMock.emailDeliveryProof.updateMany.mockResolvedValue({ count: 0 } as never);
     expect(await fillReservedEmailDeliveryProof("res-1", { recipientEmail: "a@b.fr", subject: "Révision", html: "<p>x</p>" })).toBe(false);
+  });
+});
+
+// Relecture R16 (I1, m1) : passage conditionnel à SENT.
+describe("markEmailDeliveryProofSent", () => {
+  beforeEach(() => vi.clearAllMocks());
+  it("renvoie le nombre de preuves passées à SENT par cet appel et efface le motif d'incertitude", async () => {
+    prismaMock.emailDeliveryProof.updateMany.mockResolvedValueOnce({ count: 1 } as never);
+    expect(await markEmailDeliveryProofSent("pu", "em-1")).toBe(1);
+    const call = prismaMock.emailDeliveryProof.updateMany.mock.calls[0][0];
+    expect(call.where).toEqual({ id: "pu", status: "SENDING" });
+    expect(call.data).toMatchObject({ status: "SENT", providerMessageId: "em-1", errorMessage: null });
+    expect(call.data).toHaveProperty("sentAt");
+  });
+  it("reprise : date d'envoi d'origine conservée ; déjà passée à SENT : 0", async () => {
+    prismaMock.emailDeliveryProof.updateMany.mockResolvedValueOnce({ count: 0 } as never).mockResolvedValueOnce({ count: 0 } as never);
+    expect(await markEmailDeliveryProofSent("pu", "em-1", { keepSentAt: true })).toBe(0);
+    expect(prismaMock.emailDeliveryProof.updateMany.mock.calls[0][0].data).not.toHaveProperty("sentAt");
   });
 });
