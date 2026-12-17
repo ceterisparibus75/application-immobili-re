@@ -15,7 +15,7 @@ export const OVERPAYMENT_EFFECT_LABELS: Record<OverpaymentEffectStatus, string> 
   DOUBLON: "Doublon : la suppression corrige le solde",
   SANS_EFFET: "Sans effet sur le solde",
   CREDIT_REEL: "Crédit réel : la suppression le ferait perdre",
-  AUTRE_LOCATAIRE: "Crédit désigné : un autre locataire est concerné par ce virement",
+  AUTRE_LOCATAIRE: "Crédit désigné : un autre locataire reçoit une part non affectée de ce virement, ou son solde changerait avec la suppression",
   VIREMENT_INTROUVABLE: "Virement introuvable : impossible de vérifier s'il s'agit d'un doublon",
   PAIEMENT_LIE: "Paiement manuel lié : la suppression fera de nouveau compter un paiement manuel",
 };
@@ -37,14 +37,20 @@ export const OVERPAYMENT_CONFIRMATION_RISKS: Record<OverpaymentConfirmableStatus
   PAIEMENT_LIE: "le paiement manuel de même référence sera de nouveau compté",
 };
 
-/** Libellés courts des motifs de refus (message et en-tête). */
+/** Risque affiché dans la confirmation d'un groupe de lignes du même motif. */
+export const OVERPAYMENT_CONFIRMATION_RISKS_GROUP: Record<OverpaymentConfirmableStatus, string> = {
+  VIREMENT_INTROUVABLE: "si l'argent a réellement été reçu, ces crédits seront perdus",
+  PAIEMENT_LIE: "les paiements manuels de même référence seront de nouveau comptés",
+};
+
+/** Libellés courts des motifs (messages et en-têtes), sans parenthèses. */
 export const OVERPAYMENT_REFUSAL_SHORT_LABELS: Partial<Record<OverpaymentEffectStatus, [string, string]>> = {
-  DOUBLON: ["doublon (à supprimer sans confirmation spécifique)", "doublons (à supprimer sans confirmation spécifique)"],
-  SANS_EFFET: ["ligne sans effet (à supprimer sans confirmation spécifique)", "lignes sans effet (à supprimer sans confirmation spécifique)"],
+  DOUBLON: ["doublon", "doublons"],
+  SANS_EFFET: ["ligne sans effet", "lignes sans effet"],
   CREDIT_REEL: ["crédit réel", "crédits réels"],
-  AUTRE_LOCATAIRE: ["crédit désigné (autre locataire concerné)", "crédits désignés (autre locataire concerné)"],
-  VIREMENT_INTROUVABLE: ["virement introuvable (confirmation spécifique requise)", "virements introuvables (confirmation spécifique requise)"],
-  PAIEMENT_LIE: ["paiement manuel lié (confirmation spécifique requise)", "paiements manuels liés (confirmation spécifique requise)"],
+  AUTRE_LOCATAIRE: ["crédit désigné", "crédits désignés"],
+  VIREMENT_INTROUVABLE: ["virement introuvable", "virements introuvables"],
+  PAIEMENT_LIE: ["paiement manuel lié", "paiements manuels liés"],
 };
 
 /** « 2 crédits réels, 1 virement introuvable » ; vide si aucun refus. */
@@ -56,4 +62,33 @@ export function formatOverpaymentRefusals(byReason: Partial<Record<OverpaymentEf
       return `${n} ${n > 1 ? labels[1] : labels[0]}`;
     })
     .join(", ");
+}
+
+/**
+ * Message des lignes écartées par une suppression (relecture R19) : une ligne
+ * redevenue doublon reste supprimable par la voie ordinaire, une ligne à
+ * confirmer par sa confirmation spécifique, les autres ne sont plus
+ * supprimables.
+ */
+export function describeOverpaymentRefusals(byReason: Partial<Record<OverpaymentEffectStatus, number>>): string[] {
+  const pick = (statuses: OverpaymentEffectStatus[]) =>
+    Object.fromEntries(statuses.filter((s) => (byReason[s] ?? 0) > 0).map((s) => [s, byReason[s]!])) as Partial<Record<OverpaymentEffectStatus, number>>;
+  const count = (part: Partial<Record<OverpaymentEffectStatus, number>>) => Object.values(part).reduce((s, n) => s + (n ?? 0), 0);
+  const parts: string[] = [];
+  const ordinary = pick(["DOUBLON", "SANS_EFFET"]);
+  const nOrdinary = count(ordinary);
+  if (nOrdinary > 0) {
+    parts.push(`${nOrdinary > 1 ? `${nOrdinary} lignes écartées` : "1 ligne écartée"} : ${formatOverpaymentRefusals(ordinary)}, ${nOrdinary > 1 ? "qui restent supprimables" : "qui reste supprimable"} par la sélection ordinaire`);
+  }
+  const confirmable = pick([...OVERPAYMENT_CONFIRMABLE_STATUSES]);
+  const nConfirmable = count(confirmable);
+  if (nConfirmable > 0) {
+    parts.push(`${nConfirmable > 1 ? `${nConfirmable} lignes écartées` : "1 ligne écartée"} : ${formatOverpaymentRefusals(confirmable)}, ${nConfirmable > 1 ? "qui restent supprimables" : "qui reste supprimable"} par la confirmation spécifique de ce motif`);
+  }
+  const blocked = pick(["CREDIT_REEL", "AUTRE_LOCATAIRE"]);
+  const nBlocked = count(blocked);
+  if (nBlocked > 0) {
+    parts.push(`${nBlocked} ${nBlocked > 1 ? "lignes écartées, devenues non supprimables" : "ligne écartée, devenue non supprimable"} : ${formatOverpaymentRefusals(blocked)}`);
+  }
+  return parts;
 }

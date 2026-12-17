@@ -20,6 +20,7 @@ export default async function TropPercuCleanupPage() {
     (s, g) => s + Object.values(g.confirmableByReason).reduce((a, n) => a + (n ?? 0), 0),
     0,
   );
+  const confirmableShown = groups.reduce((s, g) => s + g.confirmable.length, 0);
   const toItem = (a: (typeof groups)[number]["adjustments"][number]) => ({
     id: a.id,
     tenantId: a.tenantId,
@@ -100,7 +101,9 @@ export default async function TropPercuCleanupPage() {
                   {confirmableRows > 0 && `, ${confirmableRows} à supprimer après une confirmation spécifique (virement introuvable, paiement manuel lié)`}
                   {blockedRows > 0 && `, ${blockedRows} non supprimable${blockedRows > 1 ? "s" : ""} (résumées par motif dans chaque société)`}.
                   {displayedRows < deletableRows &&
-                    ` ${displayedRows} ligne${displayedRows > 1 ? "s" : ""} supprimable${displayedRows > 1 ? "s" : ""} affichée${displayedRows > 1 ? "s" : ""} (5 000 au plus par passage) : les autres lignes supprimables apparaîtront après suppression des lignes affichées.`}
+                    ` ${displayedRows} ligne${displayedRows > 1 ? "s" : ""} supprimable${displayedRows > 1 ? "s" : ""} affichée${displayedRows > 1 ? "s" : ""}, 5 000 au plus par passage : les autres lignes supprimables apparaîtront après suppression des lignes affichées.`}
+                  {confirmableShown < confirmableRows &&
+                    ` ${confirmableShown} ligne${confirmableShown > 1 ? "s" : ""} à confirmer affichée${confirmableShown > 1 ? "s" : ""}, 5 000 au plus par passage pour chaque motif et chaque société : les autres apparaîtront ensuite.`}
                 </p>
               </div>
             </CardContent>
@@ -120,6 +123,7 @@ export default async function TropPercuCleanupPage() {
               blockedSample={g.blockedSample.map(toItem)}
               confirmableByReason={g.confirmableByReason}
               confirmable={g.confirmable.map(toItem)}
+              confirmPreview={g.confirmPreview}
               adjustments={g.adjustments.map(toItem)}
             />
           ))}

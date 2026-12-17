@@ -33,6 +33,7 @@ import {
 import {
   evaluateOverpaymentLines,
   loadOverpaymentEffectData,
+  previewOverpaymentGroup,
   type OverpaymentEffectStatus,
 } from "@/lib/overpayment-effect";
 
@@ -55,6 +56,29 @@ export type OverpaymentAdjustment = {
   deletable: boolean;
 };
 
+/**
+ * Aperçu de la confirmation d'un groupe du même motif (relecture R19) : calculé
+ * comme le fera le serveur (ordre des identifiants, évaluation cumulée), soldes
+ * cumulés par locataire.
+ */
+export type OverpaymentConfirmPreview = {
+  /** Lignes affichées du motif (envoyées par le bouton de groupe). */
+  lineCount: number;
+  /** Lignes que la suppression retiendra. */
+  acceptedCount: number;
+  totalCredit: number;
+  tenants: Array<{
+    tenantId: string;
+    tenantName: string;
+    lines: number;
+    creditRemoved: number;
+    balanceBefore: number;
+    balanceAfter: number;
+  }>;
+  /** Lignes que le calcul cumulé écartera (motif obtenu après les suppressions précédentes). */
+  excluded: Array<{ id: string; tenantName: string; amount: number; status: OverpaymentEffectStatus }>;
+};
+
 export type OverpaymentGroup = {
   societyId: string;
   societyName: string;
@@ -75,10 +99,12 @@ export type OverpaymentGroup = {
   /**
    * Lignes supprimables seulement par confirmation spécifique (« Virement
    * introuvable », « Paiement manuel lié ») : nombre total par motif et lignes
-   * affichées (limite propre de 5 000 par passage).
+   * affichées (5 000 au plus par passage, pour chaque société et chaque motif).
    */
   confirmableByReason: Partial<Record<OverpaymentConfirmableStatus, number>>;
   confirmable: OverpaymentAdjustment[];
+  /** Aperçu cumulé de la confirmation de groupe, par motif. */
+  confirmPreview: Partial<Record<OverpaymentConfirmableStatus, OverpaymentConfirmPreview>>;
   /** Lignes supprimables affichées. */
   adjustments: OverpaymentAdjustment[];
 };
@@ -154,7 +180,7 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
     const groups: OverpaymentGroup[] = [];
     const shown = new Map<string, Evaluated>();
     let remaining = DISPLAY_LIMIT;
-    let confirmRemaining = DISPLAY_LIMIT;
+    const previews: Array<{ group: OverpaymentGroup; reason: OverpaymentConfirmableStatus; preview: ReturnType<typeof previewOverpaymentGroup>; lineCount: number }> = [];
 
     for (const t of [...totals].sort((a, b) => a.societyId.localeCompare(b.societyId))) {
       const group: OverpaymentGroup = {
@@ -170,9 +196,19 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
         blockedSample: [],
         confirmableByReason: {},
         confirmable: [],
+        confirmPreview: {},
         adjustments: [],
       };
       groups.push(group);
+      // Limite des lignes à confirmer propre à la société et au motif (relecture R19).
+      const confirmRemaining: Record<OverpaymentConfirmableStatus, number> = {
+        VIREMENT_INTROUVABLE: DISPLAY_LIMIT,
+        PAIEMENT_LIE: DISPLAY_LIMIT,
+      };
+      const confirmLines: Record<OverpaymentConfirmableStatus, Array<{ id: string; tenantId: string; transactionId: string | null; amount: number }>> = {
+        VIREMENT_INTROUVABLE: [],
+        PAIEMENT_LIE: [],
+      };
 
       const rows = await prisma.tenantBalanceAdjustment.findMany({
         where: eligibleWhere([t.societyId]),
@@ -220,10 +256,11 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
           }
         } else if (isOverpaymentConfirmable(effect.status)) {
           group.confirmableByReason[effect.status] = (group.confirmableByReason[effect.status] ?? 0) + 1;
-          if (confirmRemaining > 0) {
-            confirmRemaining -= 1;
+          if (confirmRemaining[effect.status] > 0) {
+            confirmRemaining[effect.status] -= 1;
             shown.set(r.id, { id: r.id, amount, effect });
             group.confirmable.push({ id: r.id } as OverpaymentAdjustment);
+            confirmLines[effect.status].push({ id: r.id, tenantId: r.tenantId, transactionId: r.reconciledBankTransactionId, amount });
           }
         } else {
           group.blockedCount += 1;
@@ -235,6 +272,43 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
         }
       }
       group.totalCredited = cents(group.totalCredited);
+
+      // Aperçu cumulé de chaque confirmation de groupe : mêmes lignes, même ordre et même
+      // calcul que la suppression (le serveur ne charge que les lignes demandées).
+      for (const reason of Object.keys(confirmLines) as OverpaymentConfirmableStatus[]) {
+        const lines = confirmLines[reason];
+        if (lines.length === 0) continue;
+        const data = await loadOverpaymentEffectData(t.societyId, lines);
+        previews.push({ group, reason, preview: previewOverpaymentGroup(data, lines, reason), lineCount: lines.length });
+      }
+    }
+
+    // Noms des locataires des aperçus (locataires de lignes montrées).
+    const previewTenantIds = [...new Set(previews.flatMap((p) => [
+      ...p.preview.tenants.map((x) => x.tenantId),
+      ...p.preview.excluded.map((x) => x.tenantId),
+    ]))];
+    const tenantNames = new Map(
+      previewTenantIds.length > 0
+        ? ((await prisma.tenant.findMany({ where: { id: { in: previewTenantIds } }, select: { id: true, displayName: true } })) ?? [])
+            .map((x) => [x.id, x.displayName ?? "—"] as const)
+        : [],
+    );
+    for (const { group, reason, preview, lineCount } of previews) {
+      group.confirmPreview[reason] = {
+        lineCount,
+        acceptedCount: preview.acceptedIds.length,
+        totalCredit: preview.totalCredit,
+        tenants: preview.tenants
+          .map((x) => ({ ...x, tenantName: tenantNames.get(x.tenantId) ?? "—" }))
+          .sort((a, b) => a.tenantName.localeCompare(b.tenantName, "fr")),
+        excluded: preview.excluded.map((x) => ({
+          id: x.id,
+          tenantName: tenantNames.get(x.tenantId) ?? "—",
+          amount: x.amount,
+          status: x.status,
+        })),
+      };
     }
 
     // Détail (locataire, notes) des seules lignes montrées.
