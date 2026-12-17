@@ -112,6 +112,8 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
   // Colocation : meublé ou vide selon la case du bail (décision du 16/12/2026).
   const furnishedColocation = type === "COLOCATION" && input.isFurnished === true;
   const unfurnishedColocation = type === "COLOCATION" && input.isFurnished === false;
+  // Sous-location déclarée vide : même règle de TVA que l'habitation nue (relecture R14).
+  const unfurnishedSublet = type === "SOUS_LOCATION" && input.isFurnished === false;
   const monthlyRent = monthlyRentFromPeriodRent(input.baseRentHT, input.paymentFrequency);
   const deposit = input.depositAmount ?? 0;
 
@@ -242,8 +244,8 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
 
   // ── TVA ──────────────────────────────────────────────────────────────────
   if (input.vatApplicable) {
-    // Colocation déclarée vide : habitation nue (relecture R13).
-    if (type === "HABITATION" || type === "ANAH" || unfurnishedColocation) {
+    // Colocation (relecture R13) ou sous-location (relecture R14) déclarée vide : habitation nue.
+    if (type === "HABITATION" || type === "ANAH" || unfurnishedColocation || unfurnishedSublet) {
       fail("VAT", "Location d'habitation nue : exonérée de TVA (art. 261 D du CGI). Décochez « TVA applicable ».");
     } else if (type === "MIXTE") {
       warnings.push("Bail mixte : la partie habitation est exonérée de TVA (art. 261 D du CGI). Vérifiez que la TVA est bien due.");

@@ -19,7 +19,7 @@ type Where = {
   userId?: string | { in: string[] };
   societyId?: string;
   type?: string;
-  link?: string;
+  link?: string | { in: string[] };
   createdAt?: { gte?: Date };
 };
 
@@ -28,7 +28,8 @@ function matches(row: StoredNotification, where: Where = {}): boolean {
   if (where.userId && typeof where.userId === "object" && !where.userId.in.includes(row.userId)) return false;
   if (where.societyId !== undefined && row.societyId !== where.societyId) return false;
   if (where.type !== undefined && row.type !== where.type) return false;
-  if (where.link !== undefined && row.link !== where.link) return false;
+  if (typeof where.link === "string" && row.link !== where.link) return false;
+  if (where.link && typeof where.link === "object" && (row.link === null || !where.link.in.includes(row.link))) return false;
   if (where.createdAt?.gte && row.createdAt < where.createdAt.gte) return false;
   return true;
 }

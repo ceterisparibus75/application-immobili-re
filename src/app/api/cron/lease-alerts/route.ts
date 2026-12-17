@@ -6,6 +6,7 @@ import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert, leaseRenewalAlertLink } from "@/lib/lease-renewal-alert";
 import { naturalPersonLessorOf } from "@/lib/lease-term";
+import { isFurnishedFillHref } from "@/lib/lease-furnished";
 import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
 import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
 import { retryPendingSignatureWork } from "@/lib/signature-archive";
@@ -109,8 +110,12 @@ export async function GET(req: NextRequest) {
         type: "BAIL_EXPIRING",
         title,
         message,
-        // Case « Logement meublé » manquante : le lien mène à la case (décision du 16/12/2026).
+        // Case « Logement meublé » manquante : le lien affiché mène à la case (décision du
+        // 16/12/2026) ; la clé de déduplication reste la fiche du bail, pour que cocher la
+        // case ne renvoie pas la même alerte (relecture R14).
         link: leaseRenewalAlertLink(alert, lease.id),
+        dedupeLink: `/baux/${lease.id}`,
+        dedupeAlsoLinks: [isFurnishedFillHref(lease.id)],
         since: alert.dedupeFrom,
       });
       if (created > 0) notificationsCreated++;
