@@ -85,7 +85,8 @@ const CONCURRENT_OPERATION_MESSAGE =
  *   `meta.driverAdapterError.cause.code` ;
  * - requête du client (`updateMany`…) : `DriverAdapterError`, code dans
  *   `cause.code` ;
- * - `P2034` (conflit d'écriture ou interblocage) selon le moteur.
+ * - `P2034` : conflit d'écriture (40001, sérialisation) — jamais un
+ *   interblocage, que l'adaptateur ne traduit pas en P2034 (relecture R19).
  * Le message (« 40P01 », « deadlock detected ») sert de secours.
  */
 function isConcurrentOperationError(error: unknown): boolean {
