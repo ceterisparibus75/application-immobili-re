@@ -168,6 +168,17 @@ export function reportPeriodLabel(periodKey: string): string {
 }
 
 /**
+ * Libellé du fichier consolidé d'une échéance (relecture A563, 17/12/2026) : la période
+ * pour un rapport mensuel, trimestriel ou semestriel (« 2026-12 », « 2026-T4 »,
+ * « 2026-S2 ») ; pour un rapport ANNUEL, l'exercice couvert (« 2026 » pour l'échéance
+ * du 01/01/2027, et non la clé « A:2027 »).
+ */
+export function reportScheduleFileLabel(frequency: string, dueDate: Date): string {
+  if (frequency === "ANNUEL") return String(computeReportYear(frequency, dueDate));
+  return reportPeriodLabel(reportSchedulePeriodKey(frequency, dueDate));
+}
+
+/**
  * Détermine l'exercice du rapport selon la fréquence et la date de l'ÉCHÉANCE.
  * Pour les rapports mensuels, trimestriels et semestriels, c'est l'année de l'échéance.
  * Pour les annuels, c'est l'année précédente (bilan de l'exercice écoulé).

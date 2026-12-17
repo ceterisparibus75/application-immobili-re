@@ -8,7 +8,7 @@ import {
   getReportLabel,
   getFrequencyLabel,
   reportSchedulePeriodKey,
-  reportPeriodLabel,
+  reportScheduleFileLabel,
   REPORT_SCHEDULE_PROOF_ENTITY,
 } from "@/lib/reports/consolidated";
 import { classifyRecipientProofs, normalizeRecipient } from "@/lib/report-delivery-proofs";
@@ -165,7 +165,7 @@ export async function GET(req: NextRequest) {
 
           // 4. Générer le rapport consolidé (fusion PDF). Lève si aucune section n'a pu être générée.
           const result = await generateConsolidatedReport(schedule.societyId, schedule.reportTypes, year, {
-            periodLabel: reportPeriodLabel(periodKey),
+            periodLabel: reportScheduleFileLabel(schedule.frequency, schedule.nextRunAt),
           });
           missingSections = result.failedTypes;
 
@@ -231,13 +231,19 @@ export async function GET(req: NextRequest) {
         }
 
         // A564 : société supprimée — la planification est désactivée (même choix que la
-        // suppression de la société, `deleteSociety`), l'échéance rétablie ; dernier envoi daté
+        // suppression de la société, `deleteSociety`) et repart de la prochaine échéance
+        // (relecture A563 : rétablir l'ancienne aurait fait envoyer, à une réactivation, un
+        // exercice passé) ; dernier envoi daté
         // seulement si un rapport est parti dans ce passage. Ni erreur ni partiel : l'arrêt
         // est voulu ; signalé pour la supervision.
         if (societyGone) {
           await prisma.reportSchedule.updateMany({
             where: { id: schedule.id, nextRunAt: claimUntil },
-            data: { isActive: false, nextRunAt: schedule.nextRunAt, ...(sentNow > 0 ? { lastSentAt: now } : {}) },
+            data: {
+              isActive: false,
+              nextRunAt: computeNextRunAt(schedule.frequency, now),
+              ...(sentNow > 0 ? { lastSentAt: now } : {}),
+            },
           });
           societyInactive++;
           if (sentNow > 0) sent++;

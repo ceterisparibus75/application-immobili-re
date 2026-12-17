@@ -11,6 +11,7 @@ import {
   computeNextRunAt,
   computeReportYear,
   generateConsolidatedReport,
+  reportScheduleFileLabel,
 } from "./consolidated";
 
 async function onePagePdf(): Promise<Uint8Array> {
@@ -212,6 +213,13 @@ describe("computeReportYear", () => {
     expect(computeReportYear("ANNUEL", new Date("2027-01-01T08:00:00Z"))).toBe(2026);
     // 31/12 23 h 30 UTC = 1er janvier à Paris : même règle que la clé de période.
     expect(computeReportYear("MENSUEL", new Date("2026-12-31T23:30:00Z"))).toBe(2027);
+  });
+
+  it("relecture A563 — le libellé du fichier reprend l'exercice couvert (ANNUEL : 2026 pour l'échéance du 01/01/2027)", () => {
+    expect(reportScheduleFileLabel("ANNUEL", new Date("2027-01-01T08:00:00Z"))).toBe("2026");
+    expect(reportScheduleFileLabel("MENSUEL", new Date("2026-12-01T08:00:00Z"))).toBe("2026-12");
+    expect(reportScheduleFileLabel("TRIMESTRIEL", new Date("2026-10-01T08:00:00Z"))).toBe("2026-T4");
+    expect(reportScheduleFileLabel("SEMESTRIEL", new Date("2026-07-01T08:00:00Z"))).toBe("2026-S2");
   });
 
   it("retourne l'année précédente pour ANNUEL en janvier", () => {

@@ -163,6 +163,18 @@ export async function updateReportSchedule(
     const updateData: Record<string, unknown> = { ...data };
     if (data.frequency) {
       updateData.nextRunAt = computeNextRunAt(data.frequency);
+    } else if (data.isActive === true) {
+      // Relecture A563 (17/12/2026) : une planification en pause (ou désactivée avec sa
+      // société) dont l'échéance est passée repart de la prochaine échéance. Sinon le
+      // passage suivant enverrait l'exercice de l'ancienne échéance (pause du 01/12/2025
+      // → « Exercice 2025 »). Une planification déjà active garde son échéance due.
+      const current = await prisma.reportSchedule.findFirst({
+        where: { id, societyId },
+        select: { frequency: true, isActive: true, nextRunAt: true },
+      });
+      if (current && !current.isActive && current.nextRunAt.getTime() <= Date.now()) {
+        updateData.nextRunAt = computeNextRunAt(current.frequency);
+      }
     }
 
     await prisma.reportSchedule.update({

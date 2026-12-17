@@ -285,6 +285,66 @@ describe("report schedule actions", () => {
     });
   });
 
+  describe("updateReportSchedule — réactivation (relecture A563)", () => {
+    const ID = "cm8m6m6m6000008l2a1bcdefg";
+
+    it("planification en pause dont l'échéance est passée : repart de la prochaine échéance", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.useFakeTimers({ toFake: ["Date"] });
+      vi.setSystemTime(new Date("2026-12-17T10:00:00.000Z"));
+      try {
+        prismaMock.reportSchedule.findFirst.mockResolvedValue({
+          frequency: "MENSUEL",
+          isActive: false,
+          nextRunAt: new Date("2025-12-01T08:00:00.000Z"),
+        } as never);
+
+        const result = await toggleReportSchedule("society-1", ID, true);
+
+        expect(result).toEqual({ success: true });
+        expect(computeNextRunAt).toHaveBeenCalledWith("MENSUEL");
+        expect(prismaMock.reportSchedule.update).toHaveBeenCalledWith({
+          where: { id: ID, societyId: "society-1" },
+          data: { isActive: true, nextRunAt: new Date("2026-05-01T08:00:00.000Z") },
+        });
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
+    it("planification en pause dont l'échéance est à venir : échéance conservée", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.reportSchedule.findFirst.mockResolvedValue({
+        frequency: "MENSUEL",
+        isActive: false,
+        nextRunAt: new Date(Date.now() + 86_400_000),
+      } as never);
+
+      await toggleReportSchedule("society-1", ID, true);
+
+      expect(prismaMock.reportSchedule.update).toHaveBeenCalledWith({
+        where: { id: ID, societyId: "society-1" },
+        data: { isActive: true },
+      });
+    });
+
+    it("planification déjà active et due : échéance conservée (pas de période sautée)", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.reportSchedule.findFirst.mockResolvedValue({
+        frequency: "MENSUEL",
+        isActive: true,
+        nextRunAt: new Date("2026-12-01T08:00:00.000Z"),
+      } as never);
+
+      await toggleReportSchedule("society-1", ID, true);
+
+      expect(prismaMock.reportSchedule.update).toHaveBeenCalledWith({
+        where: { id: ID, societyId: "society-1" },
+        data: { isActive: true },
+      });
+    });
+  });
+
   describe("toggleReportSchedule", () => {
     it("désactive une planification via updateReportSchedule", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);

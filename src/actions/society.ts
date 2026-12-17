@@ -356,8 +356,8 @@ export async function deleteSociety(id: string): Promise<ActionResult> {
     // Soft delete : désactiver plutôt que supprimer. A564 (16/12/2026) : les
     // planifications de rapports de la société sont désactivées dans la même transaction
     // (elles envoyaient encore le PDF à des tiers) ; la tâche send-reports écarte en plus
-    // toute société inactive. Une réactivation éventuelle ne les relance pas : à rallumer
-    // une à une dans Rapports › Planification.
+    // toute société inactive. Aucun écran ne réactive une société ; une planification
+    // remise en service repart de la prochaine échéance (`updateReportSchedule`).
     const deactivatedSchedules = await prisma.$transaction(async (tx) => {
       await tx.society.update({
         where: { id },

@@ -24,6 +24,7 @@ vi.mock("@/lib/reports/consolidated", async (importOriginal) => {
     getFrequencyLabel,
     reportSchedulePeriodKey: actual.reportSchedulePeriodKey,
     reportPeriodLabel: actual.reportPeriodLabel,
+    reportScheduleFileLabel: actual.reportScheduleFileLabel,
     REPORT_SCHEDULE_PROOF_ENTITY: actual.REPORT_SCHEDULE_PROOF_ENTITY,
   };
 });
@@ -604,6 +605,18 @@ describe("GET /api/cron/send-reports", () => {
       expect(generateConsolidatedReport.mock.calls[1]).toEqual(generateConsolidatedReport.mock.calls[0]);
     });
 
+    it("relecture A563 — échéance annuelle du 01/01/2027 : exercice 2026 et fichier « 2026 »", async () => {
+      base.frequency = "ANNUEL";
+      try {
+        state.nextRunAt = new Date("2027-01-01T08:00:00.000Z");
+        vi.setSystemTime(new Date("2027-01-01T08:00:00.000Z"));
+        await run();
+        expect(generateConsolidatedReport.mock.calls[0]).toEqual(["soc-1", ["SUIVI_MENSUEL"], 2026, { periodLabel: "2026" }]);
+      } finally {
+        base.frequency = "MENSUEL";
+      }
+    });
+
     it("A564 — une société inactive est écartée dès la sélection", async () => {
       vi.setSystemTime(new Date("2026-12-01T08:00:00.000Z"));
       await run();
@@ -622,7 +635,8 @@ describe("GET /api/cron/send-reports", () => {
       expect(generateConsolidatedReport).not.toHaveBeenCalled();
       expect(sendConsolidatedReportEmail).not.toHaveBeenCalled();
       expect(state).toMatchObject({ isActive: false, lastSentAt: null });
-      expect(state.nextRunAt.toISOString()).toBe("2026-12-01T08:00:00.000Z");
+      // Relecture A563 : échéance future, jamais l'ancienne (une réactivation enverrait l'exercice passé).
+      expect([state.nextRunAt.getFullYear(), state.nextRunAt.getMonth(), state.nextRunAt.getDate()]).toEqual([2027, 0, 1]);
       expect(body).toMatchObject({ sent: 0, errors: 0, societyInactive: 1, emailsSent: 0 });
       expect(response.status).toBe(200);
       expect(reportError).toHaveBeenCalledWith("cron/send-reports.society-inactive", expect.any(Error), expect.anything());
