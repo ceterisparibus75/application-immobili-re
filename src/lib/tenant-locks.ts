@@ -7,7 +7,8 @@ import { prisma } from "@/lib/prisma";
  * Ordre unique : le locataire d'abord, toujours. Chemins couverts :
  *   - `mergeTenants` : les deux locataires `FOR NO KEY UPDATE` (triés par
  *     identifiant), puis leurs baux `FOR NO KEY UPDATE` (triés), puis relecture
- *     des deux fiches actives ;
+ *     des deux fiches actives ; plus loin, leurs fiches d'annuaire
+ *     `FOR NO KEY UPDATE` avant le transfert des notes et de l'adresse (D1) ;
  *   - `addTenantMandataire`, `deleteTenant`, `deactivateTenant` : le locataire
  *     `FOR NO KEY UPDATE`, puis relecture (fiche active, baux en cours) avant
  *     toute écriture (accès portail, fiche d'annuaire, locataire) ;
@@ -17,7 +18,10 @@ import { prisma } from "@/lib/prisma";
  *   - appels de loyer (`generateInvoiceFromLease`, `generateBatchInvoices`,
  *     tâche `generate-drafts`) : le bail `FOR SHARE` et son titulaire relu
  *     (`createRentCallUnderLeaseLock`) — un changement de titulaire pendant la
- *     génération (fusion) fait refuser l'appel.
+ *     génération (fusion) fait refuser l'appel ;
+ *   - remplacement d'une fiche d'annuaire cochée à la synchronisation (D3) :
+ *     le locataire puis sa fiche `FOR NO KEY UPDATE`, relecture et comparaison
+ *     aux valeurs annoncées avant d'écrire.
  * `FOR NO KEY UPDATE` laisse passer les insertions qui référencent la ligne
  * (verrou `FOR KEY SHARE` des clés étrangères) ; `FOR SHARE` est compatible
  * avec lui-même (plusieurs créations simultanées) mais attend une fusion.
@@ -53,6 +57,19 @@ export async function lockLeasesOfTenants(tx: RawClient, tenantIds: string[]): P
   if (ids.length === 0) return;
   await tx.$queryRaw`
     SELECT "id" FROM "Lease" WHERE "tenantId" IN (${Prisma.join(ids)}) ORDER BY "id" FOR NO KEY UPDATE`;
+}
+
+/**
+ * Verrouille les fiches d'annuaire des locataires (fusion, décision D1 ;
+ * synchronisation fiche par fiche, D3). À appeler après `lockTenants` : ordre
+ * locataire puis fiche, comme `updateTenant` et le portail (mise à jour du
+ * locataire puis de sa fiche).
+ */
+export async function lockContactsOfTenants(tx: RawClient, tenantIds: string[]): Promise<void> {
+  const ids = [...new Set(tenantIds)].sort();
+  if (ids.length === 0) return;
+  await tx.$queryRaw`
+    SELECT "id" FROM "Contact" WHERE "tenantId" IN (${Prisma.join(ids)}) ORDER BY "id" FOR NO KEY UPDATE`;
 }
 
 /**

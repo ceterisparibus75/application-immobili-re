@@ -54,7 +54,7 @@ const MERGE_RELATIONS: Record<EntityType, MergeRelationMap> = {
 /** Sort de l'entité source après la fusion. */
 function sourceFate(type: EntityType): string {
   if (type === "tenant") {
-    return "Le locataire source est archivé (il reste consultable dans les archives). Si la cible a déjà une fiche d'annuaire, celle de la source est conservée mais retirée de l'annuaire. Si l'une des deux fiches a été fusionnée ou archivée entre-temps, la fusion est refusée sans rien déplacer.";
+    return "Le locataire source est archivé (il reste consultable dans les archives). Si la cible a déjà une fiche d'annuaire, les notes, interventions, baux suivis et relevés de tiers de la fiche de la source passent sur elle, avec ses notes libres ; son adresse est gardée, ou reprise de la source si elle n'en avait pas. La fiche de la source est alors conservée mais retirée de l'annuaire. Si l'une des deux fiches a été fusionnée ou archivée entre-temps, la fusion est refusée sans rien déplacer.";
   }
   return type === "building"
     ? "L'immeuble source, vidé, est ensuite supprimé."
@@ -132,13 +132,19 @@ function MergeSection({ type }: { type: EntityType }) {
 
     setMessage(null);
     startTransition(async () => {
-      let result;
+      let result: { success: boolean; error?: string };
+      let annuaire: string | null = null;
       if (type === "building") result = await mergeBuildings(activeSociety.id, selectedSource.id, selectedTarget.id);
       else if (type === "lot") result = await mergeLots(activeSociety.id, selectedSource.id, selectedTarget.id);
-      else result = await mergeTenants(activeSociety.id, selectedSource.id, selectedTarget.id);
+      else {
+        const tenantResult = await mergeTenants(activeSociety.id, selectedSource.id, selectedTarget.id);
+        result = tenantResult;
+        annuaire = tenantResult.data?.annuaire ?? null;
+      }
 
       if (result.success) {
-        setMessage({ type: "success", text: "Fusion effectuée avec succès" });
+        // Fusion de locataires : ce que la fiche d'annuaire conservée a repris (D1).
+        setMessage({ type: "success", text: annuaire ? `Fusion effectuée avec succès. ${annuaire}` : "Fusion effectuée avec succès" });
         setSelectedSource(null);
         setSelectedTarget(null);
         setSourceQuery("");

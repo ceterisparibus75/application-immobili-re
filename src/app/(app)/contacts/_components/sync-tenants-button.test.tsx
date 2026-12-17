@@ -1,7 +1,6 @@
 // @vitest-environment jsdom
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { ConfirmDialogProvider } from "@/components/ui/confirm-dialog";
 
 const sync = vi.hoisted(() => vi.fn());
 const toast = vi.hoisted(() => ({ info: vi.fn(), success: vi.fn(), error: vi.fn() }));
@@ -11,72 +10,120 @@ vi.mock("sonner", () => ({ toast }));
 
 import { SyncTenantsButton } from "./sync-tenants-button";
 
-const PENDING = [
-  {
-    contactId: "c1",
-    name: "Jean Test",
-    fields: [{ field: "email", label: "courriel", current: null, next: "jean@exemple.fr" }],
-  },
-];
+const FICHE_1 = {
+  contactId: "c1",
+  name: "Jean Test",
+  fields: [{ field: "email", label: "courriel", current: null, next: "jean@exemple.fr" }],
+};
+const FICHE_2 = {
+  contactId: "c2",
+  name: "Marie Essai",
+  fields: [{ field: "phone", label: "téléphone", current: "06 00 00 00 00", next: null }],
+};
+
+function result(overrides: Record<string, unknown>) {
+  return {
+    success: true,
+    data: {
+      created: 0, pendingCreations: 0, updated: 0, replaced: 0, kept: 0, deactivated: 0,
+      pendingOverwrites: [], pendingDeactivations: [], changedSinceAnnouncement: false,
+      ...overrides,
+    },
+  };
+}
 
 function renderButton() {
-  render(
-    <ConfirmDialogProvider>
-      <SyncTenantsButton societyId="s" />
-    </ConfirmDialogProvider>
-  );
+  render(<SyncTenantsButton societyId="s" />);
   fireEvent.click(screen.getByRole("button", { name: /Synchroniser les locataires/ }));
 }
 
-describe("« Synchroniser les locataires » — remplacements et retraits annoncés (audit A590, revue R17)", () => {
+describe("« Synchroniser les locataires » — fiche par fiche (décisions D2 et D3 du 17/12/2026)", () => {
   beforeEach(() => {
     sync.mockReset();
     vi.clearAllMocks();
   });
 
-  it("annonce le courriel qui serait rétabli et n'écrit rien si l'utilisateur annule", async () => {
-    sync.mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites: PENDING, pendingDeactivations: 0 } });
+  it("liste chaque fiche divergente avec sa case « Remplacer » (actuel puis nouveau), les créations et les retraits", async () => {
+    sync.mockResolvedValueOnce(result({
+      pendingCreations: 2,
+      pendingOverwrites: [FICHE_1, FICHE_2],
+      pendingDeactivations: [{ contactId: "z", name: "Ancien Locataire" }],
+    }));
     renderButton();
-    const dialog = await screen.findByRole("alertdialog", { name: "Remplacer les valeurs d'une fiche d'annuaire ?" });
-    expect(dialog).toHaveTextContent("Jean Test");
-    expect(dialog).toHaveTextContent("courriel (vide) → « jean@exemple.fr »");
+    const dialog = await screen.findByRole("dialog", { name: "Synchroniser les locataires avec l'annuaire" });
+    expect(dialog).toHaveTextContent("courriel : (vide) → « jean@exemple.fr »");
+    expect(dialog).toHaveTextContent("téléphone : « 06 00 00 00 00 » → (vide)");
+    expect(dialog).toHaveTextContent("2 fiches d'annuaire créées");
+    expect(dialog).toHaveTextContent("Une fiche de locataire archivé ou fusionné retirée de l'annuaire");
+    expect(dialog).toHaveTextContent("Ancien Locataire");
+    expect(within(dialog).getByRole("checkbox", { name: "Remplacer les valeurs de la fiche Jean Test" })).not.toBeChecked();
+    expect(within(dialog).getByRole("checkbox", { name: "Remplacer les valeurs de la fiche Marie Essai" })).not.toBeChecked();
+  });
+
+  it("annuler n'écrit rien", async () => {
+    sync.mockResolvedValueOnce(result({ pendingOverwrites: [FICHE_1] }));
+    renderButton();
+    await screen.findByRole("dialog");
     fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
     await waitFor(() => expect(toast.info).toHaveBeenCalledWith("Synchronisation annulée : aucune fiche n'a été modifiée"));
     expect(sync).toHaveBeenCalledTimes(1);
     expect(sync).toHaveBeenCalledWith("s");
   });
 
-  it("relance avec confirmation explicite après « Remplacer et synchroniser »", async () => {
+  it("renvoie les valeurs annoncées des seules fiches cochées, les autres gardées, et les retraits annoncés", async () => {
     sync
-      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites: PENDING, pendingDeactivations: 0 } })
-      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 1, deactivated: 1, pendingOverwrites: [], pendingDeactivations: 0 } });
+      .mockResolvedValueOnce(result({ pendingOverwrites: [FICHE_1, FICHE_2], pendingDeactivations: [{ contactId: "z", name: "Ancien" }] }))
+      .mockResolvedValueOnce(result({ created: 0, updated: 1, replaced: 1, kept: 1, deactivated: 1 }));
     renderButton();
-    fireEvent.click(await screen.findByRole("button", { name: "Remplacer et synchroniser" }));
-    await waitFor(() => expect(sync).toHaveBeenLastCalledWith("s", { confirmOverwrites: true }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Remplacer les valeurs de la fiche Jean Test" }));
+    fireEvent.click(screen.getByRole("button", { name: "Synchroniser et remplacer 1 fiche" }));
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("0 contacts créés, 1 mis à jour, 1 retiré de l'annuaire (locataire archivé)")
+      expect(sync).toHaveBeenLastCalledWith("s", {
+        confirmation: {
+          replace: [{ contactId: "c1", fields: [{ field: "email", current: null, next: "jean@exemple.fr" }] }],
+          keep: ["c2"],
+          deactivate: ["z"],
+        },
+      }),
+    );
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("1 remplacée, 1 gardée telle quelle, 1 retirée de l'annuaire (locataire archivé)"),
     );
   });
 
-  it("annonce le nombre de fiches retirées de l'annuaire avant de les retirer (revue R17, M6)", async () => {
+  it("D3 : une fiche changée depuis l'annonce est réannoncée ; la réponse suivante garde aussi les fiches déjà gardées", async () => {
+    const changed = { ...FICHE_1, fields: [{ field: "email", label: "courriel", current: "saisi@exemple.fr", next: "jean@exemple.fr" }] };
     sync
-      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 3 } })
-      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 3, pendingOverwrites: [], pendingDeactivations: 0 } });
+      .mockResolvedValueOnce(result({ pendingOverwrites: [FICHE_1, FICHE_2] }))
+      .mockResolvedValueOnce(result({ kept: 1, changedSinceAnnouncement: true, pendingOverwrites: [changed] }))
+      .mockResolvedValueOnce(result({ updated: 1, replaced: 1 }));
     renderButton();
-    const dialog = await screen.findByRole("alertdialog", { name: "Retirer de l'annuaire les fiches de locataires archivés ?" });
-    expect(dialog).toHaveTextContent("3 fiches de locataires archivés ou fusionnés seront retirées de l'annuaire");
-    fireEvent.click(screen.getByRole("button", { name: "Synchroniser" }));
-    await waitFor(() => expect(sync).toHaveBeenLastCalledWith("s", { confirmOverwrites: true }));
+    fireEvent.click(await screen.findByRole("checkbox", { name: "Remplacer les valeurs de la fiche Jean Test" }));
+    fireEvent.click(screen.getByRole("button", { name: "Synchroniser et remplacer 1 fiche" }));
+
+    const again = await screen.findByRole("dialog", { name: "Des fiches ont changé depuis l'annonce" });
+    expect(again).toHaveTextContent("courriel : « saisi@exemple.fr » → « jean@exemple.fr »");
+    expect(within(again).getByRole("checkbox")).not.toBeChecked();
+    fireEvent.click(within(again).getByRole("checkbox"));
+    fireEvent.click(screen.getByRole("button", { name: "Synchroniser et remplacer 1 fiche" }));
+
     await waitFor(() =>
-      expect(toast.success).toHaveBeenCalledWith("0 contacts créés, 3 retirés de l'annuaire (locataires archivés)")
+      expect(sync).toHaveBeenLastCalledWith("s", {
+        confirmation: {
+          replace: [{ contactId: "c1", fields: [{ field: "email", current: "saisi@exemple.fr", next: "jean@exemple.fr" }] }],
+          keep: ["c2"],
+          deactivate: [],
+        },
+      }),
     );
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("1 remplacée, 1 gardée telle quelle"));
   });
 
-  it("sans remplacement, aucune boîte de confirmation", async () => {
-    sync.mockResolvedValueOnce({ success: true, data: { created: 2, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 } });
+  it("sans divergence ni retrait, aucune boîte : les créations se font directement", async () => {
+    sync.mockResolvedValueOnce(result({ created: 2 }));
     renderButton();
-    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("2 contacts créés"));
-    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    await waitFor(() => expect(toast.success).toHaveBeenCalledWith("2 fiches créées"));
+    expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
     expect(sync).toHaveBeenCalledTimes(1);
   });
 });

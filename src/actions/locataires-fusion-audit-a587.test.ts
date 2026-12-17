@@ -123,7 +123,7 @@ describe("A587 — deux fusions en sens inverse", () => {
 
     const first = await mergeTenants("s", "a", "b");
 
-    expect(other).toEqual({ success: true });
+    expect(other).toMatchObject({ success: true });
     expect(first.success).toBe(false);
     expect(first.error).toMatch(/archivé ou fusionné/);
     expect(data.tenant.filter((t) => !t.deletedAt).map((t) => t.id)).toEqual(["a"]);
@@ -206,9 +206,9 @@ describe("A589 — fiches d'annuaire après fusion", () => {
     const archived = data.tenant.find((t) => t.id === "a")!;
     Object.assign(archived, { deletedAt: new Date("2026-12-01"), isActive: false });
     const preview = await syncTenantsToContacts("s");
-    expect(preview.data).toMatchObject({ pendingDeactivations: 1, deactivated: 0 });
+    expect(preview.data).toMatchObject({ pendingDeactivations: [{ contactId: CONTACT_A, name: "Jean Test" }], deactivated: 0 });
     expect(data.contact.find((c) => c.id === CONTACT_A)?.isActive).toBe(true);
-    const result = await syncTenantsToContacts("s", { confirmOverwrites: true });
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [], deactivate: [CONTACT_A] } });
     expect(result.success).toBe(true);
     expect(result.data?.deactivated).toBe(1);
     expect(data.contact.find((c) => c.id === CONTACT_A)?.isActive).toBe(false);
@@ -340,17 +340,19 @@ describe("A590 — courriel retiré d'une fiche liée puis synchronisation", () 
     expect(preview.data?.updated).toBe(0);
     expect(data.contact[0].email).toBeNull();
 
-    const confirmed = await syncTenantsToContacts("s", { confirmOverwrites: true });
+    const confirmed = await syncTenantsToContacts("s", {
+      confirmation: { replace: [{ contactId: CONTACT_A, fields: [{ field: "email", current: null, next: "a@exemple.fr" }] }], keep: [], deactivate: [] },
+    });
     expect(confirmed.success).toBe(true);
     expect(confirmed.data?.pendingOverwrites).toEqual([]);
-    expect(confirmed.data?.updated).toBe(1);
+    expect(confirmed.data).toMatchObject({ updated: 1, replaced: 1 });
     expect(data.contact[0].email).toBe("a@exemple.fr");
   });
 
   it("des fiches déjà à jour ne demandent aucune confirmation et ne sont pas réécrites", async () => {
     db();
     const result = await syncTenantsToContacts("s");
-    expect(result.data).toMatchObject({ created: 0, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 });
+    expect(result.data).toMatchObject({ created: 0, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: [] });
     expect(p.contact.update).not.toHaveBeenCalled();
   });
 });
@@ -398,5 +400,211 @@ describe("A591 — étape « compte bancaire » de la prise en main", () => {
     const step = (await getOnboardingProgress("s")).data?.steps.find((s) => s.key === "bank_account");
     expect(step?.done).toBe(true);
     expect(step?.description).toMatch(/sans connexion bancaire active/);
+  });
+});
+
+describe("décision D1 (17/12/2026) — fiche d'annuaire de la source transférée à la fusion", () => {
+  function withRelatedRows(data: FakeDb) {
+    data.contactNote = [{ id: "note-1", contactId: CONTACT_A, content: "Appelé le 02/12" }];
+    data.maintenance = [{ id: "inter-1", contactId: CONTACT_A }];
+    data.lease.push({ id: "bail-suivi", tenantId: "z", managingContactId: CONTACT_A });
+    data.thirdPartyStatement = [{ id: "releve-1", contactId: CONTACT_A }];
+  }
+
+  it("notes, interventions, baux suivis et relevés de tiers passent sur la fiche de la cible ; notes libres ajoutées", async () => {
+    const data = db();
+    withRelatedRows(data);
+    Object.assign(data.contact[0], { notes: "Préfère le téléphone" });
+    Object.assign(data.contact[1], { notes: "Client depuis 2019" });
+
+    const result = await mergeTenants("s", "a", "b");
+
+    expect(result.success).toBe(true);
+    expect(data.contactNote[0].contactId).toBe(CONTACT_B);
+    expect(data.maintenance[0].contactId).toBe(CONTACT_B);
+    expect(data.lease.find((l) => l.id === "bail-suivi")?.managingContactId).toBe(CONTACT_B);
+    expect(data.thirdPartyStatement[0].contactId).toBe(CONTACT_B);
+    const target = data.contact.find((c) => c.id === CONTACT_B)!;
+    expect(target.notes).toBe("Client depuis 2019\n\nNotes reprises de la fiche « Jean Test » (fusion de locataires) :\nPréfère le téléphone");
+    expect(data.contact.find((c) => c.id === CONTACT_A)).toMatchObject({ tenantId: "a", isActive: false });
+    expect(result.data?.annuaire).toBe(
+      "Annuaire : repris de la fiche « Jean Test » sur la fiche « Jean Test bis » : 1 note, 1 intervention, 1 bail suivi et 1 relevé de tiers ; notes libres de la source ajoutées à la suite ; aucune des deux fiches n'avait d'adresse. La fiche « Jean Test » est retirée de l'annuaire.",
+    );
+  });
+
+  it("l'adresse de la source n'écrase pas celle de la cible, et le message dit laquelle est gardée", async () => {
+    const data = db();
+    Object.assign(data.contact[0], { addressLine1: "1 rue Source", city: "Lyon", postalCode: "69001" });
+    Object.assign(data.contact[1], { addressLine1: "2 rue Cible", city: null, postalCode: null });
+
+    const result = await mergeTenants("s", "a", "b");
+
+    expect(data.contact.find((c) => c.id === CONTACT_B)).toMatchObject({ addressLine1: "2 rue Cible", city: null, postalCode: null });
+    expect(result.data?.annuaire).toMatch(/adresse conservée : celle de la fiche « Jean Test bis » \(2 rue Cible\)/);
+  });
+
+  it("la cible sans adresse reprend celle de la source (les trois champs), et le message le dit", async () => {
+    const data = db();
+    Object.assign(data.contact[0], { addressLine1: "1 rue Source", city: "Lyon", postalCode: "69001" });
+
+    const result = await mergeTenants("s", "a", "b");
+
+    expect(data.contact.find((c) => c.id === CONTACT_B)).toMatchObject({ addressLine1: "1 rue Source", city: "Lyon", postalCode: "69001" });
+    expect(result.data?.annuaire).toMatch(/adresse reprise de la fiche « Jean Test », la fiche conservée n'en avait pas \(1 rue Source, 69001 Lyon\)/);
+  });
+
+  it("sans fiche sur la cible, celle de la source lui est rattachée et le message le dit", async () => {
+    const data = db();
+    data.contact = data.contact.filter((c) => c.id !== CONTACT_B);
+    const result = await mergeTenants("s", "a", "b");
+    expect(data.contact).toEqual([expect.objectContaining({ id: CONTACT_A, tenantId: "b", isActive: true })]);
+    expect(result.data?.annuaire).toBe("Annuaire : la fiche « Jean Test » est désormais celle du locataire conservé.");
+  });
+
+  it("un échec de la fusion ne déplace rien : notes et interventions restent sur la fiche de la source", async () => {
+    const data = db();
+    withRelatedRows(data);
+    p.tenant.update.mockRejectedValueOnce(new Error("panne"));
+    expect((await mergeTenants("s", "a", "b")).success).toBe(false);
+    expect(data.contactNote[0].contactId).toBe(CONTACT_A);
+    expect(data.maintenance[0].contactId).toBe(CONTACT_A);
+    expect(data.contact.find((c) => c.id === CONTACT_A)?.isActive).toBe(true);
+  });
+
+  it("les fiches d'annuaire sont verrouillées après les locataires, FOR NO KEY UPDATE et par identifiant", async () => {
+    db();
+    await mergeTenants("s", "b", "a");
+    const sql = rawSql();
+    const tenantLock = sql.findIndex((q) => q.includes('FROM "Tenant"') && q.includes("FOR NO KEY UPDATE"));
+    const contactLock = sql.findIndex((q) => q.includes('FROM "Contact"') && q.includes("FOR NO KEY UPDATE"));
+    expect(contactLock).toBeGreaterThan(tenantLock);
+    expect(sql[contactLock]).toMatch(/ORDER BY "id"/);
+    expect(rawValues()[contactLock]).toEqual(["a", "b"]);
+  });
+});
+
+describe("décisions D2 et D3 (17/12/2026) — synchronisation fiche par fiche, seulement l'annoncé", () => {
+  /** Deux fiches divergentes, un locataire sans fiche, une fiche de locataire archivé. */
+  function divergentDb() {
+    const data = db();
+    data.contact[0].email = null;
+    data.contact[1].phone = "06 00 00 00 00";
+    data.tenant.push(
+      { ...data.tenant[0], id: "c", lastName: "Nouveau", email: "c@exemple.fr" },
+      { ...data.tenant[0], id: "z", lastName: "Archivé", email: "z@exemple.fr", deletedAt: new Date("2026-12-01"), isActive: false },
+    );
+    data.contact.push({ ...data.contact[0], id: "fiche-z", tenantId: "z", name: "Jean Archivé", email: "z@exemple.fr" });
+    return data;
+  }
+  const ANNOUNCED_A = { contactId: CONTACT_A, fields: [{ field: "email" as const, current: null, next: "a@exemple.fr" }] };
+
+  it("l'annonce liste chaque fiche divergente (actuel puis nouveau), les créations et les retraits, sans rien écrire", async () => {
+    const data = divergentDb();
+    const preview = await syncTenantsToContacts("s");
+    expect(preview.data).toMatchObject({
+      created: 0,
+      pendingCreations: 1,
+      pendingDeactivations: [{ contactId: "fiche-z", name: "Jean Archivé" }],
+      pendingOverwrites: [
+        { contactId: CONTACT_A, name: "Jean Test", fields: [{ field: "email", label: "courriel", current: null, next: "a@exemple.fr" }] },
+        { contactId: CONTACT_B, name: "Jean Test bis", fields: [{ field: "phone", label: "téléphone", current: "06 00 00 00 00", next: null }] },
+      ],
+    });
+    expect(data.contact).toHaveLength(3);
+    expect(p.contact.update).not.toHaveBeenCalled();
+  });
+
+  it("seule la fiche cochée est remplacée ; la fiche décochée est gardée ; créations et retraits annoncés faits dans tous les cas", async () => {
+    const data = divergentDb();
+    const result = await syncTenantsToContacts("s", {
+      confirmation: { replace: [ANNOUNCED_A], keep: [CONTACT_B], deactivate: ["fiche-z"] },
+    });
+    expect(result.data).toMatchObject({ created: 1, replaced: 1, kept: 1, deactivated: 1, changedSinceAnnouncement: false, pendingOverwrites: [] });
+    expect(data.contact.find((c) => c.id === CONTACT_A)?.email).toBe("a@exemple.fr");
+    expect(data.contact.find((c) => c.id === CONTACT_B)?.phone).toBe("06 00 00 00 00");
+    expect(data.contact.find((c) => c.id === "fiche-z")?.isActive).toBe(false);
+    expect(data.contact.some((c) => c.tenantId === "c")).toBe(true);
+  });
+
+  it("aucune case cochée : rien n'est remplacé, mais créations et retraits annoncés sont faits", async () => {
+    const data = divergentDb();
+    const result = await syncTenantsToContacts("s", {
+      confirmation: { replace: [], keep: [CONTACT_A, CONTACT_B], deactivate: ["fiche-z"] },
+    });
+    expect(result.data).toMatchObject({ created: 1, replaced: 0, kept: 2, deactivated: 1 });
+    expect(data.contact.find((c) => c.id === CONTACT_A)?.email).toBeNull();
+  });
+
+  it("D3 : valeur de la fiche cochée modifiée depuis l'annonce → non remplacée, réannoncée avec la valeur actuelle", async () => {
+    const data = divergentDb();
+    data.contact[0].email = "saisi@exemple.fr"; // modifiée entre l'annonce et la réponse
+    const result = await syncTenantsToContacts("s", {
+      confirmation: { replace: [ANNOUNCED_A], keep: [CONTACT_B], deactivate: ["fiche-z"] },
+    });
+    expect(data.contact.find((c) => c.id === CONTACT_A)?.email).toBe("saisi@exemple.fr");
+    expect(result.data).toMatchObject({
+      replaced: 0,
+      changedSinceAnnouncement: true,
+      pendingOverwrites: [{ contactId: CONTACT_A, fields: [{ field: "email", current: "saisi@exemple.fr", next: "a@exemple.fr" }] }],
+      // Le reste est fait.
+      created: 1,
+      deactivated: 1,
+    });
+  });
+
+  it("D3 : valeur du locataire modifiée depuis l'annonce → non remplacée, réannoncée avec la nouvelle valeur", async () => {
+    const data = divergentDb();
+    data.tenant[0].email = "nouveau@exemple.fr";
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [ANNOUNCED_A], keep: [CONTACT_B], deactivate: [] } });
+    expect(data.contact.find((c) => c.id === CONTACT_A)?.email).toBeNull();
+    expect(result.data?.pendingOverwrites).toEqual([
+      expect.objectContaining({ contactId: CONTACT_A, fields: [expect.objectContaining({ current: null, next: "nouveau@exemple.fr" })] }),
+    ]);
+  });
+
+  it("D3 : nouvelle divergence sur la fiche cochée (champ non annoncé) → rien n'est remplacé sur cette fiche", async () => {
+    const data = divergentDb();
+    data.contact[0].mobile = "07 11 11 11 11";
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [ANNOUNCED_A], keep: [CONTACT_B], deactivate: [] } });
+    expect(data.contact.find((c) => c.id === CONTACT_A)).toMatchObject({ email: null, mobile: "07 11 11 11 11" });
+    expect(result.data?.pendingOverwrites[0].fields.map((f) => f.field)).toEqual(["email", "mobile"]);
+    expect(result.data?.changedSinceAnnouncement).toBe(true);
+  });
+
+  it("D3 : fiche devenue divergente après l'annonce (ni cochée ni gardée) → annoncée, non modifiée", async () => {
+    const data = divergentDb();
+    const newcomer = data.contact.find((c) => c.tenantId === "c");
+    expect(newcomer).toBeUndefined();
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [ANNOUNCED_A], keep: [], deactivate: [] } });
+    expect(data.contact.find((c) => c.id === CONTACT_B)?.phone).toBe("06 00 00 00 00");
+    expect(result.data?.pendingOverwrites.map((o) => o.contactId)).toEqual([CONTACT_B]);
+    expect(result.data?.replaced).toBe(1);
+  });
+
+  it("D3 : retrait apparu depuis l'annonce → non fait, annoncé", async () => {
+    const data = divergentDb();
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [CONTACT_A, CONTACT_B], deactivate: [] } });
+    expect(data.contact.find((c) => c.id === "fiche-z")?.isActive).toBe(true);
+    expect(result.data).toMatchObject({ deactivated: 0, changedSinceAnnouncement: true, pendingDeactivations: [{ contactId: "fiche-z" }] });
+  });
+
+  it("le remplacement verrouille le locataire puis sa fiche avant de relire et d'écrire", async () => {
+    divergentDb();
+    await syncTenantsToContacts("s", { confirmation: { replace: [ANNOUNCED_A], keep: [CONTACT_B], deactivate: [] } });
+    const sql = rawSql();
+    const tenantLock = sql.findIndex((q) => q.includes('FROM "Tenant"') && q.includes("FOR NO KEY UPDATE"));
+    const contactLock = sql.findIndex((q) => q.includes('FROM "Contact"') && q.includes("FOR NO KEY UPDATE"));
+    expect(tenantLock).toBeGreaterThanOrEqual(0);
+    expect(contactLock).toBeGreaterThan(tenantLock);
+    expect(rawValues()[tenantLock]).toEqual(["a"]);
+  });
+
+  it("une fiche cochée qui n'appartient pas à un locataire actif de la société n'est jamais écrite", async () => {
+    const data = divergentDb();
+    const result = await syncTenantsToContacts("s", {
+      confirmation: { replace: [{ contactId: "fiche-z", fields: [{ field: "email", current: "z@exemple.fr", next: null }] }], keep: [CONTACT_A, CONTACT_B], deactivate: [] },
+    });
+    expect(result.data?.replaced).toBe(0);
+    expect(data.contact.find((c) => c.id === "fiche-z")?.email).toBe("z@exemple.fr");
   });
 });

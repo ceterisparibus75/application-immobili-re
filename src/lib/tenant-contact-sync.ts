@@ -1,3 +1,5 @@
+import { z } from "zod";
+
 /**
  * Fiche d'annuaire liée à un locataire (audit A590, 17/12/2026).
  *
@@ -5,8 +7,10 @@
  * `updateTenant` et « Synchroniser les locataires » (`syncTenantsToContacts`) les
  * recopient sur la fiche liée (`Contact.tenantId`). Ils ne se modifient donc
  * que sur la fiche du locataire ; `updateContact` refuse de les changer sur la
- * fiche liée, et la synchronisation annonce puis fait confirmer tout
- * remplacement d'une valeur différente (divergences antérieures au correctif).
+ * fiche liée, et la synchronisation annonce chaque fiche divergente
+ * (divergences antérieures au correctif) : seules les fiches cochées sont
+ * remplacées, et seulement si leurs valeurs sont toujours celles annoncées
+ * (décisions D2 et D3 du 17/12/2026, voir plus bas).
  * Le type de contact (« Locataire ») en fait partie (revue R17, M4). Le champ
  * « Société » de la fiche reçoit, pour une personne morale, le nom du
  * représentant légal (la raison sociale est le nom de la fiche) ; il est vide
@@ -117,4 +121,63 @@ export function joinFieldLabels(fields: TenantSyncedContactField[]): string {
   const items = fields.map((f) => LABELS_WITH_ARTICLE[f]);
   if (items.length <= 1) return items.join("");
   return `${items.slice(0, -1).join(", ")} et ${items[items.length - 1]}`;
+}
+
+// ------------------------------------------------------------
+// Synchronisation fiche par fiche (décisions D2 et D3 du 17/12/2026)
+// ------------------------------------------------------------
+
+/** Valeurs annoncées d'une fiche, telles que le client les a reçues puis renvoyées. */
+export type AnnouncedFieldChange = Pick<ContactFieldChange, "field" | "current" | "next">;
+
+export type AnnouncedContactOverwrite = {
+  contactId: string;
+  fields: AnnouncedFieldChange[];
+};
+
+/**
+ * Réponse de l'utilisateur à l'annonce de la synchronisation (D2) :
+ * - `replace` : fiches cochées « remplacer », avec les valeurs annoncées ;
+ * - `keep` : fiches annoncées laissées décochées (gardées telles quelles) ;
+ * - `deactivate` : fiches de locataires archivés annoncées comme retirées.
+ * Les créations se font dans tous les cas.
+ */
+export type SyncTenantsConfirmation = {
+  replace: AnnouncedContactOverwrite[];
+  keep: string[];
+  deactivate: string[];
+};
+
+const idSchema = z.string().min(1).max(64);
+const valueSchema = z.string().max(2000).nullable();
+
+export const syncTenantsConfirmationSchema = z.object({
+  replace: z
+    .array(
+      z.object({
+        contactId: idSchema,
+        fields: z
+          .array(z.object({ field: z.enum(TENANT_SYNCED_CONTACT_FIELDS), current: valueSchema, next: valueSchema }))
+          .min(1)
+          .max(TENANT_SYNCED_CONTACT_FIELDS.length),
+      }),
+    )
+    .max(10_000),
+  keep: z.array(idSchema).max(10_000),
+  deactivate: z.array(idSchema).max(10_000),
+});
+
+/**
+ * Vrai si les champs qui diffèrent aujourd'hui sont exactement ceux annoncés,
+ * avec les mêmes valeurs actuelles et nouvelles (D3) : sinon, une divergence
+ * est apparue ou une valeur annoncée a changé, et la fiche est réannoncée.
+ */
+export function sameAnnouncedChanges(current: ContactFieldChange[], announced: AnnouncedFieldChange[]): boolean {
+  if (current.length !== announced.length) return false;
+  const byField = new Map(announced.map((a) => [a.field, a]));
+  if (byField.size !== announced.length) return false;
+  return current.every((c) => {
+    const a = byField.get(c.field);
+    return a !== undefined && a.current === c.current && a.next === c.next;
+  });
 }
