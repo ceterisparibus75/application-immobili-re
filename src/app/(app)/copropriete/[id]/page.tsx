@@ -12,6 +12,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { BudgetDecisionButtons } from "./budget-decision-buttons";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -284,6 +285,17 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                         </ul>
                       </div>
                     )}
+                    <BudgetDecisionButtons
+                      budgetId={budget.id}
+                      year={budget.year}
+                      status={budget.status}
+                      assemblies={copro.assemblies.map((a) => ({
+                        id: a.id,
+                        title: a.title,
+                        date: a.date.toISOString(),
+                        status: a.status,
+                      }))}
+                    />
                     {/* Per-lot share */}
                     {budget.status === "APPROVED" && copro.lots.length > 0 && (
                       <p className="text-xs text-muted-foreground mt-2">

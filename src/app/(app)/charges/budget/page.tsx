@@ -272,7 +272,8 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                         <tr className="border-b text-muted-foreground">
                           <th className="pb-3 text-left font-medium">Locataire</th>
                           <th className="pb-3 text-left font-medium">Lot</th>
-                          <th className="pb-3 text-right font-medium">Provisions</th>
+                          <th className="pb-3 text-right font-medium">Provisions appelées</th>
+                          <th className="pb-3 text-right font-medium">Provisions réglées</th>
                           <th className="pb-3 text-right font-medium">Charges allouées</th>
                           <th className="pb-3 text-right font-medium">Solde</th>
                           <th className="pb-3 text-center font-medium">Régularisation</th>
@@ -300,6 +301,9 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                             <td className="py-2.5 pr-4 text-muted-foreground">Lot {t.lotNumber}</td>
                             <td className="py-2.5 text-right tabular-nums">
                               {t.secondaryBuilding ? <span className="text-muted-foreground">—</span> : formatCurrency(t.totalProvisions)}
+                            </td>
+                            <td className="py-2.5 text-right tabular-nums text-muted-foreground">
+                              {t.secondaryBuilding ? "—" : formatCurrency(t.paidProvisions)}
                             </td>
                             <td className="py-2.5 text-right tabular-nums">
                               {t.hasRegularization ? formatCurrency(t.totalChargesAllocated) : <span className="text-muted-foreground">—</span>}
@@ -334,9 +338,12 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                         ))}
                       </tbody>
                     </table>
+                    <p className="mt-3 text-xs text-muted-foreground">
+                      Le solde est calculé sur les provisions appelées, comme la régularisation ; les provisions réglées sont indiquées pour information (un appel impayé reste dû au titre des loyers).
+                    </p>
                     {tenants.some((t) => t.sharedLease) && (
                       <p className="mt-3 text-xs text-muted-foreground">
-                        Bail partagé : charges réparties au prorata des jours de chaque titulaire, provisions réellement appelées à chacun ; le solde par titulaire peut donc différer de sa part dans la facture de régularisation, qui répartit le solde au prorata des jours.
+                        Bail partagé : charges réparties au prorata des jours de chaque titulaire, provisions appelées au nom de chacun ; le solde par titulaire peut donc différer de sa part dans la facture de régularisation, qui répartit le solde au prorata des jours.
                       </p>
                     )}
                     {tenants.some((t) => t.multiBuilding) && (

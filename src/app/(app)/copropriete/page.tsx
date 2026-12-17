@@ -133,7 +133,7 @@ export default async function CoproprietePage() {
                           variant={lastBudget.status === "APPROVED" ? "success" : "outline"}
                           className="text-xs"
                         >
-                          {lastBudget.status === "APPROVED" ? "Approuvé" : lastBudget.status === "DRAFT" ? "Brouillon" : "Soumis"}
+                          {lastBudget.status === "APPROVED" ? "Approuvé" : lastBudget.status === "DRAFT" ? "Brouillon" : lastBudget.status === "REJECTED" ? "Rejeté" : "Soumis"}
                         </Badge>
                       </div>
                     )}

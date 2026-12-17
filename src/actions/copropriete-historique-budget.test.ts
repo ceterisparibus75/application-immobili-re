@@ -15,7 +15,9 @@ type Decision = { budgetId: string; decision: string; decidedAt: Date; assemblyI
 
 let budget: { id: string; coproprieteId: string; status: string; approvedAt: Date | null; approvedByAssemblyId: string | null };
 let decisions: Decision[];
-const assemblies: Record<string, { id: string; coproprieteId: string; date: Date }> = {
+const assemblies: Record<string, { id: string; coproprieteId: string; date: Date; status?: string }> = {
+  AGF: { id: "AGF", coproprieteId: "copro", date: new Date("2099-06-20T10:00:00Z"), status: "PLANNED" },
+  AGX: { id: "AGX", coproprieteId: "copro", date: new Date("2026-02-01T10:00:00Z"), status: "CANCELLED" },
   AG1: { id: "AG1", coproprieteId: "copro", date: new Date("2026-03-01T10:00:00Z") },
   AG2: { id: "AG2", coproprieteId: "copro", date: new Date("2026-06-01T10:00:00Z") },
   AG0: { id: "AG0", coproprieteId: "copro", date: new Date("2026-01-15T10:00:00Z") },
@@ -68,6 +70,27 @@ describe("historique des décisions d'un budget", () => {
     expect((await approveBudget(S, "budget", "AG0")).error).toMatch(/tenue après le rejet/);
     expect(budget.status).toBe("REJECTED");
     expect(decisions).toHaveLength(1);
+  });
+
+  it("assemblée à venir : approbation initiale, rejet et réapprobation refusés avec un message clair", async () => {
+    expect((await approveBudget(S, "budget", "AGF")).error).toMatch(/n'a pas encore été tenue/);
+    expect((await rejectBudget(S, "budget", "AGF")).error).toMatch(/n'a pas encore été tenue/);
+    await rejectBudget(S, "budget", "AG1");
+    expect((await approveBudget(S, "budget", "AGF")).error).toMatch(/n'a pas encore été tenue/);
+    expect(budget.status).toBe("REJECTED");
+    expect(decisions).toHaveLength(1);
+  });
+
+  it("assemblée annulée : refusée", async () => {
+    expect((await approveBudget(S, "budget", "AGX")).error).toBe("L'assemblée générale est annulée : elle ne peut pas décider du budget");
+  });
+
+  it("soumission et rejet simultanés : le perdant est invité à recharger la page", async () => {
+    const [a, b] = await Promise.all([submitBudget(S, "budget"), rejectBudget(S, "budget", "AG1")]);
+    const loser = [a, b].find((r) => !r.success);
+    expect([a, b].filter((r) => r.success)).toHaveLength(1);
+    expect(decisions).toHaveLength(1);
+    if (loser && budget.status === "SUBMITTED") expect(loser.error).toBe("Le budget a été modifié entre-temps : rechargez la page");
   });
 
   it("budget approuvé : ni rejet ni seconde approbation, la décision initiale est conservée", async () => {
