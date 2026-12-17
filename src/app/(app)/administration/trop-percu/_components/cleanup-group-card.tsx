@@ -21,7 +21,10 @@ import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import {
   formatOverpaymentRefusals,
+  OVERPAYMENT_CONFIRMABLE_STATUSES,
+  OVERPAYMENT_CONFIRMATION_RISKS,
   OVERPAYMENT_EFFECT_LABELS,
+  type OverpaymentConfirmableStatus,
   type OverpaymentEffectStatus,
 } from "@/lib/labels/overpayment-effect";
 
@@ -54,9 +57,17 @@ interface Props {
   blockedCount: number;
   blockedByReason: Partial<Record<OverpaymentEffectStatus, number>>;
   blockedSample: Adjustment[];
+  /** Lignes supprimables seulement par confirmation spécifique : nombre total par motif et lignes affichées. */
+  confirmableByReason: Partial<Record<OverpaymentConfirmableStatus, number>>;
+  confirmable: Adjustment[];
   /** Lignes supprimables affichées. */
   adjustments: Adjustment[];
 }
+
+const CONFIRMABLE_TITLES: Record<OverpaymentConfirmableStatus, [string, string]> = {
+  VIREMENT_INTROUVABLE: ["Virement introuvable", "Virements introuvables"],
+  PAIEMENT_LIE: ["Paiement manuel lié", "Paiements manuels liés"],
+};
 
 const plural = (n: number, singular: string, pluralForm: string) => (n > 1 ? pluralForm : singular);
 
@@ -92,6 +103,8 @@ export function CleanupGroupCard({
   blockedCount,
   blockedByReason,
   blockedSample,
+  confirmableByReason,
+  confirmable,
   adjustments,
 }: Props) {
   // Lignes supprimables non affichées (au-delà de la limite d'un passage).
@@ -119,9 +132,9 @@ export function CleanupGroupCard({
     else setSelected(new Set(deletableIds));
   }
 
-  function run(ids: string[]) {
+  function run(ids: string[], confirmReason?: OverpaymentConfirmableStatus) {
     startTransition(async () => {
-      const r = await deleteOverpaymentAdjustments(societyId, ids);
+      const r = await deleteOverpaymentAdjustments(societyId, ids, confirmReason ? { confirm: confirmReason } : {});
       if (r.success) {
         deletionToast(r.data ?? { deleted: 0, requested: ids.length, refused: 0, refusedByReason: {} });
         setSelected(new Set());
@@ -168,6 +181,41 @@ export function CleanupGroupCard({
     if (ok) run(ids);
   }
 
+  /**
+   * Confirmation spécifique (décision du 17/12/2026) : une ligne ou toutes les
+   * lignes affichées d'un même motif, avec solde avant / après et risque.
+   */
+  async function handleConfirmable(reason: OverpaymentConfirmableStatus, lines: Adjustment[]) {
+    if (lines.length === 0) return;
+    const n = lines.length;
+    const risk = OVERPAYMENT_CONFIRMATION_RISKS[reason];
+    const shown = lines.slice(0, 5);
+    const ok = await confirm({
+      title: n > 1
+        ? `Supprimer les ${n} lignes « ${CONFIRMABLE_TITLES[reason][1]} » de « ${societyName} » ?`
+        : `Supprimer la ligne « ${CONFIRMABLE_TITLES[reason][0]} » de ${lines[0].tenantName} ?`,
+      description: (
+        <div className="space-y-2 text-sm">
+          <p className="font-medium text-danger">Risque : {risk}.</p>
+          <ul className="list-disc pl-5">
+            {shown.map((a) => (
+              <li key={a.id}>
+                {a.tenantName} ({a.formattedDueDate}, crédit {formatCurrency(Math.abs(a.amount))}) : solde{" "}
+                {formatCurrency(a.balanceBefore)} → {formatCurrency(a.balanceAfter)}
+              </li>
+            ))}
+          </ul>
+          {n > shown.length && <p>… et {n - shown.length} autre{n - shown.length > 1 ? "s" : ""} ligne{n - shown.length > 1 ? "s" : ""} (soldes calculés ligne par ligne, voir le tableau).</p>}
+          <p>Cette action est irréversible. Le contrôle est refait au moment de la suppression.</p>
+        </div>
+      ),
+      confirmLabel: n > 1 ? `Supprimer les ${n} lignes` : "Supprimer la ligne",
+      destructive: true,
+      ...(n > 1 ? { requireText: "SUPPRIMER" } : {}),
+    });
+    if (ok) run(lines.map((a) => a.id), reason);
+  }
+
   const allSelected = deletableIds.length > 0 && selectedIds.length === deletableIds.length;
   const deleteAllLabel = count > 1
     ? `Supprimer les ${count} ajustements supprimables affichés`
@@ -184,6 +232,9 @@ export function CleanupGroupCard({
               — {deletableCount} {plural(deletableCount, "supprimable", "supprimables")}
               {hidden > 0 && ` (${count} ${plural(count, "affichée", "affichées")}, ${formatCurrency(totalCredited)})`}
               {hidden === 0 && count > 0 && ` (${formatCurrency(totalCredited)})`}
+              {Object.keys(confirmableByReason).length > 0
+                ? ` ; à confirmer spécifiquement : ${formatOverpaymentRefusals(confirmableByReason).replace(/ \(confirmation spécifique requise\)/g, "")}`
+                : ""}
               {blockedCount > 0 && ` ; ${blockedCount} non ${plural(blockedCount, "supprimable", "supprimables")} : ${formatOverpaymentRefusals(blockedByReason)}`}
             </span>
           </div>
@@ -269,6 +320,60 @@ export function CleanupGroupCard({
               </TableBody>
             </Table>
           </div>
+          {OVERPAYMENT_CONFIRMABLE_STATUSES.map((reason) => {
+            const total = confirmableByReason[reason] ?? 0;
+            if (total === 0) return null;
+            const lines = confirmable.filter((a) => a.effect === reason);
+            return (
+              <div key={reason} className="space-y-2 rounded-md border border-warning/40 p-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="text-sm">
+                    <span className="font-medium">{CONFIRMABLE_TITLES[reason][total > 1 ? 1 : 0]} ({total})</span>
+                    {" "}: suppression possible après une confirmation spécifique — risque : {OVERPAYMENT_CONFIRMATION_RISKS[reason]}.
+                    {lines.length < total && ` ${lines.length} affichée${lines.length > 1 ? "s" : ""} (5 000 au plus par passage).`}
+                  </div>
+                  <Button
+                    variant="destructive"
+                    size="sm"
+                    onClick={() => handleConfirmable(reason, lines)}
+                    disabled={isPending || lines.length === 0}
+                  >
+                    {lines.length > 1 ? `Supprimer ces ${lines.length} lignes…` : "Supprimer cette ligne…"}
+                  </Button>
+                </div>
+                <div className="overflow-x-auto">
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Locataire</TableHead>
+                        <TableHead className="text-right">Crédit</TableHead>
+                        <TableHead className="text-right">Solde avant</TableHead>
+                        <TableHead className="text-right">Solde après</TableHead>
+                        <TableHead></TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {lines.map((a) => (
+                        <TableRow key={a.id}>
+                          <TableCell className="text-sm">{a.formattedDueDate}</TableCell>
+                          <TableCell className="text-sm">{a.tenantName}</TableCell>
+                          <TableCell className="text-right text-sm">{formatCurrency(Math.abs(a.amount))}</TableCell>
+                          <TableCell className="text-right text-sm">{formatCurrency(a.balanceBefore)}</TableCell>
+                          <TableCell className="text-right text-sm">{formatCurrency(a.balanceAfter)}</TableCell>
+                          <TableCell className="text-right">
+                            <Button variant="outline" size="sm" disabled={isPending} onClick={() => handleConfirmable(reason, [a])}>
+                              Supprimer…
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              </div>
+            );
+          })}
           {blockedCount > 0 && (
             <div className="space-y-2 rounded-md border p-3">
               <button

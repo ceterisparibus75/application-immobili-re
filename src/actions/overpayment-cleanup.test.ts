@@ -297,6 +297,91 @@ describe("nettoyage des trop-perçus : effet par ligne", () => {
   });
 });
 
+describe("nettoyage des trop-perçus : confirmation spécifique", () => {
+  beforeEach(() => vi.mocked(createAuditLog).mockClear());
+
+  /** Virement supprimé (introuvable) + un vrai doublon. */
+  function missingAndDuplicate() {
+    const d = empty();
+    const missing = ghost("tA", "virement-supprime", -150);
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const dup = ghost("tA", "x1", -200);
+    d.adj!.push(missing, dup);
+    return { d, missing, dup };
+  }
+
+  /** Paiement manuel lié : reprise rapprochée seule porteuse du virement R, paiement « virement » de même référence. */
+  function linkedPayment() {
+    const d = empty();
+    d.tx!.push({ id: "xr", amount: 200, reference: "R" });
+    d.invoices!.push({ id: "i-r", societyId: S, tenantId: "tA", totalTTC: 300, invoiceType: "APPEL_LOYER", status: "PARTIELLEMENT_PAYE" });
+    d.payments!.push({ id: "p-r", invoiceId: "i-r", amount: 100, method: "Virement", reference: "R" });
+    const reconciled = ghost("tA", "xr", -200, { isReconciled: true });
+    const other = ghost("tA", "xr", -200);
+    d.adj!.push(reconciled, other);
+    return { d, reconciled };
+  }
+
+  it("« Virement introuvable » : listé à part, jamais supprimé par la sélection ordinaire", async () => {
+    const { d, missing, dup } = missingAndDuplicate();
+    installDb(d);
+    const g = (await listOverpaymentAdjustments()).data![0];
+    expect(g.adjustments.map((a) => a.id)).toEqual([dup.id]);
+    expect(g.confirmableByReason).toEqual({ VIREMENT_INTROUVABLE: 1 });
+    expect(g.confirmable.map((a) => [a.id, a.balanceBefore, a.balanceAfter, a.deletable])).toEqual([[missing.id, -550, -400, false]]);
+    expect(g.blockedCount).toBe(0);
+    const r = await deleteOverpaymentAdjustments(S, [missing.id, dup.id]);
+    expect(r.data).toMatchObject({ deleted: 1, refused: 1, refusedByReason: { VIREMENT_INTROUVABLE: 1 } });
+    expect(db.adj.map((a) => a.id)).toEqual([missing.id]);
+  });
+
+  it("« Virement introuvable » : supprimé avec la confirmation de ce motif seulement, motif journalisé", async () => {
+    const { d, missing, dup } = missingAndDuplicate();
+    installDb(d);
+    const r = await deleteOverpaymentAdjustments(S, [missing.id, dup.id], { confirm: "VIREMENT_INTROUVABLE" });
+    // Le doublon ordinaire n'est pas emporté par la confirmation spécifique.
+    expect(r.data).toMatchObject({ deleted: 1, refused: 1, refusedByReason: { DOUBLON: 1 } });
+    expect(db.adj.map((a) => a.id)).toEqual([dup.id]);
+    const details = vi.mocked(createAuditLog).mock.calls.at(-1)![0].details as Record<string, unknown>;
+    expect(details.confirmation).toBe("VIREMENT_INTROUVABLE");
+    expect(details.reasons).toEqual({ VIREMENT_INTROUVABLE: 1 });
+    expect(details.ids).toEqual([missing.id]);
+  });
+
+  it("« Paiement manuel lié » : refusé sans confirmation, supprimé avec la sienne, paiement de nouveau compté", async () => {
+    const { d, reconciled } = linkedPayment();
+    installDb(d);
+    const line = (await listOverpaymentAdjustments()).data![0].confirmable.find((a) => a.id === reconciled.id)!;
+    expect(line.effect).toBe("PAIEMENT_LIE");
+    const before = await balance("tA");
+    expect(line.balanceBefore).toBe(before);
+    expect((await deleteOverpaymentAdjustments(S, [reconciled.id])).data?.refusedByReason).toEqual({ PAIEMENT_LIE: 1 });
+    expect((await deleteOverpaymentAdjustments(S, [reconciled.id], { confirm: "VIREMENT_INTROUVABLE" })).data?.refusedByReason).toEqual({ PAIEMENT_LIE: 1 });
+    const r = await deleteOverpaymentAdjustments(S, [reconciled.id], { confirm: "PAIEMENT_LIE" });
+    expect(r.data?.deleted).toBe(1);
+    expect(await balance("tA")).toBe(line.balanceAfter);
+    expect(vi.mocked(createAuditLog).mock.calls.at(-1)![0].details).toMatchObject({ confirmation: "PAIEMENT_LIE", reasons: { PAIEMENT_LIE: 1 } });
+  });
+
+  it("« Crédit réel » et « Crédit désigné » restent refusés même avec une confirmation", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 500);
+    paidInvoice(d, "tB", "x1", 300);
+    const g = ghost("tA", "x1", -200, { isReconciled: true });
+    d.adj!.push(g);
+    installDb(d);
+    for (const confirm of ["VIREMENT_INTROUVABLE", "PAIEMENT_LIE"] as const) {
+      const r = await deleteOverpaymentAdjustments(S, [g.id], { confirm });
+      expect(r.data).toMatchObject({ deleted: 0, refused: 1 });
+    }
+    expect(deleteCalls).toHaveLength(0);
+    const bad = await deleteOverpaymentAdjustments(S, [g.id], { confirm: "CREDIT_REEL" as never });
+    expect(bad.success).toBe(false);
+  });
+});
+
 describe("nettoyage des trop-perçus : périmètre et journal", () => {
   beforeEach(() => vi.mocked(createAuditLog).mockClear());
 
@@ -337,7 +422,8 @@ describe("nettoyage des trop-perçus : périmètre et journal", () => {
     const list = (await listOverpaymentAdjustments()).data!;
     const g = list.find((x) => x.societyId === S)!;
     expect(g.adjustments.map((a) => a.id)).toEqual([dup.id]);
-    expect([g.blockedCount, g.blockedByReason, g.blockedSample.length]).toEqual([5000, { VIREMENT_INTROUVABLE: 5000 }, 20]);
+    // Les « Virement introuvable » ont leur propre liste (confirmation spécifique), hors limite ordinaire.
+    expect([g.blockedCount, g.confirmableByReason, g.confirmable.length]).toEqual([0, { VIREMENT_INTROUVABLE: 5000 }, 5000]);
     expect(list.find((x) => x.societyId === S2)!.adjustments).toHaveLength(1);
     const r = await deleteOverpaymentAdjustments(S, [dup.id]);
     expect(r.data?.deleted).toBe(1);
