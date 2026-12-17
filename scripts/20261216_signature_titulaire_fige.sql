@@ -6,7 +6,7 @@
 -- (A558, suivi des relectures DocuSign : recul exponentiel et abandon signalé),
 -- "statusUnavailableSince" (décision du 17/12/2026 : début d'une panne générale
 -- de DocuSign pour la demande ; avis après 3 jours d'envoi incertain bloqué),
--- "blockedNoticeSentAt" (relecture R15 : avis déjà émis, une fois par demande).
+-- "blockedNoticeSentAt" (relecture R15 : dernier avis émis, une fois par panne).
 SET lock_timeout = '5s';
 
 DO $$

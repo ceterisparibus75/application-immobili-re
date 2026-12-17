@@ -115,3 +115,25 @@ export function classifyEnvelopeReadError(error: unknown): EnvelopeReadErrorKind
   }
   return status === 404 ? "general" : "envelope";
 }
+
+/**
+ * Panne de DocuSign au sens strict (relecture R17) : erreur du client DocuSign
+ * classée « générale » (configuration, authentification, 408, 429, 5xx, 404
+ * sans code) ou erreur réseau de `fetch` (`TypeError` « fetch failed »,
+ * cause portant un code système, délai dépassé ou appel interrompu). Une
+ * erreur de programmation (`TypeError` quelconque) ou de la base n'en est
+ * pas une : elle n'est jamais annoncée comme « DocuSign ne répond pas ».
+ */
+export function isDocuSignUnavailableError(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { name, message, cause } = error as { name?: unknown; message?: unknown; cause?: unknown };
+  if (name === "DocuSignApiError" || name === "DocuSignAuthError" || name === "DocuSignConfigError") {
+    return classifyEnvelopeReadError(error) === "general";
+  }
+  if (name === "AbortError" || name === "TimeoutError") return true;
+  if (name === "TypeError" && message === "fetch failed") return true;
+  if (cause && typeof cause === "object" && typeof (cause as { code?: unknown }).code === "string") {
+    return /^(E[A-Z]+|UND_ERR_[A-Z_]+)$/.test((cause as { code: string }).code);
+  }
+  return false;
+}

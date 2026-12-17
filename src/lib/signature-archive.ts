@@ -15,7 +15,7 @@ import {
   SIGNATURE_STATUS_CHECK_MAX_FAILURES,
   SIGNATURE_STATUS_CHECK_RESET,
 } from "@/lib/signature-transitions";
-import { classifyEnvelopeReadError, type EnvelopeReadErrorKind } from "@/lib/docusign-errors";
+import { classifyEnvelopeReadError, isDocuSignUnavailableError, type EnvelopeReadErrorKind } from "@/lib/docusign-errors";
 import { signatureRequestLink, type SignatureLinkReason } from "@/lib/signature-notification";
 import type { SignatureDocumentType, SignatureStatus } from "@/generated/prisma/client";
 
@@ -554,6 +554,10 @@ async function notifyBlockedUncertainSend(
     where: {
       id: request.id,
       status: request.status,
+      // Relecture R17 : le début de panne en base doit être celui qui a
+      // déclenché l'avis (une réponse de DocuSign au bouton l'a peut-être
+      // effacé entre-temps : pas d'avis « DocuSign ne répond pas »).
+      statusUnavailableSince: since,
       OR: [{ blockedNoticeSentAt: null }, { blockedNoticeSentAt: { lt: since } }],
     },
     data: { blockedNoticeSentAt: now },
@@ -572,6 +576,14 @@ async function notifyBlockedUncertainSend(
     since,
   });
   return true;
+}
+
+/** Date la tentative (rotation équitable des demandes sans enveloppe, relecture R17). */
+async function touchUnattachedAttempt(request: { id: string; status: SignatureStatus }, now: Date): Promise<void> {
+  await prisma.signatureRequest.updateMany({
+    where: { id: request.id, status: request.status, envelopeId: null },
+    data: { updatedAt: now },
+  });
 }
 
 /**
@@ -830,41 +842,61 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     console.error("[retryPendingSignatureWork] envois incertains", error);
   }
 
+  // Relecture R17 (famine) : deux requêtes séparées, chacune avec sa limite
+  // et triée par dernière tentative (`updatedAt`, daté à chaque essai) — les
+  // envois perdus (`CREATING`) d'abord. Avant, une seule requête sans tri
+  // mêlait les `FAILED` de moins de 30 jours de toutes les sociétés : vingt
+  // échecs récents suffisaient à ne jamais examiner un `CREATING` perdu.
   const staleCreating = new Date(now.getTime() - CREATING_STALE_MS);
   const failedWindow = new Date(now.getTime() - 30 * 24 * 60 * 60 * 1000);
-  const unattached = await prisma.signatureRequest.findMany({
-    where: {
-      envelopeId: null,
-      OR: [
-        { status: "CREATING", createdAt: { lt: staleCreating } },
-        { status: "FAILED", createdAt: { gte: failedWindow } },
-      ],
-    },
-    select: {
-      id: true,
-      societyId: true,
-      status: true,
-      createdAt: true,
-      documentName: true,
-      leaseId: true,
-      statusUnavailableSince: true,
-    },
+  const unattachedSelect = {
+    id: true,
+    societyId: true,
+    status: true,
+    createdAt: true,
+    documentName: true,
+    leaseId: true,
+    statusUnavailableSince: true,
+  } as const;
+  const lostCreating = await prisma.signatureRequest.findMany({
+    where: { envelopeId: null, status: "CREATING", createdAt: { lt: staleCreating } },
+    select: unattachedSelect,
+    orderBy: { updatedAt: "asc" },
     take: limit,
   });
-  for (const request of Array.isArray(unattached) ? unattached : []) {
+  const recentFailed = await prisma.signatureRequest.findMany({
+    where: { envelopeId: null, status: "FAILED", createdAt: { gte: failedWindow } },
+    select: unattachedSelect,
+    orderBy: { updatedAt: "asc" },
+    take: limit,
+  });
+  const unattached = [
+    ...(Array.isArray(lostCreating) ? lostCreating : []),
+    ...(Array.isArray(recentFailed) ? recentFailed : []),
+  ];
+  for (const request of unattached) {
     try {
       const envelopeId = await reconcileUnattachedSignatureRequest(request);
       if (envelopeId) {
         summary.reattached++;
       } else if (request.status === "CREATING") {
         if (await failUnfoundCreatingRequest(request.id)) summary.markedFailed++;
+      } else {
+        await touchUnattachedAttempt(request, now);
       }
     } catch (error) {
       console.error("[retryPendingSignatureWork] rattachement", request.id, error);
+      await touchUnattachedAttempt(request, now).catch(() => undefined);
+      if (!isDocuSignUnavailableError(error)) {
+        // Relecture R17 : erreur hors DocuSign (code, base) — jamais comptée
+        // comme une panne de DocuSign, ni annoncée comme telle.
+        reportError("signature.reprise.rattachement", error, { signatureRequestId: request.id });
+        continue;
+      }
       // Relecture R15 : envoi incertain sans enveloppe (CREATING) et panne
       // générale de DocuSign → même règle que l'envoi incertain doté d'une
       // enveloppe (décision du 17/12/2026).
-      if (request.status === "CREATING" && classifyEnvelopeReadError(error) === "general") {
+      if (request.status === "CREATING") {
         summary.statusUnavailable++;
         outage.first ??= { error };
         try {
