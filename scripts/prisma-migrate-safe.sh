@@ -38,6 +38,8 @@ FAILED_CANDIDATES=(
   # échec (ex. lock_timeout de 5 s dépassé) est sûr.
   "20261216120000_rattrapage_scripts_sql"
   "20261216130000_comptabilite_fec_ligne_figee"
+  # Index trigramme GED (17/12/2026) : idempotente (catalogue testé d'abord).
+  "20261217070000_index_recherche_documents"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do
