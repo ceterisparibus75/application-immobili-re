@@ -124,7 +124,7 @@ function SyncReviewDialog({
                   {deactivations.length > 1
                     ? `${deactivations.length} fiches de locataires archivés ou fusionnés retirées de l'annuaire`
                     : "Une fiche de locataire archivé ou fusionné retirée de l'annuaire"}{" "}
-                  (conservée{s(deactivations.length)}, avec ses notes, mais plus affichée{s(deactivations.length)} dans la liste des contacts) :{" "}
+                  (conservée{s(deactivations.length)}, avec {deactivations.length > 1 ? "leurs" : "ses"} notes, mais plus affichée{s(deactivations.length)} dans la liste des contacts) :{" "}
                   {removalsListed.map((d) => d.name).join(", ")}
                   {removalsRest > 0 ? ` et ${removalsRest} autre${s(removalsRest)}` : ""}.
                 </p>
