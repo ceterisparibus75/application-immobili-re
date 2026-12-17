@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notReservationProofWhere } from "@/lib/email-delivery-proof-filters";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Download, MailCheck } from "lucide-react";
@@ -72,7 +73,7 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
 
   const { id } = await params;
   const proof = await prisma.emailDeliveryProof.findFirst({
-    where: { id, societyId },
+    where: { id, societyId, ...notReservationProofWhere },
     include: {
       sentBy: { select: { name: true, email: true } },
       society: { select: { name: true, email: true, siret: true } },

@@ -1,6 +1,7 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
-import { createEmailDeliveryProof, applyResendDeliveryEvent } from "./email-delivery-proof";
+import { createEmailDeliveryProof, applyResendDeliveryEvent, fillReservedEmailDeliveryProof } from "./email-delivery-proof";
+import { EMAIL_PROOF_RESERVATION_SUBJECT } from "./email-delivery-proof-filters";
 
 describe("email-delivery-proof", () => {
   beforeEach(() => {
@@ -198,5 +199,33 @@ describe("email-delivery-proof — événement immédiat (A230)", () => {
 
     expect(result.matched).toBe(1);
     expect(rows[0]).toMatchObject({ status: "DELIVERED", providerMessageId: "email-999" });
+  });
+});
+
+// Relecture R15 : une réservation ne se complète que si elle a moins de 10 minutes et porte
+// encore l'objet provisoire (une réservation périmée a pu être reprise par un autre envoi).
+describe("fillReservedEmailDeliveryProof", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-09-10T10:00:00Z"));
+  });
+  afterEach(() => vi.useRealTimers());
+
+  it("condition : en cours d'envoi, sans identifiant, objet provisoire, créée il y a moins de 10 minutes", async () => {
+    prismaMock.emailDeliveryProof.updateMany.mockResolvedValue({ count: 1 } as never);
+    expect(await fillReservedEmailDeliveryProof("res-1", { recipientEmail: "a@b.fr", subject: "Révision", html: "<p>x</p>" })).toBe(true);
+    expect(prismaMock.emailDeliveryProof.updateMany.mock.calls[0][0].where).toEqual({
+      id: "res-1",
+      status: "SENDING",
+      providerMessageId: null,
+      subject: EMAIL_PROOF_RESERVATION_SUBJECT,
+      createdAt: { gt: new Date("2026-09-10T09:50:00Z") },
+    });
+  });
+
+  it("réservation périmée (aucune ligne modifiée) : false, rien ne doit partir", async () => {
+    prismaMock.emailDeliveryProof.updateMany.mockResolvedValue({ count: 0 } as never);
+    expect(await fillReservedEmailDeliveryProof("res-1", { recipientEmail: "a@b.fr", subject: "Révision", html: "<p>x</p>" })).toBe(false);
   });
 });

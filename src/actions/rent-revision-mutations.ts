@@ -44,6 +44,7 @@ import {
 } from "@/lib/rent-revision-loader";
 import {
   buildRevisionLetterDataWithLogo,
+  downloadRevisionLetterFile,
   fileRevisionLetterDocument,
   loadRevisionLetterRecord,
   removeRevisionLetterFile,
@@ -54,17 +55,21 @@ import {
 import {
   RECORD_CANDIDATE_STATUSES,
   REVISION_SEND_RESERVATION_SUBJECT,
+  REVISION_UNCERTAIN_RETRY_WINDOW_MS,
   computeRevisionRecordGap,
-  revisionSendReservationRefusal,
+  revisionSendReservationDecision,
   type RevisionProofForRecord,
 } from "@/lib/revision-notification-record";
-import { isDatedDemandCase } from "@/lib/revision-dated-demand";
 import {
   applyDatedDemand,
+  datedDemandGate,
   datedDemandInvoices,
+  datedDemandRegularizationMessage,
   prepareDatedDemand,
+  type DatedDemandInvoice,
   type DatedDemandPlan,
 } from "@/lib/revision-dated-demand-server";
+import { createHash } from "node:crypto";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { formatDateFr } from "@/lib/paris-date";
 import { revisionLetterEffect } from "@/lib/revision-letter";
@@ -569,7 +574,7 @@ export async function recalculateRevision(
 export async function markRevisionNotified(
   societyId: string,
   input: MarkRevisionNotifiedInput
-): Promise<ActionResult<void>> {
+): Promise<ActionResult<{ datedDemand: true; warning: string } | void>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     const parsed = markRevisionNotifiedSchema.safeParse(input);
@@ -592,14 +597,27 @@ export async function markRevisionNotified(
       return { success: false, error: "Cette révision a été abandonnée" };
     if (parsed.data.notifiedAt.getTime() > Date.now())
       return { success: false, error: "La date de notification ne peut pas être dans le futur" };
-    // A536 : une révision validée n'accepte pas une demande postérieure à sa date d'effet.
+    // A536 : une révision validée n'accepte pas une demande postérieure à sa date d'effet…
     if (revision.status === "VALIDEE") {
+      const regime = resolveIndexationRegime(revision.lease);
       const afterEffect = notificationAfterEffectError({
-        regime: resolveIndexationRegime(revision.lease),
+        regime,
         status: revision.status,
         effectiveDate: revision.effectiveDate,
         notifiedAt: parsed.data.notifiedAt,
       });
+      // … sauf en habitation sans demande enregistrée (décision « Accepter la saisie » du
+      // 17/12/2026, relecture R15) : la date saisie (demande faite par recommandé) vaut
+      // nouvelle demande datée, avec les mêmes contrôles que l'envoi.
+      if (afterEffect && regime === "LOI_1989" && !revision.notifiedAt) {
+        return await markDatedDemandFromInput({
+          societyId,
+          userId: context.userId,
+          revision,
+          notifiedAt: parsed.data.notifiedAt,
+          proofId: parsed.data.notificationProofId ?? null,
+        });
+      }
       if (afterEffect) return { success: false, error: afterEffect };
     }
 
@@ -631,6 +649,88 @@ export async function markRevisionNotified(
     return { success: true };
   } catch (error) {
     return handleActionError(error, "markRevisionNotified", "Erreur lors de l'enregistrement de la notification");
+  }
+}
+
+/**
+ * « Marquer notifiée » en habitation à une date postérieure à l'effet, sans demande
+ * enregistrée (décision « Accepter la saisie » du 17/12/2026, relecture R15) : la date saisie
+ * vaut nouvelle demande datée. Mêmes contrôles que l'envoi (`datedDemandGate` →
+ * `prepareDatedDemand` : délai d'un an, gel F et G, paliers), même écriture conditionnelle
+ * (`applyDatedDemand`), mêmes appels « à régulariser ». La date est SAISIE, non prouvée par
+ * l'application : le message et le journal le disent.
+ */
+async function markDatedDemandFromInput(input: {
+  societyId: string;
+  userId: string;
+  revision: {
+    id: string;
+    leaseId: string;
+    status: string;
+    notifiedAt: Date | null;
+    effectiveDate: Date;
+    lease: Parameters<typeof resolveIndexationRegime>[0];
+  };
+  notifiedAt: Date;
+  proofId: string | null;
+}): Promise<ActionResult<{ datedDemand: true; warning: string }>> {
+  const { societyId, revision } = input;
+  const gate = await datedDemandGate(societyId, revision, input.notifiedAt);
+  if (!gate.ok) return { success: false, error: gate.error.replace("Rien n'a été envoyé ni modifié", "Rien n'a été enregistré") };
+  if (!gate.plan) return { success: false, error: "Cette révision n'appelle pas de nouvelle demande datée." };
+  const plan = gate.plan;
+  const applied = await applyDatedDemand({
+    revisionId: revision.id,
+    leaseId: revision.leaseId,
+    previousEffectiveDate: plan.previousEffectiveDate,
+    effectiveDate: plan.effectiveDate,
+    notifiedAt: input.notifiedAt,
+    proofId: input.proofId,
+    newRentHT: plan.newRentHT,
+  });
+  if (!applied.written) {
+    return { success: false, error: `Rien n'a été enregistré : ${applied.reason ?? "la révision a changé entre-temps."}` };
+  }
+  const invoices = await safeDatedDemandInvoices(societyId, revision.leaseId, plan);
+  await createAuditLog({
+    societyId,
+    userId: input.userId,
+    action: "UPDATE",
+    entity: "RentRevision",
+    entityId: revision.id,
+    details: {
+      action: "mark_notified",
+      leaseId: revision.leaseId,
+      datedDemand: true,
+      enteredByUser: true,
+      before: { effectiveDate: plan.previousEffectiveDate.toISOString(), notifiedAt: null },
+      after: { effectiveDate: plan.effectiveDate.toISOString(), notifiedAt: input.notifiedAt.toISOString() },
+      previousRentHT: plan.previousRentHT,
+      newRentHT: plan.newRentHT,
+      invoicesToRegularize: invoices.map((i) => ({ id: i.id, invoiceNumber: i.invoiceNumber, gapTTC: i.gapTTC })),
+    },
+  });
+  revalidateRevisionPaths(societyId, revision.leaseId);
+  const parts = [
+    `Demande du ${formatDateFr(input.notifiedAt)} enregistrée : la révision prend effet le ${formatDateFr(plan.effectiveDate)} (date de la demande) au lieu du ${formatDateFr(plan.previousEffectiveDate)}, loyer révisé ${plan.newRentHT.toFixed(2)} € HT.`,
+    "Cette date est celle que vous avez saisie : l'application ne la prouve pas (conservez l'avis de réception ou l'acte).",
+  ];
+  const regularization = datedDemandRegularizationMessage(invoices, plan);
+  if (regularization) parts.push(regularization);
+  return { success: true, data: { datedDemand: true, warning: parts.join(" ") } };
+}
+
+/** Appels à régulariser après une demande datée ; une panne de lecture n'annule rien (liste vide, journalisée). */
+async function safeDatedDemandInvoices(
+  societyId: string,
+  leaseId: string,
+  plan: { previousEffectiveDate: Date; effectiveDate: Date },
+): Promise<DatedDemandInvoice[]> {
+  try {
+    return (await datedDemandInvoices({ societyId, leaseId, ...plan })).toRegularize;
+  } catch (error) {
+    console.error("[revisions] Appels de loyer à régulariser non relevés :", error);
+    return [];
   }
 }
 
@@ -692,12 +792,20 @@ type SendRevisionNotificationData = {
 /** Espace de noms du verrou consultatif « un envoi à la fois par révision » (A538, relecture R13). */
 const REVISION_SEND_LOCK_NAMESPACE = 74535;
 
+/** Refus « Renvoyer » quand une demande acceptée n'est pas encore enregistrée (relecture R15). */
+const ACCEPTED_DEMAND_NOT_RECORDED_MESSAGE =
+  "Une demande a déjà été acceptée par la messagerie pour cette révision, mais elle n'est pas encore enregistrée : utilisez « Reprendre l'enregistrement ». Un nouvel envoi adresserait une seconde demande, à une autre date. Rien n'a été envoyé.";
+
 /**
- * Réserve l'envoi (décision A du 17/12/2026) : transaction courte sous verrou consultatif
- * transactionnel (`pg_advisory_xact_lock`, relâché au COMMIT), qui relit les preuves de la
- * révision (`revisionSendReservationRefusal`) puis crée la preuve « en cours d'envoi » qui
- * sert de réservation. Aucune connexion n'est tenue pendant l'envoi : la réservation vit
- * dans la base, plus dans une transaction ouverte.
+ * Réserve l'envoi (décision A du 17/12/2026, relecture R15) : transaction courte sous verrou
+ * consultatif transactionnel (`pg_advisory_xact_lock`, relâché au COMMIT), qui relit les
+ * preuves de la révision puis :
+ * - refuse si une demande acceptée n'est pas enregistrée (`computeRevisionRecordGap` →
+ *   `gap.demand`) : « Reprendre l'enregistrement », jamais une seconde demande ;
+ * - applique `revisionSendReservationDecision` : refus, reprise de la preuve à l'issue
+ *   incertaine (`retry`, même clé d'idempotence) ou création de la preuve « en cours
+ *   d'envoi » qui sert de réservation (date de référence `now` inscrite).
+ * Aucune connexion n'est tenue pendant l'envoi.
  */
 async function reserveRevisionSend(input: {
   societyId: string;
@@ -706,7 +814,7 @@ async function reserveRevisionSend(input: {
   to: string;
   now: Date;
   resend: boolean;
-}): Promise<{ ok: true; proofId: string } | { ok: false; error: string }> {
+}): Promise<{ ok: true; kind: "new" | "retry"; proofId: string } | { ok: false; error: string }> {
   const { societyId, revision } = input;
   return prisma.$transaction(
     async (tx) => {
@@ -718,10 +826,40 @@ async function reserveRevisionSend(input: {
           entityId: revision.id,
           status: { in: [...RECORD_CANDIDATE_STATUSES] },
         },
-        select: { status: true, providerMessageId: true, createdAt: true, sentAt: true },
+        select: {
+          id: true,
+          status: true,
+          providerMessageId: true,
+          createdAt: true,
+          sentAt: true,
+          subject: true,
+          attachmentStoragePath: true,
+          evidence: true,
+        },
       });
-      const refusal = revisionSendReservationRefusal(proofs, new Date(), { resend: input.resend });
-      if (refusal) return { ok: false as const, error: refusal };
+      const gap = computeRevisionRecordGap(
+        {
+          status: revision.status,
+          regime: resolveIndexationRegime(revision.lease),
+          effectiveDate: revision.effectiveDate,
+          notifiedAt: revision.notifiedAt,
+          notificationFileUrl: revision.notificationFileUrl,
+        },
+        proofs
+          .filter((p) => p.subject !== REVISION_SEND_RESERVATION_SUBJECT)
+          .map((p) => ({
+            id: p.id,
+            sentAt: p.sentAt,
+            status: p.status,
+            providerMessageId: p.providerMessageId,
+            attachmentStoragePath: p.attachmentStoragePath ?? null,
+            evidence: p.evidence,
+          })),
+      );
+      if (gap.demand) return { ok: false as const, error: ACCEPTED_DEMAND_NOT_RECORDED_MESSAGE };
+      const decision = revisionSendReservationDecision(proofs, new Date(), { resend: input.resend });
+      if (decision.kind === "refuse") return { ok: false as const, error: decision.error };
+      if (decision.kind === "retry") return { ok: true as const, kind: "retry" as const, proofId: decision.proofId };
       const reservation = await tx.emailDeliveryProof.create({
         data: {
           societyId,
@@ -734,11 +872,16 @@ async function reserveRevisionSend(input: {
           subject: REVISION_SEND_RESERVATION_SUBJECT,
           provider: "resend",
           status: "SENDING",
-          evidence: { type: "REVISION_NOTIFICATION", reservation: true, reservedAt: input.now.toISOString() },
+          evidence: {
+            type: "REVISION_NOTIFICATION",
+            reservation: true,
+            reservedAt: input.now.toISOString(),
+            referenceDate: input.now.toISOString(),
+          },
         },
         select: { id: true },
       });
-      return { ok: true as const, proofId: reservation.id };
+      return { ok: true as const, kind: "new" as const, proofId: reservation.id };
     },
     { maxWait: 10_000, timeout: 15_000 },
   );
@@ -807,19 +950,13 @@ export async function sendRevisionNotification(
     const to = tenant.billingEmail || tenant.email;
     if (!to) return { success: false, error: "Aucune adresse email pour ce locataire" };
 
+    // Relecture R15 : UNE date de référence, prise à la réservation, date le courrier, la
+    // demande (`notifiedAt`) et la nouvelle date d'effet (jour de Paris), même si l'envoi
+    // passe minuit ; inscrite sur la preuve (`evidence.referenceDate`) pour la reprise.
     const now = new Date();
-    const regime = resolveIndexationRegime(revision.lease);
-    let datedPlan: DatedDemandPlan | null = null;
-    if (
-      isDatedDemandCase(
-        { regime, status: revision.status, effectiveDate: revision.effectiveDate, notifiedAt: revision.notifiedAt },
-        now,
-      )
-    ) {
-      const prepared = await prepareDatedDemand(societyId, revision.id, now);
-      if (!prepared.ok) return { success: false, error: prepared.error };
-      datedPlan = prepared.plan;
-    }
+    const gate = await datedDemandGate(societyId, revision, now);
+    if (!gate.ok) return { success: false, error: gate.error };
+    const datedPlan: DatedDemandPlan | null = gate.plan;
 
     const reservation = await reserveRevisionSend({
       societyId,
@@ -830,6 +967,9 @@ export async function sendRevisionNotification(
       resend: options?.resend === true,
     });
     if (!reservation.ok) return { success: false, error: reservation.error };
+    if (reservation.kind === "retry") {
+      return await retryUncertainRevisionSend({ userId: context.userId, societyId, revision, proofId: reservation.proofId });
+    }
 
     let result: ActionResult<SendRevisionNotificationData>;
     try {
@@ -923,6 +1063,8 @@ async function performRevisionNotification(input: {
         recipientName: letter.tenant.name,
         evidence: {
           type: "REVISION_NOTIFICATION",
+          // Relecture R15 : date de référence unique (réservation), relue par la reprise.
+          referenceDate: now.toISOString(),
           regime: letter.regime,
           effectiveDate: letter.triennialInformation ? null : letter.effectiveDate.toISOString(),
           triennialInformation: letter.triennialInformation === true,
@@ -1094,19 +1236,7 @@ async function recordDatedDemandAfterSend(input: {
     console.error("[sendRevisionNotification] Courriel envoyé, nouvelle demande datée non enregistrée :", error);
     return null;
   }
-  let invoices: Awaited<ReturnType<typeof datedDemandInvoices>> = { toRegularize: [], notRegularizedCount: 0 };
-  if (applied.written) {
-    try {
-      invoices = await datedDemandInvoices({
-        societyId,
-        leaseId: revision.lease.id,
-        previousEffectiveDate: plan.previousEffectiveDate,
-        effectiveDate: plan.effectiveDate,
-      });
-    } catch (error) {
-      console.error("[sendRevisionNotification] Appels de loyer concernés non relevés :", error);
-    }
-  }
+  const invoices = applied.written ? await safeDatedDemandInvoices(societyId, revision.lease.id, plan) : [];
   try {
     await createAuditLog({
       societyId,
@@ -1125,8 +1255,13 @@ async function recordDatedDemandAfterSend(input: {
         after: { effectiveDate: plan.effectiveDate.toISOString(), notifiedAt: input.notifiedAt.toISOString() },
         previousRentHT: plan.previousRentHT,
         newRentHT: plan.newRentHT,
-        invoicesToRegularize: invoices.toRegularize.map((i) => ({ id: i.id, invoiceNumber: i.invoiceNumber })),
-        invoicesNotRegularizedCount: invoices.notRegularizedCount,
+        invoicesToRegularize: invoices.map((i) => ({
+          id: i.id,
+          invoiceNumber: i.invoiceNumber,
+          billedTTC: i.billedTTC,
+          dueTTC: i.dueTTC,
+          gapTTC: i.gapTTC,
+        })),
       },
     });
   } catch (error) {
@@ -1138,17 +1273,192 @@ async function recordDatedDemandAfterSend(input: {
   const parts = [
     `Nouvelle demande datée envoyée : la révision prend effet le ${formatDateFr(plan.effectiveDate)} (date de la demande) au lieu du ${formatDateFr(plan.previousEffectiveDate)}, loyer révisé ${plan.newRentHT.toFixed(2)} € HT.`,
   ];
-  if (invoices.toRegularize.length > 0) {
-    parts.push(
-      `${invoices.toRegularize.length} appel(s) de loyer émis pour la période qui suit la demande sont à régulariser (${invoices.toRegularize.map((i) => i.invoiceNumber ?? "sans numéro").join(", ")}) : aucune correction automatique, voir « Impact facturation ».`,
-    );
-  }
-  if (invoices.notRegularizedCount > 0) {
-    parts.push(
-      `${invoices.notRegularizedCount} appel(s) émis entre le ${formatDateFr(plan.previousEffectiveDate)} et la demande ne sont pas régularisés.`,
-    );
-  }
+  const regularization = datedDemandRegularizationMessage(invoices, plan);
+  if (regularization) parts.push(regularization);
   return parts.join(" ");
+}
+
+/** Le courriel d'origine ne peut pas être reproduit à l'identique : pas de reprise sous la même clé. */
+const RETRY_NOT_REPRODUCIBLE_MESSAGE =
+  "Le courriel d'origine ne peut pas être reproduit à l'identique (contenu ou courrier joint illisible) : il ne peut pas être repris sans risque de doublon. Vérifiez sa preuve d'envoi (Documents › Preuves d'envoi) ; plus de 24 heures après l'envoi incertain, « Renvoyer » adressera un nouvel envoi. Rien n'a été envoyé.";
+
+/**
+ * « Renvoyer » un envoi à l'issue incertaine dans les 24 heures (décision du 17/12/2026,
+ * relecture R15) : renvoie EXACTEMENT le courriel d'origine (objet, HTML conservé sur la
+ * preuve, destinataire, réponse à, copies, PDF relu dans le stockage et contrôlé par son
+ * empreinte) sous LA MÊME clé d'idempotence `mygestia-proof-<id>` : Resend écarte le doublon
+ * si le premier est parti. Aucune nouvelle preuve, aucun nouveau PDF, quota non décompté (même
+ * envoi). Accepté : la révision est mise à jour depuis les preuves (`recordRevisionFromProofs`,
+ * date de référence de l'envoi d'origine) et le courrier classé dans la GED. Toujours
+ * incertain : la preuve reste « en cours d'envoi », jamais en échec.
+ */
+async function retryUncertainRevisionSend(input: {
+  userId: string;
+  societyId: string;
+  revision: RevisionLetterRecord;
+  proofId: string;
+}): Promise<ActionResult<SendRevisionNotificationData>> {
+  const { userId, societyId, revision, proofId } = input;
+  const proof = await prisma.emailDeliveryProof.findFirst({
+    where: {
+      id: proofId,
+      societyId,
+      entityType: "RentRevision",
+      entityId: revision.id,
+      status: "SENDING",
+      providerMessageId: null,
+      NOT: { subject: REVISION_SEND_RESERVATION_SUBJECT },
+    },
+    select: {
+      id: true,
+      sentAt: true,
+      recipientEmail: true,
+      subject: true,
+      htmlSnapshot: true,
+      htmlSha256: true,
+      replyTo: true,
+      bcc: true,
+      attachmentFileName: true,
+      attachmentStoragePath: true,
+      attachmentSha256: true,
+    },
+  });
+  if (!proof) {
+    return { success: false, error: "L'envoi à reprendre a changé entre-temps (confirmé ou en échec) : actualisez la page. Rien n'a été envoyé." };
+  }
+  const sha256 = (value: Buffer | string) => createHash("sha256").update(value).digest("hex");
+  if (!proof.htmlSnapshot || (proof.htmlSha256 && sha256(proof.htmlSnapshot) !== proof.htmlSha256)) {
+    return { success: false, error: RETRY_NOT_REPRODUCIBLE_MESSAGE };
+  }
+  let attachments: Array<{ filename: string; content: Buffer; storagePath: string }> | undefined;
+  if (proof.attachmentFileName) {
+    const content = proof.attachmentStoragePath
+      ? await downloadRevisionLetterFile(societyId, proof.attachmentStoragePath)
+      : null;
+    if (!content || !proof.attachmentStoragePath || (proof.attachmentSha256 && sha256(content) !== proof.attachmentSha256)) {
+      return { success: false, error: RETRY_NOT_REPRODUCIBLE_MESSAGE };
+    }
+    attachments = [{ filename: proof.attachmentFileName, content, storagePath: proof.attachmentStoragePath }];
+  }
+
+  const { resendUncertainEmailDeliveryProof } = await import("@/lib/email");
+  let result: Awaited<ReturnType<typeof resendUncertainEmailDeliveryProof>>;
+  try {
+    result = await resendUncertainEmailDeliveryProof({
+      proofId: proof.id,
+      societyId,
+      to: proof.recipientEmail,
+      subject: proof.subject,
+      html: proof.htmlSnapshot,
+      replyTo: proof.replyTo,
+      bcc: Array.isArray(proof.bcc) ? proof.bcc.filter((v): v is string => typeof v === "string") : [],
+      attachments,
+    });
+  } catch (error) {
+    result = { success: false, error: error instanceof Error ? error.message : String(error), uncertain: true };
+  }
+
+  const windowEnd = new Date(proof.sentAt.getTime() + REVISION_UNCERTAIN_RETRY_WINDOW_MS);
+  if (!result.success) {
+    try {
+      await createAuditLog({
+        societyId,
+        userId,
+        action: "SEND_EMAIL",
+        entity: "RentRevision",
+        entityId: revision.id,
+        details: { type: "REVISION_NOTIFICATION", outcome: "uncertain", retryOfProofId: proof.id, error: result.error ?? null },
+      });
+    } catch (error) {
+      console.error("[sendRevisionNotification] Journal d'audit non écrit :", error);
+    }
+    return {
+      success: false,
+      error: `Reprise de l'envoi incertain sans réponse claire de la messagerie : l'issue reste incertaine, le courriel a pu partir. Vérifiez sa preuve d'envoi. « Renvoyer » reprend le même envoi (sans doublon) jusqu'au ${formatDateFr(windowEnd)} à ${windowEnd.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" })} ; au-delà, il adressera un nouvel envoi.`,
+    };
+  }
+
+  // Accepté : la révision est mise à jour depuis les preuves (date de référence d'origine).
+  const warnings: string[] = [
+    "Envoi confirmé par la messagerie : le renvoi a repris le même envoi, le locataire ne reçoit qu'un seul courriel.",
+  ];
+  let recordPending = false;
+  try {
+    const stored = await prisma.emailDeliveryProof.findMany({
+      where: { societyId, entityType: "RentRevision", entityId: revision.id, status: { in: [...RECORD_CANDIDATE_STATUSES] } },
+      orderBy: { sentAt: "asc" },
+      select: { id: true, sentAt: true, status: true, providerMessageId: true, attachmentStoragePath: true, evidence: true },
+    });
+    const proofs: RevisionProofForRecord[] = stored.map((p) =>
+      p.id === proof.id && !p.providerMessageId ? { ...p, providerMessageId: result.emailId ?? "accepte" } : { ...p },
+    );
+    const recorded = await recordRevisionFromProofs({ societyId, userId, revision, proofs });
+    if (!recorded.success) warnings.push(recorded.error ?? "");
+    else if (recorded.data?.warning) warnings.push(recorded.data.warning);
+  } catch (error) {
+    console.error("[sendRevisionNotification] Renvoi accepté, enregistrement non abouti :", error);
+    recordPending = true;
+  }
+  if (attachments) {
+    try {
+      await fileRevisionLetterDocument({
+        societyId,
+        leaseId: revision.lease.id,
+        tenantId: revision.lease.tenantId,
+        fileName: attachments[0].filename,
+        storagePath: attachments[0].storagePath,
+        fileSize: attachments[0].content.length,
+        description: `Courrier de révision de loyer envoyé par email le ${formatDateFr(proof.sentAt)} (envoi confirmé le ${formatDateFr(new Date())})`,
+      });
+    } catch (error) {
+      console.error("[sendRevisionNotification] Courriel envoyé, courrier non classé dans les documents :", error);
+      warnings.push("Le courrier envoyé n'a pas pu être classé dans les documents ; il reste joint à la preuve d'envoi.");
+    }
+  }
+  try {
+    await createAuditLog({
+      societyId,
+      userId,
+      action: "SEND_EMAIL",
+      entity: "RentRevision",
+      entityId: revision.id,
+      details: {
+        to: proof.recipientEmail,
+        type: "REVISION_NOTIFICATION",
+        outcome: "accepted",
+        retryOfProofId: proof.id,
+        resendEmailId: result.emailId ?? null,
+        recordPending,
+      },
+    });
+  } catch (error) {
+    console.error("[sendRevisionNotification] Journal d'audit non écrit :", error);
+  }
+  revalidateRevisionPaths(societyId, revision.lease.id);
+  if (recordPending) {
+    warnings.unshift(
+      "Le courriel est bien parti : ne le renvoyez pas. Son enregistrement sur la révision n'a pas abouti : utilisez « Reprendre l'enregistrement ».",
+    );
+  }
+  return {
+    success: true,
+    data: {
+      sent: true,
+      letterStored: Boolean(attachments),
+      warning: warnings.filter(Boolean).join(" "),
+      ...(recordPending
+        ? {
+            recordPending: true,
+            accepted: {
+              proofId: proof.id,
+              providerMessageId: result.emailId ?? null,
+              sentAt: proof.sentAt.toISOString(),
+              storagePath: proof.attachmentStoragePath,
+            },
+          }
+        : {}),
+    },
+  };
 }
 
 /**
@@ -1288,87 +1598,113 @@ export async function resumeRevisionNotificationRecord(
       }
     }
 
-    const gap = computeRevisionRecordGap(
-      {
-        status: revision.status,
-        regime,
-        effectiveDate: revision.effectiveDate,
-        notifiedAt: revision.notifiedAt,
-        notificationFileUrl: revision.notificationFileUrl,
-      },
-      proofs,
-    );
-    if (!gap.demand && !gap.fileUrl) {
-      if (gap.demandConflict) return { success: false, error: gap.demandConflict };
-      if (!proofs.some((p) => p.status !== "SENDING" || p.providerMessageId)) {
-        return { success: false, error: "Aucun envoi accepté n'est enregistré pour cette révision" };
-      }
-      return { success: true, data: { updated: false } };
-    }
-
-    let updated = false;
-    let datedDemandReason: string | null = null;
-    if (gap.demand?.datedDemand) {
-      // Nouvelle demande datée (décision B du 17/12/2026) : date de demande ET date d'effet.
-      const applied = await applyDatedDemand({
-        revisionId: revision.id,
-        leaseId: revision.lease.id,
-        previousEffectiveDate: gap.demand.datedDemand.previousEffectiveDate,
-        effectiveDate: gap.demand.datedDemand.effectiveDate,
-        notifiedAt: gap.demand.notifiedAt,
-        proofId: gap.demand.proofId,
-        newRentHT: revision.newRentHT,
-      });
-      updated = applied.written;
-      if (!applied.written) datedDemandReason = applied.reason ?? "La révision a changé depuis l'envoi.";
-    } else if (gap.demand) {
-      const written = await prisma.rentRevision.updateMany({
-        where: { id: revision.id, notifiedAt: null },
-        data: { notifiedAt: gap.demand.notifiedAt, notificationProofId: gap.demand.proofId },
-      });
-      updated = (written?.count ?? 0) > 0;
-    }
-    if (gap.fileUrl) {
-      await prisma.rentRevision.update({ where: { id: revision.id }, data: { notificationFileUrl: gap.fileUrl } });
-      updated = true;
-    }
-
-    await createAuditLog({
-      societyId,
-      userId: context.userId,
-      action: "UPDATE",
-      entity: "RentRevision",
-      entityId: revision.id,
-      details: {
-        action: "resume_notification_record",
-        leaseId: revision.lease.id,
-        notifiedAt: gap.demand?.notifiedAt.toISOString() ?? null,
-        notificationProofId: gap.demand?.proofId ?? null,
-        notificationFileUrl: gap.fileUrl ?? null,
-        demandConflict: gap.demandConflict ?? null,
-        ...(gap.demand?.datedDemand
-          ? {
-              datedDemand: {
-                before: { effectiveDate: gap.demand.datedDemand.previousEffectiveDate.toISOString(), notifiedAt: null },
-                after: {
-                  effectiveDate: gap.demand.datedDemand.effectiveDate.toISOString(),
-                  notifiedAt: gap.demand.notifiedAt.toISOString(),
-                },
-                written: datedDemandReason === null,
-                reason: datedDemandReason,
-              },
-            }
-          : {}),
-      },
-    });
-    revalidateRevisionPaths(societyId, revision.lease.id);
-    const warning = datedDemandReason
-      ? `Nouvelle demande datée non enregistrée : ${datedDemandReason}`
-      : gap.demand?.datedDemand
-        ? `Nouvelle demande datée enregistrée : la révision prend effet le ${formatDateFr(gap.demand.datedDemand.effectiveDate)}. Vérifiez les appels de loyer émis pour la période qui suit (« Impact facturation »).`
-        : gap.demandConflict;
-    return { success: true, data: { updated, ...(warning ? { warning } : {}) } };
+    return await recordRevisionFromProofs({ societyId, userId: context.userId, revision, proofs });
   } catch (error) {
     return handleActionError(error, "resumeRevisionNotificationRecord", "Erreur lors de la reprise de l'enregistrement");
   }
+}
+
+/**
+ * Écrit sur la révision ce que ses preuves acceptées disent et qu'elle ne reflète pas
+ * (`computeRevisionRecordGap`) : date de demande (date de référence de l'envoi), nouvelle
+ * demande datée, courrier envoyé ; journalisé. Partagé par « Reprendre l'enregistrement » et
+ * la reprise d'un envoi incertain (« Renvoyer », relecture R15). N'envoie jamais de courriel.
+ */
+async function recordRevisionFromProofs(input: {
+  societyId: string;
+  userId: string;
+  revision: RevisionLetterRecord;
+  proofs: RevisionProofForRecord[];
+}): Promise<ActionResult<{ updated: boolean; warning?: string }>> {
+  const { societyId, revision, proofs } = input;
+  const regime = resolveIndexationRegime(revision.lease);
+  const context = { userId: input.userId };
+  const gap = computeRevisionRecordGap(
+    {
+      status: revision.status,
+      regime,
+      effectiveDate: revision.effectiveDate,
+      notifiedAt: revision.notifiedAt,
+      notificationFileUrl: revision.notificationFileUrl,
+    },
+    proofs,
+  );
+  if (!gap.demand && !gap.fileUrl) {
+    if (gap.demandConflict) return { success: false, error: gap.demandConflict };
+    if (!proofs.some((p) => p.status !== "SENDING" || p.providerMessageId)) {
+      return { success: false, error: "Aucun envoi accepté n'est enregistré pour cette révision" };
+    }
+    return { success: true, data: { updated: false } };
+  }
+
+  let updated = false;
+  let datedDemandReason: string | null = null;
+  let invoices: DatedDemandInvoice[] = [];
+  if (gap.demand?.datedDemand) {
+    // Nouvelle demande datée (décision B du 17/12/2026) : date de demande ET date d'effet.
+    const applied = await applyDatedDemand({
+      revisionId: revision.id,
+      leaseId: revision.lease.id,
+      previousEffectiveDate: gap.demand.datedDemand.previousEffectiveDate,
+      effectiveDate: gap.demand.datedDemand.effectiveDate,
+      notifiedAt: gap.demand.notifiedAt,
+      proofId: gap.demand.proofId,
+      newRentHT: revision.newRentHT,
+    });
+    updated = applied.written;
+    if (!applied.written) datedDemandReason = applied.reason ?? "La révision a changé depuis l'envoi.";
+    else invoices = await safeDatedDemandInvoices(societyId, revision.lease.id, gap.demand.datedDemand);
+  } else if (gap.demand) {
+    const written = await prisma.rentRevision.updateMany({
+      where: { id: revision.id, notifiedAt: null },
+      data: { notifiedAt: gap.demand.notifiedAt, notificationProofId: gap.demand.proofId },
+    });
+    updated = (written?.count ?? 0) > 0;
+  }
+  if (gap.fileUrl) {
+    await prisma.rentRevision.update({ where: { id: revision.id }, data: { notificationFileUrl: gap.fileUrl } });
+    updated = true;
+  }
+
+  await createAuditLog({
+    societyId,
+    userId: context.userId,
+    action: "UPDATE",
+    entity: "RentRevision",
+    entityId: revision.id,
+    details: {
+      action: "resume_notification_record",
+      leaseId: revision.lease.id,
+      notifiedAt: gap.demand?.notifiedAt.toISOString() ?? null,
+      notificationProofId: gap.demand?.proofId ?? null,
+      notificationFileUrl: gap.fileUrl ?? null,
+      demandConflict: gap.demandConflict ?? null,
+      ...(gap.demand?.datedDemand
+        ? {
+            datedDemand: {
+              before: { effectiveDate: gap.demand.datedDemand.previousEffectiveDate.toISOString(), notifiedAt: null },
+              after: {
+                effectiveDate: gap.demand.datedDemand.effectiveDate.toISOString(),
+                notifiedAt: gap.demand.notifiedAt.toISOString(),
+              },
+              written: datedDemandReason === null,
+              reason: datedDemandReason,
+              invoicesToRegularize: invoices.map((i) => ({ id: i.id, invoiceNumber: i.invoiceNumber, gapTTC: i.gapTTC })),
+            },
+          }
+        : {}),
+    },
+  });
+  revalidateRevisionPaths(societyId, revision.lease.id);
+  const warning = datedDemandReason
+    ? `Nouvelle demande datée non enregistrée : ${datedDemandReason}`
+    : gap.demand?.datedDemand
+      ? [
+          `Nouvelle demande datée enregistrée : la révision prend effet le ${formatDateFr(gap.demand.datedDemand.effectiveDate)}.`,
+          datedDemandRegularizationMessage(invoices, gap.demand.datedDemand),
+        ]
+          .filter(Boolean)
+          .join(" ")
+      : gap.demandConflict;
+  return { success: true, data: { updated, ...(warning ? { warning } : {}) } };
 }

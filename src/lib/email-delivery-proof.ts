@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { EMAIL_PROOF_RESERVATION_SUBJECT, EMAIL_PROOF_RESERVATION_TTL_MS } from "@/lib/email-delivery-proof-filters";
 import {
   deliveryEventTransition,
   deliveryTransitionData,
@@ -154,8 +155,9 @@ export async function createEmailDeliveryProof(input: {
 /**
  * Complète une preuve créée pour RÉSERVER un envoi (décision A du 17/12/2026, notification
  * des révisions) avec le contenu réel du courriel, juste avant l'appel à la messagerie.
- * Écriture conditionnelle : la preuve doit être encore « en cours d'envoi » et sans
- * identifiant du prestataire. Renvoie false si elle ne l'est plus (rien n'est écrit).
+ * Écriture conditionnelle : la preuve doit être encore « en cours d'envoi », sans
+ * identifiant du prestataire, à l'objet provisoire et créée il y a moins de 10 minutes
+ * (relecture R15). Renvoie false sinon (rien n'est écrit, rien ne doit être envoyé).
  */
 export async function fillReservedEmailDeliveryProof(
   proofId: string,
@@ -175,7 +177,15 @@ export async function fillReservedEmailDeliveryProof(
 ): Promise<boolean> {
   const attachment = input.attachments?.[0] ?? null;
   const { count } = await prisma.emailDeliveryProof.updateMany({
-    where: { id: proofId, status: "SENDING", providerMessageId: null },
+    // Relecture R15 : seulement une réservation encore à l'objet provisoire et de moins de
+    // 10 minutes — une réservation périmée a pu être reprise par un autre envoi.
+    where: {
+      id: proofId,
+      status: "SENDING",
+      providerMessageId: null,
+      subject: EMAIL_PROOF_RESERVATION_SUBJECT,
+      createdAt: { gt: new Date(Date.now() - EMAIL_PROOF_RESERVATION_TTL_MS) },
+    },
     data: {
       ...(input.sentById !== undefined ? { sentById: input.sentById } : {}),
       ...(input.tenantId !== undefined ? { tenantId: input.tenantId } : {}),

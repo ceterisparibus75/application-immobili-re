@@ -4,6 +4,7 @@
 
 import type { IndexationRegime } from "@/generated/prisma/client";
 import { isEmailNotificationADemand, notificationAfterEffectError } from "@/lib/rent-revision-proposal";
+import { EMAIL_PROOF_RESERVATION_SUBJECT, EMAIL_PROOF_RESERVATION_TTL_MS } from "@/lib/email-delivery-proof-filters";
 
 /** Preuve d'envoi lue pour la reprise (champs utiles de `EmailDeliveryProof`). */
 export type RevisionProofForRecord = {
@@ -79,6 +80,20 @@ export function proofDatedDemand(evidence: unknown): { previousEffectiveDate: Da
 
 const sameInstant = (a: Date, b: Date) => a.getTime() === b.getTime();
 
+/**
+ * Date de référence de l'envoi inscrite sur la preuve (`evidence.referenceDate`, relecture
+ * R15) : prise une seule fois, à la réservation, elle date le courrier, la demande
+ * (`notifiedAt`) et la nouvelle date d'effet d'une demande datée, même si l'envoi passe
+ * minuit. Absente (envois antérieurs) : null, la date d'envoi de la preuve s'applique.
+ */
+export function proofReferenceDate(evidence: unknown): Date | null {
+  if (!evidence || typeof evidence !== "object") return null;
+  const raw = (evidence as { referenceDate?: unknown }).referenceDate;
+  if (typeof raw !== "string") return null;
+  const date = new Date(raw);
+  return Number.isNaN(date.getTime()) ? null : date;
+}
+
 /** Ce que les preuves acceptées disent et que la révision ne reflète pas encore. */
 export function computeRevisionRecordGap(
   revision: {
@@ -95,18 +110,19 @@ export function computeRevisionRecordGap(
   if (!revision.notifiedAt) {
     const first = accepted.find((p) => proofIsDemand(p.evidence));
     const dated = first ? proofDatedDemand(first.evidence) : null;
-    if (first && dated && revision.status === "VALIDEE" && sameInstant(revision.effectiveDate, dated.previousEffectiveDate)) {
+    const notifiedAt = first ? (proofReferenceDate(first.evidence) ?? first.sentAt) : null;
+    if (first && notifiedAt && dated && revision.status === "VALIDEE" && sameInstant(revision.effectiveDate, dated.previousEffectiveDate)) {
       // La date d'effet n'a pas encore été déplacée : la reprise applique la demande datée entière.
-      gap.demand = { notifiedAt: first.sentAt, proofId: first.id, datedDemand: dated };
-    } else if (first) {
+      gap.demand = { notifiedAt, proofId: first.id, datedDemand: dated };
+    } else if (first && notifiedAt) {
       const conflict = notificationAfterEffectError({
         regime: revision.regime,
         status: revision.status,
         effectiveDate: revision.effectiveDate,
-        notifiedAt: first.sentAt,
+        notifiedAt,
       });
       if (conflict) gap.demandConflict = conflict;
-      else gap.demand = { notifiedAt: first.sentAt, proofId: first.id };
+      else gap.demand = { notifiedAt, proofId: first.id };
     }
   }
   const lastPath = [...accepted].reverse().find((p) => p.attachmentStoragePath)?.attachmentStoragePath ?? null;
@@ -119,69 +135,131 @@ export function hasRevisionRecordGap(gap: RevisionRecordGap): boolean {
   return Boolean(gap.demand || gap.fileUrl);
 }
 
-// ── Réservation d'envoi (décision A du 17/12/2026) ─────────────────────────
+// ── Réservation d'envoi (décision A du 17/12/2026, relecture R15) ──────────
 
 /**
- * Durée de la réservation d'un envoi : une preuve « en cours d'envoi » (SENDING) sans
- * identifiant du prestataire, créée il y a moins de 10 minutes, bloque tout nouvel envoi de
- * la même révision ; au-delà, elle est tenue pour abandonnée (décision du 17/12/2026).
+ * Durée de la réservation d'un envoi : une preuve qui RÉSERVE un envoi (objet provisoire
+ * `REVISION_SEND_RESERVATION_SUBJECT`, jamais complétée) créée il y a moins de 10 minutes
+ * bloque tout nouvel envoi de la même révision ; au-delà, elle est tenue pour abandonnée
+ * (décision du 17/12/2026). La règle des 10 minutes ne vaut QUE pour ces réservations
+ * (relecture R15) : une preuve complétée a été transmise à la messagerie.
  */
-export const REVISION_SEND_RESERVATION_TTL_MS = 10 * 60_000;
+export const REVISION_SEND_RESERVATION_TTL_MS = EMAIL_PROOF_RESERVATION_TTL_MS;
+
+/**
+ * Durée pendant laquelle « Renvoyer » reprend une preuve à l'issue incertaine avec la même
+ * clé d'idempotence (`mygestia-proof-<id>`) : la messagerie (Resend) écarte le doublon si le
+ * premier courriel est parti. Au-delà, la clé a expiré chez Resend : « Renvoyer » crée un
+ * nouvel envoi (décision de l'utilisateur du 17/12/2026, relecture R15).
+ */
+export const REVISION_UNCERTAIN_RETRY_WINDOW_MS = 24 * 60 * 60_000;
 
 /**
  * Objet provisoire de la preuve qui réserve un envoi, remplacé par le vrai objet du courriel
  * juste avant l'appel à la messagerie (`fillReservedEmailDeliveryProof`). Une preuve qui le
- * porte encore n'a donc jamais été envoyée : elle peut être retirée sans perte.
+ * porte encore n'a donc jamais été envoyée : elle peut être retirée sans perte, et elle
+ * n'apparaît pas dans le registre des preuves (`notReservationProofWhere`).
  */
-export const REVISION_SEND_RESERVATION_SUBJECT = "Notification de révision de loyer : envoi réservé, en préparation";
+export const REVISION_SEND_RESERVATION_SUBJECT = EMAIL_PROOF_RESERVATION_SUBJECT;
 
 export const REVISION_SEND_IN_PROGRESS_MESSAGE =
   "Un envoi de cette notification est déjà en cours : attendez son résultat (quelques secondes) avant tout nouvel envoi. Rien n'a été envoyé.";
 
 /** Preuve lue pour décider d'une réservation (champs utiles de `EmailDeliveryProof`). */
 export type RevisionProofForReservation = {
+  id?: string | null;
   status: string;
   providerMessageId: string | null;
   createdAt: Date;
   sentAt: Date;
+  /** Objet : l'objet provisoire distingue une réservation jamais complétée d'un envoi transmis. */
+  subject?: string | null;
 };
+
+/** Réservation jamais complétée : objet provisoire, en cours d'envoi, sans identifiant du prestataire. */
+export function isUnfilledReservation(proof: Pick<RevisionProofForReservation, "status" | "providerMessageId" | "subject">): boolean {
+  return proof.status === "SENDING" && !proof.providerMessageId && proof.subject === REVISION_SEND_RESERVATION_SUBJECT;
+}
+
+/** Envoi transmis à la messagerie dont l'issue est incertaine : complété, en cours d'envoi, sans identifiant. */
+export function isUncertainSentProof(proof: Pick<RevisionProofForReservation, "status" | "providerMessageId" | "subject">): boolean {
+  return proof.status === "SENDING" && !proof.providerMessageId && proof.subject !== REVISION_SEND_RESERVATION_SUBJECT;
+}
 
 const formatHourFr = (date: Date) =>
   date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" });
 const formatDayFr = (date: Date) => date.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
 
+/** Décision de réservation : refus (motif), nouvel envoi, ou reprise de la preuve incertaine (même clé). */
+export type RevisionSendReservationDecision =
+  | { kind: "refuse"; error: string }
+  | { kind: "new" }
+  | { kind: "retry"; proofId: string };
+
 /**
- * Peut-on réserver un nouvel envoi ? Règle pure appliquée sous verrou consultatif
- * (décision A du 17/12/2026). Renvoie le motif du refus, ou null.
- * - Preuve SENDING sans identifiant du prestataire de moins de 10 minutes : envoi en cours,
+ * Peut-on réserver un envoi ? Règle pure appliquée sous verrou consultatif (décision A du
+ * 17/12/2026, relecture R15 et décision « Renvoyer » du 17/12/2026).
+ * - Réservation jamais complétée (objet provisoire) de moins de 10 minutes : envoi en cours,
  *   refus. Plus ancienne : abandonnée, ignorée.
- * - Preuve acceptée (SENT, DELIVERY_DELAYED, DELIVERED, ou SENDING avec un identifiant du
- *   prestataire, « à vérifier ») de moins de 10 minutes : refus, même pour un renvoi (double
- *   clic, deux onglets). Plus ancienne : refus, sauf renvoi explicite (`resend`, bouton
- *   « Renvoyer ») — choix prudent : un second courriel ne part jamais sans le demander.
+ * - Envoi accepté (SENT, DELIVERY_DELAYED, DELIVERED, ou SENDING avec identifiant du
+ *   prestataire) de moins de 10 minutes : refus, même pour un renvoi (double clic, deux onglets).
+ * - Envoi complété à l'issue incertaine (SENDING sans identifiant, objet réel), plus récent que
+ *   le dernier envoi accepté : refus sans « Renvoyer ». Avec « Renvoyer » : dans les 24 heures
+ *   qui suivent son envoi, reprise de LA MÊME preuve (même clé d'idempotence, la messagerie
+ *   écarte le doublon) ; au-delà, nouvel envoi.
+ * - Envoi accepté plus ancien : refus, sauf renvoi explicite (« Renvoyer ») — nouvel envoi.
  */
+export function revisionSendReservationDecision(
+  proofs: RevisionProofForReservation[],
+  now: Date,
+  options: { resend?: boolean } = {},
+): RevisionSendReservationDecision {
+  const nowMs = now.getTime();
+  const inProgress = proofs.some(
+    (p) => isUnfilledReservation(p) && nowMs - p.createdAt.getTime() < REVISION_SEND_RESERVATION_TTL_MS,
+  );
+  if (inProgress) return { kind: "refuse", error: REVISION_SEND_IN_PROGRESS_MESSAGE };
+  const latestAccepted = proofs
+    .filter((p) => isAcceptedRevisionProof(p))
+    .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())[0];
+  if (latestAccepted && nowMs - latestAccepted.sentAt.getTime() < REVISION_SEND_RESERVATION_TTL_MS) {
+    return {
+      kind: "refuse",
+      error: `Cette notification vient d'être envoyée (à ${formatHourFr(latestAccepted.sentAt)}) : aucun second envoi n'est possible avant dix minutes. Rien n'a été envoyé.`,
+    };
+  }
+  const latestUncertain = proofs
+    .filter((p) => isUncertainSentProof(p))
+    .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())[0];
+  if (latestUncertain && (!latestAccepted || latestUncertain.sentAt.getTime() > latestAccepted.sentAt.getTime())) {
+    const withinWindow = nowMs - latestUncertain.sentAt.getTime() < REVISION_UNCERTAIN_RETRY_WINDOW_MS;
+    if (!options.resend) {
+      return {
+        kind: "refuse",
+        error: `L'issue de l'envoi du ${formatDayFr(latestUncertain.sentAt)} à ${formatHourFr(latestUncertain.sentAt)} est incertaine : le courriel a pu partir. Pour l'adresser, utilisez « Renvoyer » : ${withinWindow ? "dans les 24 heures qui suivent cet envoi, le renvoi reprend le même envoi et la messagerie écarte le doublon si le premier est parti" : "plus de 24 heures après cet envoi, le renvoi est un nouvel envoi"}. Rien n'a été envoyé.`,
+      };
+    }
+    if (withinWindow && latestUncertain.id) return { kind: "retry", proofId: latestUncertain.id };
+    return { kind: "new" };
+  }
+  if (!latestAccepted) return { kind: "new" };
+  if (!options.resend) {
+    return {
+      kind: "refuse",
+      error: `Une notification a déjà été envoyée pour cette révision le ${formatDayFr(latestAccepted.sentAt)} : pour l'adresser de nouveau, utilisez « Renvoyer ». Rien n'a été envoyé.`,
+    };
+  }
+  return { kind: "new" };
+}
+
+/** Motif du refus de réservation, ou null (réservation ou reprise permise). */
 export function revisionSendReservationRefusal(
   proofs: RevisionProofForReservation[],
   now: Date,
   options: { resend?: boolean } = {},
 ): string | null {
-  const nowMs = now.getTime();
-  const inProgress = proofs.some(
-    (p) => p.status === "SENDING" && !p.providerMessageId && nowMs - p.createdAt.getTime() < REVISION_SEND_RESERVATION_TTL_MS,
-  );
-  if (inProgress) return REVISION_SEND_IN_PROGRESS_MESSAGE;
-  const accepted = proofs
-    .filter((p) => isAcceptedRevisionProof(p))
-    .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime());
-  const latest = accepted[0];
-  if (!latest) return null;
-  if (nowMs - latest.sentAt.getTime() < REVISION_SEND_RESERVATION_TTL_MS) {
-    return `Cette notification vient d'être envoyée (à ${formatHourFr(latest.sentAt)}) : aucun second envoi n'est possible avant dix minutes. Rien n'a été envoyé.`;
-  }
-  if (!options.resend) {
-    return `Une notification a déjà été envoyée pour cette révision le ${formatDayFr(latest.sentAt)} : pour l'adresser de nouveau, utilisez « Renvoyer ». Rien n'a été envoyé.`;
-  }
-  return null;
+  const decision = revisionSendReservationDecision(proofs, now, options);
+  return decision.kind === "refuse" ? decision.error : null;
 }
 
 /** Dernier envoi accepté (bouton « Renvoyer » des listes), ou null. */

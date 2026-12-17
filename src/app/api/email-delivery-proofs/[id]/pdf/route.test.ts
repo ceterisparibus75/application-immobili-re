@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { EMAIL_PROOF_RESERVATION_SUBJECT } from "@/lib/email-delivery-proof-filters";
 import { NextRequest, NextResponse } from "next/server";
 import { prismaMock } from "@/test/mocks/prisma";
 
@@ -42,7 +43,7 @@ describe("GET /api/email-delivery-proofs/[id]/pdf", () => {
     expect(response.headers.get("Content-Type")).toBe("application/pdf");
     expect(response.headers.get("Content-Disposition")).toContain("preuve-envoi-email");
     expect(prismaMock.emailDeliveryProof.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "proof-1", societyId: "soc-1" } })
+      expect.objectContaining({ where: { id: "proof-1", societyId: "soc-1", NOT: { subject: EMAIL_PROOF_RESERVATION_SUBJECT } } })
     );
     expect(generateEmailDeliveryProofPdfBuffer).toHaveBeenCalledWith(
       expect.objectContaining({ id: "proof-1", status: "DELIVERED" })

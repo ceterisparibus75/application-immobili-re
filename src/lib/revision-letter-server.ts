@@ -300,3 +300,21 @@ export async function removeRevisionLetterFile(storagePath: string): Promise<boo
     return false;
   }
 }
+
+/**
+ * Relit le PDF d'un envoi (« Renvoyer » un envoi incertain, relecture R15) : seulement sous le
+ * préfixe des courriers de la société ; null si absent, hors préfixe ou illisible.
+ */
+export async function downloadRevisionLetterFile(societyId: string, storagePath: string): Promise<Buffer | null> {
+  if (!storagePath.startsWith(revisionLetterStoragePrefix(societyId))) return null;
+  const storage = revisionLetterStorage();
+  if (!storage) return null;
+  try {
+    const { data, error } = await storage.supabase.storage.from(storage.bucket).download(storagePath);
+    if (error || !data) return null;
+    return Buffer.from(await data.arrayBuffer());
+  } catch (error) {
+    console.error("[downloadRevisionLetterFile] Courrier illisible :", storagePath, error);
+    return null;
+  }
+}

@@ -13,6 +13,7 @@ import {
   emailDeliveryProofStatusParam,
   normalizeEmailDeliveryProofFilters,
   type EmailDeliveryProofSearchParams,
+  notReservationProofWhere,
 } from "@/lib/email-delivery-proof-filters";
 import { buildEmailDeliveryProofStatusSummary, type EmailDeliveryProofStatusTone } from "@/lib/email-delivery-proof-status-summary";
 import { requirePageSocietyAccess } from "@/lib/active-society";
@@ -74,7 +75,7 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
 
   const statusCounts = await prisma.emailDeliveryProof.groupBy({
     by: ["status"],
-    where: { societyId },
+    where: { societyId, ...notReservationProofWhere },
     _count: { _all: true },
   });
   const statusSummary = buildEmailDeliveryProofStatusSummary(statusCounts);

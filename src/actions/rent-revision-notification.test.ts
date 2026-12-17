@@ -7,7 +7,7 @@ import { UserRole } from "@/generated/prisma/client"
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }))
-const emailMocks = vi.hoisted(() => ({ sendRevisionNotificationEmail: vi.fn() }))
+const emailMocks = vi.hoisted(() => ({ sendRevisionNotificationEmail: vi.fn(), resendUncertainEmailDeliveryProof: vi.fn() }))
 vi.mock("@/lib/email", () => emailMocks)
 vi.mock("@/lib/email-quota", () => ({ consumeEmailQuota: async () => null }))
 // Un PDF distinct par courrier : son contenu porte la date du courrier.
@@ -16,6 +16,12 @@ vi.mock("@/lib/revision-letter-pdf", () => ({
     Buffer.from(`%PDF courrier du ${letter.letterDate.toISOString()}`),
   ),
   revisionLetterFileName: vi.fn().mockReturnValue("revision-loyer_Imm_Lot_A1.pdf"),
+}))
+// Relecture R15 : montant dû d'un appel recalculé par le moteur des appels (simulé ici).
+const draftMocks = vi.hoisted(() => ({ computeRentInvoiceDraft: vi.fn() }))
+vi.mock("@/actions/invoice-shared", async (importOriginal) => ({
+  ...(await importOriginal<Record<string, unknown>>()),
+  computeRentInvoiceDraft: draftMocks.computeRentInvoiceDraft,
 }))
 vi.mock("@/lib/env", () => ({
   env: { NEXT_PUBLIC_SUPABASE_URL: "https://example.invalid", SUPABASE_SERVICE_ROLE_KEY: "fausse-cle" },
@@ -30,6 +36,10 @@ vi.mock("@supabase/supabase-js", () => ({
           if (storage.files.has(path) && !opts?.upsert) return { error: { message: "collision" } }
           storage.files.set(path, body)
           return { error: null }
+        },
+        download: async (path: string) => {
+          const body = storage.files.get(path)
+          return body ? { data: { arrayBuffer: async () => body }, error: null } : { data: null, error: { message: "introuvable" } }
         },
         remove: async (paths: string[]) => {
           if (storage.removeError) return { error: storage.removeError }
@@ -118,6 +128,8 @@ beforeEach(() => {
   prismaMock.emailDeliveryProof.create.mockResolvedValue({ id: "reservation-1" } as never)
   prismaMock.invoice.findMany.mockResolvedValue([] as never)
   prismaMock.leaseRentStep.findMany.mockResolvedValue([] as never)
+  draftMocks.computeRentInvoiceDraft.mockReset().mockResolvedValue(null)
+  emailMocks.resendUncertainEmailDeliveryProof.mockReset()
 })
 afterEach(() => vi.useRealTimers())
 
@@ -165,12 +177,44 @@ describe("A536 — une notification ne peut pas suivre la date d'effet d'une ré
       { leaseType: "HABITATION", indexationRegime: "LOI_1989", rentSteps: [] },
     )
 
-  it("« Marquer notifiée » au 9 pour un effet au 1er : refusé, rien n'est enregistré", async () => {
-    prismaMock.rentRevision.findFirst.mockResolvedValue(validatedHabitation() as never)
+  it("triennale : « Marquer notifiée » au 9 pour un effet au 1er reste refusé (A536), rien n'est enregistré", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(
+      revisionRow(
+        { status: "VALIDEE", isValidated: true, scheduledDate: d(2026, 9, 1), effectiveDate: d(2026, 9, 1) },
+        { indexationRegime: "REVISION_TRIENNALE" },
+      ) as never,
+    )
     const r = await markRevisionNotified(SOCIETY_ID, { revisionId: REVISION_ID, notifiedAt: d(2026, 9, 9) })
     expect(r.success).toBe(false)
     expect(r.error).toContain("01/09/2026")
     expect(prismaMock.rentRevision.update).not.toHaveBeenCalled()
+    expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
+  })
+
+  // Décision « Accepter la saisie » du 17/12/2026 (relecture R15).
+  it("habitation : « Marquer notifiée » au 9 pour un effet au 1er vaut demande datée du 9, date saisie signalée", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(validatedHabitation() as never)
+    prismaMock.rentRevision.updateMany.mockResolvedValue({ count: 1 } as never)
+    const r = await markRevisionNotified(SOCIETY_ID, { revisionId: REVISION_ID, notifiedAt: d(2026, 9, 9) })
+    expect(r.success).toBe(true)
+    expect(prismaMock.rentRevision.updateMany).toHaveBeenCalledWith({
+      where: { id: REVISION_ID, status: "VALIDEE", notifiedAt: null, effectiveDate: d(2026, 9, 1) },
+      data: { notifiedAt: d(2026, 9, 9), notificationProofId: null, effectiveDate: d(2026, 9, 9) },
+    })
+    const warning = (r.data as { warning: string }).warning
+    expect(warning).toContain("prend effet le 09/09/2026")
+    expect(warning).toContain("l'application ne la prouve pas")
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it("habitation : « Marquer notifiée » plus d'un an après l'échéance : refusé avec le motif, rien n'est enregistré", async () => {
+    vi.setSystemTime(new Date("2027-10-10T10:00:00Z"))
+    prismaMock.rentRevision.findFirst.mockResolvedValue(validatedHabitation() as never)
+    const r = await markRevisionNotified(SOCIETY_ID, { revisionId: REVISION_ID, notifiedAt: d(2027, 9, 2) })
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("délai d'un an")
+    expect(r.error).toContain("Rien n'a été enregistré")
+    expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
   })
 
   it("« Marquer notifiée » avant la date d'effet : accepté", async () => {
@@ -217,21 +261,29 @@ describe("A536 — une notification ne peut pas suivre la date d'effet d'une ré
     expect(r.data?.recordPending).toBeUndefined()
   })
 
-  it("nouvelle demande datée : appels émis après la demande « à régulariser », ceux d'avant non régularisés", async () => {
+  // Décision « Signaler à régulariser » du 17/12/2026 (relecture R15).
+  it("nouvelle demande datée : appels émis depuis l'ancienne date d'effet au loyer révisé « à régulariser », écart facturé moins dû", async () => {
     prismaMock.rentRevision.findFirst.mockResolvedValue(validatedHabitation() as never)
     prismaMock.rentRevision.updateMany.mockResolvedValue({ count: 1 } as never)
     prismaMock.invoice.findMany.mockResolvedValue([
-      { id: "i-aout", invoiceNumber: "F-08", periodStart: d(2026, 9, 1), periodEnd: d(2026, 9, 9) },
-      { id: "i-sept", invoiceNumber: "F-09", periodStart: d(2026, 9, 1), periodEnd: d(2026, 9, 30) },
+      // Septembre entier facturé au loyer révisé : seul le 10-30 est dû au loyer révisé.
+      { id: "i-sept", invoiceNumber: "F-09", periodStart: d(2026, 9, 1), periodEnd: d(2026, 9, 30), totalTTC: 1040 },
+      // Octobre facturé au loyer révisé : dû en entier, rien à régulariser.
+      { id: "i-oct", invoiceNumber: "F-10", periodStart: d(2026, 10, 1), periodEnd: d(2026, 10, 31), totalTTC: 1040 },
     ] as never)
+    draftMocks.computeRentInvoiceDraft.mockImplementation(async (_s: string, _l: string, start: Date) =>
+      start.getMonth() === 8 ? { totalTTC: 1028 } : { totalTTC: 1040 },
+    )
     const r = await run()
     expect(r.success).toBe(true)
     expect(prismaMock.invoice.findMany.mock.calls[0][0]).toMatchObject({
       where: { status: { notIn: ["BROUILLON", "ANNULEE"] }, periodEnd: { gte: d(2026, 9, 1) } },
     })
-    expect(r.data?.warning).toContain("1 appel(s) de loyer émis pour la période qui suit la demande sont à régulariser (F-09)")
-    expect(r.data?.warning).toContain("aucune correction automatique")
-    expect(r.data?.warning).toContain("1 appel(s) émis entre le 01/09/2026 et la demande ne sont pas régularisés")
+    expect(r.data?.warning).toContain("1 appel(s) de loyer émis depuis le 01/09/2026 sont à régulariser")
+    expect(r.data?.warning).toContain("F-09 (facturé 1 040,00 €, dû 1 028,00 €, écart +12,00 € TTC)")
+    expect(r.data?.warning).not.toContain("F-10")
+    expect(r.data?.warning).toContain("Aucune correction automatique")
+    expect(r.data?.warning).not.toContain("ne sont pas régularisés")
     // Aucune facture modifiée.
     expect(prismaMock.invoice.update).not.toHaveBeenCalled()
     expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled()
@@ -474,7 +526,7 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
   it("second envoi pendant un envoi en cours (preuve SENDING de moins de 10 min) : refusé sans rien envoyer", async () => {
     prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
     prismaMock.emailDeliveryProof.findMany.mockResolvedValue([
-      { status: "SENDING", providerMessageId: null, createdAt: new Date("2026-09-10T09:55:00Z"), sentAt: new Date("2026-09-10T09:55:00Z") },
+      { status: "SENDING", providerMessageId: null, createdAt: new Date("2026-09-10T09:55:00Z"), sentAt: new Date("2026-09-10T09:55:00Z"), subject: REVISION_SEND_RESERVATION_SUBJECT },
     ] as never)
     const r = await run()
     expect(r.success).toBe(false)
@@ -512,10 +564,10 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
     expect(send.mock.calls[0][0].reservedProofId).toBe("reservation-1")
   })
 
-  it("preuve SENDING de plus de 10 min sans identifiant du prestataire : abandonnée, nouvel envoi permis", async () => {
+  it("réservation jamais complétée de plus de 10 min : abandonnée, nouvel envoi permis", async () => {
     prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
     prismaMock.emailDeliveryProof.findMany.mockResolvedValue([
-      { status: "SENDING", providerMessageId: null, createdAt: new Date("2026-09-10T09:45:00Z"), sentAt: new Date("2026-09-10T09:45:00Z") },
+      { status: "SENDING", providerMessageId: null, createdAt: new Date("2026-09-10T09:45:00Z"), sentAt: new Date("2026-09-10T09:45:00Z"), subject: REVISION_SEND_RESERVATION_SUBJECT },
     ] as never)
     expect((await run()).success).toBe(true)
     expect(send).toHaveBeenCalledTimes(1)
@@ -745,5 +797,148 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
     expect(r.data![0].notificationUncertain).toBeNull()
     expect(r.data![0].lastAcceptedSendAt).toBeNull()
     expect(r.data![0].notificationRecordPending).toBe(false)
+  })
+})
+
+// Relecture adverse R15 (17/12/2026), scénarios inversés.
+describe("R15 — envoi incertain, demande non enregistrée, date de référence", () => {
+  const habitation = () => revisionRow({ indexType: "IRL" }, { leaseType: "HABITATION", indexationRegime: "LOI_1989" })
+  const filled = (iso: string, over: Record<string, unknown> = {}) => ({
+    id: "pu", status: "SENDING", providerMessageId: null, createdAt: new Date(iso), sentAt: new Date(iso),
+    subject: "Révision de votre loyer — Imm — Lot A1 — 1 040,00 € HT", attachmentStoragePath: null,
+    evidence: { isDemand: true, referenceDate: iso }, ...over,
+  })
+  const retry = emailMocks.resendUncertainEmailDeliveryProof
+
+  it("défaut 2 : preuve complétée à l'issue incertaine (11 min) : refus sans « Renvoyer », rien n'est réservé ni envoyé", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([filled("2026-09-10T09:49:00Z")] as never)
+    const r = await run()
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("incertaine")
+    expect(r.error).toContain("Renvoyer")
+    expect(send).not.toHaveBeenCalled()
+    expect(retry).not.toHaveBeenCalled()
+    expect(prismaMock.emailDeliveryProof.create).not.toHaveBeenCalled()
+  })
+
+  it("défaut 2 : « Renvoyer » dans les 24 h reprend LA MÊME preuve (même contenu, même clé), sans nouvelle réservation", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    const pdf = Buffer.from("%PDF courrier d'origine")
+    const path = "leases/society-1/revisions/2026/origine.pdf"
+    storage.files.set(path, pdf)
+    const { createHash } = await import("node:crypto")
+    const html = "<p>courriel d'origine</p>"
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([filled("2026-09-09T12:00:00Z", { attachmentStoragePath: path })] as never)
+    prismaMock.emailDeliveryProof.findFirst.mockResolvedValue({
+      id: "pu", sentAt: new Date("2026-09-09T12:00:00Z"), recipientEmail: "jean@example.invalid",
+      subject: "Révision de votre loyer — Imm — Lot A1 — 1 040,00 € HT", htmlSnapshot: html,
+      htmlSha256: createHash("sha256").update(html).digest("hex"), replyTo: "sci@example.invalid", bcc: [],
+      attachmentFileName: "revision.pdf", attachmentStoragePath: path,
+      attachmentSha256: createHash("sha256").update(pdf).digest("hex"),
+    } as never)
+    retry.mockResolvedValueOnce({ success: true, emailId: "em-1", proofId: "pu" })
+    prismaMock.rentRevision.updateMany.mockResolvedValue({ count: 1 } as never)
+    const r = await sendRevisionNotification(SOCIETY_ID, REVISION_ID, { resend: true })
+    expect(r.success).toBe(true)
+    expect(prismaMock.emailDeliveryProof.create).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+    expect(retry).toHaveBeenCalledTimes(1)
+    expect(retry.mock.calls[0][0]).toMatchObject({
+      proofId: "pu", to: "jean@example.invalid", html, replyTo: "sci@example.invalid",
+      attachments: [{ filename: "revision.pdf", content: pdf, storagePath: path }],
+    })
+    // Demande enregistrée à la date de référence de l'envoi d'origine.
+    expect(prismaMock.rentRevision.updateMany).toHaveBeenCalledWith({
+      where: { id: REVISION_ID, notifiedAt: null },
+      data: { notifiedAt: new Date("2026-09-09T12:00:00Z"), notificationProofId: "pu" },
+    })
+    expect(r.data?.warning).toContain("un seul courriel")
+  })
+
+  it("défaut 2 : reprise toujours incertaine : la preuve n'est pas mise en échec, message explicite", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    const html = "<p>x</p>"
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([filled("2026-09-10T09:00:00Z")] as never)
+    prismaMock.emailDeliveryProof.findFirst.mockResolvedValue({
+      id: "pu", sentAt: new Date("2026-09-10T09:00:00Z"), recipientEmail: "jean@example.invalid", subject: "s", htmlSnapshot: html,
+      htmlSha256: null, replyTo: null, bcc: [], attachmentFileName: null, attachmentStoragePath: null, attachmentSha256: null,
+    } as never)
+    retry.mockResolvedValueOnce({ success: false, uncertain: true, error: "409 invalid_idempotent_request", proofId: "pu" })
+    const r = await sendRevisionNotification(SOCIETY_ID, REVISION_ID, { resend: true })
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("reste incertaine")
+    expect(r.error).toContain("11/09/2026")
+    expect(prismaMock.emailDeliveryProof.updateMany).not.toHaveBeenCalled()
+    expect(prismaMock.emailDeliveryProof.deleteMany).not.toHaveBeenCalled()
+  })
+
+  it("défaut 2 : courrier d'origine illisible : pas de reprise sous la même clé, rien n'est envoyé", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([filled("2026-09-10T09:00:00Z")] as never)
+    prismaMock.emailDeliveryProof.findFirst.mockResolvedValue({
+      id: "pu", sentAt: new Date("2026-09-10T09:00:00Z"), recipientEmail: "jean@example.invalid", subject: "s", htmlSnapshot: "<p>x</p>",
+      htmlSha256: null, replyTo: null, bcc: [], attachmentFileName: "revision.pdf",
+      attachmentStoragePath: "leases/society-1/revisions/2026/absent.pdf", attachmentSha256: "abc",
+    } as never)
+    const r = await sendRevisionNotification(SOCIETY_ID, REVISION_ID, { resend: true })
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("reproduit à l'identique")
+    expect(retry).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+
+  it("défaut 2 : « Renvoyer » plus de 24 h après l'envoi incertain : nouvel envoi (nouvelle réservation)", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([filled("2026-09-09T09:59:00Z")] as never)
+    const r = await sendRevisionNotification(SOCIETY_ID, REVISION_ID, { resend: true })
+    expect(r.success).toBe(true)
+    expect(retry).not.toHaveBeenCalled()
+    expect(prismaMock.emailDeliveryProof.create).toHaveBeenCalled()
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+
+  it("défaut 3 : demande acceptée non enregistrée : « Renvoyer » refusé, renvoi vers « Reprendre l'enregistrement »", async () => {
+    const validated = revisionRow(
+      { status: "VALIDEE", isValidated: true, scheduledDate: d(2026, 9, 1), effectiveDate: d(2026, 9, 1), indexType: "IRL" },
+      { leaseType: "HABITATION", indexationRegime: "LOI_1989", rentSteps: [] },
+    )
+    prismaMock.rentRevision.findFirst.mockResolvedValue(validated as never)
+    vi.setSystemTime(new Date("2026-09-12T10:00:00Z"))
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([
+      {
+        id: "p1", status: "SENT", providerMessageId: "em-1", createdAt: new Date("2026-09-10T10:00:00Z"),
+        sentAt: new Date("2026-09-10T10:00:00Z"), subject: "Demande", attachmentStoragePath: null,
+        evidence: {
+          isDemand: true, referenceDate: "2026-09-10T10:00:00.000Z",
+          datedDemand: { previousEffectiveDate: d(2026, 9, 1).toISOString(), effectiveDate: d(2026, 9, 10).toISOString() },
+        },
+      },
+    ] as never)
+    const r = await sendRevisionNotification(SOCIETY_ID, REVISION_ID, { resend: true })
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("Reprendre l'enregistrement")
+    expect(send).not.toHaveBeenCalled()
+    expect(prismaMock.emailDeliveryProof.create).not.toHaveBeenCalled()
+  })
+
+  it("défaut 9 : une seule date de référence, inscrite à la réservation et sur la preuve, date le courrier et la demande", async () => {
+    vi.setSystemTime(new Date("2026-09-10T21:59:59Z")) // 23:59:59 à Paris
+    prismaMock.rentRevision.findFirst.mockResolvedValue(habitation() as never)
+    const reference = new Date("2026-09-10T21:59:59Z")
+    send.mockReset().mockImplementationOnce(async () => {
+      vi.setSystemTime(new Date("2026-09-10T22:00:30Z")) // l'envoi passe minuit
+      return { success: true, proofId: "reservation-1" }
+    })
+    expect((await run()).success).toBe(true)
+    const reservation = prismaMock.emailDeliveryProof.create.mock.calls[0][0] as { data: { evidence: Record<string, unknown> } }
+    expect(reservation.data.evidence.referenceDate).toBe(reference.toISOString())
+    const params = send.mock.calls[0][0]
+    expect(params.now).toEqual(reference)
+    expect(params.proofContext.evidence.referenceDate).toBe(reference.toISOString())
+    expect(prismaMock.rentRevision.updateMany).toHaveBeenCalledWith({
+      where: { id: REVISION_ID, notifiedAt: null },
+      data: { notifiedAt: reference, notificationProofId: "reservation-1" },
+    })
   })
 })
