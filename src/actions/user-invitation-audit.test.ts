@@ -22,7 +22,7 @@ const { checkSubscriptionActive, checkUserLimit, getUserSeatLimit, sendNewUserIn
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/non-blocking-log", () => ({ reportError: vi.fn() }));
-vi.mock("@/lib/plan-limits", () => ({ checkSubscriptionActive, checkUserLimit, getUserSeatLimit }));
+vi.mock("@/lib/plan-limits", () => ({ checkSubscriptionActive, checkUserLimit, getUserSeatLimit, userEndOfPeriodWarning: vi.fn(async () => null) }));
 vi.mock("@/lib/email", () => ({ sendNewUserInviteEmail }));
 vi.mock("@/lib/env", () => ({ env: { AUTH_URL: "https://app.test" } }));
 vi.mock("bcryptjs", () => ({ compare: vi.fn(), hash: vi.fn().mockResolvedValue("hashed") }));

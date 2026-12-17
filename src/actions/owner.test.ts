@@ -1383,7 +1383,7 @@ describe("claimSociety — quota de la formule du propriétaire", () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
     prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI Nouvelle" } as never);
-    vi.mocked(computeClaimImpact).mockResolvedValue({ allowed: true, covered: false, message: "« SCI Nouvelle » sera rattachée en lecture seule" });
+    vi.mocked(computeClaimImpact).mockResolvedValue({ allowed: true, covered: false, requiresAcceptance: true, message: "« SCI Nouvelle » sera rattachée en lecture seule" });
 
     const refused = await claimSociety("society-new");
     expect(refused.success).toBe(false);
@@ -1395,6 +1395,26 @@ describe("claimSociety — quota de la formule du propriétaire", () => {
     expect(prismaMock.society.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ ownerId: "user-1", ownerAttachedAt: expect.any(Date) }),
     }));
+  });
+
+  it("couverte seulement jusqu'à la fin de la période (relecture R15, I1) : accord exigé ; fiche d'abonnement verrouillée (M1)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI X" } as never);
+    vi.mocked(computeClaimImpact).mockResolvedValue({
+      allowed: true,
+      covered: true,
+      requiresAcceptance: true,
+      message: "« SCI X » sera couverte jusqu'au 10/01/2027, puis en lecture seule",
+    });
+
+    const refused = await claimSociety("society-x");
+    expect(refused.error).toContain("Confirmez le rattachement pour continuer");
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+    const sql = prismaMock.$executeRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join("?"));
+    expect(sql.some((q) => q.includes('FROM "Subscription"') && q.includes("FOR NO KEY UPDATE"))).toBe(true);
+
+    expect(await claimSociety("society-x", undefined, { acceptReadOnly: true })).toEqual({ success: true });
   });
 
   it("changement d'abonnement en cours : rattachement refusé avec un message clair", async () => {

@@ -16,7 +16,7 @@ import { randomBytes } from "crypto";
 import { sendNewUserEmail } from "@/lib/email";
 import { deliverEmail } from "@/lib/email-delivery";
 import { newMemberRefusal, reserveSeatUnderLock, SeatLimitError } from "@/lib/society-seat";
-import { getUserSeatLimit, type UserSeatLimit } from "@/lib/plan-limits";
+import { getUserSeatLimit, userEndOfPeriodWarning, type UserSeatLimit } from "@/lib/plan-limits";
 import { env } from "@/lib/env";
 import { Prisma } from "@/generated/prisma/client";
 import {
@@ -158,7 +158,8 @@ type RoleInvitationContact = (typeof ROLES_INVITATION_CONTACT)[number];
 export async function inviteContactAsUser(
   societyId: string,
   contactId: string,
-  role: string = "LECTURE"
+  role: string = "LECTURE",
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult<{ userId: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
@@ -197,6 +198,9 @@ export async function inviteContactAsUser(
       // même contrôle et même message que `assignUserToSociety`.
       const refusal = await newMemberRefusal(societyId);
       if (refusal) return { success: false, error: refusal };
+      // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
+      const endWarning = options?.acceptEndOfPeriodWarning ? null : await userEndOfPeriodWarning(societyId);
+      if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
       const activeSeatLimit = await getUserSeatLimit(societyId);
       // Ajout sous le verrou `user-limit:<société>` avec plafond recompté (18/12/2026).
       try {
@@ -243,6 +247,9 @@ export async function inviteContactAsUser(
     if (!alreadyMember) {
       const refusal = await newMemberRefusal(societyId);
       if (refusal) return { success: false, error: refusal };
+      // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
+      const endWarning = options?.acceptEndOfPeriodWarning ? null : await userEndOfPeriodWarning(societyId);
+      if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
       seatLimit = await getUserSeatLimit(societyId);
     }
 

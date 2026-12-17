@@ -162,7 +162,7 @@ describe("POST /api/webhooks/stripe", () => {
     expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledWith({
       where: {
         identifier: "mygestia:owner-billing-change",
-        token: { startsWith: "owner-billing-change:owner-1#", endsWith: "#attente-webhook" },
+        token: { startsWith: "owner-billing-change:owner-1#", endsWith: "#attente-webhook:soc-1" },
       },
     });
   });

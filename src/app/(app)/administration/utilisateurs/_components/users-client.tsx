@@ -15,6 +15,7 @@ import { Loader2, Pencil, UserMinus, Check, X, ShieldCheck } from "lucide-react"
 import type { UserRole } from "@/generated/prisma/client";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 
 const ROLE_OPTIONS = [
   { value: "ADMIN_SOCIETE", label: "Administrateur Société" },
@@ -67,11 +68,12 @@ function ManageUser({
 
   function handleChangeRole() {
     startTransition(async () => {
-      const result = await assignUserToSociety({
+      const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => assignUserToSociety({
         userId,
         societyId,
         role: role as UserRole,
-      });
+      },
+        { acceptEndOfPeriodWarning }));
       if (result.success) {
         toast.success("Rôle mis à jour");
         setEditing(false);
@@ -186,11 +188,12 @@ function AddExistingUser({
   function handleAdd() {
     if (!selectedUserId) return;
     startTransition(async () => {
-      const result = await assignUserToSociety({
+      const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => assignUserToSociety({
         userId: selectedUserId,
         societyId,
         role: role as UserRole,
-      });
+      },
+        { acceptEndOfPeriodWarning }));
       if (result.success) {
         toast.success("Utilisateur ajouté à la société");
         setSelectedUserId("");
@@ -256,13 +259,14 @@ function CreateUser({
 
     startTransition(async () => {
       // Création, rattachement à la société et invitation en une seule action
-      const result = await createUser({
+      const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createUser({
         email: data.email,
         name: data.name,
         firstName: data.firstName,
         societyId,
         role: data.role as UserRole,
-      });
+      },
+        { acceptEndOfPeriodWarning }));
 
       if (!result.success || !result.data) {
         // Courriel refusé : le compte est rattaché, l'invitation reste à renvoyer (motif affiché).
@@ -284,11 +288,13 @@ function CreateUser({
       }
 
       // Compte déjà actif : simple rattachement à la société
-      const assignResult = await assignUserToSociety({
-        userId: result.data.id,
+      const existingUserId = result.data.id;
+      const assignResult = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => assignUserToSociety({
+        userId: existingUserId,
         societyId,
         role: data.role as UserRole,
-      });
+      },
+        { acceptEndOfPeriodWarning }));
 
       if (assignResult.success) {
         toast.success("Utilisateur existant ajouté à la société");

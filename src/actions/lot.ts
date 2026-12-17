@@ -3,7 +3,7 @@
 import { assertNoBillingChangeForSociety, BillingChangeInProgressError } from "@/lib/society-subscription";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
-import { checkSubscriptionActive, checkLotLimit } from "@/lib/plan-limits";
+import { checkSubscriptionActive, checkLotLimit, lotEndOfPeriodWarning } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
 import { assertBuildingInSociety } from "@/lib/society-ownership";
 import {
@@ -32,7 +32,8 @@ function lotNumberTakenMessage(number: string, existingNumber: string): string {
 
 export async function createLot(
   societyId: string,
-  input: CreateLotInput
+  input: CreateLotInput,
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult<{ id: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -42,6 +43,9 @@ export async function createLot(
     if (!subCheck.active) return { success: false, error: subCheck.message };
     const lotCheck = await checkLotLimit(societyId);
     if (!lotCheck.allowed) return { success: false, error: lotCheck.message };
+    // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
+    const endWarning = options?.acceptEndOfPeriodWarning ? null : await lotEndOfPeriodWarning(societyId);
+    if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
 
     const parsed = createLotSchema.safeParse(input);
     if (!parsed.success) {

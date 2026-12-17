@@ -864,7 +864,7 @@ export async function changeSubscriptionPlan(
       await invalidateApiAccessCache().catch(() => undefined);
       return { success: true, data: { updated: true, notice: STRIPE_CHANGED_DISPLAY_PENDING } };
     } finally {
-      if (leaveToWebhook) await leaveBillingChangeToWebhook(prisma, reservation);
+      if (leaveToWebhook) await leaveBillingChangeToWebhook(prisma, reservation, societyId);
       else await releaseBillingChange(prisma, reservation);
     }
   } catch (error) {
@@ -902,27 +902,23 @@ export async function forceSyncSubscription(
         return { success: true, data: { status: state.status, planId: state.planId } };
       }
     }
-    const priceId = stripeSub.items.data[0]?.price?.id ?? null;
-    const resolvedPlanId = (priceId ? planIdFromPriceId(priceId) : null) ?? subscription.planId;
-    const newStatus = mapStripeSubscriptionStatus(stripeSub.status);
-    const item = stripeSub.items?.data?.[0];
-    const rawItem = item as unknown as Record<string, unknown>;
-    const periodEnd = typeof rawItem?.current_period_end === "number"
-      ? new Date(rawItem.current_period_end * 1000) : null;
+    // Traduction commune de l'état Stripe (relecture R15, M2) : statut, formule, prix,
+    // période, essai et résiliation programmée (cancel_at, sinon cancel_at_period_end).
+    const state = stripeSubscriptionState(stripeSub, subscription.planId);
 
     // Écriture conditionnelle (seconde relecture adverse, point 4) : si un webhook a lié
     // un autre abonnement entre la lecture et l'écriture, l'ancien n'est pas recopié.
     const written = await prisma.subscription.updateMany({
       where: { id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId },
       data: {
-        planId: resolvedPlanId as "STARTER" | "PRO" | "ENTERPRISE",
-        status: newStatus as "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE",
-        stripePriceId: priceId,
+        planId: state.planId,
+        status: state.status,
+        stripePriceId: state.stripePriceId,
         stripeCustomerId: typeof stripeSub.customer === "string" ? stripeSub.customer : subscription.stripeCustomerId,
-        currentPeriodEnd: periodEnd,
-        trialEnd: stripeSub.trial_end ? new Date(stripeSub.trial_end * 1000) : null,
-        cancelAt: stripeSub.cancel_at ? new Date(stripeSub.cancel_at * 1000) : null,
-        ...(stripeSub.trial_end ? { trialUsed: true } : {}),
+        currentPeriodEnd: state.currentPeriodEnd,
+        trialEnd: state.trialEnd,
+        cancelAt: state.cancelAt,
+        ...(state.trialEnd ? { trialUsed: true } : {}),
       },
     });
     if ((written?.count ?? 0) === 0) {
@@ -930,7 +926,7 @@ export async function forceSyncSubscription(
     }
     await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
 
-    return { success: true, data: { status: newStatus, planId: resolvedPlanId } };
+    return { success: true, data: { status: state.status, planId: state.planId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -1158,9 +1154,31 @@ export async function cancelCurrentSubscription(
       return { success: false, error: "Aucun abonnement actif" };
     }
 
-    await getStripe().subscriptions.update(subscription.stripeSubscriptionId, {
+    const updated = await getStripe().subscriptions.update(subscription.stripeSubscriptionId, {
       cancel_at_period_end: true,
     });
+
+    // État renvoyé par Stripe écrit tout de suite (relecture R15, M3) : la résiliation
+    // programmée (`cancelAt`) compte aussitôt dans les contrôles de l'état final, sans
+    // attendre le webhook. Écriture conditionnelle : rien si un webhook a remplacé
+    // l'abonnement ou l'a passé à CANCELED entre-temps. Un échec n'annule pas la
+    // résiliation (le webhook écrira l'état).
+    try {
+      const state = stripeSubscriptionState(updated, subscription.planId);
+      await prisma.subscription.updateMany({
+        where: { id: subscription.id, stripeSubscriptionId: subscription.stripeSubscriptionId, status: { not: "CANCELED" } },
+        data: {
+          planId: state.planId,
+          status: state.status,
+          ...(state.stripePriceId ? { stripePriceId: state.stripePriceId } : {}),
+          currentPeriodEnd: state.currentPeriodEnd,
+          cancelAt: state.cancelAt,
+        },
+      });
+      await invalidateApiAccessCache();
+    } catch (error) {
+      console.error("[cancelSubscription] écriture en base après Stripe", error);
+    }
 
     return { success: true };
   } catch (error) {

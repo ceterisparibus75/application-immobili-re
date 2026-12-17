@@ -38,6 +38,7 @@ import {
   type ParsedFileResult,
 } from "@/actions/import";
 import type { ImportEntityType } from "@/validations/import";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 
 function csvCell(value: string | number): string {
   return `"${String(value).replaceAll('"', '""')}"`;
@@ -226,12 +227,13 @@ export default function ImportPage() {
 
     startImporting(async () => {
       // Numéros de ligne d'origine transmis : les erreurs citent la ligne du fichier (A241).
-      const res = await importEntities(
+      const res = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => importEntities(
         activeSociety.id,
         entityType,
         parsedData.rows,
-        parsedData.lineNumbers
-      );
+        parsedData.lineNumbers,
+        { acceptEndOfPeriodWarning }
+      ));
       if (res.success && res.data) {
         setResult(res.data);
       } else {

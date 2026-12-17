@@ -141,6 +141,27 @@ describe("cancelCurrentSubscription", () => {
     const r = await cancelCurrentSubscription("society-1")
     expect(r.success).toBe(true)
   })
+
+  it("écrit tout de suite la résiliation programmée renvoyée par Stripe, sous condition (relecture R15, M3)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE)
+    prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never)
+    const { getStripe } = await import("@/lib/stripe")
+    const update = vi.fn().mockResolvedValue({
+      status: "active",
+      cancel_at: null,
+      cancel_at_period_end: true,
+      items: { data: [{ price: { id: "price_starter_m" }, current_period_end: 1_900_000_000 }] },
+    })
+    vi.mocked(getStripe).mockReturnValueOnce({ subscriptions: { update } } as never)
+
+    expect((await cancelCurrentSubscription("society-1")).success).toBe(true)
+    expect(update).toHaveBeenCalledWith("sub_stripe_1", { cancel_at_period_end: true })
+    expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith({
+      where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1", status: { not: "CANCELED" } },
+      data: expect.objectContaining({ status: "ACTIVE", cancelAt: new Date(1_900_000_000_000) }),
+    })
+  })
 })
 
 describe("openBillingPortal", () => {
@@ -674,7 +695,7 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
     expect(prismaMock.verificationToken.deleteMany).not.toHaveBeenCalledWith({ where: { identifier: "mygestia:owner-billing-change", token: posed.token } })
     expect(prismaMock.verificationToken.updateMany).toHaveBeenCalledWith({
       where: { identifier: "mygestia:owner-billing-change", token: posed.token },
-      data: { token: `${posed.token}#attente-webhook` },
+      data: { token: `${posed.token}#attente-webhook:society-1` },
     })
     // Base non réécrite avec un état non relu.
     expect(prismaMock.subscription.updateMany).not.toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ societyId: "society-1" }) }))
@@ -736,7 +757,7 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
 
     const r = await changeSubscriptionPlan("society-1", "PRO" as never, "monthly")
     expect(r).toEqual({ success: true, data: { updated: true, notice: "Votre formule a été modifiée chez Stripe ; l'affichage sera mis à jour sous peu." } })
-    expect(prismaMock.verificationToken.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { token: expect.stringMatching(/#attente-webhook$/) } }))
+    expect(prismaMock.verificationToken.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: { token: expect.stringMatching(/#attente-webhook:society-1$/) } }))
   })
 
   it("changement d'abonnement déjà en cours pour le propriétaire : refus clair, aucun appel de modification Stripe", async () => {

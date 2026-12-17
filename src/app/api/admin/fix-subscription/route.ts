@@ -1,4 +1,4 @@
-import { mapStripeSubscriptionStatus } from "@/lib/stripe-subscription-state";
+import { stripeSubscriptionState } from "@/lib/stripe-subscription-state";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getStripe, planIdFromPriceId } from "@/lib/stripe";
@@ -72,7 +72,7 @@ export async function POST(request: NextRequest) {
 
 async function syncSubscription(
   societyId: string,
-  stripeSub: { id: string; status: string; customer: string | { id: string }; items: { data: Array<{ price?: { id: string } }> }; metadata: Record<string, string>; trial_start: number | null; trial_end: number | null; cancel_at: number | null; canceled_at: number | null },
+  stripeSub: { id: string; status: string; customer: string | { id: string }; items: { data: Array<{ price?: { id: string }; current_period_end?: number }> }; metadata: Record<string, string>; trial_start: number | null; trial_end: number | null; cancel_at: number | null; cancel_at_period_end?: boolean | null; canceled_at: number | null },
   results: Record<string, unknown>
 ) {
   const customerId = typeof stripeSub.customer === "string" ? stripeSub.customer : stripeSub.customer.id;
@@ -81,8 +81,6 @@ async function syncSubscription(
     ?? (stripeSub.metadata?.planId as string | undefined)
     ?? null;
 
-  const mappedStatus = mapStripeSubscriptionStatus(stripeSub.status);
-
   // Vérifier qu'une subscription existe en BDD pour cette société
   const existing = await prisma.subscription.findUnique({ where: { societyId } });
   if (!existing) {
@@ -90,17 +88,23 @@ async function syncSubscription(
     return;
   }
 
+  // Traduction commune de l'état Stripe (relecture R15, M2) : statut, formule (prix, puis
+  // métadonnée, puis fiche), période, essai et résiliation programmée.
+  const state = stripeSubscriptionState(stripeSub as Parameters<typeof stripeSubscriptionState>[0], existing.planId);
+  const mappedStatus = state.status;
+
   await prisma.subscription.update({
     where: { societyId },
     data: {
       stripeCustomerId: customerId,
       stripeSubscriptionId: stripeSub.id,
-      stripePriceId: priceId,
-      planId: (resolvedPlanId ?? existing.planId) as "STARTER" | "PRO" | "ENTERPRISE",
-      status: mappedStatus as "TRIALING" | "ACTIVE" | "PAST_DUE" | "CANCELED" | "UNPAID" | "INCOMPLETE",
+      stripePriceId: state.stripePriceId,
+      planId: state.planId,
+      status: state.status,
+      currentPeriodEnd: state.currentPeriodEnd,
       trialStart: stripeSub.trial_start ? new Date(stripeSub.trial_start * 1000) : existing.trialStart,
-      trialEnd: stripeSub.trial_end ? new Date(stripeSub.trial_end * 1000) : existing.trialEnd,
-      cancelAt: stripeSub.cancel_at ? new Date(stripeSub.cancel_at * 1000) : null,
+      trialEnd: state.trialEnd ?? existing.trialEnd,
+      cancelAt: state.cancelAt,
       canceledAt: stripeSub.canceled_at ? new Date(stripeSub.canceled_at * 1000) : null,
     },
   });

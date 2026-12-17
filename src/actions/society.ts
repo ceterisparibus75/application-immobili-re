@@ -13,7 +13,7 @@ import { prisma } from "@/lib/prisma";
 import { encrypt } from "@/lib/encryption";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSocietyLimit, willSocietyBeBillingExempt } from "@/lib/plan-limits";
-import { newSocietySubscriptionData, reserveExemptSocietySlot, reserveOwnedSocietySlot, SocietyQuotaReachedError, BillingChangeInProgressError } from "@/lib/society-subscription";
+import { newSocietySubscriptionData, reserveExemptSocietySlot, reserveOwnedSocietySlot, SocietyQuotaReachedError, BillingChangeInProgressError, EndOfPeriodConfirmationError } from "@/lib/society-subscription";
 import { createAuditLog } from "@/lib/audit";
 import { checkProprietaireLinkable, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
@@ -31,6 +31,12 @@ export type ActionResult<T = void> = {
   success: boolean;
   data?: T;
   error?: string;
+  /**
+   * Avertissement à accepter avant de recommencer l'action avec l'option
+   * `acceptEndOfPeriodWarning` (décision « Additionner, prévenir » du 17/12/2026 :
+   * geste au-delà de la formule de l'état final). Même texte que `error`.
+   */
+  confirmationRequired?: string;
 };
 
 function isUniqueSiretViolation(error: unknown): boolean {
@@ -42,7 +48,8 @@ function isUniqueSiretViolation(error: unknown): boolean {
 }
 
 export async function createSociety(
-  input: CreateSocietyInput
+  input: CreateSocietyInput,
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult<{ id: string }>> {
   try {
     const context = await requireAuthenticatedActionContext();
@@ -74,6 +81,10 @@ export async function createSociety(
     if (!billingExempt) {
       const socLimit = await checkSocietyLimit(context.userId);
       if (!socLimit.allowed) return { success: false, error: socLimit.message };
+      // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
+      if (socLimit.endOfPeriodWarning && !options?.acceptEndOfPeriodWarning) {
+        return { success: false, error: socLimit.endOfPeriodWarning, confirmationRequired: socLimit.endOfPeriodWarning };
+      }
     }
 
     // Vérifier que le SIRET n'existe pas déjà (si fourni)
@@ -104,6 +115,10 @@ export async function createSociety(
       const slot = billingExempt
         ? await reserveExemptSocietySlot(tx, context.userId)
         : await reserveOwnedSocietySlot(tx, context.userId, checkSocietyLimit);
+      // Relu sous le verrou : l'avertissement de fin de période doit avoir été accepté.
+      if (slot.endOfPeriodWarning && !options?.acceptEndOfPeriodWarning) {
+        throw new EndOfPeriodConfirmationError(slot.endOfPeriodWarning);
+      }
       const created = await tx.society.create({
         data: {
           name: data.name,
@@ -171,6 +186,9 @@ export async function createSociety(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: error.message };
+    }
+    if (error instanceof EndOfPeriodConfirmationError) {
+      return { success: false, error: error.message, confirmationRequired: error.message };
     }
     if (error instanceof SocietyQuotaReachedError || error instanceof BillingChangeInProgressError) {
       return { success: false, error: error.message };

@@ -101,13 +101,16 @@ describe("réservation à valeur unique (relecture R14, point 1)", () => {
 describe("réservation laissée au webhook (relecture R14, point 2)", () => {
   it("marquée, elle bloque toujours ; le webhook la retire, mais jamais celle d'un changement en cours", async () => {
     const a = await reserveBillingChange(anyDb, "u");
-    await leaveBillingChangeToWebhook(anyDb, a);
+    await leaveBillingChangeToWebhook(anyDb, a, "S1");
     await expect(assertNoBillingChangeInProgress(anyDb, "u")).rejects.toBeInstanceOf(BillingChangeInProgressError);
-    await releaseBillingChangesAwaitingWebhook(anyDb, "u");
+    // Webhook d'une AUTRE société du propriétaire : la réservation de S1 reste (relecture R15, M5).
+    await releaseBillingChangesAwaitingWebhook(anyDb, "u", "S2");
+    await expect(assertNoBillingChangeInProgress(anyDb, "u")).rejects.toBeInstanceOf(BillingChangeInProgressError);
+    await releaseBillingChangesAwaitingWebhook(anyDb, "u", "S1");
     await expect(assertNoBillingChangeInProgress(anyDb, "u")).resolves.toBeUndefined();
 
     await reserveBillingChange(anyDb, "u"); // changement en cours, non marqué
-    await releaseBillingChangesAwaitingWebhook(anyDb, "u");
+    await releaseBillingChangesAwaitingWebhook(anyDb, "u", "S1");
     await expect(assertNoBillingChangeInProgress(anyDb, "u")).rejects.toBeInstanceOf(BillingChangeInProgressError);
   });
 });

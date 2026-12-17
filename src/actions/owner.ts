@@ -541,12 +541,19 @@ export async function claimSociety(
     refusal = await prisma.$transaction(async (tx) => {
       await lockOwnerBilling(tx, context.userId);
       await assertNoBillingChangeInProgress(tx, context.userId);
+      // Fiche d'abonnement de la société rattachée verrouillée (relecture R15, M1) : un
+      // webhook qui annule sa résiliation programmée attend la fin du rattachement, et le
+      // contrôle ci-dessous lit l'état qui sera conservé.
+      await tx.$executeRaw`SELECT 1 FROM "Subscription" WHERE "societyId" = ${societyId} FOR NO KEY UPDATE`;
       const impact = await computeClaimImpact(context.userId, societyId, tx);
       if (!impact.allowed) return impact.message ?? "Rattachement impossible.";
-      // Lecture seule non acceptée (ex. : une création dans un autre onglet a pris la
-      // dernière place depuis l'aperçu) : rien n'est rattaché sans l'accord de l'utilisateur.
-      if (!impact.covered && impact.message && !options?.acceptReadOnly) {
-        return `${impact.message} Confirmez le rattachement en lecture seule pour continuer.`;
+      // Avertissement non accepté (lecture seule, ou couverture limitée à la fin de période ;
+      // ex. : une création dans un autre onglet a pris la dernière place depuis l'aperçu) :
+      // rien n'est rattaché sans l'accord de l'utilisateur.
+      if (impact.requiresAcceptance && !options?.acceptReadOnly) {
+        return impact.covered
+          ? `${impact.message} Confirmez le rattachement pour continuer.`
+          : `${impact.message} Confirmez le rattachement en lecture seule pour continuer.`;
       }
       const updated = await tx.society.updateMany({
         where: { id: societyId, ownerId: null },

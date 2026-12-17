@@ -527,6 +527,36 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
     });
   });
 
+  it("au-delà de la formule de l'état final (« Additionner, prévenir ») : accord demandé, puis création avec l'accord", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    const warning = "Au-delà de votre formule après le 10/01/2027 : …";
+    vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: true, endOfPeriodWarning: warning });
+    const tx = txMock();
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+
+    const refused = await createSociety(validCreateInput);
+    expect(refused).toEqual({ success: false, error: warning, confirmationRequired: warning });
+    expect(tx.society.create).not.toHaveBeenCalled();
+
+    expect((await createSociety(validCreateInput, { acceptEndOfPeriodWarning: true })).success).toBe(true);
+    expect(tx.society.create).toHaveBeenCalledTimes(1);
+  });
+
+  it("avertissement apparu sous le verrou (création concurrente) : rien n'est créé sans l'accord", async () => {
+    mockAuthUser();
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    vi.mocked(checkSocietyLimit)
+      .mockResolvedValueOnce({ allowed: true, coveredBySubscription: true })
+      .mockResolvedValueOnce({ allowed: true, coveredBySubscription: true, endOfPeriodWarning: "Au-delà de votre formule après le 10/01/2027 : …" });
+    const tx = txMock();
+    prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
+
+    const result = await createSociety(validCreateInput);
+    expect(result.confirmationRequired).toContain("Au-delà de votre formule");
+    expect(tx.society.create).not.toHaveBeenCalled();
+  });
+
   it("première société sans abonnement : essai de 14 jours", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
