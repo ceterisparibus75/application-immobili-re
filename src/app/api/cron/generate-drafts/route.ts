@@ -659,20 +659,27 @@ async function notifyPendingDrafts(
     const gaps = leaseNotices.flatMap((n) => n.gaps);
     try {
       const result = await notifyManagersOfDrafts(societyId, drafts, gaps, resend, deleted);
-      if (result.failures.length > 0) {
-        await release(invoices, leaseNotices, deletionIds);
-        notifyErrors.push(
-          `Société ${societyId}: courriel « Brouillons prêts » non envoyé à ${result.failures.length} destinataire(s) (${result.failures.join(" ; ")}) — nouvel essai au prochain passage`,
-        );
-        continue;
+      // Relecture R15 : chaque partie est jugée sur ses propres destinataires (un échec
+      // ne remet plus toute la société en file, chaque jour, sans fin).
+      // - Brouillons : remis en file seulement si un destinataire des brouillons n'a
+      //   pas été joint (« Renvoyer à tous » les brouillons, décision du 16/12/2026).
+      // - Signalements : « Fait si un l'a reçu » (décision du 17/12/2026) — envoyés dès
+      //   qu'un destinataire au moins a accepté l'envoi ; celui dont l'envoi a échoué ne
+      //   les reçoit pas. Remis en file seulement si personne ne les a reçus, y compris
+      //   quand personne ne peut les recevoir (R14, I-1 : rien n'est consommé).
+      const hasSignals = leaseNotices.length > 0 || deletionIds.length > 0;
+      const draftsToRetry = result.draftFailures > 0;
+      const signalsToRetry = hasSignals && result.signalsDelivered === 0;
+      if (draftsToRetry || signalsToRetry) {
+        await release(draftsToRetry ? invoices : [], signalsToRetry ? leaseNotices : [], signalsToRetry ? deletionIds : []);
       }
-      if (result.recipients === 0 && (leaseNotices.length > 0 || deletionIds.length > 0)) {
-        // Relecture R14 (I-1), maintenu après la décision « À tous » du 17/12/2026 :
-        // personne ne peut recevoir les signalements (tous ont refusé le courriel dans
-        // leurs préférences) — rien n'est consommé (`rentCallNoticeKey`, `noticeSentAt`
-        // remis), les signalements restent en attente.
-        await release([], leaseNotices, deletionIds);
-        if (result.sent > 0) notified++;
+      if (result.failures.length > 0) {
+        const retried = [draftsToRetry ? "brouillons" : null, signalsToRetry ? "signalements" : null].filter(Boolean);
+        notifyErrors.push(
+          `Société ${societyId}: courriel « Brouillons prêts » non envoyé à ${result.failures.length} destinataire(s) (${result.failures.join(" ; ")}) — ${
+            retried.length > 0 ? `nouvel essai au prochain passage (${retried.join(" et ")})` : "signalements reçus par un autre destinataire, pas de nouvel essai"
+          }`,
+        );
         continue;
       }
       if (result.sent > 0) notified++;
@@ -707,8 +714,9 @@ function draftLotLabel(lease: { lot: { number: string; building: { name: string 
  * - signalements (« à générer à la main », « À vérifier ») : TOUS les gestionnaires et
  *   administrateurs, résumé quotidien compris ;
  * - dans les deux cas, sauf refus du courriel `DRAFTS_READY` dans les préférences.
- * Un seul courriel par personne et par passage : brouillons + signalements pour ceux
- * qui reçoivent les brouillons, signalements seuls pour les autres.
+ * Un courriel par personne et par société à chaque passage : brouillons + signalements
+ * pour ceux qui reçoivent les brouillons, signalements seuls pour les autres. Comptes
+ * désactivés (`User.isActive = false`) exclus (relecture R15).
  */
 async function notifyManagersOfDrafts(
   societyId: string,
@@ -716,13 +724,15 @@ async function notifyManagersOfDrafts(
   gaps: DraftGap[] = [],
   resend = false,
   deleted: DeletedDraft[] = [],
-): Promise<{ sent: number; failures: string[]; recipients: number }> {
+): Promise<{ sent: number; failures: string[]; recipients: number; draftFailures: number; signalsDelivered: number }> {
+  const none = { sent: 0, failures: [] as string[], draftFailures: 0, signalsDelivered: 0 };
   const [society, userSocieties] = await Promise.all([
     prisma.society.findUnique({ where: { id: societyId }, select: { name: true } }),
     prisma.userSociety.findMany({
       where: {
         societyId,
         role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] },
+        user: { isActive: true },
       },
       select: {
         userId: true,
@@ -730,7 +740,7 @@ async function notifyManagersOfDrafts(
       },
     }),
   ]);
-  if (!society) return { sent: 0, failures: [], recipients: 0 };
+  if (!society) return { ...none, recipients: 0 };
   // Préférences (décision du 16/12/2026) : courriel « Brouillons prêts » refusable.
   const allowed = new Set(
     await filterRecipientsByPreference((userSocieties ?? []).map((us) => us.userId), "DRAFTS_READY", "email"),
@@ -746,12 +756,18 @@ async function notifyManagersOfDrafts(
     .map((user) => ({ user, withDrafts: !user.dailyDigestEnabled && drafts.length > 0 }))
     .filter((entry) => entry.withDrafts || hasSignals);
   const signalRecipients = hasSignals ? people.length : 0;
-  if (plan.length === 0) return { sent: 0, failures: [], recipients: signalRecipients };
+  if (plan.length === 0) return { ...none, recipients: signalRecipients };
 
   const { sendDraftsReadyEmail } = await import("@/lib/email");
   let sent = 0;
+  let draftFailures = 0;
+  let signalsDelivered = 0;
   const failures: string[] = [];
   for (const { user, withDrafts } of plan) {
+    const fail = (reason: string) => {
+      failures.push(reason);
+      if (withDrafts) draftFailures++;
+    };
     const recipientName = `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || null;
     try {
       const result = await sendDraftsReadyEmail({
@@ -764,11 +780,13 @@ async function notifyManagersOfDrafts(
         resend: withDrafts && resend,
         deleted,
       });
-      if (result?.success) sent++;
-      else failures.push(result?.error ?? "envoi refusé");
+      if (result?.success) {
+        sent++;
+        if (hasSignals) signalsDelivered++;
+      } else fail(result?.error ?? "envoi refusé");
     } catch (err) {
-      failures.push(err instanceof Error ? err.message : String(err));
+      fail(err instanceof Error ? err.message : String(err));
     }
   }
-  return { sent, failures, recipients: signalRecipients };
+  return { sent, failures, recipients: signalRecipients, draftFailures, signalsDelivered };
 }
