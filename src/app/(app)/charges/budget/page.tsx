@@ -290,14 +290,22 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                                     : "Titulaire de l'exercice (n'est plus titulaire du bail)"}
                                 </p>
                               )}
+                              {t.secondaryBuilding && (
+                                <p className="text-xs text-muted-foreground">Lot secondaire : provisions et solde figurent sur l'immeuble du lot principal</p>
+                              )}
+                              {t.multiBuilding && (
+                                <p className="text-xs text-muted-foreground">Bail sur plusieurs immeubles : charges de cet immeuble, solde du décompte tous immeubles</p>
+                              )}
                             </td>
                             <td className="py-2.5 pr-4 text-muted-foreground">Lot {t.lotNumber}</td>
-                            <td className="py-2.5 text-right tabular-nums">{formatCurrency(t.totalProvisions)}</td>
+                            <td className="py-2.5 text-right tabular-nums">
+                              {t.secondaryBuilding ? <span className="text-muted-foreground">—</span> : formatCurrency(t.totalProvisions)}
+                            </td>
                             <td className="py-2.5 text-right tabular-nums">
                               {t.hasRegularization ? formatCurrency(t.totalChargesAllocated) : <span className="text-muted-foreground">—</span>}
                             </td>
                             <td className="py-2.5 text-right tabular-nums">
-                              {t.hasRegularization ? (
+                              {t.hasRegularization && !t.secondaryBuilding ? (
                                 <span className={`font-medium ${t.balance > 0 ? "text-danger" : t.balance < 0 ? "text-success" : "text-muted-foreground"}`}>
                                   {t.balance > 0 ? "+" : ""}{formatCurrency(t.balance)}
                                 </span>

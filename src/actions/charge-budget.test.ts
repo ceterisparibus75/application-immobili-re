@@ -50,7 +50,7 @@ const mockCharges = [
 ];
 
 const leaseBase = {
-  leaseType: "COMMERCIAL",
+  leaseType: "COMMERCIAL_369",
   leaseLots: [],
   amendments: [],
   status: "EN_COURS",

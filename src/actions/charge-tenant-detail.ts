@@ -5,7 +5,13 @@ import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { ForbiddenError } from "@/lib/permissions";
 import { calendarYearDateRange, parisMidnight } from "@/lib/accounting-dates";
-import { chargeScopeLeaseWhere, fetchCalledProvisionsByLease, leaseOccupancyInPeriod, roundMoney } from "@/actions/charge-shared";
+import {
+  chargeScopeLeaseWhere,
+  fetchCalledProvisionsByLease,
+  leaseOccupancyInPeriod,
+  regularizationChargesForBuilding,
+  roundMoney,
+} from "@/actions/charge-shared";
 import { holdersForPeriod, splitAmountByHolders } from "@/lib/lease-state-at";
 import { holderNameOf, regularizationHolderShares } from "@/lib/regularization-holders";
 
@@ -29,6 +35,14 @@ export type TenantChargeRow = {
   formerHolder: boolean;
   /** Jours de titularité dans l'exercice (bail partagé). */
   holderDays: number;
+  /**
+   * Seul un lot secondaire du bail est dans cet immeuble : charges de cet
+   * immeuble seulement ; provisions et solde figurent sur l'immeuble du lot
+   * principal (comme au budget).
+   */
+  secondaryBuilding: boolean;
+  /** Bail sur plusieurs immeubles : charges de cet immeuble, solde du décompte (tous immeubles). */
+  multiBuilding: boolean;
 };
 
 /**
@@ -65,7 +79,8 @@ export async function getTenantChargeDetail(
       prisma.lease.findMany({
         where: {
           ...chargeScopeLeaseWhere({ societyId, fiscalYear: year, startBefore: range.lt }),
-          lot: { buildingId },
+          // Lot principal ou secondaire dans l'immeuble, comme au budget.
+          AND: [{ OR: [{ lot: { buildingId } }, { leaseLots: { some: { lot: { buildingId } } } }] }],
         },
         select: {
           id: true,
@@ -82,7 +97,7 @@ export async function getTenantChargeDetail(
             orderBy: { startDate: "asc" as const },
             select: { tenantId: true, startDate: true, endDate: true, tenant: holderTenantSelect },
           },
-          lot: { select: { number: true } },
+          lot: { select: { number: true, buildingId: true } },
           chargeProvisions: { select: { label: true } },
         },
         orderBy: { lot: { number: "asc" } },
@@ -171,6 +186,21 @@ export async function getTenantChargeDetail(
         });
       }
 
+      // Charges de CET immeuble (R17) : part de l'immeuble pour un bail sur
+      // plusieurs immeubles, rien d'autre pour un lot secondaire.
+      const mainBuildingId = lease.lot.buildingId ?? buildingId;
+      const secondaryBuilding = mainBuildingId !== buildingId;
+      const buildingShare = reg ? regularizationChargesForBuilding(reg, buildingId, mainBuildingId) : 0;
+      const multiBuilding = !!reg && !secondaryBuilding && buildingShare !== roundMoney(reg.totalCharges);
+      if (secondaryBuilding || multiBuilding) {
+        const shares = split(buildingShare);
+        parts = parts.map((part, i) => ({
+          ...part,
+          charges: shares[i]?.amount ?? 0,
+          ...(secondaryBuilding ? { provisions: 0, balance: 0 } : {}),
+        }));
+      }
+
       const sharedLease = parts.length > 1;
       return parts.map((part) => ({
         rowKey: `${lease.id}:${part.tenantId}`,
@@ -186,6 +216,8 @@ export async function getTenantChargeDetail(
         sharedLease,
         formerHolder: part.tenantId !== lease.tenantId,
         holderDays: part.days,
+        secondaryBuilding,
+        multiBuilding,
       }));
     });
 

@@ -526,6 +526,27 @@ export function consolidateLeaseRegularization(shares: BuildingRegularizationSha
   };
 }
 
+/**
+ * Charges d'un décompte imputées à UN immeuble (R17, 17/12/2026) : part de
+ * l'immeuble dans `details.buildings` pour un bail sur plusieurs immeubles
+ * (A12), sinon le total du décompte sur l'immeuble du lot principal. Partagé
+ * par le budget et le détail par locataire pour qu'ils affichent les mêmes
+ * montants arrêtés.
+ */
+export function regularizationChargesForBuilding(
+  reg: { totalCharges: number; details?: unknown },
+  buildingId: string,
+  mainBuildingId: string | null | undefined,
+): number {
+  const details = reg.details && typeof reg.details === "object" ? (reg.details as Record<string, unknown>) : null;
+  const buildings = Array.isArray(details?.buildings) ? (details!.buildings as Array<Record<string, unknown>>) : null;
+  if (buildings && buildings.length > 0) {
+    const entry = buildings.find((b) => b.buildingId === buildingId);
+    return entry && typeof entry.totalCharges === "number" ? roundMoney(entry.totalCharges) : 0;
+  }
+  return mainBuildingId === buildingId ? roundMoney(reg.totalCharges) : 0;
+}
+
 // ─── Provisions réellement appelées ───────────────────────────────────────────
 
 export type CalledInvoiceLike = {
