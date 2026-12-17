@@ -120,6 +120,9 @@ describe("liquidateVatPeriod", () => {
     });
 
     expect(result).toEqual({ success: true, data: { id: "vat-entry", alreadyExists: false } });
+    // Compte de TVA créé avec la classe de son numéro (décision du 17/12/2026).
+    const vatCreate = (prismaMock.accountingAccount.upsert.mock.calls[0][0] as unknown as { create: { code: string; type: string } }).create;
+    expect([vatCreate.code, vatCreate.type]).toEqual(["445510", "4"]);
     expect(prismaMock.journalEntry.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

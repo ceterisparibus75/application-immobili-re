@@ -163,8 +163,8 @@ export function formatAccountsWithoutOpeningRule(accounts: ReadonlyArray<Opening
       ? "Rattachez chaque compte auxiliaire à un compte collectif (Comptabilité › Plan comptable › « Compte collectif »), puis relancez la génération."
       : null,
     hasNumbered
-      ? `Un compte de classe 8 ou 9 n'est pas repris aux à-nouveaux : la clôture exige désormais qu'il soit soldé ` +
-        `(décision du 17/12/2026). L'exercice ${sourceYear} étant clos, il ne peut plus recevoir d'écriture et ` +
+      ? `Un compte de classe 8 ou 9 n'est pas repris aux à-nouveaux : la clôture exige désormais qu'il soit soldé. ` +
+        `L'exercice ${sourceYear} étant clos, il ne peut plus recevoir d'écriture et ` +
         `l'application ne permet pas de le rouvrir : saisissez vous-même l'écriture d'à-nouveaux dans l'exercice ` +
         `suivant (Comptabilité › Nouvelle écriture, journal « À nouveaux », ou import d'écritures), en reprenant les ` +
         `comptes de bilan, en accord avec votre expert-comptable ; les états annuels signaleront l'écart sur les ` +

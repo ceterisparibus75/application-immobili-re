@@ -353,31 +353,38 @@ export async function buildFiscalYearCloseChecklist(
   // (`buildOpeningPlan`) que `generateOpeningEntries`, pour les traiter AVANT
   // la clôture — après, un auxiliaire ne se solde plus dans l'exercice.
   // Avertissement seulement : la clôture reste possible.
-  const reportLines = (await db.journalEntryLine.findMany({
+  // Soldes agrégés par la base (groupBy, relecture R15), puis fiches des
+  // seuls comptes non soldés.
+  const reportSums = (await db.journalEntryLine.groupBy({
+    by: ["accountId"],
     where: { account: { societyId }, journalEntry: { entryDate: yearRange } },
-    select: {
-      debit: true,
-      credit: true,
-      accountId: true,
-      account: { select: { code: true, label: true, type: true, accountType: true, collectiveAccountCode: true } },
-    },
+    _sum: { debit: true, credit: true },
   })) ?? [];
-  const reportBalances = new Map<string, OpeningAccountBalance>();
-  for (const line of reportLines) {
-    if (!line.account) continue;
-    const current = reportBalances.get(line.accountId) ?? {
-      accountId: line.accountId,
-      code: line.account.code,
-      label: line.account.label,
-      type: line.account.type,
-      accountType: line.account.accountType ?? null,
-      collectiveAccountCode: line.account.collectiveAccountCode ?? null,
-      balanceCents: 0,
-    };
-    current.balanceCents += toCents(line.debit) - toCents(line.credit);
-    reportBalances.set(line.accountId, current);
+  const nonZeroSums = reportSums
+    .map((row) => ({ accountId: row.accountId, balanceCents: toCents(row._sum.debit ?? 0) - toCents(row._sum.credit ?? 0) }))
+    .filter((row) => row.balanceCents !== 0);
+  const reportAccounts = nonZeroSums.length > 0
+    ? (await db.accountingAccount.findMany({
+        where: { societyId, id: { in: nonZeroSums.map((row) => row.accountId) } },
+        select: { id: true, code: true, label: true, type: true, accountType: true, collectiveAccountCode: true },
+      })) ?? []
+    : [];
+  const accountById = new Map(reportAccounts.map((account) => [account.id, account]));
+  const reportBalances: OpeningAccountBalance[] = [];
+  for (const row of nonZeroSums) {
+    const account = accountById.get(row.accountId);
+    if (!account) continue;
+    reportBalances.push({
+      accountId: account.id,
+      code: account.code,
+      label: account.label,
+      type: account.type,
+      accountType: account.accountType ?? null,
+      collectiveAccountCode: account.collectiveAccountCode ?? null,
+      balanceCents: row.balanceCents,
+    });
   }
-  const withoutRule = buildOpeningPlan(reportBalances.values()).withoutRule;
+  const withoutRule = buildOpeningPlan(reportBalances).withoutRule;
   // Classes 8 et 9 non soldées : clôture BLOQUÉE (décision du 17/12/2026,
   // « Avertir avant clôture ») ; les autres (auxiliaires sans collectif) :
   // avertissement.
