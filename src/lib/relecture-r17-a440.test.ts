@@ -51,18 +51,20 @@ describe("B — majoration déjà versée sur une sous-location : acquise", () =
     now: utc("2026-12-18"),
   };
 
-  it("restitution de 880 € (dont 80 € de majoration) sans motif : soldé, aucun reste dû", () => {
+  // R18 (B') : sans motif, le trop-versé n'est acquis que s'il égale au centime l'art. 22
+  // (échéance 10/01, restitution 15/02 : 2 mois commencés × 80 € = 160 €).
+  it("restitution de 960 € (dont 160 € de majoration) sans motif : soldé, aucun reste dû", () => {
     const s = computeDepositSettlement({
       ...base,
       movements: [
         { id: "e", type: "ENCAISSEMENT", amount: 800, reason: null, createdAt: utc("2025-01-01") },
-        { id: "r", type: "RESTITUTION_TOTALE", amount: 880, reason: null, createdAt: utc("2026-02-15") },
+        { id: "r", type: "RESTITUTION_TOTALE", amount: 960, reason: null, createdAt: utc("2026-02-15") },
       ],
     });
     expect(s.statement.remainingDueByTenant).toBe(0);
     expect(s.statement.remainingToRefund).toBe(0);
-    expect(s.acquiredLatePenalty).toBe(80);
-    expect(s.statement.latePenalty).toBe(80);
+    expect(s.acquiredLatePenalty).toBe(160);
+    expect(s.statement.latePenalty).toBe(160);
     expect(s.settled).toBe(true);
     expect(s.overdue).toBe(false);
   });
@@ -82,7 +84,9 @@ describe("B — majoration déjà versée sur une sous-location : acquise", () =
     expect(s.statement.remainingDueByTenant).toBe(0);
   });
 
-  it("jamais plus que le trop-versé ; rien sans trop-versé", () => {
+  // R18 (B') : 830 € sans motif, trop-versé de 30 € différent de l'art. 22 (160 €) :
+  // rien n'est acquis, les 30 € restent dus par le locataire.
+  it("trop-versé différent de l'art. 22 : reste dû ; rien sans trop-versé", () => {
     const partial = computeDepositSettlement({
       ...base,
       movements: [
@@ -90,8 +94,8 @@ describe("B — majoration déjà versée sur une sous-location : acquise", () =
         { id: "r", type: "RESTITUTION_TOTALE", amount: 830, reason: null, createdAt: utc("2026-02-15") },
       ],
     });
-    expect(partial.acquiredLatePenalty).toBe(30);
-    expect(partial.statement.remainingDueByTenant).toBe(0);
+    expect(partial.acquiredLatePenalty).toBe(0);
+    expect(partial.statement.remainingDueByTenant).toBe(30);
     const exact = computeDepositSettlement({
       ...base,
       movements: [
@@ -123,14 +127,12 @@ describe("C — bail dérogatoire (art. L145-5)", () => {
   };
   const ctx = { tenantName: "SARL Dupont", lotLabel: "lot B2" };
 
+  // Texte complet (opposition du bailleur, réserve des trois ans) : relecture-r18-a440.test.ts.
   it("message : « reste et est laissé en possession », action dans le mois, sans « vérifiez les délais »", () => {
     const now = utc("2026-12-15");
     const { message } = formatLeaseRenewalAlert(getLeaseRenewalAlert(lease, now)!, ctx, now);
-    expect(message).toBe(
-      "Le bail de SARL Dupont (lot B2) arrive à échéance le 30/06/2027. " +
-        "Base : délai de prudence ; art. L145-5 du code de commerce (nouveau bail soumis au statut des baux commerciaux si le locataire reste et est laissé en possession au-delà d'un mois après le terme). " +
-        "Si le locataire reste et est laissé en possession au-delà d'un mois après le terme, un nouveau bail soumis au statut des baux commerciaux se forme (art. L145-5 du code de commerce) : pour l'éviter, manifestez votre volonté de reprendre les lieux avant l'expiration de ce délai.",
-    );
+    expect(message).toContain("reste et est laissé en possession, sans opposition de votre part, au-delà d'un mois après le terme");
+    expect(message).toContain("au plus tard dans le mois qui suit");
     expect(message).not.toContain("vérifiez les délais");
   });
 

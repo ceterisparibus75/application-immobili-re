@@ -215,13 +215,13 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
       { key: "BENEFICIAIRE_NOM", label: "Nom du bénéficiaire de la reprise", type: "text", required: true },
       { key: "BENEFICIAIRE_LIEN", label: "Lien de parenté", type: "text", required: true, placeholder: "fils, conjoint, etc." },
     ],
-    bodyHtml: `<p>Objet : <strong>Congé pour reprise — Article 15-I de la loi du 6 juillet 1989</strong></p>
+    bodyHtml: `<p>Objet : <strong>Congé pour reprise — Article 15-I (logement vide) ou 25-8 (logement meublé) de la loi du 6 juillet 1989</strong></p>
 <p><strong>Lettre recommandée avec accusé de réception</strong></p>
 <p>Madame, Monsieur,</p>
-<p>Par la présente, je vous notifie mon intention de reprendre le {{DESTINATION_BIEN}} que vous occupez situé au {{BIEN_ADRESSE}}, conformément à l'article 15-I de la loi n°89-462 du 6 juillet 1989.</p>
+<p>Par la présente, je vous notifie mon intention de reprendre le {{DESTINATION_BIEN}} que vous occupez situé au {{BIEN_ADRESSE}}, conformément à l'article 15-I (logement loué vide) ou à l'article 25-8 (logement loué meublé) de la loi n°89-462 du 6 juillet 1989.</p>
 <p>Le {{DESTINATION_BIEN}} est destiné à l'usage de {{BENEFICIAIRE_NOM}} ({{BENEFICIAIRE_LIEN}}).</p>
 <p>Votre bail arrivant à échéance le {{DATE_FIN_BAIL}}, le présent congé prendra effet à cette date. Vous devrez libérer les lieux au plus tard à cette date.</p>
-<p>Conformément à la loi, ce congé vous est notifié au moins six mois avant la date d'échéance de votre bail.</p>
+<p>Conformément à la loi, ce congé vous est notifié au moins six mois avant la date d'échéance de votre bail s'il s'agit d'un logement loué vide (article 15-I), ou au moins trois mois avant cette date s'il s'agit d'un logement loué meublé (article 25-8).</p>
 <p>Je vous prie d'agréer, Madame, Monsieur, l'expression de mes salutations distinguées.</p>`,
   },
   {

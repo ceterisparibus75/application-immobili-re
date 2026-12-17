@@ -54,6 +54,7 @@ import {
 import { isLeaseRevisable } from "@/lib/rent-revision-proposal";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
 import { getLeaseExitSummary } from "@/actions/lease-exit";
+import { exitEventDescriptionForDisplay } from "@/lib/lease-exit";
 import { LeaseExitPanel } from "./_components/lease-exit-panel";
 
 const TYPE_LABELS: Record<LeaseType, string> = {
@@ -324,7 +325,11 @@ export default async function BailDetailPage({
               currentStatus: lease.status,
               tenants: activeTenants,
               tenantHistories: lease.tenantHistories,
-              legalEvents: lease.legalEvents,
+              // Sorties de sous-location enregistrées sous l'ancienne règle : art. 22 retiré à l'affichage.
+              legalEvents: lease.legalEvents.map((event) => ({
+                ...event,
+                description: exitEventDescriptionForDisplay(lease.leaseType, event),
+              })),
               legalEventsCount: lease._count.legalEvents,
               inspections: lease.inspections,
               inspectionsCount: lease._count.inspections,
