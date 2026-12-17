@@ -73,6 +73,8 @@ describe("notification d'échéance d'une sous-location", () => {
       title: "Échéance du bail dans 212 jours",
       message:
         "Le bail de Jean Dupont (lot A1, Les Lilas) arrive à échéance le 01/07/2027. " +
+        // Relecture R17 : fin du bail principal non prise en compte (art. 8).
+        "La fin du bail principal, qui met fin à la sous-location (art. 8 de la loi de 1989), n'est pas prise en compte. " +
         "Délai de prudence retenu : 6 mois avant le terme (vérifiez les délais du contrat de sous-location). " +
         "Base : délai de prudence ; délais prévus au contrat de sous-location (art. 8 de la loi du 6 juillet 1989). " +
         "À défaut de congé, le sort du bail au terme dépend du contrat de sous-location.",
@@ -106,7 +108,7 @@ describe("notification d'échéance d'une sous-location", () => {
 });
 
 describe("bail dérogatoire (autre règle sans délai légal)", () => {
-  it("délai de prudence annoncé comme tel, rappel au titre neutre", () => {
+  it("ni congé ni préavis annoncés, rappel au titre neutre (message reformulé en R17 : relecture-r17-a440.test.ts)", () => {
     const lease: LeaseTermInput = {
       leaseType: "DEROGATOIRE", status: "EN_COURS", startDate: utc("2025-07-01"), endDate: utc("2027-06-30"),
       durationMonths: 24, exitDate: null, naturalPersonLessor: false, isFurnished: null,
@@ -114,7 +116,6 @@ describe("bail dérogatoire (autre règle sans délai légal)", () => {
     const ctx = { tenantName: "SARL Dupont", lotLabel: "lot B2" };
     const alertNow = utc("2026-12-15");
     const { message } = formatLeaseRenewalAlert(getLeaseRenewalAlert(lease, alertNow)!, ctx, alertNow);
-    expect(message).toContain("Délai de prudence retenu : 6 mois avant le terme (vérifiez les délais du bail dérogatoire).");
     expect(message).not.toMatch(/Congé du bailleur|Préavis du locataire/);
     expect(message).toContain("L145-5");
     const reminderNow = utc("2026-12-20");

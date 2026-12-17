@@ -321,6 +321,20 @@ export function computeNotice(params: {
   return { rule, noticeEndDate, exitDate: noticeEndDate, warnings };
 }
 
+/**
+ * Délai légal de restitution du dépôt (art. 22) applicable à ce bail ? Non pour une
+ * sous-location (décision du 17/12/2026, « Plus d'échéance ») : « Les autres
+ * dispositions de la présente loi ne sont pas applicables au contrat de
+ * sous-location » (art. 8) — ni date limite, ni état « en retard », ni majoration.
+ */
+export function hasDepositRefundDeadline(leaseType: string): boolean {
+  return leaseType !== "SOUS_LOCATION";
+}
+
+/** Restitution du dépôt d'une sous-location : texte de l'événement de sortie et de la fenêtre de sortie. */
+export const SUBLEASE_DEPOSIT_REFUND_TEXT =
+  "Restitution du dépôt de garantie selon le contrat de sous-location (la loi du 6 juillet 1989 ne s'applique pas au contrat de sous-location, hors son art. 8).";
+
 /** Échéance de restitution du dépôt : 1 mois si l'état des lieux de sortie est conforme, 2 mois sinon (art. 22). */
 export function computeDepositRefundDueDate(keysReturnedAt: Date, inventoryConforms: boolean): Date {
   return addMonthsUtc(keysReturnedAt, inventoryConforms ? 1 : 2);
@@ -338,6 +352,12 @@ export function computeDepositLatePenalty(params: {
   referenceDate: Date;
 }): { monthsLate: number; amount: number } {
   if (!isLoi1989Lease(params.leaseType)) return { monthsLate: 0, amount: 0 };
+  return latePenaltyByArticle22(params.monthlyRentHT, params.dueDate, params.referenceDate);
+}
+
+/** Calcul de l'art. 22, sans condition sur le type de bail. */
+function latePenaltyByArticle22(monthlyRentHT: number, dueDate: Date, referenceDate: Date): { monthsLate: number; amount: number } {
+  const params = { monthlyRentHT, dueDate, referenceDate };
   const due = toUtcDay(params.dueDate);
   const ref = toUtcDay(params.referenceDate);
   if (ref.getTime() <= due.getTime()) return { monthsLate: 0, amount: 0 };
@@ -413,10 +433,28 @@ export type DepositSettlement = {
   /** Date de la restitution qui solde le dépôt (null si non soldé). */
   settledAt: Date | null;
   latePenalty: { monthsLate: number; amount: number };
+  /**
+   * Sous-location : majoration de retard déjà versée avant le 17/12/2026, considérée
+   * comme réglée (décision « Acquise si déjà versée ») ; comptée dans
+   * `statement.latePenalty`, jamais présentée comme une dette du locataire.
+   */
+  acquiredLatePenalty: number;
   statement: FinalStatement;
-  /** Restitution en retard : échéance dépassée et reste à restituer non nul. */
+  /** Restitution en retard : échéance dépassée et reste à restituer non nul (jamais pour une sous-location). */
   overdue: boolean;
 };
+
+/** Montants « dont majoration de retard 80,00 € » des motifs de restitution. */
+function penaltiesInReasons(refunds: DepositMovementLike[]): number {
+  let total = 0;
+  for (const refund of refunds) {
+    const match = refund.reason?.match(/majoration de retard\s+([\d\s\u00a0\u202f.]+(?:,\d{1,2})?)\s*€/i);
+    if (!match) continue;
+    const amount = Number(match[1].replace(/[\s\u00a0\u202f.]/g, "").replace(",", "."));
+    if (Number.isFinite(amount)) total += amount;
+  }
+  return Math.round(total * 100) / 100;
+}
 
 /**
  * État du dépôt de garantie, recalculé à partir des mouvements (A27, 17/12/2026).
@@ -467,9 +505,25 @@ export function computeDepositSettlement(params: {
     });
 
   const lastRefund = refunds.length > 0 ? refunds[refunds.length - 1] : null;
+
+  // Sous-location (décision du 17/12/2026, « Acquise si déjà versée ») : une majoration
+  // versée sous l'ancienne règle reste acquise. Reconnue par le motif de la restitution
+  // (« dont majoration de retard … € ») ou, à défaut, par le calcul de l'art. 22 à la date
+  // de la dernière restitution ; jamais plus que le trop-versé constaté.
+  const acquiredLatePenalty = (() => {
+    if (hasDepositRefundDeadline(params.leaseType) || !lastRefund || !params.depositRefundDueDate || depositHeld <= 0) return 0;
+    const overpaid = r2(refundsPaid - statementWith(0).net);
+    if (overpaid <= DEPOSIT_SETTLEMENT_EPSILON) return 0;
+    const legacy = Math.max(
+      penaltiesInReasons(refunds),
+      latePenaltyByArticle22(params.monthlyRentHT, params.depositRefundDueDate, lastRefund.createdAt).amount,
+    );
+    return r2(Math.min(overpaid, legacy));
+  })();
+
   if (lastRefund) {
     const penaltyAtLast = penaltyAt(lastRefund.createdAt);
-    const statementAtLast = statementWith(penaltyAtLast.amount);
+    const statementAtLast = statementWith(penaltyAtLast.amount + acquiredLatePenalty);
     if (statementAtLast.remainingToRefund <= DEPOSIT_SETTLEMENT_EPSILON) {
       return {
         depositHeld,
@@ -477,6 +531,7 @@ export function computeDepositSettlement(params: {
         settled: true,
         settledAt: lastRefund.createdAt,
         latePenalty: penaltyAtLast,
+        acquiredLatePenalty,
         statement: statementAtLast,
         overdue: false,
       };
@@ -484,11 +539,12 @@ export function computeDepositSettlement(params: {
   }
 
   const latePenalty = penaltyAt(params.now);
-  const statement = statementWith(latePenalty.amount);
+  const statement = statementWith(latePenalty.amount + acquiredLatePenalty);
   const overdue = Boolean(
-    params.depositRefundDueDate &&
+    hasDepositRefundDeadline(params.leaseType) &&
+      params.depositRefundDueDate &&
       statement.remainingToRefund > DEPOSIT_SETTLEMENT_EPSILON &&
       toUtcDay(params.now).getTime() > toUtcDay(params.depositRefundDueDate).getTime(),
   );
-  return { depositHeld, refunds, settled: false, settledAt: null, latePenalty, statement, overdue };
+  return { depositHeld, refunds, settled: false, settledAt: null, latePenalty, acquiredLatePenalty, statement, overdue };
 }

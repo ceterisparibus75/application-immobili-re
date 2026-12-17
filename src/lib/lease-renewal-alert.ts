@@ -37,7 +37,7 @@
 import { addMonthsUtc, getNoticeRule, LONGEST_NOTICE_RULE_MONTHS, SUBLEASE_NOTICE_BASIS } from "@/lib/lease-exit";
 import { toUtcDay } from "@/lib/lease-exit-prorata";
 import { getLeaseTermStatus, type LeaseTermInput } from "@/lib/lease-term";
-import { IS_FURNISHED_LABEL, IS_FURNISHED_MISSING_WARNING, isFurnishedFillHref, isFurnishedMissing } from "@/lib/lease-furnished";
+import { IS_FURNISHED_LABEL, IS_FURNISHED_MISSING_WARNING, isFurnishedFillHref, isFurnishedMissing, SUBLEASE_ESTIMATE_NOTE, SUBLEASE_PRINCIPAL_LEASE_NOTE } from "@/lib/lease-furnished";
 
 /** Marge avant la date limite du congé, en mois. */
 export const RENEWAL_ALERT_MARGIN_MONTHS = 1;
@@ -49,14 +49,13 @@ export const RENEWAL_REMINDER_DAYS = 15;
 const DEFAULT_NOTICE_MONTHS = 6;
 
 /**
- * Délai de prudence d'une règle sans délai légal (relecture R16, 17/12/2026) : la
- * notification annonce « Délai de prudence retenu : N mois avant le terme (vérifiez
- * les délais <contrat>) », sans « Congé du bailleur » ni « Préavis du locataire », et
- * le rappel porte un titre neutre.
+ * Règle sans délai légal de congé (relectures R16 et R17, 17/12/2026) : ni « Congé du
+ * bailleur » ni « Préavis du locataire » dans la notification, phrase propre au bail
+ * (`advice`, facultative) et rappel au titre neutre.
  */
 export type PrudenceNotice = {
-  /** Complément de « vérifiez les délais … » (ex. « du contrat de sous-location »). */
-  contract: string;
+  /** Phrase de la notification (null : aucune, l'issue au terme dit l'essentiel). */
+  advice: string | null;
   /** Titre du rappel. */
   reminderTitle: string;
 };
@@ -67,8 +66,11 @@ const NOTICE_OVERRIDES: Record<string, { landlord: number; tenant: number; basis
   DEROGATOIRE: {
     landlord: 6,
     tenant: 6,
-    basis: "délai de prudence ; art. L145-5 du code de commerce (bail commercial formé un mois après le terme)",
-    prudence: { contract: "du bail dérogatoire", reminderTitle: "Rappel : échéance du bail dérogatoire à examiner" },
+    // Art. L145-5 (Légifrance, LEGIARTI000029108698) : nouveau bail statutaire si, au plus
+    // tard un mois après l'échéance, le preneur « reste et est laissé en possession ».
+    basis:
+      "délai de prudence ; art. L145-5 du code de commerce (nouveau bail soumis au statut des baux commerciaux si le locataire reste et est laissé en possession au-delà d'un mois après le terme)",
+    prudence: { advice: null, reminderTitle: "Rappel : échéance du bail dérogatoire à examiner" },
   },
   // Sous-location (décision du 17/12/2026, « Selon le contrat ») : la loi du 6 juillet
   // 1989 ne s'applique pas, hors son art. 8 ; délai de prudence de 6 mois, meublée ou vide.
@@ -76,7 +78,10 @@ const NOTICE_OVERRIDES: Record<string, { landlord: number; tenant: number; basis
     landlord: DEFAULT_NOTICE_MONTHS,
     tenant: DEFAULT_NOTICE_MONTHS,
     basis: `délai de prudence ; ${SUBLEASE_NOTICE_BASIS}`,
-    prudence: { contract: "du contrat de sous-location", reminderTitle: "Rappel : échéance de la sous-location à examiner" },
+    prudence: {
+      advice: `Délai de prudence retenu : ${DEFAULT_NOTICE_MONTHS} mois avant le terme (vérifiez les délais du contrat de sous-location).`,
+      reminderTitle: "Rappel : échéance de la sous-location à examiner",
+    },
   },
 };
 
@@ -124,6 +129,11 @@ export type LeaseRenewalAlert = {
    */
   prudence: PrudenceNotice | null;
   /**
+   * Sous-location : terme reconduit estimé (décision du 17/12/2026, « Estimation
+   * signalée ») ; null pour les autres baux.
+   */
+  sublease: { termEstimated: boolean } | null;
+  /**
    * Colocation ou sous-location sans case « Logement meublé » : terme calculé
    * selon la règle antérieure, à vérifier (décision du 16/12/2026).
    */
@@ -159,7 +169,7 @@ function noticeMonths(
 
 function outcomeAtTerm(lease: LeaseTermInput, termEnd: Date): string {
   if (lease.leaseType === "DEROGATOIRE") {
-    return "Si le locataire reste en place plus d'un mois après le terme, un bail commercial se forme (art. L145-5 du code de commerce).";
+    return "Si le locataire reste et est laissé en possession au-delà d'un mois après le terme, un nouveau bail soumis au statut des baux commerciaux se forme (art. L145-5 du code de commerce) : pour l'éviter, manifestez votre volonté de reprendre les lieux avant l'expiration de ce délai.";
   }
   // Sous-location : la reconduction légale (art. 10, 25-7) ne s'applique pas au contrat (art. 8).
   if (lease.leaseType === "SOUS_LOCATION") return "À défaut de congé, le sort du bail au terme dépend du contrat de sous-location.";
@@ -212,6 +222,7 @@ export function getLeaseRenewalAlert(lease: LeaseTermInput, now: Date = new Date
     basis: months.basis,
     outcome: outcomeAtTerm(lease, termEnd),
     prudence: months.prudence ?? null,
+    sublease: lease.leaseType === "SOUS_LOCATION" ? { termEstimated: term.regime === "RECONDUCTION" } : null,
     furnishedMissing: isFurnishedMissing(lease.leaseType, lease.isFurnished),
   };
 }
@@ -259,6 +270,10 @@ export function leaseRenewalAlertDedupe(alert: LeaseRenewalAlert, leaseId: strin
   };
 }
 
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}
+
 /** Texte de la notification. */
 export function formatLeaseRenewalAlert(
   alert: LeaseRenewalAlert,
@@ -269,11 +284,17 @@ export function formatLeaseRenewalAlert(
   // Phrase repère de l'échéance : ne pas la reformuler (déduplication des notifications
   // antérieures au 17/12/2026, `leaseRenewalAlertDedupe`).
   const parts = [`Le bail de ${context.tenantName} (${context.lotLabel}) ${termSentence(alert.termEnd)}`];
-  if (alert.prudence && alert.landlordNoticeMonths) {
-    // Pas de délai légal : délai de prudence, ni « Congé du bailleur » ni « Préavis du locataire ».
+  // Sous-location : date estimée après reconduction, fin du bail principal ignorée (R17).
+  if (alert.sublease) {
     parts.push(
-      `Délai de prudence retenu : ${alert.landlordNoticeMonths} mois avant le terme (vérifiez les délais ${alert.prudence.contract}).`,
+      alert.sublease.termEstimated
+        ? `Date de terme : ${SUBLEASE_ESTIMATE_NOTE} ; ${SUBLEASE_PRINCIPAL_LEASE_NOTE}.`
+        : `${capitalize(SUBLEASE_PRINCIPAL_LEASE_NOTE)}.`,
     );
+  }
+  if (alert.prudence) {
+    // Pas de délai légal : ni « Congé du bailleur » ni « Préavis du locataire ».
+    if (alert.prudence.advice) parts.push(alert.prudence.advice);
   } else if (alert.landlordDeadline && alert.landlordNoticeMonths) {
     const passed = alert.landlordDeadline.getTime() < toUtcDay(now).getTime();
     parts.push(

@@ -77,6 +77,24 @@ describe("recordLeaseExit", () => {
     expect(prismaMock.invoice.create).not.toHaveBeenCalled()
   })
 
+  it("sous-location (art. 8) : ni date limite de restitution du dépôt ni mention de l'art. 22", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    prismaMock.lease.findFirst.mockResolvedValue({ ...exitLease, leaseType: "SOUS_LOCATION" } as never)
+    prismaMock.invoice.findMany.mockResolvedValue([] as never)
+    prismaMock.lease.updateMany.mockResolvedValue({ count: 1 } as never)
+    prismaMock.invoice.create.mockResolvedValue({ id: "inv-final" } as never)
+
+    const r = await recordLeaseExit("society-1", { leaseId: LEASE_ID, exitDate: "2026-04-15", inventoryConforms: false })
+
+    expect(r.success).toBe(true)
+    expect(r.data?.depositRefundDueDate).toBeNull()
+    const event = prismaMock.legalEvent.create.mock.calls.at(-1)![0] as { data: { description: string; dueDate: Date | null } }
+    expect(event.data.dueDate).toBeNull()
+    expect(event.data.description).not.toContain("art. 22")
+    expect(event.data.description).not.toContain("sous deux mois")
+    expect(event.data.description).toContain("Restitution du dépôt de garantie selon le contrat de sous-location")
+  })
+
   it("résilie le bail, libère les lots et crée la facture de sortie au prorata en brouillon", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
     prismaMock.lease.findFirst.mockResolvedValue(exitLease as never)
