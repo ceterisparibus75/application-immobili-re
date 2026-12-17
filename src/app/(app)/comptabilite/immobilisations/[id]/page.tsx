@@ -10,7 +10,8 @@ import {
   depreciationPeriodLabel,
   isServiceStartBeforeAcquisition,
   REAL_ESTATE_FIXED_ASSET_PRESETS,
-  SERVICE_START_BEFORE_ACQUISITION_EXPLANATION,
+  SERVICE_START_AND_ACQUISITION_DATES_DEFINITION,
+  SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE,
 } from "@/lib/fixed-assets";
 import { isFixedAssetExited } from "@/lib/fixed-asset-depreciation";
 import { FIXED_ASSET_DISPOSAL_REASON_LABELS } from "@/lib/fixed-asset-disposal";
@@ -126,12 +127,11 @@ export default async function FixedAssetPage({ params }: { params: Promise<{ id:
               ({formatDate(asset.acquisitionDate)}) : ce plan ferait porter des dotations sur une période où le bien
               n&apos;était pas acquis. L&apos;application ne génère donc ni dotation ni sortie pour cette immobilisation.
             </p>
-            <p>{SERVICE_START_BEFORE_ACQUISITION_EXPLANATION}</p>
+            <p>{SERVICE_START_AND_ACQUISITION_DATES_DEFINITION}</p>
+            <p>{SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE}</p>
             <p>
-              Les dates d&apos;une immobilisation enregistrée ne se modifient pas dans l&apos;application. À faire avec
-              l&apos;expert-comptable : vérifiez les deux dates sur la facture et le procès-verbal de réception, puis saisissez au journal, en opérations diverses (681 / 28), la dotation réellement due —
-              aucune avant le mois d&apos;acquisition. Les dotations de ce plan restent « à comptabiliser » dans le
-              tableau ci-dessous et ne bloquent pas la clôture : elle les signale comme « à régulariser ».
+              Les dotations de ce plan qui ne sont pas encore comptabilisées ne seront pas générées ; elles ne bloquent pas
+              la clôture, qui les signale comme « à régulariser ».
             </p>
           </CardContent>
         </Card>
