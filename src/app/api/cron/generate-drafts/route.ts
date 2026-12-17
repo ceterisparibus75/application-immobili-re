@@ -666,12 +666,13 @@ async function notifyPendingDrafts(
         );
         continue;
       }
-      if (result.recipients === 0) {
-        // Relecture R14 (I-1) : aucun destinataire (tous au résumé quotidien ou courriel
-        // refusé dans les préférences) — les signalements restent en attente
-        // (`rentCallNoticeKey`, `noticeSentAt` remis) ; les brouillons, eux, figurent
-        // au résumé quotidien. Choix des destinataires : décision attendue.
+      if (result.recipients === 0 && (leaseNotices.length > 0 || deletionIds.length > 0)) {
+        // Relecture R14 (I-1), maintenu après la décision « À tous » du 17/12/2026 :
+        // personne ne peut recevoir les signalements (tous ont refusé le courriel dans
+        // leurs préférences) — rien n'est consommé (`rentCallNoticeKey`, `noticeSentAt`
+        // remis), les signalements restent en attente.
         await release([], leaseNotices, deletionIds);
+        if (result.sent > 0) notified++;
         continue;
       }
       if (result.sent > 0) notified++;
@@ -696,7 +697,19 @@ function draftLotLabel(lease: { lot: { number: string; building: { name: string 
   return lease?.lot ? `${lease.lot.building.name} - Lot ${lease.lot.number}` : "Lot";
 }
 
-/** Envoie le récapitulatif ; rend le nombre d'envois acceptés et les refus (A520). */
+/**
+ * Envoie le récapitulatif ; rend le nombre d'envois acceptés, les refus (A520) et le
+ * nombre de personnes qui peuvent recevoir les signalements.
+ *
+ * Destinataires (décision de l'utilisateur du 17/12/2026, « À tous ») :
+ * - partie brouillons : gestionnaires et administrateurs SANS résumé quotidien (le
+ *   résumé du matin leur montre déjà les brouillons) ;
+ * - signalements (« à générer à la main », « À vérifier ») : TOUS les gestionnaires et
+ *   administrateurs, résumé quotidien compris ;
+ * - dans les deux cas, sauf refus du courriel `DRAFTS_READY` dans les préférences.
+ * Un seul courriel par personne et par passage : brouillons + signalements pour ceux
+ * qui reçoivent les brouillons, signalements seuls pour les autres.
+ */
 async function notifyManagersOfDrafts(
   societyId: string,
   drafts: DraftSummary[],
@@ -704,36 +717,41 @@ async function notifyManagersOfDrafts(
   resend = false,
   deleted: DeletedDraft[] = [],
 ): Promise<{ sent: number; failures: string[]; recipients: number }> {
-  // Ne notifie que les gestionnaires qui n'ont PAS activé le digest quotidien
-  // — sinon ils recevraient deux emails (celui-ci + le récap du matin).
   const [society, userSocieties] = await Promise.all([
     prisma.society.findUnique({ where: { id: societyId }, select: { name: true } }),
     prisma.userSociety.findMany({
       where: {
         societyId,
         role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] },
-        user: { dailyDigestEnabled: false },
       },
-      select: { userId: true, user: { select: { email: true, firstName: true, lastName: true } } },
+      select: {
+        userId: true,
+        user: { select: { email: true, firstName: true, lastName: true, dailyDigestEnabled: true } },
+      },
     }),
   ]);
   if (!society) return { sent: 0, failures: [], recipients: 0 };
   // Préférences (décision du 16/12/2026) : courriel « Brouillons prêts » refusable.
   const allowed = new Set(
-    await filterRecipientsByPreference(userSocieties.map((us) => us.userId), "DRAFTS_READY", "email"),
+    await filterRecipientsByPreference((userSocieties ?? []).map((us) => us.userId), "DRAFTS_READY", "email"),
   );
-  const recipients = userSocieties
+  const people = (userSocieties ?? [])
     .filter((us) => allowed.has(us.userId))
     .map((us) => us.user)
-    .filter((u): u is { email: string; firstName: string | null; lastName: string | null } =>
+    .filter((u): u is { email: string; firstName: string | null; lastName: string | null; dailyDigestEnabled: boolean } =>
       Boolean(u?.email)
     );
-  if (recipients.length === 0) return { sent: 0, failures: [], recipients: 0 };
+  const hasSignals = gaps.length > 0 || deleted.length > 0;
+  const plan = people
+    .map((user) => ({ user, withDrafts: !user.dailyDigestEnabled && drafts.length > 0 }))
+    .filter((entry) => entry.withDrafts || hasSignals);
+  const signalRecipients = hasSignals ? people.length : 0;
+  if (plan.length === 0) return { sent: 0, failures: [], recipients: signalRecipients };
 
   const { sendDraftsReadyEmail } = await import("@/lib/email");
   let sent = 0;
   const failures: string[] = [];
-  for (const user of recipients) {
+  for (const { user, withDrafts } of plan) {
     const recipientName = `${user.firstName ?? ""} ${user.lastName ?? ""}`.trim() || null;
     try {
       const result = await sendDraftsReadyEmail({
@@ -741,9 +759,9 @@ async function notifyManagersOfDrafts(
         recipientName,
         societyName: society.name,
         societyId,
-        drafts,
+        drafts: withDrafts ? drafts : [],
         gaps,
-        resend,
+        resend: withDrafts && resend,
         deleted,
       });
       if (result?.success) sent++;
@@ -752,5 +770,5 @@ async function notifyManagersOfDrafts(
       failures.push(err instanceof Error ? err.message : String(err));
     }
   }
-  return { sent, failures, recipients: recipients.length };
+  return { sent, failures, recipients: signalRecipients };
 }

@@ -11,8 +11,10 @@ const { sendDraftsReadyEmail } = vi.hoisted(() => ({
 }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 vi.mock("@/lib/email", () => ({ sendDraftsReadyEmail }));
+/** Utilisateurs qui ont refusé le courriel DRAFTS_READY dans leurs préférences. */
+const prefs = vi.hoisted(() => ({ refused: new Set<string>() }));
 vi.mock("@/lib/notification-preferences-server", () => ({
-  filterRecipientsByPreference: async (ids: string[]) => ids,
+  filterRecipientsByPreference: async (ids: string[]) => ids.filter((id) => !prefs.refused.has(id)),
 }));
 
 import { GET } from "./route";
@@ -246,6 +248,7 @@ describe("generate-drafts — audit A516 à A520", () => {
     exclusions = [];
     deletions = [];
     tenants = [];
+    prefs.refused.clear();
     seq = 0;
     barrier = null;
     locks.clear();
@@ -645,28 +648,85 @@ describe("generate-drafts — audit A516 à A520", () => {
 
   // ── Relecture R14 (17/12/2026) ─────────────────────────────────────────────
 
-  it("R14-1 (I-1) — aucun destinataire (tous au résumé quotidien) : la suppression reste à signaler, puis part quand un destinataire existe", async () => {
+  /** Gestionnaires de la société ; `digest` = résumé quotidien activé. */
+  function managers(...list: Array<{ id: string; email: string; digest: boolean }>) {
+    prismaMock.userSociety.findMany.mockResolvedValue(
+      list.map((m) => ({ userId: m.id, user: { email: m.email, firstName: null, lastName: m.id, dailyDigestEnabled: m.digest } })) as never,
+    );
+  }
+  const sentTo = () =>
+    sendDraftsReadyEmail.mock.calls.map((c) => {
+      const p = c[0] as { to: string; drafts: unknown[]; gaps?: unknown[]; deleted?: unknown[] };
+      return [p.to, p.drafts.length, (p.gaps ?? []).length, (p.deleted ?? []).length];
+    });
+
+  it("R14-1 (décision « À tous » du 17/12/2026) — tous les gestionnaires au résumé quotidien : l'avertissement « À vérifier » part quand même", async () => {
     leases = [lease()];
     issued(d(2026, 12, 1), d(2026, 12, 31));
     await run(2026, 12, 17);
     deleteAutoDraft("2027-01-01", new Date(2026, 11, 17, 15));
     sendDraftsReadyEmail.mockClear();
-    const managers = await prismaMock.userSociety.findMany();
-    prismaMock.userSociety.findMany.mockResolvedValue([] as never); // tous au résumé quotidien
+    managers({ id: "u1", email: "a@example.org", digest: true }, { id: "u2", email: "b@example.org", digest: true });
+    await run(2026, 12, 18);
+    expect(sentTo()).toEqual([["a@example.org", 0, 0, 1], ["b@example.org", 0, 0, 1]]);
+    expect(deletedSent(0)).toEqual([["2027-01-01", "2027-01-31", "2026-12-17"]]);
+    expect(deletions[0]!.noticeSentAt).toBeInstanceOf(Date);
+    await run(2026, 12, 19);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(2);
+  });
+
+  it("R14-2 (« À tous ») — tous au résumé quotidien : le signalement « à générer à la main » part et la clé est posée", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    managers({ id: "u1", email: "a@example.org", digest: true });
+    await run(2026, 11, 10);
+    expect(sentTo()).toEqual([["a@example.org", 0, 1, 0]]);
+    expect(leases[0]!.rentCallNoticeKey).toEqual(expect.any(String));
+  });
+
+  it("« À tous » — un courriel par personne : brouillons + signalements sans résumé quotidien, signalements seuls avec", async () => {
+    // Bail entré en janvier 2026 sans pièce : 4 brouillons et un signalement le 31/12.
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    managers({ id: "u1", email: "sans-resume@example.org", digest: false }, { id: "u2", email: "resume@example.org", digest: true });
+    await run(2026, 12, 31);
+    expect(sentTo()).toEqual([["sans-resume@example.org", 4, 1, 0], ["resume@example.org", 0, 1, 0]]);
+  });
+
+  it("« À tous » — brouillons sans signalement : rien pour ceux qui ont le résumé quotidien", async () => {
+    leases = [lease()];
+    issued(d(2026, 4, 1), d(2026, 4, 30));
+    managers({ id: "u1", email: "sans-resume@example.org", digest: false }, { id: "u2", email: "resume@example.org", digest: true });
+    await run(2026, 4, 20);
+    expect(sentTo()).toEqual([["sans-resume@example.org", 1, 0, 0]]);
+  });
+
+  it("« À tous » — courriel refusé dans les préférences : ni brouillons ni signalements pour cette personne", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    managers({ id: "u1", email: "a@example.org", digest: true }, { id: "u2", email: "b@example.org", digest: false });
+    prefs.refused.add("u2");
+    await run(2026, 12, 31);
+    expect(sentTo()).toEqual([["a@example.org", 0, 1, 0]]);
+  });
+
+  it("R14 (I-1, maintenu) — personne ne peut recevoir les signalements (tous ont refusé) : rien n'est consommé, puis envoi dès qu'un destinataire l'accepte", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    await run(2026, 12, 17);
+    deleteAutoDraft("2027-01-01", new Date(2026, 11, 17, 15));
+    sendDraftsReadyEmail.mockClear();
+    prefs.refused.add("u1");
     await run(2026, 12, 18);
     expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
     expect(deletions[0]!.noticeSentAt).toBeNull();
 
-    prismaMock.userSociety.findMany.mockResolvedValue(managers as never);
+    prefs.refused.clear();
     await run(2026, 12, 19);
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
-    expect(deletedSent(0)).toEqual([["2027-01-01", "2027-01-31", "2026-12-17"]]);
     expect(deletions[0]!.noticeSentAt).toBeInstanceOf(Date);
   });
 
-  it("R14-2 (I-1) — aucun destinataire : la clé de signalement « à générer à la main » n'est pas consommée", async () => {
+  it("R14 (I-1, maintenu) — tous ont refusé : la clé de signalement « à générer à la main » n'est pas consommée", async () => {
     leases = [lease({ startDate: d(2026, 1, 1) })];
-    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+    prefs.refused.add("u1");
     await run(2026, 12, 17);
     expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
     expect(leases[0]!.rentCallNoticeKey ?? null).toBeNull();
