@@ -81,3 +81,39 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
   ];
   return publicPrefixes.some((prefix) => pathname.startsWith(prefix));
 }
+
+/**
+ * Pages vitrine servies aussi sur app.mygestia.immo : doublons signalés par
+ * Search Console (« page en double sans URL canonique »). Sur le sous-domaine
+ * app, on redirige ces chemins en 308 vers www, l'hôte canonique du site
+ * vitrine. Les routes d'authentification, le portail, l'API et l'espace
+ * connecté restent sur app.
+ */
+export function shouldRedirectAppHostToWww(hostname: string, pathname: string): boolean {
+  if (hostname !== "app.mygestia.immo") return false;
+  if ((SEO_LANDING_SLUGS as readonly string[]).includes(pathname.replace(/^\/|\/$/g, ""))) {
+    return true;
+  }
+  const marketingPrefixes = [
+    "/blog",
+    "/aide",
+    "/pricing",
+    "/securite",
+    "/contact",
+    "/a-propos",
+    "/pilote",
+    "/locaux",
+    "/presse",
+    "/recrutement",
+    "/mentions-legales",
+    "/politique-confidentialite",
+    "/cgu",
+    "/cgv",
+    "/dpa",
+    "/llms.txt",
+    "/llms-full.txt",
+  ];
+  return marketingPrefixes.some(
+    (prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`)
+  );
+}
