@@ -1,36 +1,43 @@
 /**
- * Extraction de nuit du texte des PDF restés sans texte (décision « Extraire
- * l'existant » de l'utilisateur, 17/12/2026, revues R18 et R19) : documents
- * anciens, mais aussi ceux que les routes de dépôt sans extraction (import
- * d'archive, dépôt depuis l'immeuble, portail, archive de signature…) créent
- * encore. Seule la dernière version de chaque document est traitée, pour la
- * recherche dans le contenu (`searchDocumentContent`, dernière version stricte).
+ * Extraction de nuit du texte des PDF restés sans texte (décisions de
+ * l'utilisateur du 17/12/2026) : documents anciens, mais aussi ceux que les routes
+ * de dépôt sans extraction (import d'archive, dépôt depuis l'immeuble, portail,
+ * archive de signature…) créent encore, et les textes remis à NULL pour être relus
+ * (`scripts/20261217_relire_textes_reperes_pages.sql`). Seule la dernière version
+ * de chaque document est traitée, pour la recherche dans le contenu
+ * (`searchDocumentContent`, dernière version stricte).
  *
- * Retenus : `fullText` NULL, PDF, fichier en stockage, non supprimé, taille connue
- * inférieure à 50 Mo ; dernière version de sa famille (aucune version plus récente
- * non supprimée) ; pour une version, document d'origine non supprimé ; déposé
- * depuis plus d'une heure (l'extraction du dépôt, en arrière-plan, a eu lieu).
+ * Retenus : `fullText` NULL, PDF, fichier en stockage, non supprimé, taille
+ * inconnue ou au plus 50 Mo ; dernière version de sa famille (aucune version plus
+ * récente non supprimée) ; pour une version, document d'origine non supprimé ;
+ * déposé depuis plus d'une heure (l'extraction du dépôt, en arrière-plan, a eu lieu).
  *
- * Débit (décision « Lots jusqu'à 240 s », bornée par la revue R19) : lots de 25
- * enchaînés ; aucun document commencé après 200 s ; téléchargement limité à 60 s
- * (le dépôt s'arrête à 30 s : un fichier lent au dépôt reste lisible la nuit) ;
- * analyse limitée aux 60 premières pages (`readPdfText`). Pire cas : 200 s + 60 s
- * + quelques secondes, sous les 300 s de la fonction. Un fichier de plus de 50 Mo
- * de taille inconnue (ou fausse) en base est mesuré au téléchargement : sa taille est enregistrée
- * (`fileSize`), il n'est pas analysé et sort de la sélection.
+ * Bornes : lots de 25 enchaînés ; aucun document commencé après 180 s ;
+ * téléchargement limité à 60 s (le dépôt s'arrête à 30 s : un fichier lent au dépôt
+ * reste lisible la nuit) ; analyse isolée dans un worker (`readPdfText`) limitée à
+ * 30 s, 512 Mo de tas et aux 60 premières pages. Pire cas : un document commencé à
+ * 180 s, 60 s de téléchargement, 30 s d'analyse et le démarrage du worker, soit
+ * environ 275 s, sous les 300 s de la fonction. Un fichier de plus de 50 Mo de
+ * taille inconnue (ou fausse) en base est mesuré au téléchargement : sa taille est
+ * enregistrée (`fileSize`), il n'est pas analysé et sort de la sélection.
  *
  * Marqueur sans migration : `fullText = ''` = traité, sans texte ; plus repris, et
  * introuvable par le contenu. Posé seulement :
  * - PDF sans couche texte (scanné) ;
- * - erreur propre au fichier (décision « Erreurs du fichier ») : PDF invalide,
- *   protégé par mot de passe ou corrompu (`isPdfFileError`) ;
- * - fichier absent selon le message du stockage (décision « Selon le message ») :
- *   « Object not found » ou `NoSuchKey` (`classifyStorageError`).
+ * - erreur propre au fichier (`isPdfFileError`) : PDF invalide, tronqué, protégé
+ *   par mot de passe, structure corrompue, texte trop long (`RangeError`), délai ou
+ *   plafond de mémoire de l'analyse dépassé ;
+ * - fichier absent selon le message du stockage : « Object not found » ou
+ *   `NoSuchKey` (`classifyStorageError`).
  * Rien n'est marqué, et le document reste en file, dans tous les autres cas :
  * - échec passager (délai, 408, 429, 5xx, réseau) ; 3 de suite arrêtent le
  *   passage, même après des réussites ;
- * - configuration du stockage en cause (« Bucket not found », 404 nu, page HTML,
- *   401, 403…) : arrêt immédiat, signalé (`reportError`) ;
+ * - stockage non configuré : arrêt immédiat ;
+ * - refus du stockage non reconnu (« Bucket not found », 404 nu, page HTML, 401,
+ *   403, autre 4xx), signalé (`reportError`) : arrêt immédiat si aucun
+ *   téléchargement n'a encore réussi pendant le passage (la configuration est en
+ *   cause) ; sinon, le document est seulement écarté pour le passage (`refused`),
+ *   puisqu'une réussite prouve que la configuration est bonne ;
  * - analyse impossible pour une autre raison que le fichier (module ou worker
  *   introuvable, erreur inattendue) : arrêt immédiat, signalé.
  * Écriture conditionnée à `fullText IS NULL` : un texte écrit entre-temps n'est
@@ -46,7 +53,7 @@ import { reportError } from "@/lib/non-blocking-log";
 /** Documents par lot (une requête de sélection par lot). */
 export const TEXT_BACKFILL_BATCH_SIZE = 25;
 /** Au-delà, aucun nouveau document n'est commencé (la route a 300 s). */
-export const TEXT_BACKFILL_MAX_DURATION_MS = 200_000;
+export const TEXT_BACKFILL_MAX_DURATION_MS = 180_000;
 /** Délai maximal d'un téléchargement la nuit. */
 export const TEXT_BACKFILL_DOWNLOAD_TIMEOUT_MS = 60_000;
 /** Taille au-delà de laquelle un PDF n'est pas lu la nuit (octets). */
@@ -106,12 +113,14 @@ export type TextBackfillReport = {
   tooLarge: number;
   /** Téléchargement en échec passager : laissé en file, compté en échec. */
   unavailable: number;
+  /** Refus du stockage après une réussite : écarté pour le passage, non marqué, compté en échec. */
+  refused: number;
   /** Écrit entre-temps par un autre traitement : rien à faire. */
   skipped: number;
   /**
    * `storage-unavailable` : 3 échecs passagers de suite ; `storage-misconfigured` :
    * stockage non configuré ou réponse de configuration ; `parser-unavailable` :
-   * analyse impossible hors fichier ; `time-limit` : 200 s atteintes.
+   * analyse impossible hors fichier ; `time-limit` : 180 s atteintes.
    */
   stoppedReason: "storage-unavailable" | "storage-misconfigured" | "parser-unavailable" | "time-limit" | null;
 };
@@ -125,10 +134,11 @@ export async function runTextBackfill(options: { now?: Date; clock?: () => numbe
   const clock = options.clock ?? Date.now;
   const startedAt = clock();
   const report: TextBackfillReport = {
-    total: 0, batches: 0, extracted: 0, empty: 0, unreadable: 0, missing: 0, tooLarge: 0, unavailable: 0, skipped: 0, stoppedReason: null,
+    total: 0, batches: 0, extracted: 0, empty: 0, unreadable: 0, missing: 0, tooLarge: 0, unavailable: 0, refused: 0, skipped: 0, stoppedReason: null,
   };
   const attempted: string[] = [];
   let consecutiveFailures = 0;
+  let downloaded = false;
   const timeUp = () => clock() - startedAt >= TEXT_BACKFILL_MAX_DURATION_MS;
 
   while (report.stoppedReason === null) {
@@ -148,12 +158,22 @@ export async function runTextBackfill(options: { now?: Date; clock?: () => numbe
         break;
       }
       const file = await downloadDocumentFile(doc.storagePath, TEXT_BACKFILL_DOWNLOAD_TIMEOUT_MS);
-      if (!file.ok && (file.reason === "not-configured" || file.reason === "misconfigured")) {
+      if (!file.ok && file.reason === "not-configured") {
         report.stoppedReason = "storage-misconfigured";
-        if (file.reason === "misconfigured") {
-          reportError("cron/extract-document-text", file.error ?? new Error("Réponse du stockage non reconnue"), { documentId: doc.id });
-        }
         break;
+      }
+      if (!file.ok && file.reason === "misconfigured") {
+        reportError("cron/extract-document-text", file.error ?? new Error("Réponse du stockage non reconnue"), { documentId: doc.id });
+        if (!downloaded) {
+          report.stoppedReason = "storage-misconfigured";
+          break;
+        }
+        // Une réussite pendant ce passage prouve que la configuration est bonne :
+        // refus propre à ce fichier, écarté jusqu'au prochain passage.
+        attempted.push(doc.id);
+        report.total += 1;
+        report.refused += 1;
+        continue;
       }
       attempted.push(doc.id);
       report.total += 1;
@@ -174,6 +194,7 @@ export async function runTextBackfill(options: { now?: Date; clock?: () => numbe
         continue;
       }
       consecutiveFailures = 0;
+      downloaded = true;
 
       if (file.buffer.length > TEXT_BACKFILL_MAX_FILE_SIZE) {
         // Taille réelle enregistrée (inconnue ou fausse en base) : le document sort de la sélection.
