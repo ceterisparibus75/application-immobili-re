@@ -19,6 +19,9 @@ vi.mock("@/lib/notification-preferences-server", () => ({
 
 import { GET } from "./route";
 
+/** reportError (Sentry, sans réseau en test) écrit aussi dans console.error : espionné. */
+const errorSpy = vi.spyOn(console, "error").mockImplementation(() => {});
+
 const d = (y: number, m: number, day: number) => new Date(y, m - 1, day);
 const key = (x: Date | null | undefined) =>
   x ? `${x.getFullYear()}-${String(x.getMonth() + 1).padStart(2, "0")}-${String(x.getDate()).padStart(2, "0")}` : null;
@@ -33,16 +36,31 @@ let deletions: Row[] = [];
 /** Locataires lus pour le titulaire d'une trace de suppression (relecture R14, M-2). */
 let tenants: Row[] = [];
 /** Membres de la société (UserSociety + User) ; le faux applique `where.user` (relecture R15). */
-type Membership = { userId: string; user: { email: string; firstName: string | null; lastName: string | null; dailyDigestEnabled?: boolean; isActive?: boolean } };
+type Membership = {
+  userId: string;
+  societyId?: string;
+  role?: string;
+  user: { email: string; firstName: string | null; lastName: string | null; dailyDigestEnabled?: boolean; isActive?: boolean };
+};
+/** Membres indexés par société (relecture R16) ; société par défaut « society-1 », rôle GESTIONNAIRE. */
 let memberships: Membership[] = [];
+type MembersWhere = { societyId?: string; role?: { in?: string[] }; user?: { dailyDigestEnabled?: boolean; isActive?: boolean } };
 
-/** Filtre `where.user` de la requête des destinataires (résumé quotidien, compte actif). */
-function membersMatching(where: { user?: { dailyDigestEnabled?: boolean; isActive?: boolean } } = {}): Membership[] {
+/** Filtre de la requête des destinataires : société, rôles, résumé quotidien, compte actif. */
+function membersMatching(where: MembersWhere = {}): Membership[] {
+  for (const k of Object.keys(where)) {
+    if (!["societyId", "role", "user"].includes(k)) throw new Error(`Filtre de membre non simulé : ${k}`);
+  }
+  if (!where.societyId) throw new Error("Requête des destinataires sans société");
+  const roles = where.role?.in;
+  if (!roles) throw new Error("Requête des destinataires sans rôles");
   const filter = where.user ?? {};
   for (const k of Object.keys(filter)) {
     if (!["dailyDigestEnabled", "isActive"].includes(k)) throw new Error(`Filtre utilisateur non simulé : ${k}`);
   }
   return memberships.filter((m) =>
+    (m.societyId ?? "society-1") === where.societyId &&
+    roles.includes(m.role ?? "GESTIONNAIRE") &&
     (filter.dailyDigestEnabled === undefined || (m.user.dailyDigestEnabled ?? false) === filter.dailyDigestEnabled) &&
     (filter.isActive === undefined || (m.user.isActive ?? true) === filter.isActive));
 }
@@ -156,14 +174,31 @@ function installFakeDb() {
     targets.forEach((r) => Object.assign(r, args.data));
     return { count: targets.length };
   }) as never);
-  (prismaMock.invoice.groupBy as unknown as Mock).mockImplementation((async (args: { where: Record<string, unknown> }) => {
-    const out = new Map<string, Date>();
+  (prismaMock.invoice.groupBy as unknown as Mock).mockImplementation((async (args: {
+    where: Record<string, unknown>;
+    _max?: unknown;
+    _min?: unknown;
+    _count?: unknown;
+  }) => {
+    const out = new Map<string, { max: Date; min: Date; count: number }>();
     for (const r of invoices.filter((x) => matches(x, args.where))) {
-      const end = r.periodEnd as Date;
       const k = r.leaseId as string;
-      if (!out.has(k) || end > out.get(k)!) out.set(k, end);
+      const cur = out.get(k);
+      const start = r.periodStart as Date;
+      const end = r.periodEnd as Date;
+      if (!cur) out.set(k, { max: end, min: start, count: 1 });
+      else {
+        cur.count++;
+        if (end > cur.max) cur.max = end;
+        if (start < cur.min) cur.min = start;
+      }
     }
-    return [...out].map(([leaseId, periodEnd]) => ({ leaseId, _max: { periodEnd } }));
+    return [...out].map(([leaseId, a]) => ({
+      leaseId,
+      ...(args._max ? { _max: { periodEnd: a.max } } : {}),
+      ...(args._min ? { _min: { periodStart: a.min } } : {}),
+      ...(args._count ? { _count: { _all: a.count } } : {}),
+    }));
   }) as never);
   prismaMock.$transaction.mockImplementation((async (fn: (tx: unknown) => Promise<unknown>) => {
     const held: Array<() => void> = [];
@@ -191,7 +226,7 @@ function installFakeDb() {
   }) as never);
   prismaMock.society.findUnique.mockResolvedValue({ name: "SCI Essai" } as never);
   memberships = [{ userId: "u1", user: { email: "gestion@example.org", firstName: "Gaëlle", lastName: "Gestion" } }];
-  prismaMock.userSociety.findMany.mockImplementation((async (args: { where?: { user?: { dailyDigestEnabled?: boolean; isActive?: boolean } } }) =>
+  prismaMock.userSociety.findMany.mockImplementation((async (args: { where?: MembersWhere }) =>
     membersMatching(args?.where)) as never);
 }
 
@@ -269,6 +304,7 @@ describe("generate-drafts — audit A516 à A520", () => {
     lockCalls = [];
     sendDraftsReadyEmail.mockReset();
     sendDraftsReadyEmail.mockResolvedValue({ success: true, error: undefined });
+    errorSpy.mockClear();
     installFakeDb();
   });
 
@@ -399,7 +435,8 @@ describe("generate-drafts — audit A516 à A520", () => {
     sendDraftsReadyEmail.mockImplementation((async (p: { to: string }) =>
       p.to === "ko@example.org" ? { success: false, error: "refus" } : { success: true, error: undefined }) as never);
     const first = await run(2026, 4, 20);
-    expect(first).toMatchObject({ created: 1, notified: 0, outcome: "partial" });
+    // Réussite partielle comptée (relecture R16) ; l'issue reste partielle.
+    expect(first).toMatchObject({ created: 1, notified: 1, outcome: "partial" });
     expect(created()[0]!.draftNotificationPendingAt).toBeInstanceOf(Date);
     for (let day = 21; day <= 26; day++) await run(2026, 4, day);
     const toOk = sendDraftsReadyEmail.mock.calls.filter((c) => (c[0] as { to: string }).to === "ok@example.org").length;
@@ -544,10 +581,11 @@ describe("generate-drafts — audit A516 à A520", () => {
     leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
     sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus simulé" });
     await run(2026, 11, 10);
-    expect(leases[0]!.rentCallNoticeKey ?? null).toBeNull();
+    // Envoi non abouti : clé en attente, jour du premier essai conservé (R16, « Limite de 7 jours »).
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^attente:2026-11-10\|sans-appel:/);
     await run(2026, 11, 11);
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(2);
-    expect(leases[0]!.rentCallNoticeKey).toEqual(expect.any(String));
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
   });
 
   it("R13 (I5) — annuel sans pièce entré en 2025 : l'année 2025 non facturée est signalée dès le premier passage", async () => {
@@ -663,9 +701,11 @@ describe("generate-drafts — audit A516 à A520", () => {
   // ── Relecture R14 (17/12/2026) ─────────────────────────────────────────────
 
   /** Gestionnaires de la société ; `digest` = résumé quotidien activé. */
-  function managers(...list: Array<{ id: string; email: string; digest: boolean; active?: boolean }>) {
+  function managers(...list: Array<{ id: string; email: string; digest: boolean; active?: boolean; societyId?: string; role?: string }>) {
     memberships = list.map((m) => ({
       userId: m.id,
+      societyId: m.societyId ?? "society-1",
+      role: m.role ?? "GESTIONNAIRE",
       user: { email: m.email, firstName: null, lastName: m.id, dailyDigestEnabled: m.digest, isActive: m.active ?? true },
     }));
   }
@@ -744,7 +784,7 @@ describe("generate-drafts — audit A516 à A520", () => {
     prefs.refused.add("u1");
     await run(2026, 12, 17);
     expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
-    expect(leases[0]!.rentCallNoticeKey ?? null).toBeNull();
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^attente:2026-12-17\|/);
   });
 
   it("R14-3 (I-2) — dernière pièce en juin et appel futur annulé (mars 2027) : juillet à novembre rattrapés, rien de doublé", async () => {
@@ -853,10 +893,10 @@ describe("generate-drafts — audit A516 à A520", () => {
     managers({ id: "u1", email: "a@example.org", digest: true }, { id: "u2", email: "b@example.org", digest: true });
     sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" }).mockResolvedValueOnce({ success: false, error: "refus" });
     await run(2026, 11, 10);
-    expect(leases[0]!.rentCallNoticeKey ?? null).toBeNull();
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^attente:/);
     await run(2026, 11, 11);
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(4);
-    expect(leases[0]!.rentCallNoticeKey).toEqual(expect.any(String));
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
   });
 
   it("R15 — compte désactivé : ni brouillons ni signalements", async () => {
@@ -864,6 +904,105 @@ describe("generate-drafts — audit A516 à A520", () => {
     managers({ id: "u1", email: "actif@example.org", digest: false }, { id: "u2", email: "inactif@example.org", digest: false, active: false });
     await run(2026, 12, 31);
     expect(sentTo().map((x) => x[0])).toEqual(["actif@example.org"]);
+  });
+
+
+  // ── Relecture R16 (17/12/2026) ─────────────────────────────────────────────
+
+  it("R16 (option a) — premier passage le 31/12 refusé pour le seul destinataire : le 01/01, brouillons ET signalement « sans appel » repartent", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 12, 31);
+    expect(created()).toHaveLength(4);
+    sendDraftsReadyEmail.mockClear();
+    await run(2027, 1, 1);
+    expect(sentTo()).toEqual([["gestion@example.org", 4, 1, 0]]);
+    expect(gapsSent()).toEqual([["sans-appel", "2026-01-01", "2026-09-30"]]);
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
+    // Une fois annoncés, plus de signalement ni de courriel.
+    sendDraftsReadyEmail.mockClear();
+    await run(2027, 1, 2);
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+  });
+
+  it("R16 (option a) — personne ne peut recevoir le 31/12 (préférence refusée) : signalement conservé, reçu le jour où le refus est levé", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    prefs.refused.add("u1");
+    await run(2026, 12, 31);
+    await run(2027, 1, 1);
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+    prefs.refused.clear();
+    await run(2027, 1, 2);
+    expect(sentTo()).toEqual([["gestion@example.org", 4, 1, 0]]);
+  });
+
+  it("R16 (option a) — seul destinataire au compte désactivé le 31/12 : signalement reçu par le gestionnaire ajouté ensuite", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    managers({ id: "u1", email: "ancien@example.org", digest: false, active: false });
+    await run(2026, 12, 31);
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+    managers({ id: "u2", email: "nouveau@example.org", digest: false });
+    await run(2027, 1, 1);
+    expect(sentTo()).toEqual([["nouveau@example.org", 4, 1, 0]]);
+    expect(gapsSent()).toEqual([["sans-appel", "2026-01-01", "2026-09-30"]]);
+  });
+
+  it("R16 — « Limite de 7 jours » : signalement « à générer à la main » repris 7 jours au plus, puis abandonné et signalé", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    for (let day = 10; day <= 17; day++) await run(2026, 11, day);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8); // du 10 au 17/11
+    await run(2026, 11, 18);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8); // abandon le 18/11
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
+    expect(errorSpy.mock.calls.some((c) => String(c[0]).includes("signalement-abandonne"))).toBe(true);
+    await run(2026, 11, 19);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+  });
+
+  it("R16 — « Limite de 7 jours » : suppression signalée « À vérifier » abandonnée sept jours après la suppression", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    await run(2026, 12, 17);
+    deleteAutoDraft("2027-01-01", new Date(2026, 11, 17, 15));
+    sendDraftsReadyEmail.mockReset();
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    for (let day = 18; day <= 24; day++) await run(2026, 12, day);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(7);
+    const last = await run(2026, 12, 25);
+    expect(last.errors.some((e: string) => e.includes("abandonné après 7 jours"))).toBe(true);
+    expect(deletions[0]!.noticeSentAt).toBeInstanceOf(Date);
+    await run(2026, 12, 26);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(7);
+  });
+
+  it("R16 — clé d'idempotence par société, jour, contenu et destinataire : stable le même jour, différente le lendemain", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    managers({ id: "u1", email: "a@example.org", digest: true }, { id: "u2", email: "b@example.org", digest: true });
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    await run(2026, 11, 10);
+    leases[0]!.rentCallNoticeKey = null; // même passage rejoué le même jour (fonction interrompue)
+    await run(2026, 11, 10);
+    await run(2026, 11, 11);
+    const keys = sendDraftsReadyEmail.mock.calls.map((c) => (c[0] as { idempotencyKey?: string }).idempotencyKey);
+    expect(keys.every((k) => typeof k === "string" && k.startsWith("mygestia-brouillons-"))).toBe(true);
+    expect(keys[0]).not.toBe(keys[1]); // a@ et b@
+    expect(keys[2]).toBe(keys[0]); // même jour, même contenu, même destinataire
+    expect(keys[4]).not.toBe(keys[0]); // lendemain
+  });
+
+  it("R16 — deux sociétés : chacune ses gestionnaires (faux indexé par société)", async () => {
+    leases = [
+      lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) }),
+      lease({ id: "lease-2", societyId: "society-2", paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) }),
+    ];
+    managers(
+      { id: "u1", email: "un@example.org", digest: true },
+      { id: "u2", email: "deux@example.org", digest: true, societyId: "society-2" },
+      { id: "u3", email: "lecteur@example.org", digest: false, role: "LECTEUR" },
+    );
+    await run(2026, 11, 10);
+    expect(sentTo().map((x) => x[0]).sort()).toEqual(["deux@example.org", "un@example.org"]);
   });
 
   it("Garde du filtre simulé : `not` sous ses différentes formes", () => {
@@ -883,9 +1022,15 @@ describe("generate-drafts — audit A516 à A520", () => {
       { userId: "a", user: { email: "a@x.org", firstName: null, lastName: null, dailyDigestEnabled: true } },
       { userId: "b", user: { email: "b@x.org", firstName: null, lastName: null } },
       { userId: "c", user: { email: "c@x.org", firstName: null, lastName: null, isActive: false } },
+      { userId: "d", societyId: "society-2", user: { email: "d@x.org", firstName: null, lastName: null } },
+      { userId: "e", role: "LECTEUR", user: { email: "e@x.org", firstName: null, lastName: null } },
     ];
-    expect(membersMatching({ user: { dailyDigestEnabled: false } }).map((m) => m.userId)).toEqual(["b", "c"]);
-    expect(membersMatching({ user: { isActive: true } }).map((m) => m.userId)).toEqual(["a", "b"]);
-    expect(() => membersMatching({ user: { role: "x" } as never })).toThrow();
+    const base = { societyId: "society-1", role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } };
+    expect(membersMatching({ ...base, user: { dailyDigestEnabled: false } }).map((m) => m.userId)).toEqual(["b", "c"]);
+    expect(membersMatching({ ...base, user: { isActive: true } }).map((m) => m.userId)).toEqual(["a", "b"]);
+    expect(membersMatching({ ...base, societyId: "society-2" }).map((m) => m.userId)).toEqual(["d"]);
+    expect(() => membersMatching({ ...base, user: { role: "x" } as never })).toThrow();
+    expect(() => membersMatching({ role: base.role })).toThrow();
+    expect(() => membersMatching({ societyId: "society-1" })).toThrow();
   });
 });

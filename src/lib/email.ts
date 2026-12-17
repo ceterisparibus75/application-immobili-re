@@ -349,6 +349,11 @@ async function updateProofSafely(update: () => Promise<void>): Promise<string | 
 export type SendMailOptions = {
   /** Tags Resend supplémentaires (renvoyés dans les événements du webhook). */
   tags?: Array<{ name: string; value: string }>;
+  /**
+   * Clé d'idempotence Resend (24 h) quand l'envoi n'a pas de preuve (la preuve
+   * fournit sinon la sienne) : un nouvel essai identique ne part pas deux fois.
+   */
+  idempotencyKey?: string;
 };
 
 /**
@@ -435,7 +440,11 @@ export async function sendMail(
             : {}),
           ...(tags.length > 0 ? { tags } : {}),
         },
-        ...(proofId ? [{ idempotencyKey: `mygestia-proof-${proofId}` }] : [])
+        ...(proofId
+          ? [{ idempotencyKey: `mygestia-proof-${proofId}` }]
+          : options?.idempotencyKey
+            ? [{ idempotencyKey: options.idempotencyKey }]
+            : [])
       )
     );
     const { data, error } = sendResult;
@@ -1287,6 +1296,8 @@ interface DraftsReadyEmailParams {
    * 16/12/2026, « Trace + avertissement ») : rubrique « À vérifier », une seule fois.
    */
   deleted?: Array<{ tenantName: string; lotLabel: string; from: Date; to: Date; deletedAt: Date }>;
+  /** Clé d'idempotence Resend (société, jour, contenu, destinataire — relecture R16). */
+  idempotencyKey?: string;
 }
 
 export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Promise<EmailResult> {
@@ -1358,7 +1369,8 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
       undefined,
       undefined,
       undefined,
-      params.societyId ?? null
+      params.societyId ?? null,
+      params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined
     );
   }
 
@@ -1404,7 +1416,8 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
     undefined,
     undefined,
     undefined,
-    params.societyId ?? null
+    params.societyId ?? null,
+    params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined
   );
 }
 

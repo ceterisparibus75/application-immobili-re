@@ -349,6 +349,18 @@ describe("sendDraftsReadyEmail — périodes à générer à la main (relecture 
     expect(sent.html).toContain("Partiellement facturées");
     expect(sent.html).not.toContain("Sans appel de loyer depuis plus de 3 mois");
   });
+
+  it("relecture R16 — la clé d'idempotence fournie part à Resend (alerte seule comme courriel avec brouillons) ; sans clé, aucun 2e argument", async () => {
+    await sendDraftsReadyEmail({ to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", drafts: [], gaps, idempotencyKey: "mygestia-brouillons-abc" });
+    await sendDraftsReadyEmail({
+      to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", idempotencyKey: "mygestia-brouillons-def",
+      drafts: [{ invoiceNumber: null, tenantName: "Locataire C", lotLabel: "Essai - Lot 3", dueDate: new Date(2027, 0, 1), totalTTC: 1200 }],
+    });
+    await sendDraftsReadyEmail({ to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", drafts: [], gaps });
+    expect(mockEmailsSend.mock.calls[0]![1]).toEqual({ idempotencyKey: "mygestia-brouillons-abc" });
+    expect(mockEmailsSend.mock.calls[1]![1]).toEqual({ idempotencyKey: "mygestia-brouillons-def" });
+    expect(mockEmailsSend.mock.calls[2]![1]).toBeUndefined();
+  });
 });
 
 describe("sendInvoiceEmail", () => {
