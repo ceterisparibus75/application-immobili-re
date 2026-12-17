@@ -28,6 +28,8 @@ let leases: Row[] = [];
 let exclusions: Row[] = [];
 /** Brouillons automatiques supprimés (RentCallDraftDeletion, décision du 16/12/2026). */
 let deletions: Row[] = [];
+/** Locataires lus pour le titulaire d'une trace de suppression (relecture R14, M-2). */
+let tenants: Row[] = [];
 let seq = 0;
 
 /** Égalité d'une valeur de colonne (dates comparées à l'instant près, NULL = absent). */
@@ -87,6 +89,8 @@ function installFakeDb() {
       const owner = leases.find((l) => l.id === x.leaseId);
       return { ...x, lease: owner ? { lot: owner.lot, tenant: owner.tenant } : null };
     })) as never);
+  prismaMock.tenant.findMany.mockImplementation((async (args: { where?: Record<string, unknown> }) =>
+    tenants.filter((t) => matches(t, args?.where))) as never);
   prismaMock.rentCallDraftDeletion.updateMany.mockImplementation((async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
     const targets = deletions.filter((x) => matches(x, args.where));
     targets.forEach((x) => Object.assign(x, args.data));
@@ -241,6 +245,7 @@ describe("generate-drafts — audit A516 à A520", () => {
     leases = [];
     exclusions = [];
     deletions = [];
+    tenants = [];
     seq = 0;
     barrier = null;
     locks.clear();
@@ -635,6 +640,100 @@ describe("generate-drafts — audit A516 à A520", () => {
     await run(2026, 12, 18);
     expect(created()).toEqual([]);
     expect(invoices.filter((i) => key(i.periodStart as Date) === "2027-01-01")).toHaveLength(1);
+  });
+
+
+  // ── Relecture R14 (17/12/2026) ─────────────────────────────────────────────
+
+  it("R14-1 (I-1) — aucun destinataire (tous au résumé quotidien) : la suppression reste à signaler, puis part quand un destinataire existe", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    await run(2026, 12, 17);
+    deleteAutoDraft("2027-01-01", new Date(2026, 11, 17, 15));
+    sendDraftsReadyEmail.mockClear();
+    const managers = await prismaMock.userSociety.findMany();
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never); // tous au résumé quotidien
+    await run(2026, 12, 18);
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+    expect(deletions[0]!.noticeSentAt).toBeNull();
+
+    prismaMock.userSociety.findMany.mockResolvedValue(managers as never);
+    await run(2026, 12, 19);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+    expect(deletedSent(0)).toEqual([["2027-01-01", "2027-01-31", "2026-12-17"]]);
+    expect(deletions[0]!.noticeSentAt).toBeInstanceOf(Date);
+  });
+
+  it("R14-2 (I-1) — aucun destinataire : la clé de signalement « à générer à la main » n'est pas consommée", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    prismaMock.userSociety.findMany.mockResolvedValue([] as never);
+    await run(2026, 12, 17);
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+    expect(leases[0]!.rentCallNoticeKey ?? null).toBeNull();
+  });
+
+  it("R14-3 (I-2) — dernière pièce en juin et appel futur annulé (mars 2027) : juillet à novembre rattrapés, rien de doublé", async () => {
+    leases = [lease()];
+    issued(d(2026, 6, 1), d(2026, 6, 30));
+    issued(d(2027, 3, 1), d(2027, 3, 31), { status: "ANNULEE" });
+    const body = await run(2026, 12, 17);
+    expect(summary().map((i) => i.periodStart)).toEqual([
+      "2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01", "2026-12-01", "2027-01-01",
+    ]);
+    expect(body.retroactive).toBe(6);
+    expect(gapsSent()).toEqual([]);
+    // Mars 2027, le moment venu, reste bloqué par la pièce annulée (garde de chevauchement).
+    for (const [m, day] of [[1, 17], [2, 14]] as const) await run(2027, m, day);
+    expect(summary().map((i) => i.periodStart)).toEqual([
+      "2026-07-01", "2026-08-01", "2026-09-01", "2026-10-01", "2026-11-01", "2026-12-01", "2027-01-01", "2027-02-01",
+    ]);
+  });
+
+  it("R14 (M-2) — « À vérifier » nomme le titulaire du brouillon supprimé, pas le titulaire actuel du bail", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    await run(2026, 12, 17);
+    deleteAutoDraft("2027-01-01", new Date(2026, 11, 17, 15));
+    tenants = [{ id: "tenant-1", entityType: "PERSONNE_MORALE", companyName: "Cédant SARL", firstName: null, lastName: null }];
+    leases[0]!.tenant = { entityType: "PERSONNE_MORALE", companyName: "Cessionnaire SAS", firstName: null, lastName: null };
+    sendDraftsReadyEmail.mockClear();
+    await run(2026, 12, 18);
+    const deleted = (sendDraftsReadyEmail.mock.calls[0]![0] as { deleted: Array<{ tenantName: string }> }).deleted;
+    expect(deleted.map((x) => x.tenantName)).toEqual(["Cédant SARL"]);
+  });
+
+  it("R14 (M-2) — titulaire de la trace introuvable : repli sur le titulaire actuel du bail", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    await run(2026, 12, 17);
+    deleteAutoDraft("2027-01-01", new Date(2026, 11, 17, 15));
+    sendDraftsReadyEmail.mockClear();
+    await run(2026, 12, 18);
+    const deleted = (sendDraftsReadyEmail.mock.calls[0]![0] as { deleted: Array<{ tenantName: string }> }).deleted;
+    expect(deleted.map((x) => x.tenantName)).toEqual(["Fictif"]);
+  });
+
+  it("R14 (M-4) — titulaire alterné chaque mois (deux brouillons par période) : 40 brouillons par transaction, la suite au passage suivant", async () => {
+    const histories = [];
+    for (let m = 0; m < 60; m++) {
+      histories.push({
+        tenantId: m % 2 === 0 ? "tenant-1" : "tenant-2",
+        startDate: m === 0 ? d(2020, 1, 1) : new Date(2022, 11 + m, 16),
+        endDate: new Date(2023, m, 16),
+        tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: null, lastName: m % 2 === 0 ? "Un" : "Deux" },
+      });
+    }
+    leases = [lease({ startDate: d(2020, 1, 1), tenantHistories: histories })];
+    issued(d(2022, 12, 1), d(2022, 12, 31));
+    const first = await run(2026, 12, 16);
+    expect(first.created).toBe(40);
+    expect(summary().slice(0, 2).map((i) => [i.periodStart, i.periodEnd])).toEqual([
+      ["2023-01-01", "2023-01-15"],
+      ["2023-01-16", "2023-01-31"],
+    ]);
+    const second = await run(2026, 12, 17);
+    expect(second.created).toBeGreaterThan(0);
+    expect(summary()[40]!.periodStart).toBe("2024-09-01");
   });
 
   it("Garde du filtre simulé : `not` sous ses différentes formes", () => {

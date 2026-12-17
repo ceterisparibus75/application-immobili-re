@@ -1065,6 +1065,16 @@ export async function updateInvoiceNote(
 }
 
 
+/** Suppression d'un brouillon automatique : attente du verrou du bail bornée (R14, M-3). */
+const DRAFT_DELETION_TRANSACTION_OPTIONS = { timeout: 15_000, maxWait: 5_000 };
+const DRAFT_DELETION_BUSY_MESSAGE =
+  "La génération automatique des appels de loyer est en cours pour ce bail, réessayez dans un instant.";
+
+/** Délai d'une transaction interactive dépassé (attente du verrou ou de la connexion) : code Prisma P2028. */
+function isTransactionTimeout(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2028";
+}
+
 /**
  * Supprime définitivement un brouillon de facture (hard delete).
  * Seul le statut BROUILLON est autorisé — une facture validée ne peut pas être supprimée.
@@ -1122,7 +1132,9 @@ export async function deleteDraftInvoice(
           },
         });
         return true;
-      });
+        // Relecture R14 (M-3) : attente bornée du verrou du bail (la tâche quotidienne
+        // peut le tenir jusqu'à 60 s) ; au-delà, message clair ci-dessous.
+      }, DRAFT_DELETION_TRANSACTION_OPTIONS);
       if (!deleted) return { success: false, error: "Seuls les brouillons peuvent être supprimés" };
     } else {
       await prisma.invoice.delete({ where: { id: invoiceId } });
@@ -1145,6 +1157,7 @@ export async function deleteDraftInvoice(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (isTransactionTimeout(error)) return { success: false, error: DRAFT_DELETION_BUSY_MESSAGE };
     console.error("[deleteDraftInvoice]", error);
     return { success: false, error: "Erreur lors de la suppression" };
   }

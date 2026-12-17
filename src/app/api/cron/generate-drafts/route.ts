@@ -89,6 +89,12 @@ type DraftGap = { tenantName: string; lotLabel: string; from: Date; to: Date; ki
 type LeaseNotice = { leaseId: string; previousKey: string | null; key: string; gaps: DraftGap[] };
 /** Transaction de création : jusqu'à 40 brouillons (relecture R13, I7). */
 const DRAFT_TRANSACTION_OPTIONS = { timeout: 60_000, maxWait: 10_000 };
+/**
+ * Brouillons créés au plus par bail et par transaction (relecture R14, M-4) : une
+ * période partagée entre titulaires donne plusieurs brouillons, 40 périodes peuvent
+ * donc en donner davantage. Au-delà, la suite est créée au passage suivant.
+ */
+const MAX_DRAFTS_PER_TRANSACTION = 40;
 
 /** Jours Paris non couverts de [from, to] par des pièces (premier et dernier), ou null. */
 function uncoveredRange(from: Date, to: Date, pieces: Array<{ start: Date; end: Date }>): { from: Date; to: Date } | null {
@@ -215,22 +221,26 @@ async function generateDraftInvoices() {
   // lieux ; pour un bail sans pièce ni exclusion, ni au-delà de 3 mois.
   const retroactiveFloor = addMonthsClamped(today, -RETROACTIVE_MONTHS);
   const leaseIds = activeLeases.map((l) => l.id);
+  // Relecture R14 (I-2) : une pièce, exclusion ou suppression tracée qui commence
+  // après l'horizon (ex. appel futur annulé) n'avance pas le point de départ ; la
+  // garde de chevauchement sous verrou évite tout doublon avec elle.
+  const historyWindow = { periodStart: { lt: addParisDays(horizon, 1) } };
   const [lastPieces, lastExclusions, lastDeletions] = leaseIds.length > 0
     ? await Promise.all([
         prisma.invoice.groupBy({
           by: ["leaseId"],
-          where: { leaseId: { in: leaseIds }, invoiceType: "APPEL_LOYER" },
+          where: { leaseId: { in: leaseIds }, invoiceType: "APPEL_LOYER", ...historyWindow },
           _max: { periodEnd: true },
         }),
         prisma.invoiceGenerationExclusion.groupBy({
           by: ["leaseId"],
-          where: { leaseId: { in: leaseIds } },
+          where: { leaseId: { in: leaseIds }, ...historyWindow },
           _max: { periodEnd: true },
         }),
         // Brouillon automatique supprimé (décision du 16/12/2026, « Trace + avertissement »).
         prisma.rentCallDraftDeletion.groupBy({
           by: ["leaseId"],
-          where: { leaseId: { in: leaseIds } },
+          where: { leaseId: { in: leaseIds }, ...historyWindow },
           _max: { periodEnd: true },
         }),
       ])
@@ -363,6 +373,7 @@ async function generateDraftInvoices() {
             let count = 0;
             const piecesByCycle = new Map<number, Array<{ start: Date; end: Date }>>();
             for (const draft of drafts) {
+              if (count >= MAX_DRAFTS_PER_TRANSACTION) break; // suite au passage suivant (R14, M-4)
               const cycleKey = draft.cycle.periodStart.getTime();
               let pieces = piecesByCycle.get(cycleKey);
               if (!pieces) {
@@ -552,6 +563,7 @@ async function notifyPendingDrafts(
     select: {
       id: true,
       societyId: true,
+      tenantId: true,
       periodStart: true,
       periodEnd: true,
       deletedAt: true,
@@ -563,6 +575,15 @@ async function notifyPendingDrafts(
       },
     },
   });
+  // Titulaire du brouillon supprimé (relecture R14, M-2), à défaut titulaire actuel du bail.
+  const deletionTenantIds = [...new Set((deletions ?? []).map((x) => x.tenantId).filter((id): id is string => !!id))];
+  const deletionTenants = deletionTenantIds.length > 0
+    ? await prisma.tenant.findMany({
+        where: { id: { in: deletionTenantIds } },
+        select: { id: true, entityType: true, companyName: true, firstName: true, lastName: true },
+      })
+    : [];
+  const deletionTenantById = new Map((deletionTenants ?? []).map((t) => [t.id, t]));
   const reservedDeletions = new Map<string, Array<(typeof deletions)[number]>>();
   for (const deletion of deletions ?? []) {
     const { count } = await prisma.rentCallDraftDeletion.updateMany({
@@ -617,7 +638,7 @@ async function notifyPendingDrafts(
     const societyDeletions = reservedDeletions.get(societyId) ?? [];
     const deletionIds = societyDeletions.map((x) => x.id);
     const deleted: DeletedDraft[] = societyDeletions.map((x) => ({
-      tenantName: tenantDisplayName(x.lease?.tenant),
+      tenantName: tenantDisplayName((x.tenantId ? deletionTenantById.get(x.tenantId) : undefined) ?? x.lease?.tenant),
       lotLabel: draftLotLabel(x.lease),
       from: x.periodStart,
       to: x.periodEnd,
@@ -643,6 +664,14 @@ async function notifyPendingDrafts(
         notifyErrors.push(
           `Société ${societyId}: courriel « Brouillons prêts » non envoyé à ${result.failures.length} destinataire(s) (${result.failures.join(" ; ")}) — nouvel essai au prochain passage`,
         );
+        continue;
+      }
+      if (result.recipients === 0) {
+        // Relecture R14 (I-1) : aucun destinataire (tous au résumé quotidien ou courriel
+        // refusé dans les préférences) — les signalements restent en attente
+        // (`rentCallNoticeKey`, `noticeSentAt` remis) ; les brouillons, eux, figurent
+        // au résumé quotidien. Choix des destinataires : décision attendue.
+        await release([], leaseNotices, deletionIds);
         continue;
       }
       if (result.sent > 0) notified++;
@@ -674,7 +703,7 @@ async function notifyManagersOfDrafts(
   gaps: DraftGap[] = [],
   resend = false,
   deleted: DeletedDraft[] = [],
-): Promise<{ sent: number; failures: string[] }> {
+): Promise<{ sent: number; failures: string[]; recipients: number }> {
   // Ne notifie que les gestionnaires qui n'ont PAS activé le digest quotidien
   // — sinon ils recevraient deux emails (celui-ci + le récap du matin).
   const [society, userSocieties] = await Promise.all([
@@ -688,7 +717,7 @@ async function notifyManagersOfDrafts(
       select: { userId: true, user: { select: { email: true, firstName: true, lastName: true } } },
     }),
   ]);
-  if (!society) return { sent: 0, failures: [] };
+  if (!society) return { sent: 0, failures: [], recipients: 0 };
   // Préférences (décision du 16/12/2026) : courriel « Brouillons prêts » refusable.
   const allowed = new Set(
     await filterRecipientsByPreference(userSocieties.map((us) => us.userId), "DRAFTS_READY", "email"),
@@ -699,7 +728,7 @@ async function notifyManagersOfDrafts(
     .filter((u): u is { email: string; firstName: string | null; lastName: string | null } =>
       Boolean(u?.email)
     );
-  if (recipients.length === 0) return { sent: 0, failures: [] };
+  if (recipients.length === 0) return { sent: 0, failures: [], recipients: 0 };
 
   const { sendDraftsReadyEmail } = await import("@/lib/email");
   let sent = 0;
@@ -723,5 +752,5 @@ async function notifyManagersOfDrafts(
       failures.push(err instanceof Error ? err.message : String(err));
     }
   }
-  return { sent, failures };
+  return { sent, failures, recipients: recipients.length };
 }
