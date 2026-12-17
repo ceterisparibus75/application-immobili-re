@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { isPublicRoute } from "./public-routes";
+import { isPublicRoute, shouldRedirectAppHostToWww } from "./public-routes";
 
 describe("isPublicRoute", () => {
   it.each([
@@ -65,5 +65,36 @@ describe("isPublicRoute", () => {
   it("routes de débogage : seulement si autorisées", () => {
     expect(isPublicRoute("/api/debug/x")).toBe(false);
     expect(isPublicRoute("/api/debug/x", { allowDebugRoutes: true })).toBe(true);
+  });
+});
+
+describe("shouldRedirectAppHostToWww", () => {
+  it.each([
+    "/blog",
+    "/blog/article",
+    "/aide",
+    "/aide/locatif",
+    "/pricing",
+    "/securite",
+    "/logiciel-gestion-locative",
+    "/llms.txt",
+  ])("%s sur app part vers www", (path) => {
+    expect(shouldRedirectAppHostToWww("app.mygestia.immo", path)).toBe(true);
+  });
+
+  it.each([
+    "/",
+    "/login",
+    "/signup",
+    "/dashboard",
+    "/portal",
+    "/api/auth/session",
+    "/blogueur",
+  ])("%s sur app reste sur app", (path) => {
+    expect(shouldRedirectAppHostToWww("app.mygestia.immo", path)).toBe(false);
+  });
+
+  it("ne redirige jamais depuis www", () => {
+    expect(shouldRedirectAppHostToWww("www.mygestia.immo", "/blog")).toBe(false);
   });
 });
