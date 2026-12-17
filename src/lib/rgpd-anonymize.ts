@@ -3,6 +3,7 @@ import { extractSocietyStoragePath } from "@/lib/society-storage";
 import { insuranceStoragePrefix, isTenantInsurancePath } from "@/lib/tenant-insurance";
 import { enqueueStorageDeletions, flushStorageDeletions } from "@/lib/rgpd-storage-deletion";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
+import { sanitizeStorageSegment, stripDiacritics } from "@/lib/storage-path";
 
 /**
  * Anonymisation RGPD d'un locataire (droit à l'effacement, purge de conservation).
@@ -87,57 +88,101 @@ export const ERASED_FILE_LABEL = "[fichier effacé]";
 
 /**
  * Termes à remplacer dans le journal d'audit à l'anonymisation d'un locataire (décision
- * « Preuve et journal » du 17/12/2026) : chemins et noms de fichiers effacés (le nom du
- * locataire y figure), puis son nom pour une personne physique (la raison sociale d'une personne
- * morale est conservée). Les plus longs d'abord (un chemin avant le nom qu'il contient) ;
- * termes trop courts (moins de 3 caractères) ou contenant un guillemet ou une barre oblique
- * inverse écartés, pour ne jamais casser le JSON.
+ * « Preuve et journal » du 17/12/2026, relectures R21 et R22) :
+ * - chemins et noms de fichiers effacés (le nom du locataire y figure) : chemins complets, leur
+ *   dernier segment, noms de fichiers des documents et des preuves (`fileNames`) ;
+ * - pour une personne physique, son nom sous chaque forme (« Alice Martin », « Martin Alice »),
+ *   sa variante sans accents (« Elodie Dupre ») et sa forme simplifiée des noms de fichiers
+ *   (`sanitizeStorageSegment` : « Alice_Martin ») ; la raison sociale d'une personne morale est
+ *   conservée.
+ * Les plus longs d'abord (un chemin avant le nom qu'il contient) ; termes trop courts (moins de
+ * 3 caractères) ou contenant un guillemet ou une barre oblique inverse écartés, pour ne jamais
+ * casser le JSON.
  */
 export function tenantTraceTerms(input: {
   isNaturalPerson: boolean;
   names: Array<string | null | undefined>;
   paths: Array<string | null | undefined>;
+  fileNames?: Array<string | null | undefined>;
 }): Array<{ term: string; replacement: string }> {
   const usable = (v: string | null | undefined): v is string => typeof v === "string" && v.trim().length >= 3 && !/["\\]/.test(v);
   const files = new Set<string>();
-  for (const path of input.paths.filter(usable)) {
+  for (const path of [...input.paths, ...(input.fileNames ?? [])].filter(usable)) {
     files.add(path.trim());
     const base = path.trim().split("/").pop();
     if (base && usable(base)) files.add(base);
   }
-  const terms = [...files].map((term) => ({ term, replacement: ERASED_FILE_LABEL }));
+  const terms = new Map<string, string>();
+  for (const file of files) terms.set(file, ERASED_FILE_LABEL);
   if (input.isNaturalPerson) {
-    for (const name of new Set(input.names.filter(usable).map((n) => n.trim()))) {
-      if (name !== ANONYMIZED_LABEL) terms.push({ term: name, replacement: ANONYMIZED_LABEL });
+    for (const raw of input.names.filter(usable)) {
+      const name = raw.trim().replace(/\s+/g, " ");
+      if (name === ANONYMIZED_LABEL) continue;
+      for (const form of [name, stripDiacritics(name), sanitizeStorageSegment(name)]) {
+        if (usable(form) && !terms.has(form)) terms.set(form, ANONYMIZED_LABEL);
+      }
     }
   }
-  return terms.sort((a, b) => b.term.length - a.term.length);
+  return [...terms].map(([term, replacement]) => ({ term, replacement })).sort((a, b) => b.term.length - a.term.length);
 }
 
 /**
+ * Caractères qui prolongent un mot : un terme n'est remplacé que s'il n'est ni précédé ni suivi
+ * de l'un d'eux. Le trait d'union en fait partie (« Saint-Martin », « Martin-Pêcheur » ne sont
+ * pas le nom « Martin ») ; le tiret bas n'en fait pas partie (« Lot_A1_Alice_Martin.pdf »
+ * contient la forme simplifiée « Alice_Martin »). Lettres accentuées comprises.
+ */
+const WORD_CHARS = "[:alnum:]À-ÖØ-öø-ÿ-";
+
+/** Expression PostgreSQL (syntaxe ARE) d'un terme entier : « Martinez » ne contient pas « Martin ». */
+export function wholeTermPattern(term: string): string {
+  return `(?<![${WORD_CHARS}])${escapePostgresRegex(term)}(?![${WORD_CHARS}])`;
+}
+
+/**
+ * Entités du journal d'audit qui désignent un objet du locataire (décision « Tous ses objets »
+ * de l'utilisateur, relecture R22), avec les identifiants de ses objets.
+ */
+export type TenantAuditTargets = Partial<Record<string, string[]>>;
+
+/**
  * Remplace les termes (`tenantTraceTerms`) dans le journal d'audit de la société, dans les seules
- * entrées qui concernent le locataire : sa fiche, ses baux, ses révisions, ses preuves d'envoi et
- * ses documents supprimés. Une entrée d'un autre locataire ou d'une autre société n'est jamais
- * touchée, même si elle contient le même nom. Même méthode que pour les adresses électroniques.
+ * entrées qui désignent un objet du locataire (`targets` : sa fiche, ses baux — cédés compris —,
+ * révisions, preuves, documents, factures et quittances, paiements, garanties, avenants…). Une
+ * entrée d'un autre locataire ou d'une autre société n'est jamais touchée, même si elle contient
+ * le même nom. Terme entier seulement (`wholeTermPattern`). Même méthode que pour les adresses.
  */
 export async function rewriteTenantTracesInAuditLog(
   tx: { $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number> },
   input: {
     societyId: string;
-    tenantId: string;
-    leaseIds: string[];
-    revisionIds: string[];
-    proofIds: string[];
-    documentIds: string[];
+    targets: TenantAuditTargets;
     terms: Array<{ term: string; replacement: string }>;
   }
 ): Promise<void> {
-  const { societyId, tenantId, leaseIds, revisionIds, proofIds, documentIds } = input;
-  for (const { term, replacement } of input.terms) {
-    const pattern = escapePostgresRegex(term);
-    const like = "%" + escapeLikeWildcards(term) + "%";
-    await tx.$executeRaw`UPDATE "AuditLog" SET "details" = regexp_replace("details"::text, ${pattern}, ${replacement}, 'gi')::jsonb WHERE "societyId" = ${societyId} AND "details" IS NOT NULL AND "details"::text ILIKE ${like} AND (("entity" = 'Tenant' AND "entityId" = ${tenantId}) OR ("entity" = 'Lease' AND "entityId" = ANY(${leaseIds})) OR ("entity" = 'RentRevision' AND "entityId" = ANY(${revisionIds})) OR ("entity" = 'EmailDeliveryProof' AND "entityId" = ANY(${proofIds})) OR ("entity" = 'Document' AND "entityId" = ANY(${documentIds})))`;
+  const entities: string[] = [];
+  const entityIds: string[] = [];
+  for (const [entity, ids] of Object.entries(input.targets)) {
+    for (const id of new Set(ids ?? [])) {
+      if (!id) continue;
+      entities.push(entity);
+      entityIds.push(id);
+    }
   }
+  if (entities.length === 0) return;
+  const { societyId } = input;
+  for (const { term, replacement } of input.terms) {
+    const pattern = wholeTermPattern(term);
+    const like = "%" + escapeLikeWildcards(term) + "%";
+    await tx.$executeRaw`UPDATE "AuditLog" SET "details" = regexp_replace("details"::text, ${pattern}, ${replacement}, 'gi')::jsonb WHERE "societyId" = ${societyId} AND "details" IS NOT NULL AND "details"::text ILIKE ${like} AND ("entity", "entityId") IN (SELECT t.entity, t.entity_id FROM unnest(${entities}::text[], ${entityIds}::text[]) AS t(entity, entity_id))`;
+  }
+}
+
+/** Valeur texte d'une clé du JSON d'une preuve, ou null. */
+function evidenceString(evidence: unknown, key: string): string | null {
+  if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) return null;
+  const value = (evidence as Record<string, unknown>)[key];
+  return typeof value === "string" ? value : null;
 }
 
 /** Échappe une valeur pour une expression régulière PostgreSQL (syntaxe ARE). */
@@ -242,9 +287,9 @@ export async function anonymizeTenant(
       kbisFileUrl: true,
       insuranceFileUrl: true,
       insuranceStoragePath: true,
-      secondaryContacts: { select: { email: true } },
-      mandataires: { select: { email: true } },
-      guarantees: { select: { guarantorIdUrl: true, deedFileUrl: true } },
+      secondaryContacts: { select: { id: true, email: true } },
+      mandataires: { select: { id: true, email: true } },
+      guarantees: { select: { id: true, guarantorIdUrl: true, deedFileUrl: true } },
       documentChecklist: { select: { fileUrl: true } },
     },
   });
@@ -277,7 +322,7 @@ export async function anonymizeTenant(
       versions: { none: {} },
       thirdPartyStatement: { is: null },
     },
-    select: { id: true, storagePath: true, fileUrl: true },
+    select: { id: true, storagePath: true, fileUrl: true, fileName: true },
   });
 
   // Courriers de révision envoyés au locataire (décision « Effacer le lien » de l'utilisateur du
@@ -298,21 +343,97 @@ export async function anonymizeTenant(
       where: { lease: { societyId, tenantId: tenant.id }, notificationFileUrl: { not: null } },
       select: { id: true, notificationFileUrl: true },
     })) ?? [];
+  // Relecture R22, m-2 : une révision de son bail peut avoir été envoyée au locataire précédent
+  // (bail repris par cession). Ne sont retenus que les courriers adressés à ce locataire : ceux
+  // de ses preuves et de ses documents, et ceux qu'aucune preuve ni aucun document d'un autre
+  // locataire ne désigne.
+  const ownLetterPaths = new Set(
+    storagePathsFrom(
+      [...tenantRevisionProofs.map((p) => p.attachmentStoragePath), ...deletableDocuments.flatMap((d) => [d.storagePath, d.fileUrl])],
+      societyId
+    )
+  );
+  const pathOfRevision = (r: { notificationFileUrl: string | null }) => storagePathsFrom([r.notificationFileUrl], societyId)[0];
+  const unclaimedPaths = [
+    ...new Set(revisionLetters.map(pathOfRevision).filter((path): path is string => !!path && !ownLetterPaths.has(path))),
+  ];
+  const lettersOfOthers = new Set<string>();
+  if (unclaimedPaths.length > 0) {
+    const [otherProofs, otherDocuments] = await Promise.all([
+      prisma.emailDeliveryProof.findMany({
+        where: { societyId, attachmentStoragePath: { in: unclaimedPaths }, tenantId: { not: tenant.id } },
+        select: { attachmentStoragePath: true, tenantId: true },
+      }),
+      prisma.document.findMany({
+        where: { societyId, storagePath: { in: unclaimedPaths }, tenantId: { not: tenant.id } },
+        select: { storagePath: true, tenantId: true },
+      }),
+    ]);
+    for (const p of otherProofs ?? []) if (p.tenantId && p.attachmentStoragePath) lettersOfOthers.add(p.attachmentStoragePath);
+    for (const d of otherDocuments ?? []) if (d.tenantId && d.storagePath) lettersOfOthers.add(d.storagePath);
+  }
+  const ownRevisionLetters = revisionLetters.filter((r) => {
+    const path = pathOfRevision(r);
+    return !path || !lettersOfOthers.has(path);
+  });
   const revisionLetterPaths = storagePathsFrom(
-    [
-      ...tenantRevisionProofs.map((p) => p.attachmentStoragePath),
-      ...deletableDocuments.flatMap((d) => [d.storagePath, d.fileUrl]),
-      ...revisionLetters.map((r) => r.notificationFileUrl),
-    ],
+    [...ownLetterPaths, ...ownRevisionLetters.map((r) => r.notificationFileUrl)],
     societyId
   ).filter((path) => path.startsWith(revisionLetterPrefix));
   // Révisions concernées par ce locataire (journal) : celles de ses baux et celles de ses preuves.
   const tenantRevisionIds = [
     ...new Set([
-      ...revisionLetters.map((r) => r.id),
+      ...ownRevisionLetters.map((r) => r.id),
       ...tenantRevisionProofs.map((p) => p.entityId).filter((id): id is string => Boolean(id)),
     ]),
   ];
+
+  // Objets du locataire dont les entrées du journal sont réécrites (décision « Tous ses objets »
+  // de l'utilisateur, relecture R22) : baux dont il est titulaire et baux qu'il a cédés
+  // (historique des titulaires), factures et quittances, paiements, garanties, avenants (d'un
+  // bail cédé : ceux qui prennent effet pendant qu'il en était titulaire), mandats SEPA,
+  // régularisations de solde, relances, documents, et pour ses baux : mouvements du dépôt,
+  // régularisations de charges, états des lieux, paliers et provisions.
+  const tenantHistory =
+    (await prisma.leaseTenantHistory.findMany({
+      where: { societyId, tenantId: tenant.id },
+      select: { leaseId: true, startDate: true, endDate: true },
+    })) ?? [];
+  const heldLeaseIds = tenantLeases.map((l) => l.id);
+  const formerLeaseIds = [...new Set(tenantHistory.map((h) => h.leaseId))].filter((id) => !heldLeaseIds.includes(id));
+  const byHeldLease = { leaseId: { in: heldLeaseIds }, lease: { societyId } };
+  const [tenantInvoices, tenantDocuments, amendments, sepaMandates, balanceAdjustments, reminders, deposits, chargeRegularizations, inspections, rentSteps, provisions] =
+    await Promise.all([
+      prisma.invoice.findMany({ where: { societyId, tenantId: tenant.id }, select: { id: true } }),
+      prisma.document.findMany({ where: { societyId, tenantId: tenant.id }, select: { id: true } }),
+      prisma.leaseAmendment.findMany({
+        where: { leaseId: { in: [...heldLeaseIds, ...formerLeaseIds] }, lease: { societyId } },
+        select: { id: true, leaseId: true, effectiveDate: true },
+      }),
+      prisma.sepaMandate.findMany({ where: { societyId, tenantId: tenant.id }, select: { id: true } }),
+      prisma.tenantBalanceAdjustment.findMany({ where: { societyId, tenantId: tenant.id }, select: { id: true } }),
+      prisma.reminder.findMany({ where: { tenantId: tenant.id, lease: { societyId } }, select: { id: true } }),
+      prisma.depositMovement.findMany({ where: byHeldLease, select: { id: true } }),
+      prisma.chargeRegularization.findMany({ where: { societyId, leaseId: { in: heldLeaseIds } }, select: { id: true } }),
+      prisma.inspection.findMany({ where: byHeldLease, select: { id: true } }),
+      prisma.leaseRentStep.findMany({ where: byHeldLease, select: { id: true } }),
+      prisma.chargeProvision.findMany({ where: byHeldLease, select: { id: true } }),
+    ]);
+  const invoiceIds = (tenantInvoices ?? []).map((i) => i.id);
+  const payments =
+    invoiceIds.length > 0
+      ? ((await prisma.payment.findMany({ where: { invoiceId: { in: invoiceIds } }, select: { id: true } })) ?? [])
+      : [];
+  const amendmentIds = (amendments ?? [])
+    .filter(
+      (a) =>
+        heldLeaseIds.includes(a.leaseId) ||
+        tenantHistory.some(
+          (h) => h.leaseId === a.leaseId && a.effectiveDate >= h.startDate && (!h.endDate || a.effectiveDate <= h.endDate)
+        )
+    )
+    .map((a) => a.id);
+  const ids = (rows: Array<{ id: string }> | null | undefined) => (rows ?? []).map((r) => r.id);
 
   const filePaths = storagePathsFrom(
     [
@@ -414,7 +535,12 @@ export async function anonymizeTenant(
         ...uniqueEmails.map((email) => ({ recipientEmail: { equals: escapeLikeWildcards(email), mode: "insensitive" as const } })),
       ],
     };
-    const proofs = await tx.emailDeliveryProof.findMany({ where: proofWhere, select: { id: true } });
+    // Noms de fichiers des preuves lus avant leur nettoyage (termes du journal, relecture R22).
+    const proofs =
+      (await tx.emailDeliveryProof.findMany({
+        where: proofWhere,
+        select: { id: true, leaseId: true, attachmentFileName: true, evidence: true },
+      })) ?? [];
     await tx.emailDeliveryProof.updateMany({
       where: proofWhere,
       data: { recipientEmail: anonymizedEmail, recipientName: null, htmlSnapshot: null },
@@ -434,29 +560,58 @@ export async function anonymizeTenant(
       });
     }
 
-    // Décision « Preuve et journal » de l'utilisateur du 17/12/2026 (relecture R21) : le nom du
-    // locataire figure dans le nom des fichiers joints. Ses preuves perdent les clés nominatives
-    // du JSON et le nom du fichier joint ; les empreintes restent intactes.
+    // Décision « Preuve et journal » de l'utilisateur du 17/12/2026 (relectures R21 et R22) : le
+    // nom du locataire figure dans le nom des fichiers joints. Ses preuves perdent les clés
+    // nominatives du JSON (s'il s'agit d'un objet JSON) et le nom du fichier joint ; les
+    // empreintes restent intactes.
     const tenantProofIds = proofs.map((p) => p.id);
     if (tenantProofIds.length > 0) {
-      await tx.$executeRaw`UPDATE "EmailDeliveryProof" SET "evidence" = CASE WHEN "evidence" IS NULL THEN NULL ELSE ("evidence"::jsonb - ${[...NOMINATIVE_EVIDENCE_KEYS]}::text[]) END, "attachmentFileName" = NULL WHERE "societyId" = ${societyId} AND "id" = ANY(${tenantProofIds})`;
+      await tx.$executeRaw`UPDATE "EmailDeliveryProof" SET "evidence" = CASE WHEN jsonb_typeof("evidence"::jsonb) = 'object' THEN ("evidence"::jsonb - ${[...NOMINATIVE_EVIDENCE_KEYS]}::text[]) ELSE "evidence" END, "attachmentFileName" = NULL WHERE "societyId" = ${societyId} AND "id" = ANY(${tenantProofIds})`;
     }
 
-    // Journal d'audit : nom du locataire et noms ou chemins de ses courriers remplacés, dans les
-    // seules entrées qui le concernent (sa fiche, ses baux, ses révisions, ses preuves, ses
-    // documents supprimés) ; aucune autre entrée n'est touchée.
+    // Journal d'audit : nom du locataire (toutes ses formes) et noms ou chemins de ses fichiers
+    // effacés remplacés, dans les seules entrées qui désignent un de ses objets ; aucune entrée
+    // d'un autre locataire ni d'une autre société n'est touchée.
+    const fullNames =
+      tenant.firstName && tenant.lastName
+        ? [`${tenant.firstName} ${tenant.lastName}`, `${tenant.lastName} ${tenant.firstName}`]
+        : [];
     const traceTerms = tenantTraceTerms({
       isNaturalPerson,
-      names: [tenant.displayName, tenant.firstName && tenant.lastName ? `${tenant.firstName} ${tenant.lastName}` : null, tenant.firstName && tenant.lastName ? `${tenant.lastName} ${tenant.firstName}` : null],
+      names: [tenant.displayName, ...fullNames, ...proofs.map((p) => evidenceString(p.evidence, "tenantName"))],
       paths: [...revisionLetterPaths, ...deletableDocuments.flatMap((d) => [d.storagePath, d.fileUrl])],
+      fileNames: [
+        ...deletableDocuments.map((d) => d.fileName),
+        ...proofs.flatMap((p) => [
+          p.attachmentFileName,
+          ...NOMINATIVE_EVIDENCE_KEYS.filter((key) => key !== "tenantName").map((key) => evidenceString(p.evidence, key)),
+        ]),
+      ],
     });
     await rewriteTenantTracesInAuditLog(tx, {
       societyId,
-      tenantId: tenant.id,
-      leaseIds: tenantLeases.map((l) => l.id),
-      revisionIds: tenantRevisionIds,
-      proofIds: tenantProofIds,
-      documentIds: deletableDocuments.map((d) => d.id),
+      targets: {
+        Tenant: [tenant.id],
+        Contact: contactsToAnonymize,
+        TenantContact: tenant.secondaryContacts.map((c) => c.id),
+        TenantMandataire: tenant.mandataires.map((m) => m.id),
+        Lease: [...heldLeaseIds, ...formerLeaseIds, ...proofs.map((p) => p.leaseId).filter((id): id is string => !!id)],
+        RentRevision: tenantRevisionIds,
+        EmailDeliveryProof: tenantProofIds,
+        Document: [...deletableDocuments.map((d) => d.id), ...ids(tenantDocuments)],
+        Invoice: invoiceIds,
+        Payment: ids(payments),
+        Guarantee: tenant.guarantees.map((g) => g.id),
+        LeaseAmendment: amendmentIds,
+        SepaMandate: ids(sepaMandates),
+        TenantBalanceAdjustment: ids(balanceAdjustments),
+        Reminder: ids(reminders),
+        DepositMovement: ids(deposits),
+        ChargeRegularization: ids(chargeRegularizations),
+        Inspection: ids(inspections),
+        LeaseRentStep: ids(rentSteps),
+        ChargeProvision: ids(provisions),
+      },
       terms: traceTerms,
     });
 

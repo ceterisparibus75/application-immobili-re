@@ -1,6 +1,7 @@
 const DIACRITICS_REGEX = /[\u0300-\u036f]/g;
 
-function stripDiacritics(value: string): string {
+/** « Élodie Dupré » → « Elodie Dupre » (lettres sans accents). */
+export function stripDiacritics(value: string): string {
   return value.normalize("NFD").replace(DIACRITICS_REGEX, "");
 }
 
