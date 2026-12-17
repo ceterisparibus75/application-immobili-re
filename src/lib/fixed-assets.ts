@@ -1,4 +1,4 @@
-import { getAccountingDateParts } from "@/lib/accounting-dates";
+import { getAccountingDateParts, isDateInFiscalYear } from "@/lib/accounting-dates";
 
 export type DepreciationScheduleInput = {
   depreciableBase: number;
@@ -237,6 +237,39 @@ export const SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE =
 /** Toast du bouton « Générer » (relecture R14) : court, l'explication est sur la fiche. */
 export const SERVICE_START_BEFORE_ACQUISITION_PLAN_SHORT_MESSAGE =
   "Dotation non générée : mise en service antérieure à l'acquisition. La fiche de l'immobilisation explique la marche à suivre.";
+
+/**
+ * Décision du 17/12/2026 « Refuser la création » : années des exercices CLOS
+ * dans lesquels tomberait une dotation du plan (jour de l'écriture =
+ * `depreciationEntryDate`, exercice qui couvre ce jour, bornes incluses — la
+ * règle de la génération). Une telle dotation ne pourrait jamais être passée
+ * en écriture, et l'exercice clos ne la réclamerait plus. Dotations de
+ * montant nul ignorées.
+ */
+export function closedFiscalYearsOfSchedule(
+  schedule: ReadonlyArray<{ periodEnd: Date; amount: number }>,
+  fiscalYears: ReadonlyArray<{ year: number; startDate: Date; endDate: Date; isClosed: boolean }>
+): number[] {
+  const years = new Set<number>();
+  for (const line of schedule) {
+    if (!(line.amount > 0)) continue;
+    const entryDate = depreciationEntryDate(line.periodEnd);
+    for (const fiscalYear of fiscalYears) {
+      if (fiscalYear.isClosed && isDateInFiscalYear(entryDate, fiscalYear)) years.add(fiscalYear.year);
+    }
+  }
+  return [...years].sort((a, b) => a - b);
+}
+
+export function closedFiscalYearCreationMessage(years: readonly number[]): string {
+  return (
+    `Le plan de cette immobilisation comporte des dotations dans un exercice clôturé (${years.join(", ")}) : ` +
+    "elles ne pourraient jamais être passées en écriture, la création est refusée. " +
+    "Si le bien était déjà en service pendant cet exercice, reprenez le bien avec l'expert-comptable " +
+    "(dotations des exercices clos à régulariser sur l'exercice ouvert) ; si sa mise en service est réellement " +
+    "postérieure à la clôture, indiquez cette date (mise en service postérieure à la clôture)."
+  );
+}
 
 /**
  * Dotation annuelle indicative du formulaire (audit A555, 16/12/2026) :

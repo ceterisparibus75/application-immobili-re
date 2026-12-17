@@ -282,10 +282,12 @@ describe("A365 — clôture d'un exercice décalé", () => {
     mockDepreciationCount();
 
     const checklist = await buildFiscalYearCloseChecklist(SOCIETY_ID, shifted.id, db);
-    const check = checklist?.checks.find((c) => c.key === "depreciation");
-    expect(check?.status).toBe("WARNING");
+    // Décision du 17/12/2026 : point bloquant distinct (relecture R15 : plus
+    // de redite au point « Amortissements postés »).
+    const check = checklist?.checks.find((c) => c.key === "depreciationPosting");
+    expect(check?.status).toBe("BLOCKING");
     expect(checklist?.unpostedDepreciations).toBe(1);
-    expect(check?.detail).toContain("1 amortissement(s) à poster");
+    expect(check?.detail).toContain("1 dotation(s) calculée(s) de l'exercice non passée(s) en écriture");
 
     // La génération rattache la dotation à ce même exercice (même règle).
     expect((await post()).success).toBe(true);

@@ -13,6 +13,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import { buildFiscalYearCloseChecklist } from "./accounting-shared";
 import { closeFiscalYear } from "./accounting-fiscal-years";
+import { createFixedAsset } from "./fixed-asset";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const VALID_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -33,6 +34,8 @@ function matching(where: Record<string, unknown>): Line[] {
     if (assetWhere.id?.in && !assetWhere.id.in.includes(line.assetId)) return false;
     if (where.status && where.status !== line.status) return false;
     if (where.journalEntryId === null && line.journalEntryId !== null) return false;
+    const amountWhere = where.amount as { gt?: number } | undefined;
+    if (amountWhere?.gt !== undefined && !(line.amount > amountWhere.gt)) return false;
     return true;
   });
 }
@@ -105,5 +108,114 @@ describe("décision du 17/12/2026 — dotations calculées non passées en écri
     expect(depreciation?.detail).toContain("la dotation n'est pas calculable et la clôture ne peut donc pas l'exiger");
     expect(depreciation?.detail).toContain("Avec l'expert-comptable");
     expect(depreciation?.links).toEqual([{ href: `/comptabilite/immobilisations/${INVERTED_ID}`, label: "Façade" }]);
+  });
+});
+
+describe("relecture R15 — dotation en attente de montant nul ou négatif", () => {
+  it("exclue du point bloquant (la génération la refuse)", async () => {
+    lines = [{ assetId: VALID_ID, name: "Toiture", status: "PLANNED", journalEntryId: null, amount: 0 }];
+    const checklist = await buildFiscalYearCloseChecklist(SOCIETY_ID, fy2026.id, prismaMock as never);
+    expect(checklist?.checks.find((c) => c.key === "depreciationPosting")?.status).toBe("PASS");
+    expect(checklist?.canClose).toBe(true);
+  });
+
+  it("le point « Amortissements postés » ne compte plus les dotations non passées (redite retirée)", async () => {
+    lines = [{ assetId: VALID_ID, name: "Toiture", status: "PLANNED", journalEntryId: null, amount: 1200 }];
+    const checklist = await buildFiscalYearCloseChecklist(SOCIETY_ID, fy2026.id, prismaMock as never);
+    const depreciation = checklist?.checks.find((c) => c.key === "depreciation");
+    expect(depreciation?.status).toBe("PASS");
+    expect(depreciation?.detail).not.toContain("à poster");
+  });
+});
+
+describe("décision du 17/12/2026 « Refuser la création » — dotation dans un exercice clos", () => {
+  const BUILDING_ID = "clh3x2z4k0002qh8g7z1y2v3v";
+  const ACCOUNT_213 = "clh3x2z4k0003qh8g7z1y2v3w";
+  const ACCOUNT_281 = "clh3x2z4k0004qh8g7z1y2v3x";
+  const ACCOUNT_681 = "clh3x2z4k0005qh8g7z1y2v3y";
+  const input = {
+    name: "Toiture",
+    category: "FACADE_TOITURE",
+    buildingId: BUILDING_ID,
+    assetAccountId: ACCOUNT_213,
+    depreciationAccountId: ACCOUNT_281,
+    expenseAccountId: ACCOUNT_681,
+    acquisitionDate: new Date("2026-03-01"),
+    serviceStartDate: new Date("2026-03-01"),
+    depreciableBase: 12000,
+    residualValue: 0,
+    durationMonths: 120,
+  } as const;
+  const fy2027 = { id: "fy27", year: 2027, isClosed: false, startDate: new Date("2027-01-01"), endDate: new Date("2027-12-31") };
+  let closed2026: boolean;
+  let closeCommitsWhileWaiting: boolean;
+
+  function rawSql(query: unknown): string {
+    const q = query as { sql?: string; strings?: string[] } | string[] | null;
+    if (Array.isArray(q)) return q.join("?");
+    return q?.sql ?? q?.strings?.join("?") ?? "";
+  }
+
+  beforeEach(() => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    closed2026 = false;
+    closeCommitsWhileWaiting = false;
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.accountingAccount.findMany.mockResolvedValue([
+      { id: ACCOUNT_213, code: "213100", type: "2" },
+      { id: ACCOUNT_281, code: "281310", type: "2" },
+      { id: ACCOUNT_681, code: "681100", type: "6" },
+    ] as never);
+    prismaMock.fixedAsset.create.mockResolvedValue({ id: VALID_ID } as never);
+    // Verrou partagé des exercices : la clôture concurrente (FOR UPDATE) se
+    // termine pendant l'attente — la lecture suivante voit l'exercice clos.
+    prismaMock.$queryRaw.mockImplementation((async (query: unknown) => {
+      if (rawSql(query).includes('FROM "FiscalYear"') && closeCommitsWhileWaiting) closed2026 = true;
+      return [];
+    }) as never);
+    prismaMock.fiscalYear.findMany.mockImplementation((async () => [
+      { ...fy2026, isClosed: closed2026 },
+      fy2027,
+    ]) as never);
+  });
+
+  function expectRefusal(result: { success: boolean; error?: string }) {
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("exercice clôturé (2026)");
+    expect(result.error).toContain("reprenez le bien avec l'expert-comptable");
+    expect(result.error).toContain("mise en service postérieure à la clôture");
+    expect(prismaMock.fixedAsset.create).not.toHaveBeenCalled();
+  }
+
+  it("(a) création pendant la clôture : attend le verrou de l'exercice, voit la clôture et refuse", async () => {
+    closeCommitsWhileWaiting = true;
+    const result = await createFixedAsset(SOCIETY_ID, input);
+    expectRefusal(result);
+    // Verrou FOR SHARE des exercices pris AVANT la lecture de leur état.
+    const lockIndex = prismaMock.$queryRaw.mock.calls.findIndex((call) => {
+      const sql = rawSql(call[0]);
+      return sql.includes('FROM "FiscalYear"') && sql.includes("FOR SHARE");
+    });
+    expect(lockIndex).toBeGreaterThanOrEqual(0);
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[lockIndex]).toBeLessThan(
+      prismaMock.fiscalYear.findMany.mock.invocationCallOrder[0]
+    );
+  });
+
+  it("(b) création après la clôture : refusée avec la marche à suivre", async () => {
+    closed2026 = true;
+    expectRefusal(await createFixedAsset(SOCIETY_ID, input));
+  });
+
+  it("exercices ouverts (ou pas encore créés) : création acceptée", async () => {
+    const result = await createFixedAsset(SOCIETY_ID, input);
+    expect(result.success).toBe(true);
+    expect(prismaMock.fixedAsset.create).toHaveBeenCalled();
+  });
+
+  it("mise en service postérieure à la clôture : aucune dotation dans l'exercice clos, création acceptée", async () => {
+    closed2026 = true;
+    const result = await createFixedAsset(SOCIETY_ID, { ...input, acquisitionDate: new Date("2027-01-15"), serviceStartDate: new Date("2027-01-15") });
+    expect(result.success).toBe(true);
   });
 });

@@ -361,9 +361,14 @@ export async function buildFiscalYearCloseChecklist(
     ? { ...activeAssetWhere, id: { notIn: invertedPlanAssetIds } }
     : activeAssetWhere;
 
+  // Montant > 0 (relecture R15) : une dotation de montant nul ou négatif est
+  // refusée par la génération (écriture déséquilibrée ou vide) ; elle ne peut
+  // pas être exigée. Contrôle en lecture seule :
+  // scripts/20261217_controle_dotations_montant_nul.sql.
   const unpostedDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       status: "PLANNED",
+      amount: { gt: 0 },
       fixedAsset: postableAssetWhere,
       ...depreciationPeriodWhere,
     },
@@ -376,6 +381,7 @@ export async function buildFiscalYearCloseChecklist(
     where: {
       status: "POSTED",
       journalEntryId: null,
+      amount: { gt: 0 }, // régénération refusée sinon (relecture R15)
       fixedAsset: postableAssetWhere,
       ...depreciationPeriodWhere,
     },
@@ -406,7 +412,7 @@ export async function buildFiscalYearCloseChecklist(
   const unpostedByAsset = new Map<string, { name: string; cents: number }>();
   if (unpostedDepreciations > 0) {
     const unpostedLines = (await db.fixedAssetDepreciationLine.findMany({
-      where: { status: "PLANNED", fixedAsset: postableAssetWhere, ...depreciationPeriodWhere },
+      where: { status: "PLANNED", amount: { gt: 0 }, fixedAsset: postableAssetWhere, ...depreciationPeriodWhere },
       select: { amount: true, fixedAsset: { select: { id: true, name: true } } },
     })) ?? [];
     for (const line of unpostedLines) {
@@ -540,20 +546,17 @@ export async function buildFiscalYearCloseChecklist(
       label: "Amortissements postés",
       status: orphanDepreciations > 0
         ? "BLOCKING"
-        : unpostedDepreciations === 0
-            && mismatchedDepreciations.length === 0
+        : mismatchedDepreciations.length === 0
             && exitedAssetDepreciations === 0
             && invertedPlanDepreciations === 0
           ? "PASS"
           : "WARNING",
+      // Dotations calculées non passées : comptées par le point bloquant
+      // « Dotations de l'exercice passées en écriture » (relecture R15 : plus
+      // de redite ici).
       detail: (orphanDepreciations > 0
         ? `${orphanDepreciations} dotation(s) marquée(s) comptabilisée(s) sans écriture : régénérez-les via Immobilisations`
-          + (unpostedDepreciations > 0 ? `, et ${unpostedDepreciations} amortissement(s) restent à poster` : "")
-        : unpostedDepreciations === 0
-          ? exitedAssetDepreciations > 0 || invertedPlanDepreciations > 0
-            ? "Toutes les dotations que l'application peut générer sont postées"
-            : "Toutes les dotations d'amortissement de l'exercice sont postées"
-          : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`)
+        : "Aucune dotation marquée comptabilisée sans écriture (les dotations à passer en écriture sont suivies au point « Dotations de l'exercice passées en écriture »)")
         + (mismatchedDepreciations.length > 0
           ? ` ; ${mismatchedDepreciations.length} écriture(s) de dotation ne correspondent plus au plan d'amortissement (${mismatchedDepreciations
               .slice(0, 10)
