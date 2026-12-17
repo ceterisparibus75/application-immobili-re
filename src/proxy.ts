@@ -40,7 +40,11 @@ export default auth(async (req) => {
 
   // Doublons app/www : les pages vitrine demandées sur app.mygestia.immo
   // partent en 308 vers www, l'hôte canonique (voir public-routes.ts).
-  if (shouldRedirectAppHostToWww(req.nextUrl.hostname, pathname)) {
+  const requestHostname =
+    req.headers.get("x-forwarded-host")?.split(",")[0]?.trim().split(":")[0] ??
+    req.headers.get("host")?.split(":")[0] ??
+    req.nextUrl.hostname;
+  if (shouldRedirectAppHostToWww(requestHostname, pathname)) {
     const url = req.nextUrl.clone();
     url.hostname = "www.mygestia.immo";
     return NextResponse.redirect(url, 308);
