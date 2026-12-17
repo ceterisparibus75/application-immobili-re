@@ -148,3 +148,40 @@ describe("revue R15 — document supprimé, version orpheline, document déjà l
     expect(prismaMock.document.update).not.toHaveBeenCalled();
   });
 });
+
+describe("décision A du 17/12/2026 — dernière version seule", () => {
+  const v2 = { id: "v2", societyId: "soc-1", storagePath: "documents/soc-1/v2.pdf", mimeType: "application/pdf", category: "bail", aiStatus: "pending", versionOf: "doc-1", versionNumber: 2 };
+  beforeEach(() => {
+    vi.clearAllMocks();
+    consumeAiQuota.mockResolvedValue(null);
+    prismaMock.document.findFirst.mockResolvedValue(v2 as never);
+  });
+
+  it("appel interne sur une version remplacée : ni lecture ni quota, plus « en cours »", async () => {
+    prismaMock.document.count.mockResolvedValue(1);
+    const result = await runDocumentAiReading("v2", undefined, { skipIfRead: true, skipIfSuperseded: true });
+    expect(result).toMatchObject({ ok: false, status: 409, code: "SUPERSEDED" });
+    expect(prismaMock.document.count).toHaveBeenCalledWith({
+      where: { versionOf: "doc-1", id: { not: "v2" }, deletedAt: null, versionNumber: { gt: 2 } },
+    });
+    expect(consumeAiQuota).not.toHaveBeenCalled();
+    expect(analyzeDocument).not.toHaveBeenCalled();
+    expect(prismaMock.document.updateMany).toHaveBeenCalledWith({ where: { id: "v2", aiStatus: "pending" }, data: { aiStatus: null } });
+  });
+
+  it("document d'origine : les versions sont cherchées sous son identifiant", async () => {
+    prismaMock.document.findFirst.mockResolvedValue({ ...v2, id: "doc-1", versionOf: null, versionNumber: 1 } as never);
+    prismaMock.document.count.mockResolvedValue(0);
+    download.mockResolvedValue({ data: null, error: { message: "absent" } });
+    await runDocumentAiReading("doc-1", undefined, { skipIfSuperseded: true });
+    expect(prismaMock.document.count).toHaveBeenCalledWith(expect.objectContaining({ where: expect.objectContaining({ versionOf: "doc-1" }) }));
+  });
+
+  it("demande manuelle : la version remplacée reste analysable", async () => {
+    prismaMock.document.count.mockResolvedValue(1);
+    download.mockResolvedValue({ data: null, error: { message: "absent" } });
+    await runDocumentAiReading("v2", "soc-1");
+    expect(prismaMock.document.count).not.toHaveBeenCalled();
+    expect(consumeAiQuota).toHaveBeenCalled();
+  });
+});
