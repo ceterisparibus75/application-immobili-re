@@ -301,6 +301,19 @@ export class InvoiceJournalEntryError extends Error {
   }
 }
 
+/**
+ * Orientation des lignes d'une facture dans son écriture de vente (règle
+ * unique, aussi lue par le reclassement des produits — audit A577).
+ *
+ * Signe des lignes conservé (audit A274, 18/12/2026) : une remise (ligne
+ * négative) d'une facture passe au débit du produit au lieu d'être ajoutée
+ * au crédit. Un avoir historique saisi en montants positifs est retourné
+ * en bloc (orientation −1) ; un avoir négatif l'est par ses propres signes.
+ */
+export function invoiceLineOrientation(invoice: { invoiceType: string; totalTTC: number }): 1 | -1 {
+  return invoice.invoiceType === "AVOIR" && invoice.totalTTC > 0 ? -1 : 1;
+}
+
 export async function createCustomerInvoiceJournalEntry(
   tx: AccountingClient,
   societyId: string,
@@ -355,11 +368,7 @@ export async function createCustomerInvoiceJournalEntry(
       : `${invoice.tenant.firstName ?? ""} ${invoice.tenant.lastName ?? ""}`.trim() || "Locataire";
   const piece = invoice.invoiceNumber;
   const isCreditNote = invoice.invoiceType === "AVOIR" || invoice.totalTTC < 0;
-  // Signe des lignes conservé (audit A274, 18/12/2026) : une remise (ligne
-  // négative) d'une facture passe au débit du produit au lieu d'être ajoutée
-  // au crédit. Un avoir historique saisi en montants positifs est retourné
-  // en bloc (orientation −1) ; un avoir négatif l'est par ses propres signes.
-  const orientation = invoice.invoiceType === "AVOIR" && invoice.totalTTC > 0 ? -1 : 1;
+  const orientation = invoiceLineOrientation(invoice);
   const totalTTC = roundCents(invoice.totalTTC) * orientation;
   const totalVAT = roundCents(invoice.totalVAT) * orientation;
 

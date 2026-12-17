@@ -2,6 +2,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import {
   classifyInvoiceLine,
   findNatureAccountCode,
+  invoiceLineOrientation,
   type InvoiceLineNature,
 } from "@/lib/accounting-automation";
 import { isDateInFiscalYear, toAccountingDateKey } from "@/lib/accounting-dates";
@@ -121,6 +122,9 @@ function fiscalYearOf(
  * - Le montant reclassé pour un libellé est plafonné à ce que l'écriture porte
  *   réellement au 706100 sous ce libellé (les lignes d'écriture reprennent le
  *   libellé de la ligne de facture) : une écriture déjà ventilée ne donne rien.
+ * - Chaque ligne garde son signe, orientée comme à la comptabilisation
+ *   (`invoiceLineOrientation`, A577) : une remise réduit le montant reclassé ;
+ *   une ligne dont le sens au 706100 contredit ce signe n'est pas déplacée.
  * - Seules les factures datées avant le 14/12/2026 (jour civil de Paris) sont
  *   traitées (A141).
  * - Le rapprochement entre ligne d'écriture et ligne de facture se fait par
@@ -190,7 +194,12 @@ export function computeRevenueReclassification(input: {
       });
     }
 
-    const isCreditNote = entry.invoice.invoiceType === "AVOIR" || entry.invoice.totalTTC < 0;
+    // Même orientation qu'à la comptabilisation (A577, audit du 17/12/2026) :
+    // le signe de chaque ligne est conservé. Une remise (ligne négative) est
+    // au débit du 706100 ; elle suit le loyer vers le compte cible. Avant, la
+    // valeur absolue la faisait écarter au contrôle de signe : 1 000 € étaient
+    // reclassés pour 900 € nets et 100 € restaient au débit du 706100.
+    const orientation = invoiceLineOrientation(entry.invoice);
     let invoiceAmount = 0;
 
     for (const invoiceLine of entry.invoice.lines) {
@@ -206,7 +215,7 @@ export function computeRevenueReclassification(input: {
       if (!target || target.code === RECLASSIFICATION_SOURCE_ACCOUNT) continue;
 
       const available = availableByLabel.get(invoiceLine.label) ?? 0;
-      const wanted = roundCents(Math.abs(invoiceLine.totalHT) * (isCreditNote ? -1 : 1));
+      const wanted = roundCents(invoiceLine.totalHT * orientation);
       if (available === 0 || wanted === 0 || Math.sign(available) !== Math.sign(wanted)) continue;
       const moved = Math.sign(wanted) * Math.min(Math.abs(wanted), Math.abs(available));
       availableByLabel.set(invoiceLine.label, roundCents(available - moved));
