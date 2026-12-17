@@ -6,8 +6,8 @@
  * - Les deux en ont une : tout ce qui est rattaché à la fiche de la source
  *   passe sur celle de la cible (`TENANT_CONTACT_MERGE_RELATIONS`, dans
  *   src/lib/merge-relations.ts : notes, interventions, baux suivis, relevés de
- *   tiers). Les notes libres de la source sont ajoutées à la suite de celles de
- *   la cible. L'adresse de la cible n'est jamais écrasée ; si elle n'en a pas,
+ *   tiers). Les notes libres non vides de la source sont toujours ajoutées à la
+ *   suite de celles de la cible, sous un en-tête. L'adresse de la cible n'est jamais écrasée ; si elle n'en a pas,
  *   celle de la source est reprise (les trois champs ensemble). La fiche de la
  *   source reste liée au locataire archivé, retirée de l'annuaire actif.
  *
@@ -67,7 +67,10 @@ export function planContactMerge(target: MergeableContact, source: MergeableCont
 
   const sourceNotes = source.notes?.trim() ?? "";
   const targetNotes = target.notes?.trim() ?? "";
-  const notesAppended = sourceNotes !== "" && !targetNotes.includes(sourceNotes);
+  // Toujours ajoutées sous l'en-tête, même si le texte figure déjà dans la
+  // cible (décision de l'utilisateur du 17/12/2026) ; seule une note vide ne
+  // l'est pas.
+  const notesAppended = sourceNotes !== "";
   if (notesAppended) {
     const header = `Notes reprises de la fiche « ${source.name} » (fusion de locataires) :`;
     data.notes = targetNotes === "" ? `${header}\n${sourceNotes}` : `${targetNotes}\n\n${header}\n${sourceNotes}`;

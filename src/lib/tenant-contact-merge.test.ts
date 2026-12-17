@@ -20,12 +20,18 @@ describe("planContactMerge (décision D1 du 17/12/2026)", () => {
     expect(plan.addressText).toBe("1 rue Source, 69001 Lyon");
   });
 
-  it("ajoute les notes libres de la source à la suite, une seule fois", () => {
+  it("ajoute toujours les notes libres de la source à la suite, même déjà contenues dans la cible", () => {
     const first = planContactMerge(fiche({ notes: "Cible" }), fiche({ name: "Source", notes: "Note source" }));
     expect(first.data.notes).toBe("Cible\n\nNotes reprises de la fiche « Source » (fusion de locataires) :\nNote source");
-    const again = planContactMerge(fiche({ notes: first.data.notes }), fiche({ name: "Source", notes: "Note source" }));
-    expect(again.notesAppended).toBe(false);
-    expect(again.data.notes).toBeUndefined();
+    const contained = planContactMerge(fiche({ notes: "Appeler avant 9h. RAS" }), fiche({ name: "Source", notes: "RAS" }));
+    expect(contained.notesAppended).toBe(true);
+    expect(contained.data.notes).toBe("Appeler avant 9h. RAS\n\nNotes reprises de la fiche « Source » (fusion de locataires) :\nRAS");
+  });
+
+  it("une note vide ou faite d'espaces n'est pas ajoutée", () => {
+    const plan = planContactMerge(fiche({ notes: "Cible" }), fiche({ notes: "   " }));
+    expect(plan.notesAppended).toBe(false);
+    expect(plan.data.notes).toBeUndefined();
   });
 
   it("sans notes ni adresse : rien à écrire", () => {

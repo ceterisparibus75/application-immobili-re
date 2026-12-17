@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { prismaMock } from "@/test/mocks/prisma";
+import { leaseHoldersForTests, prismaMock } from "@/test/mocks/prisma";
 
 const { getNextInvoiceNumber, sendDraftsReadyEmail } = vi.hoisted(() => ({
   getNextInvoiceNumber: vi.fn(),
@@ -96,6 +96,44 @@ describe("GET /api/cron/generate-drafts", () => {
         totalTTC: 1000,
       }),
     });
+  });
+
+  it("titulaire du bail changé pendant la génération (fusion de locataires) : aucun brouillon, bail compté en erreur", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([
+      {
+        id: "lease-1",
+        societyId: "society-1",
+        tenantId: "tenant-1",
+        startDate: new Date("2024-01-01T00:00:00.000Z"),
+        endDate: new Date("2033-01-01T00:00:00.000Z"),
+        paymentFrequency: "MENSUEL",
+        billingTerm: "A_ECHOIR",
+        currentRentHT: 1000,
+        vatApplicable: false,
+        vatRate: 20,
+        rentFreeMonths: 0,
+        progressiveRent: null,
+        rentSteps: [],
+        chargeProvisions: [],
+        lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } },
+        tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
+      },
+    ] as never);
+    // La fusion a rattaché le bail à un autre locataire entre la lecture et le verrou.
+    leaseHoldersForTests.set("lease-1", "tenant-conserve");
+
+    const response = await GET(
+      new Request("http://localhost/api/cron/generate-drafts", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    const body = await response.json();
+
+    expect(body).toMatchObject({ created: 0 });
+    expect(body.errors).toEqual([
+      "Bail lease-1: Le locataire de ce bail a changé pendant la génération (fusion de locataires ou changement de titulaire) : aucun appel n'a été créé pour ce bail. Relancez la génération.",
+    ]);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
   });
 
   describe("A77 : sortie programmée", () => {

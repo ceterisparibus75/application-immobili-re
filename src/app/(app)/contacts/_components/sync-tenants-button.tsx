@@ -36,17 +36,24 @@ type Review = {
   changed: boolean;
 };
 
-type Totals = Pick<SyncTenantsToContactsResult, "created" | "replaced" | "kept" | "deactivated"> & { aligned: number };
+type Totals = Pick<SyncTenantsToContactsResult, "created" | "replaced" | "kept" | "deactivated"> & {
+  aligned: number;
+  /** Fiches cochées dont le locataire a été fusionné ou archivé entre-temps. */
+  noLongerLinked: string[];
+};
 
-const ZERO: Totals = { created: 0, replaced: 0, kept: 0, deactivated: 0, aligned: 0 };
+const ZERO: Totals = { created: 0, replaced: 0, kept: 0, deactivated: 0, aligned: 0, noLongerLinked: [] };
 
 function addTotals(totals: Totals, data: SyncTenantsToContactsResult): Totals {
   return {
     created: totals.created + data.created,
     replaced: totals.replaced + data.replaced,
-    kept: totals.kept + data.kept,
+    // Toutes les fiches gardées sont renvoyées à chaque réponse : le serveur
+    // donne le total, à ne pas additionner d'une réponse à l'autre.
+    kept: data.kept,
     deactivated: totals.deactivated + data.deactivated,
     aligned: totals.aligned + (data.updated - data.replaced),
+    noLongerLinked: [...totals.noLongerLinked, ...(data.noLongerLinked ?? []).map((c) => c.name)],
   };
 }
 
@@ -63,6 +70,9 @@ function syncSummaryText(t: Totals): string | null {
     t.kept > 0 ? `${t.kept} gardée${s(t.kept)} telle${s(t.kept)} quelle${s(t.kept)}` : null,
     t.deactivated > 0
       ? `${t.deactivated} retirée${s(t.deactivated)} de l'annuaire (locataire${s(t.deactivated)} archivé${s(t.deactivated)})`
+      : null,
+    t.noLongerLinked.length > 0
+      ? `${t.noLongerLinked.length} fiche${s(t.noLongerLinked.length)} cochée${s(t.noLongerLinked.length)} non modifiée${s(t.noLongerLinked.length)} car plus liée${s(t.noLongerLinked.length)} à un locataire actif (fusionné ou archivé entre-temps) : ${t.noLongerLinked.join(", ")}`
       : null,
   ].filter((p): p is string => p !== null);
   return parts.length === 0 ? null : parts.join(", ");
