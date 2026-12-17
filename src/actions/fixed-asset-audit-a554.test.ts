@@ -43,6 +43,31 @@ const input = {
 
 afterEach(() => cleanup());
 
+// Définition commune des deux dates.
+function expectDefinition(message: string | undefined) {
+  expect(message).toContain("date de réception ou de transfert du bien");
+  expect(message).toContain("procès-verbal de réception");
+  expect(message).toContain("préremplie depuis la facture");
+}
+// Création : quoi faire et l'exemple, cohérent avec la définition (relecture R14).
+function expectExplanatory(message: string | undefined) {
+  expectDefinition(message);
+  expect(message).toContain("corrigez l'une des deux dates");
+  expect(message).toContain("réceptionnés le 15/11 et facturés le 10/12");
+  expect(message).toContain("indiquez la date d'acquisition réelle (date de transfert, souvent la réception");
+  expect(message).not.toContain("reportez la mise en service");
+}
+// Plan déjà enregistré : pas de « corrigez » (les dates ne se modifient pas),
+// marche à suivre avec l'expert-comptable (relecture R14).
+function expectPlanProcedure(message: string | undefined) {
+  expectDefinition(message);
+  expect(message).not.toContain("corrigez");
+  expect(message).toContain("ne se modifient pas dans l'application");
+  expect(message).toContain("expert-comptable");
+  expect(message).toContain("ne reprenez pas les montants du plan, calculés depuis une date erronée");
+}
+
+
 describe("A554 — aucune dotation avant l'acquisition", () => {
   it("création refusée : mise en service (01/01/2026) avant l'acquisition (01/01/2027), rien n'est créé", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
@@ -115,6 +140,11 @@ describe("A554 — aucune dotation avant l'acquisition", () => {
     expect(() =>
       buildFixedAssetDisposalPlan({ asset: { ...input }, lines: [], disposalDate: new Date("2027-03-15") })
     ).toThrow(/précède la date d'acquisition/);
+    try {
+      buildFixedAssetDisposalPlan({ asset: { ...input }, lines: [], disposalDate: new Date("2027-03-15") });
+    } catch (error) {
+      expectPlanProcedure((error as Error).message);
+    }
   });
 
   it("formulaire : chronologie inversée signalée et envoi bloqué", () => {
@@ -144,7 +174,12 @@ describe("relecture R13 — plan déjà enregistré à chronologie inversée", (
       const assetWhere = (where.fixedAsset ?? {}) as { id?: { in?: string[]; notIn?: string[] }; status?: { in?: string[] } };
       if (assetWhere.status?.in) return 0; // actifs sortis
       if (assetWhere.id?.notIn?.includes(ASSET_ID)) return 0;
-      if (assetWhere.id?.in) return assetWhere.id.in.includes(ASSET_ID) ? 2 : 0;
+      if (assetWhere.id?.in) {
+        if (!assetWhere.id.in.includes(ASSET_ID)) return 0;
+        if (where.status === "PLANNED") return 1;
+        if (where.status === "POSTED" && where.journalEntryId === null) return 1;
+        return 0;
+      }
       if (where.status === "PLANNED") return 1;
       if (where.status === "POSTED" && where.journalEntryId === null) return 1;
       return 0;
@@ -156,9 +191,13 @@ describe("relecture R13 — plan déjà enregistré à chronologie inversée", (
     expect(check?.status).toBe("WARNING");
     expect(checklist?.canClose).toBe(true);
     expect(checklist?.unpostedDepreciations).toBe(0);
-    expect(check?.detail).toContain("2 dotation(s) non générée(s) pour Rénovation toiture");
+    // Relecture R14 : les deux comptages sont distincts et nommés exactement.
+    expect(check?.detail).toContain("Rénovation toiture : 1 dotation(s) prévue(s) non générée(s) et 1 dotation(s) marquée(s) comptabilisée(s) sans écriture");
+    expect(check?.detail).not.toContain("2 dotation(s)");
+    expect(check?.detail).toContain("ne reprenez pas les montants du plan, calculés depuis une date erronée");
     expect(check?.detail).toContain("précède la date d'acquisition");
-    expect(check?.detail).toContain("à régulariser avec l'expert-comptable");
+    expect(check?.detail).toContain("Plan à régulariser");
+    expect(check?.detail).toContain("Avec l'expert-comptable");
     expect(check?.detail).not.toContain("à poster via Immobilisations");
     expect(check?.detail).not.toContain("régénérez-les");
   });
@@ -174,14 +213,6 @@ describe("relecture R13 — plan déjà enregistré à chronologie inversée", (
 describe("décision du 16/12/2026 « Message explicatif » — mise en service antérieure à l'acquisition", () => {
   // Le message explique la mise en service (réception ou transfert, procès-verbal),
   // l'acquisition préremplie depuis la facture, dit quoi faire et donne l'exemple.
-  function expectExplanatory(message: string | undefined) {
-    expect(message).toContain("date de réception ou de transfert du bien");
-    expect(message).toContain("procès-verbal de réception");
-    expect(message).toContain("préremplie depuis la facture");
-    expect(message).toContain("corrigez l'une des deux dates");
-    expect(message).toContain("réceptionnés le 15/11 et facturés le 10/12");
-  }
-
   it("création refusée avec le message explicatif", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
@@ -190,7 +221,7 @@ describe("décision du 16/12/2026 « Message explicatif » — mise en service a
     expectExplanatory(result.error);
   });
 
-  it("génération refusée avec le message explicatif", async () => {
+  it("génération refusée : définition des dates et marche à suivre, sans « corrigez »", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     const [line] = buildLinearDepreciationSchedule(input);
     prismaMock.fixedAsset.findFirst.mockResolvedValue({
@@ -204,7 +235,7 @@ describe("décision du 16/12/2026 « Message explicatif » — mise en service a
     } as never);
     const result = await postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 });
     expect(result.success).toBe(false);
-    expectExplanatory(result.error);
+    expectPlanProcedure(result.error);
   });
 
   it("formulaire : message explicatif sous le champ et date d'acquisition préremplie depuis la facture signalée", () => {
@@ -222,8 +253,10 @@ describe("décision du 16/12/2026 « Message explicatif » — mise en service a
       accountingAccount: null,
     };
     render(React.createElement(FixedAssetForm, { societyId: SOCIETY_ID, buildings: [], accounts: [], supplierInvoice: invoice }));
-    expect(screen.getByText("Préremplie depuis la facture : à vérifier")).toBeTruthy();
+    // Les deux dates sont préremplies depuis la facture (relecture R14).
+    expect(screen.getAllByText("Préremplie depuis la facture : à vérifier")).toHaveLength(2);
     fireEvent.change(document.getElementById("serviceStartDate")!, { target: { value: "2026-11-15" } });
+    expect(screen.getAllByText("Préremplie depuis la facture : à vérifier")).toHaveLength(1);
     expectExplanatory(screen.getByRole("alert").textContent ?? undefined);
     // Date corrigée par l'utilisateur : l'indication disparaît.
     fireEvent.change(document.getElementById("acquisitionDate")!, { target: { value: "2026-11-15" } });

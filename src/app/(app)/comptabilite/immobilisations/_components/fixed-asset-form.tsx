@@ -129,10 +129,12 @@ export function FixedAssetForm({
     findAccountByPrefix(depreciationAccounts, initialPreset.depreciationAccountPrefix)
   );
   const [expenseAccountId, setExpenseAccountId] = useState(findAccountByPrefix(expenseAccounts, "681"));
-  // Date d'acquisition préremplie depuis la facture (décision du 16/12/2026) :
-  // signalée à côté du champ tant qu'elle n'a pas été changée — la date de
-  // facture peut suivre la réception du bien.
+  // Dates d'acquisition et de mise en service préremplies depuis la facture
+  // (décision du 16/12/2026, relecture R14) : chacune est signalée à côté de
+  // son champ tant qu'elle n'a pas été changée — la date de facture peut
+  // suivre la réception du bien.
   const prefilledAcquisitionDate = supplierInvoice?.invoiceDate ? toInputDate(supplierInvoice.invoiceDate) : null;
+  const prefilledServiceStartDate = prefilledAcquisitionDate;
   const [acquisitionDate, setAcquisitionDate] = useState(toInputDate(supplierInvoice?.invoiceDate));
   const [serviceStartDate, setServiceStartDate] = useState(toInputDate(supplierInvoice?.invoiceDate));
   const [depreciableBase, setDepreciableBase] = useState(invoiceBase > 0 ? String(invoiceBase) : "");
@@ -303,7 +305,10 @@ export function FixedAssetForm({
           </div>
           <div>
             <Label htmlFor="serviceStartDate">Date de mise en service *</Label>
-            <Input id="serviceStartDate" type="date" value={serviceStartDate} aria-invalid={chronologyError ? true : undefined} aria-describedby={chronologyError ? "fixed-asset-chronology" : undefined} onChange={(event) => setServiceStartDate(event.target.value)} />
+            <Input id="serviceStartDate" type="date" value={serviceStartDate} aria-invalid={chronologyError ? true : undefined} aria-describedby={[chronologyError ? "fixed-asset-chronology" : null, prefilledServiceStartDate && serviceStartDate === prefilledServiceStartDate ? "fixed-asset-service-start-prefill" : null].filter(Boolean).join(" ") || undefined} onChange={(event) => setServiceStartDate(event.target.value)} />
+            {prefilledServiceStartDate && serviceStartDate === prefilledServiceStartDate && (
+              <p id="fixed-asset-service-start-prefill" className="mt-1 text-xs text-warning">Préremplie depuis la facture : à vérifier</p>
+            )}
             {chronologyError && (
               <p id="fixed-asset-chronology" role="alert" className="mt-1 text-sm text-destructive">{chronologyError}</p>
             )}

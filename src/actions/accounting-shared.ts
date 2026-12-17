@@ -5,7 +5,11 @@ import type { Prisma } from "@/generated/prisma/client";
 import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
 import { findNonCompliantEntries } from "@/lib/entry-integrity";
-import { depreciationLinesInFiscalYearWhere, isServiceStartBeforeAcquisition } from "@/lib/fixed-assets";
+import {
+  depreciationLinesInFiscalYearWhere,
+  isServiceStartBeforeAcquisition,
+  SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE,
+} from "@/lib/fixed-assets";
 import {
   DEPRECIATION_LINE_TO_POST_WHERE,
   depreciationEntryDiffers,
@@ -373,15 +377,24 @@ export async function buildFiscalYearCloseChecklist(
     },
   }) ?? 0;
 
-  const invertedPlanDepreciations = invertedPlanAssetIds.length > 0
-    ? await db.fixedAssetDepreciationLine.count({
-        where: {
-          fixedAsset: { societyId, id: { in: invertedPlanAssetIds } },
-          ...DEPRECIATION_LINE_TO_POST_WHERE,
-          ...depreciationPeriodWhere,
-        },
-      }) ?? 0
-    : 0;
+  // Deux comptages distincts (relecture R14) : dotations prévues, et
+  // dotations « POSTED » dont l'écriture n'existe plus.
+  const invertedPlanWhere = { societyId, id: { in: invertedPlanAssetIds } };
+  const [invertedPlanPlanned, invertedPlanOrphans] = invertedPlanAssetIds.length > 0
+    ? await Promise.all([
+        db.fixedAssetDepreciationLine.count({
+          where: { status: "PLANNED", fixedAsset: invertedPlanWhere, ...depreciationPeriodWhere },
+        }),
+        db.fixedAssetDepreciationLine.count({
+          where: { status: "POSTED", journalEntryId: null, fixedAsset: invertedPlanWhere, ...depreciationPeriodWhere },
+        }),
+      ])
+    : [0, 0];
+  const invertedPlanDepreciations = (invertedPlanPlanned ?? 0) + (invertedPlanOrphans ?? 0);
+  const invertedPlanParts = [
+    (invertedPlanPlanned ?? 0) > 0 ? `${invertedPlanPlanned} dotation(s) prévue(s) non générée(s)` : null,
+    (invertedPlanOrphans ?? 0) > 0 ? `${invertedPlanOrphans} dotation(s) marquée(s) comptabilisée(s) sans écriture` : null,
+  ].filter(Boolean);
 
   // Dotations de l'exercice non passées sur un actif sorti : la génération est
   // refusée, la régularisation se fait avec l'expert-comptable. Avertissement.
@@ -530,10 +543,10 @@ export async function buildFiscalYearCloseChecklist(
           ? ` ; ${exitedAssetDepreciations} dotation(s) d'un actif sorti : dotation à régulariser avec l'expert-comptable (sortie enregistrée sans le parcours de sortie de la fiche)`
           : "")
         + (invertedPlanDepreciations > 0
-          ? ` ; ${invertedPlanDepreciations} dotation(s) non générée(s) pour ${invertedPlanAssets
+          ? ` ; ${invertedPlanAssets
               .slice(0, 10)
               .map((asset) => asset.name)
-              .join(", ")}${invertedPlanAssets.length > 10 ? "…" : ""} : la date de mise en service précède la date d'acquisition, l'application ne génère ni dotation ni sortie pour ce plan. Plan à régulariser avec l'expert-comptable : vérifiez les deux dates sur la facture et le procès-verbal de réception ; la dotation due (aucune avant le mois d'acquisition) se saisit au journal en opérations diverses (681 / 28). Ces dotations ne bloquent pas la clôture`
+              .join(", ")}${invertedPlanAssets.length > 10 ? "…" : ""} : ${invertedPlanParts.join(" et ")} — la date de mise en service précède la date d'acquisition, l'application ne génère ni dotation ni sortie pour ce plan. Plan à régulariser : ${SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE} Ces dotations ne bloquent pas la clôture`
           : "")
         + (regularizedDisposals > 0
           ? ` ; ${regularizedDisposals} sortie(s) d'immobilisation enregistrée(s) dans l'application : dotation jusqu'à la sortie comptabilisée`

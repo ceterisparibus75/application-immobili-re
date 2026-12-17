@@ -198,26 +198,45 @@ export function isServiceStartBeforeAcquisition(input: { acquisitionDate: Date; 
 }
 
 /**
- * Explication commune des messages de chronologie (décision du 16/12/2026
- * « Message explicatif ») : ce que sont les deux dates, ce qu'il faut faire,
- * et un exemple. Le refus strict reste en place.
+ * Messages de chronologie (décision du 16/12/2026 « Message explicatif » ;
+ * relecture R14 du 17/12/2026). Le refus strict reste en place.
+ * - Définition des deux dates : commune à tous les messages.
+ * - « Corrigez l'une des deux dates » et l'exemple : refus à la CRÉATION
+ *   seulement (les dates d'un plan enregistré ne se modifient pas dans
+ *   l'application). L'exemple suit la définition : on indique la date
+ *   d'acquisition réelle, jamais une mise en service reportée.
+ * - Plan déjà enregistré (génération, sortie, fiche, clôture) : marche à
+ *   suivre avec l'expert-comptable.
  */
-export const SERVICE_START_BEFORE_ACQUISITION_EXPLANATION =
+export const SERVICE_START_AND_ACQUISITION_DATES_DEFINITION =
   "La date de mise en service est la date de réception ou de transfert du bien (procès-verbal de réception) ; " +
-  "la date d'acquisition, souvent préremplie depuis la facture, peut lui être postérieure. " +
+  "la date d'acquisition, souvent préremplie depuis la facture, peut lui être postérieure.";
+
+const SERVICE_START_BEFORE_ACQUISITION_CORRECTION =
   "Pour enregistrer le plan, corrigez l'une des deux dates. Exemple : des travaux réceptionnés le 15/11 et facturés le 10/12 " +
   "donnent une acquisition préremplie au 10/12, après la mise en service du 15/11 : indiquez la date d'acquisition réelle " +
-  "(le 15/11 si le bien vous a été transféré à la réception), ou reportez la mise en service au 10/12.";
+  "(date de transfert, souvent la réception : ici le 15/11).";
+
+export const SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE =
+  "Les dates d'une immobilisation déjà enregistrée ne se modifient pas dans l'application. Avec l'expert-comptable, " +
+  "vérifiez les deux dates sur la facture et le procès-verbal de réception, puis saisissez au journal, en opérations " +
+  "diverses (681 / 28), la dotation réellement due, aucune avant le mois d'acquisition ; ne reprenez pas les montants " +
+  "du plan, calculés depuis une date erronée.";
 
 export const SERVICE_START_BEFORE_ACQUISITION_MESSAGE =
   "La date de mise en service ne peut pas précéder la date d'acquisition : aucune dotation ne porte sur une période antérieure à l'acquisition. " +
-  SERVICE_START_BEFORE_ACQUISITION_EXPLANATION;
+  SERVICE_START_AND_ACQUISITION_DATES_DEFINITION + " " +
+  SERVICE_START_BEFORE_ACQUISITION_CORRECTION;
 
 /** Message des plans déjà enregistrés avec une mise en service antérieure à l'acquisition (A554). */
 export const SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE =
   "La date de mise en service de cette immobilisation précède la date d'acquisition : son plan ferait porter des dotations sur une période antérieure à l'acquisition, aucune dotation ni sortie n'est donc générée par l'application. " +
-  SERVICE_START_BEFORE_ACQUISITION_EXPLANATION +
-  " Les dates d'une immobilisation déjà enregistrée ne se modifient pas dans l'application : faites la correction avec l'expert-comptable.";
+  SERVICE_START_AND_ACQUISITION_DATES_DEFINITION + " " +
+  SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE;
+
+/** Toast du bouton « Générer » (relecture R14) : court, l'explication est sur la fiche. */
+export const SERVICE_START_BEFORE_ACQUISITION_PLAN_SHORT_MESSAGE =
+  "Dotation non générée : mise en service antérieure à l'acquisition. La fiche de l'immobilisation explique la marche à suivre.";
 
 /**
  * Dotation annuelle indicative du formulaire (audit A555, 16/12/2026) :
