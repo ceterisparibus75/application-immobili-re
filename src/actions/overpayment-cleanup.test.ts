@@ -2,10 +2,8 @@ import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { createAuditLog } from "@/lib/audit";
-import {
-  deleteOverpaymentAdjustments,
-  listOverpaymentAdjustments,
-} from "@/actions/overpayment-cleanup";
+import { computeTenantBalances } from "@/lib/tenant-balances";
+import { deleteOverpaymentAdjustments, listOverpaymentAdjustments } from "@/actions/overpayment-cleanup";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/revalidate-analytics", () => ({ revalidateSocietyAnalytics: vi.fn() }));
@@ -16,153 +14,317 @@ vi.mock("@/lib/action-society", () => ({
   UnauthenticatedActionError: class extends Error {},
 }));
 
-const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
-const OTHER_SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3u";
+const S = "clh3x2z4k0000qh8g7z1y2v3t";
+const S2 = "clh3x2z4k0000qh8g7z1y2v3u";
 const LABEL = "Avoir — trop-perçu sur virement";
 
-type Row = { id: string; societyId: string; tenantId: string; amount: number; reconciledBankTransactionId: string };
+// ---------------------------------------------------------------------------
+// Base en mémoire : assez de Prisma pour la liste, la suppression et
+// computeTenantBalances (le solde réel sert de référence aux soldes affichés).
+// ---------------------------------------------------------------------------
+type Adj = {
+  id: string; societyId: string; tenantId: string; label: string; source: string; amount: number;
+  reconciledBankTransactionId: string | null; isReconciled: boolean; dueDate: Date; notes: null; reference: null;
+};
+type Db = {
+  tx: Array<{ id: string; amount: number; reference: string | null }>;
+  invoices: Array<{ id: string; societyId: string; tenantId: string; totalTTC: number; invoiceType: string; status: string }>;
+  payments: Array<{ id: string; invoiceId: string; amount: number; method: string; reference: string | null }>;
+  recon: Array<{ transactionId: string; paymentId: string; amount: number }>;
+  adj: Adj[];
+};
+let db: Db;
+let deleteCalls: string[][];
+let beforeDelete: (() => void) | null;
 
-function rows(n: number, societyId = SOCIETY_ID, prefix = ""): Row[] {
-  return Array.from({ length: n }, (_, i) => ({
-    id: `${prefix}${i}`,
-    societyId,
-    tenantId: "t",
-    amount: -10,
-    reconciledBankTransactionId: `r${prefix}${i}`,
-  }));
+function matches(row: Record<string, unknown>, where: Record<string, unknown> = {}): boolean {
+  return Object.entries(where).every(([key, cond]) => {
+    const value = row[key];
+    if (cond && typeof cond === "object" && !(cond instanceof Date)) {
+      const c = cond as Record<string, unknown>;
+      if ("in" in c) return (c.in as unknown[]).includes(value);
+      if ("notIn" in c) return !(c.notIn as unknown[]).includes(value);
+      if ("not" in c) return c.not === null ? value !== null && value !== undefined : value !== c.not;
+      throw new Error("condition non simulée " + key);
+    }
+    return value === cond;
+  });
+}
+const tenantOf = (paymentId: string) => {
+  const p = db.payments.find((x) => x.id === paymentId)!;
+  return { invoiceId: p.invoiceId, invoice: { tenantId: db.invoices.find((i) => i.id === p.invoiceId)!.tenantId } };
+};
+
+function installDb(initial: Partial<Db>) {
+  db = { tx: [], invoices: [], payments: [], recon: [], adj: [], ...initial } as Db;
+  deleteCalls = [];
+  beforeDelete = null;
+  prismaMock.userSociety.findMany.mockResolvedValue([{ societyId: S }, { societyId: S2 }] as never);
+  prismaMock.society.findMany.mockResolvedValue([{ id: S, name: "Agence" }, { id: S2, name: "Autre" }] as never);
+  (prismaMock.tenantBalanceAdjustment.groupBy as unknown as Mock).mockImplementation(async ({ where }: { where: Record<string, unknown> }) => {
+    const groups = new Map<string, { n: number; sum: number }>();
+    for (const r of db.adj.filter((a) => matches(a, where))) {
+      const g = groups.get(r.societyId) ?? { n: 0, sum: 0 };
+      g.n += 1; g.sum += r.amount;
+      groups.set(r.societyId, g);
+    }
+    return [...groups].map(([societyId, g]) => ({ societyId, _count: { _all: g.n }, _sum: { amount: g.sum } }));
+  });
+  prismaMock.tenantBalanceAdjustment.findMany.mockImplementation((async ({ where, take }: { where: Record<string, unknown>; take?: number }) =>
+    db.adj.filter((a) => matches(a, where)).slice(0, take).map((a) => ({ ...a, tenant: { displayName: "Loc " + a.tenantId } }))) as never);
+  prismaMock.invoice.findMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) => {
+    const { invoiceType, ...rest } = where as { invoiceType?: { not: string } };
+    return db.invoices
+      .filter((i) => matches(i, rest) && (!invoiceType || i.invoiceType !== invoiceType.not))
+      .map((i) => ({ ...i, creditNoteFor: null, payments: db.payments.filter((p) => p.invoiceId === i.id) }));
+  }) as never);
+  prismaMock.bankReconciliation.findMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) => {
+    const byInvoice = (where.payment as { invoiceId?: { in: string[] } } | undefined)?.invoiceId?.in;
+    return db.recon
+      .filter((r) => (byInvoice ? byInvoice.includes(tenantOf(r.paymentId).invoiceId) : matches(r, where)))
+      .map((r) => ({
+        ...r,
+        transaction: db.tx.find((t) => t.id === r.transactionId)!,
+        payment: tenantOf(r.paymentId),
+      }));
+  }) as never);
+  prismaMock.bankTransaction.findMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
+    db.tx.filter((t) => matches(t, where))) as never);
+  prismaMock.$queryRaw.mockImplementation((async (query: unknown, ...rest: unknown[]) => {
+    const isTemplate = Array.isArray(query);
+    const sql = isTemplate ? (query as readonly string[]).join("?") : (query as { sql: string }).sql;
+    if (sql.includes("FOR UPDATE")) {
+      expect(sql).toContain('"BankTransaction"');
+      return [];
+    }
+    expect(sql).toContain('DELETE FROM "TenantBalanceAdjustment"');
+    expect(sql).toContain("RETURNING");
+    beforeDelete?.();
+    const values = isTemplate ? rest : (query as { values: unknown[] }).values;
+    const ids = values.find((v) => Array.isArray(v)) as string[];
+    const societyId = values[0];
+    deleteCalls.push(ids);
+    const removed = db.adj.filter((a) =>
+      ids.includes(a.id) && a.societyId === societyId && a.label === LABEL && a.source === "BANK_RECONCILIATION" && a.reconciledBankTransactionId !== null);
+    db.adj = db.adj.filter((a) => !removed.includes(a));
+    return removed.map(({ id, tenantId, amount, reconciledBankTransactionId }) => ({ id, tenantId, amount, reconciledBankTransactionId }));
+  }) as never);
 }
 
-/** Base simulée : la suppression brute ne retire que les lignes encore présentes. */
-function fixture(initial: Row[]) {
-  const table = [...initial];
-  prismaMock.userSociety.findMany.mockResolvedValue([{ societyId: SOCIETY_ID }, { societyId: OTHER_SOCIETY_ID }] as never);
-  prismaMock.society.findMany.mockResolvedValue([
-    { id: SOCIETY_ID, name: "Agence" },
-    { id: OTHER_SOCIETY_ID, name: "Autre" },
-  ] as never);
-  (prismaMock.tenantBalanceAdjustment.groupBy as unknown as Mock).mockImplementation((async () => {
-    const bySociety = new Map<string, { count: number; sum: number }>();
-    for (const r of table) {
-      const g = bySociety.get(r.societyId) ?? { count: 0, sum: 0 };
-      g.count += 1;
-      g.sum += r.amount;
-      bySociety.set(r.societyId, g);
-    }
-    return [...bySociety.entries()].map(([societyId, g]) => ({
-      societyId,
-      _count: { _all: g.count },
-      _sum: { amount: g.sum },
-    }));
-  }) as never);
-  prismaMock.tenantBalanceAdjustment.findMany.mockImplementation((async ({ take }: { take?: number }) =>
-    table.slice(0, take).map((r) => ({
-      ...r,
-      label: LABEL,
-      dueDate: new Date("2025-01-01"),
-      notes: null,
-      reference: null,
-      society: { name: r.societyId === SOCIETY_ID ? "Agence" : "Autre" },
-      tenant: { displayName: "Dupont" },
-    }))) as never);
-  const deleteCalls: unknown[][] = [];
-  prismaMock.$queryRaw.mockImplementation((async (query: { sql: string; values: unknown[] }) => {
-    expect(query.sql).toContain('DELETE FROM "TenantBalanceAdjustment"');
-    expect(query.sql).toContain("RETURNING");
-    deleteCalls.push(query.values);
-    const ids = query.values.find((v) => Array.isArray(v)) as string[];
-    const societyId = query.values.find((v) => v === SOCIETY_ID || v === OTHER_SOCIETY_ID);
-    const removed: Row[] = [];
-    for (let i = table.length - 1; i >= 0; i--) {
-      if (ids.includes(table[i].id) && table[i].societyId === societyId) removed.unshift(...table.splice(i, 1));
-    }
-    return removed.map(({ id, tenantId, amount, reconciledBankTransactionId }) => ({
-      id,
-      tenantId,
-      amount,
-      reconciledBankTransactionId,
-    }));
-  }) as never);
-  return { table, deleteCalls };
+let n = 0;
+const ghost = (tenantId: string, txId: string | null, amount: number, extra: Partial<Adj> = {}): Adj => ({
+  id: "g" + ++n, societyId: S, tenantId, label: LABEL, source: "BANK_RECONCILIATION", amount,
+  reconciledBankTransactionId: txId, isReconciled: false, dueDate: new Date("2025-01-01"), notes: null, reference: null, ...extra,
+});
+/** Facture payée et rapprochée de `txId` pour `amount`. */
+function paidInvoice(d: Partial<Db>, tenantId: string, txId: string, amount: number) {
+  const id = "i" + ++n, pid = "p" + n;
+  d.invoices!.push({ id, societyId: S, tenantId, totalTTC: amount, invoiceType: "APPEL_LOYER", status: "PAYE" });
+  d.payments!.push({ id: pid, invoiceId: id, amount, method: "Virement", reference: null });
+  d.recon!.push({ transactionId: txId, paymentId: pid, amount });
 }
+const empty = (): Partial<Db> => ({ tx: [], invoices: [], payments: [], recon: [], adj: [] });
+const balance = async (tenantId: string) => (await computeTenantBalances(S, [tenantId])).get(tenantId) ?? 0;
+const lineOf = async (id: string) => {
+  const list = await listOverpaymentAdjustments();
+  return list.data!.flatMap((g) => g.adjustments).find((a) => a.id === id)!;
+};
 
-describe("nettoyage des trop-perçus", () => {
+describe("nettoyage des trop-perçus : effet par ligne", () => {
   beforeEach(() => vi.mocked(createAuditLog).mockClear());
 
-  it("A592 : la liste annonce le total réel et « Tout supprimer » ne retire que les lignes affichées et confirmées", async () => {
-    const { table } = fixture(rows(5001));
-    const list = await listOverpaymentAdjustments();
-    expect(list.success).toBe(true);
-    const g = list.data![0];
-    expect(g.adjustments).toHaveLength(5000);
-    expect(g.count).toBe(5000);
-    expect(g.totalCredited).toBe(50000);
-    expect(g.totalCount).toBe(5001);
-    expect(g.totalCreditedAll).toBe(50010);
-
-    const result = await deleteOverpaymentAdjustments(SOCIETY_ID, g.adjustments.map((a) => a.id));
-    expect(result.data?.deleted).toBe(5000);
-    expect(table).toHaveLength(1);
-    expect(table[0].id).toBe("5000");
+  it("B1 : ventilation non rapprochée, seul bénéficiaire — doublon supprimé, −400 → −200", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const g = ghost("tA", "x1", -200);
+    d.adj!.push(g);
+    installDb(d);
+    const line = await lineOf(g.id);
+    expect([line.balanceBefore, line.balanceAfter, line.effect, line.deletable]).toEqual([-400, -200, "DOUBLON", true]);
+    expect(await balance("tA")).toBe(-400);
+    const r = await deleteOverpaymentAdjustments(S, [g.id]);
+    expect(r.data).toEqual({ deleted: 1, requested: 1, refused: 0 });
+    expect(await balance("tA")).toBe(-200);
   });
 
-  it("A592 : la limite d'affichage ne cache pas les lignes d'une autre société dans le total", async () => {
-    fixture([...rows(5000, SOCIETY_ID), ...rows(3, OTHER_SOCIETY_ID, "b")]);
-    const list = await listOverpaymentAdjustments();
-    const other = list.data!.find((x) => x.societyId === OTHER_SOCIETY_ID)!;
-    expect(other.societyName).toBe("Autre");
-    expect(other.totalCount).toBe(3);
-    expect(other.adjustments).toHaveLength(0);
+  it("B2 : clôture avec surplus rapprochée, seul bénéficiaire — sans effet, −200 reste −200", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const g = ghost("tA", "x1", -200, { isReconciled: true });
+    d.adj!.push(g);
+    installDb(d);
+    const line = await lineOf(g.id);
+    expect([line.balanceBefore, line.balanceAfter, line.effect, line.deletable]).toEqual([-200, -200, "SANS_EFFET", true]);
+    const r = await deleteOverpaymentAdjustments(S, [g.id]);
+    expect(r.data?.deleted).toBe(1);
+    expect(await balance("tA")).toBe(-200);
   });
 
-  it("A592 : un appel sans identifiants ne supprime rien (plus de « tout le groupe » implicite)", async () => {
-    const { table, deleteCalls } = fixture(rows(2));
-    const result = await deleteOverpaymentAdjustments(SOCIETY_ID, undefined as unknown as string[]);
-    expect(result.success).toBe(false);
+  it("B3 : clôture avec surplus sur un virement partagé — crédit réel, non supprimable", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 500);
+    paidInvoice(d, "tB", "x1", 300);
+    const g = ghost("tA", "x1", -200, { isReconciled: true });
+    d.adj!.push(g);
+    installDb(d);
+    const line = await lineOf(g.id);
+    expect([line.balanceBefore, line.balanceAfter, line.effect, line.deletable]).toEqual([-200, 0, "CREDIT_REEL", false]);
+    const r = await deleteOverpaymentAdjustments(S, [g.id]);
+    expect(r.data).toEqual({ deleted: 0, requested: 1, refused: 1 });
     expect(deleteCalls).toHaveLength(0);
-    expect(table).toHaveLength(2);
+    expect(await balance("tA")).toBe(-200);
   });
 
-  it("A593 : une sélection vide supprime zéro ligne", async () => {
-    const { table, deleteCalls } = fixture(rows(2));
-    const result = await deleteOverpaymentAdjustments(SOCIETY_ID, []);
-    expect(result).toEqual({ success: true, data: { deleted: 0, requested: 0 } });
+  it("B4 : ventilation non rapprochée sur un virement partagé — crédit réel, non supprimable", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 500);
+    paidInvoice(d, "tB", "x1", 300);
+    const g = ghost("tA", "x1", -200);
+    d.adj!.push(g);
+    installDb(d);
+    const line = await lineOf(g.id);
+    expect([line.balanceBefore, line.balanceAfter, line.effect, line.deletable]).toEqual([-200, 0, "CREDIT_REEL", false]);
+    const r = await deleteOverpaymentAdjustments(S, [g.id]);
+    expect(r.data?.refused).toBe(1);
+    expect(await balance("tA")).toBe(-200);
+  });
+
+  it("crédit désigné à un locataire sans rapprochement : non supprimable (il passerait à l'autre)", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const g = ghost("tC", "x1", -200, { isReconciled: true });
+    d.adj!.push(g);
+    installDb(d);
+    const line = await lineOf(g.id);
+    expect(line.deletable).toBe(false);
+    expect(line.effect).toBe("AUTRE_LOCATAIRE");
+  });
+
+  it("une ligne devenue non conforme entre l'affichage et la suppression est écartée, avec le nombre", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null }, { id: "x2", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    paidInvoice(d, "tA", "x2", 800);
+    const g1 = ghost("tA", "x1", -200);
+    const g2 = ghost("tA", "x2", -200);
+    d.adj!.push(g1, g2);
+    installDb(d);
+    const list = await listOverpaymentAdjustments();
+    expect(list.data![0].deletableCount).toBe(2);
+    // Entre-temps, un second locataire est rapproché sur x2 : le virement devient partagé.
+    db.invoices.push({ id: "i-late", societyId: S, tenantId: "tB", totalTTC: 100, invoiceType: "APPEL_LOYER", status: "PAYE" });
+    db.payments.push({ id: "p-late", invoiceId: "i-late", amount: 100, method: "Virement", reference: null });
+    db.recon.push({ transactionId: "x2", paymentId: "p-late", amount: 100 });
+    const r = await deleteOverpaymentAdjustments(S, [g1.id, g2.id]);
+    expect(r.data).toEqual({ deleted: 1, requested: 2, refused: 1 });
+    expect(db.adj.map((a) => a.id)).toEqual([g2.id]);
+    const details = vi.mocked(createAuditLog).mock.calls.at(-1)![0].details as Record<string, unknown>;
+    expect(details.ids).toEqual([g1.id]);
+    expect(details.refused).toEqual({ CREDIT_REEL: 1 });
+  });
+
+  it("deux doublons du même virement : chacun n'est retenu que s'il ne fait pas perdre de crédit", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const g1 = ghost("tA", "x1", -200);
+    const g2 = ghost("tA", "x1", -200);
+    d.adj!.push(g1, g2);
+    installDb(d);
+    expect(await balance("tA")).toBe(-600);
+    const r = await deleteOverpaymentAdjustments(S, [g1.id, g2.id]);
+    expect(r.data?.deleted).toBe(2);
+    expect(await balance("tA")).toBe(-200);
+  });
+});
+
+describe("nettoyage des trop-perçus : périmètre et journal", () => {
+  beforeEach(() => vi.mocked(createAuditLog).mockClear());
+
+  function soleDuplicates(count: number, societyId = S, prefix = "x") {
+    const d = empty();
+    for (let i = 0; i < count; i++) {
+      // Ancienne ventilation : facture de 10 € rapprochée d'un virement de 20 €, surplus doublé par la reprise.
+      d.tx!.push({ id: `${prefix}${i}`, amount: 20, reference: null });
+      paidInvoice(d, "t" + prefix, `${prefix}${i}`, 10);
+      d.invoices!.at(-1)!.societyId = societyId;
+      d.adj!.push(ghost("t" + prefix, `${prefix}${i}`, -10, { societyId, id: `${prefix}g${i}` }));
+    }
+    return d;
+  }
+
+  it("A592 : la liste annonce le total réel et la suppression ne retire que les lignes confirmées", async () => {
+    installDb(soleDuplicates(5001));
+    const g = (await listOverpaymentAdjustments()).data![0];
+    expect([g.adjustments.length, g.count, g.totalCredited, g.totalCount, g.totalCreditedAll]).toEqual([5000, 5000, 50000, 5001, 50010]);
+    expect(g.deletableCount).toBe(5000);
+    const r = await deleteOverpaymentAdjustments(S, g.adjustments.map((a) => a.id));
+    expect(r.data?.deleted).toBe(5000);
+    expect(deleteCalls).toHaveLength(1);
+    expect(db.adj.map((a) => a.id)).toEqual(["xg5000"]);
+  });
+
+  it("A592 : la limite d'affichage ne cache pas le total d'une autre société", async () => {
+    const d = soleDuplicates(5000);
+    const other = soleDuplicates(3, S2, "y");
+    installDb({ ...d, tx: [...d.tx!, ...other.tx!], adj: [...d.adj!, ...other.adj!] });
+    const g = (await listOverpaymentAdjustments()).data!.find((x) => x.societyId === S2)!;
+    expect([g.societyName, g.totalCount, g.adjustments.length]).toEqual(["Autre", 3, 0]);
+  });
+
+  it("A592/A593 : sans identifiants, liste vide, trop longue ou mal formée : rien n'est supprimé", async () => {
+    installDb(soleDuplicates(2));
+    expect((await deleteOverpaymentAdjustments(S, undefined as unknown as string[])).success).toBe(false);
+    expect(await deleteOverpaymentAdjustments(S, [])).toEqual({ success: true, data: { deleted: 0, requested: 0, refused: 0 } });
+    expect((await deleteOverpaymentAdjustments(S, Array.from({ length: 5001 }, (_, i) => "z" + i))).success).toBe(false);
+    expect((await deleteOverpaymentAdjustments(S, [1 as unknown as string])).success).toBe(false);
     expect(deleteCalls).toHaveLength(0);
-    expect(table).toHaveLength(2);
+    expect(db.adj).toHaveLength(2);
     expect(createAuditLog).not.toHaveBeenCalled();
   });
 
-  it("refuse une liste trop longue ou mal formée sans rien supprimer", async () => {
-    const { deleteCalls } = fixture(rows(2));
-    const tooMany = Array.from({ length: 5001 }, (_, i) => String(i));
-    expect((await deleteOverpaymentAdjustments(SOCIETY_ID, tooMany)).success).toBe(false);
-    expect((await deleteOverpaymentAdjustments(SOCIETY_ID, [1 as unknown as string])).success).toBe(false);
-    expect(deleteCalls).toHaveLength(0);
+  it("les lignes hors filtre restent, même si leur identifiant est fourni", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const good = ghost("tA", "x1", -200);
+    const outside = [
+      ghost("tA", "x1", -10, { label: "Trop-perçu sur virement du 15/06/2026", isReconciled: true }),
+      ghost("tA", "x1", -10, { source: "MANUAL" }),
+      ghost("tA", "x1", -10, { source: "STRIPE_TROP_PERCU" }),
+      ghost("tA", null, -10),
+      ghost("tA", "x1", -10, { societyId: S2 }),
+    ];
+    d.adj!.push(good, ...outside);
+    installDb(d);
+    const list = await listOverpaymentAdjustments();
+    expect(list.data!.find((g) => g.societyId === S)!.adjustments.map((a) => a.id)).toEqual([good.id]);
+    const r = await deleteOverpaymentAdjustments(S, [good.id, ...outside.map((o) => o.id)]);
+    expect(r.data?.deleted).toBe(1);
+    expect(db.adj.map((a) => a.id).sort()).toEqual(outside.map((o) => o.id).sort());
   });
 
   it("A594 : le journal ne cite que les lignes réellement supprimées (suppression concurrente)", async () => {
-    const { table } = fixture(rows(3));
-    // Une autre opération retire la ligne « 2 » entre l'affichage et la suppression.
-    table.splice(2, 1);
-    const result = await deleteOverpaymentAdjustments(SOCIETY_ID, ["0", "1", "2"]);
-    expect(result.data).toEqual({ deleted: 2, requested: 3 });
+    installDb(soleDuplicates(3));
+    // Une autre opération retire « xg2 » juste avant la suppression.
+    beforeDelete = () => { db.adj = db.adj.filter((a) => a.id !== "xg2"); };
+    const r = await deleteOverpaymentAdjustments(S, ["xg0", "xg1", "xg2"]);
+    expect(r.data).toEqual({ deleted: 2, requested: 3, refused: 0 });
     const details = vi.mocked(createAuditLog).mock.calls.at(-1)![0].details as Record<string, unknown>;
     expect(details.deleted).toBe(2);
-    expect(details.ids).toEqual(["0", "1"]);
+    expect(details.ids).toEqual(["xg0", "xg1"]);
     expect(details.totalCreditRemoved).toBe(20);
-    expect(details.requested).toBe(3);
-  });
-
-  it("ne supprime jamais une ligne d'une autre société, même si son identifiant est fourni", async () => {
-    const { table } = fixture([...rows(1, SOCIETY_ID), ...rows(1, OTHER_SOCIETY_ID, "b")]);
-    const result = await deleteOverpaymentAdjustments(SOCIETY_ID, ["0", "b0"]);
-    expect(result.data?.deleted).toBe(1);
-    expect(table.map((r) => r.id)).toEqual(["b0"]);
   });
 
   it("n'écrit pas de journal quand rien n'a été supprimé", async () => {
-    fixture([]);
-    const result = await deleteOverpaymentAdjustments(SOCIETY_ID, ["x"]);
-    expect(result.data).toEqual({ deleted: 0, requested: 1 });
+    installDb(empty());
+    const r = await deleteOverpaymentAdjustments(S, ["absent"]);
+    expect(r.data).toEqual({ deleted: 0, requested: 1, refused: 0 });
     expect(createAuditLog).not.toHaveBeenCalled();
   });
 });
