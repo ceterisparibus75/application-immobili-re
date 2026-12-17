@@ -90,6 +90,8 @@ function installDb(initial: Partial<Db>) {
         payment: tenantOf(r.paymentId),
       }));
   }) as never);
+  prismaMock.tenant.findMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) =>
+    where.id.in.map((id) => ({ id, displayName: "Loc " + id }))) as never);
   prismaMock.bankTransaction.findMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
     db.tx.filter((t) => matches(t, where))) as never);
   prismaMock.$queryRaw.mockImplementation((async (query: unknown, ...rest: unknown[]) => {
@@ -131,7 +133,7 @@ const empty = (): Partial<Db> => ({ tx: [], invoices: [], payments: [], recon: [
 const balance = async (tenantId: string) => (await computeTenantBalances(S, [tenantId])).get(tenantId) ?? 0;
 const lineOf = async (id: string) => {
   const list = await listOverpaymentAdjustments();
-  return list.data!.flatMap((g) => [...g.adjustments, ...g.blockedSample]).find((a) => a.id === id)!;
+  return list.data!.flatMap((g) => [...g.adjustments, ...g.blockedSample, ...g.confirmable]).find((a) => a.id === id)!;
 };
 
 describe("nettoyage des trop-perçus : effet par ligne", () => {
@@ -230,7 +232,7 @@ describe("nettoyage des trop-perçus : effet par ligne", () => {
     expect(await balance("tC")).toBe(-200);
   });
 
-  it("S8 : virement partagé, une reprise non rapprochée par locataire — les deux refusées, aucun report", async () => {
+  it("S8 : virement partagé non entièrement affecté, une reprise non rapprochée par locataire — chacune revendique le reste : les deux refusées, aucun report", async () => {
     const d = empty();
     d.tx!.push({ id: "x1", amount: 1000, reference: null });
     paidInvoice(d, "tA", "x1", 500);
@@ -245,6 +247,21 @@ describe("nettoyage des trop-perçus : effet par ligne", () => {
     const r = await deleteOverpaymentAdjustments(S, [gA.id, gB.id]);
     expect(r.data).toMatchObject({ deleted: 0, refused: 2 });
     expect([await balance("tA"), await balance("tB")]).toEqual([-200, -200]);
+  });
+
+  it("S12 (règle fine du 17/12/2026) : virement partagé entièrement affecté, ancienne reprise de A — doublon supprimable, B inchangé", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 500);
+    paidInvoice(d, "tB", "x1", 500);
+    const g = ghost("tA", "x1", -200);
+    d.adj!.push(g);
+    installDb(d);
+    const line = await lineOf(g.id);
+    expect([line.balanceBefore, line.balanceAfter, line.effect, line.deletable]).toEqual([-200, 0, "DOUBLON", true]);
+    const r = await deleteOverpaymentAdjustments(S, [g.id]);
+    expect(r.data).toEqual({ deleted: 1, requested: 1, refused: 0, refusedByReason: {} });
+    expect([await balance("tA"), await balance("tB")]).toEqual([0, 0]);
   });
 
   it("verrouille les virements puis les reprises avant de recalculer", async () => {
@@ -363,6 +380,39 @@ describe("nettoyage des trop-perçus : confirmation spécifique", () => {
     expect(await balance("tA")).toBe(line.balanceAfter);
     expect(vi.mocked(createAuditLog).mock.calls.at(-1)![0].details).toMatchObject({ confirmation: "PAIEMENT_LIE", reasons: { PAIEMENT_LIE: 1 } });
   });
+
+  it("R19 : la confirmation d'un groupe annonce le solde cumulé du locataire, égal au solde réel après suppression", async () => {
+    const d = empty();
+    d.invoices!.push({ id: "i-1000", societyId: S, tenantId: "tA", totalTTC: 1000, invoiceType: "APPEL_LOYER", status: "ENVOYEE" });
+    const v100 = ghost("tA", "absent-1", -100);
+    const v50 = ghost("tA", "absent-2", -50);
+    d.adj!.push(v100, v50);
+    installDb(d);
+    expect(await balance("tA")).toBe(850);
+    const g = (await listOverpaymentAdjustments()).data![0];
+    // Ligne par ligne : 850 → 950 et 850 → 900 ; le groupe annonce le cumul.
+    expect(g.confirmable.map((a) => [a.balanceBefore, a.balanceAfter]).sort()).toEqual([[850, 900], [850, 950]]);
+    expect(g.confirmPreview.VIREMENT_INTROUVABLE).toEqual({
+      lineCount: 2,
+      acceptedCount: 2,
+      totalCredit: 150,
+      tenants: [{ tenantId: "tA", tenantName: "Loc tA", lines: 2, creditRemoved: 150, balanceBefore: 850, balanceAfter: 1000 }],
+      excluded: [],
+    });
+    const r = await deleteOverpaymentAdjustments(S, g.confirmable.map((a) => a.id), { confirm: "VIREMENT_INTROUVABLE" });
+    expect(r.data?.deleted).toBe(2);
+    expect(await balance("tA")).toBe(1000);
+  });
+
+  it("R19 : la limite des lignes à confirmer est propre à chaque société et à chaque motif", async () => {
+    const d = empty();
+    for (let i = 0; i < 5000; i++) d.adj!.push(ghost("t" + i, "absent", -1, { id: "va" + String(i).padStart(5, "0") }));
+    d.adj!.push(ghost("tz", "absent", -1, { id: "vz", societyId: S2 }));
+    installDb(d);
+    const list = (await listOverpaymentAdjustments()).data!;
+    expect(list.find((g) => g.societyId === S)!.confirmable).toHaveLength(5000);
+    expect(list.find((g) => g.societyId === S2)!.confirmable.map((a) => a.id)).toEqual(["vz"]);
+  }, 30_000);
 
   it("« Crédit réel » et « Crédit désigné » restent refusés même avec une confirmation", async () => {
     const d = empty();

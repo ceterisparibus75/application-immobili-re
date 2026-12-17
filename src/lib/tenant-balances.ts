@@ -4,6 +4,7 @@ import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
 import {
   loadBankTransactionShares,
   tenantShareOfTransaction,
+  toCents,
   type BankTransactionShare,
 } from "@/lib/tenant-bank-share";
 
@@ -20,7 +21,8 @@ export type TenantBalanceComponents = {
 };
 
 /**
- * Solde NON arrondi d'un locataire à partir de ses composantes — seule
+ * Solde d'un locataire à partir de ses composantes, calculé en centimes
+ * entiers (donc déjà au centime, quel que soit l'ordre des additions) — seule
  * implémentation, utilisée par `computeTenantBalanceContext` et par le calcul
  * d'effet du nettoyage des trop-perçus (`excludedAdjustmentIds`,
  * `removedFlows`, parts recalculées par `shareOf`).
@@ -35,31 +37,28 @@ export function tenantBalanceFromComponents(
     removedFlows?: Set<string>;
   },
 ): number {
+  // Centimes entiers (relecture R19) : résultat indépendant de l'ordre des additions.
   let balance = 0;
   // Reprises (signe brut).
   for (const adj of c.adjustments) {
     if (opts.excludedAdjustmentIds?.has(adj.id)) continue;
-    balance += adj.amount;
+    balance += toCents(adj.amount);
   }
   // Factures : totalTTC en débit, avoirs en crédit (les paiements sont soustraits
   // via les virements et les paiements manuels — évite les Payment echo legacy).
-  for (const amount of c.invoices) balance += amount;
+  for (const amount of c.invoices) balance += toCents(amount);
   // Virements en crédit (part du locataire uniquement, anomalie A02).
   const flows = opts.removedFlows ? c.flows.filter((txId) => !opts.removedFlows!.has(txId)) : c.flows;
-  if (c.flows.length > 0) {
-    let total = 0;
-    for (const txId of flows) total += opts.shareOf(txId);
-    balance -= total;
-  }
+  for (const txId of flows) balance -= toCents(opts.shareOf(txId));
   // Paiements manuels non-écho en crédit.
   const flowRefs = new Set(
     flows.map((txId) => opts.txReference(txId)?.trim()).filter((r): r is string => Boolean(r && r.length > 0)),
   );
   for (const p of c.payments) {
     if (p.reference && p.virement && flowRefs.has(p.reference)) continue; // écho legacy d'un virement déjà comptabilisé
-    balance -= p.amount;
+    balance -= toCents(p.amount);
   }
-  return balance;
+  return balance / 100;
 }
 
 /**

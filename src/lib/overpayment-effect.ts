@@ -4,6 +4,8 @@ import {
   computeBankTransactionShares,
   loadBankTransactionShareInputs,
   tenantShareOfTransaction,
+  toCents,
+  unallocatedAmount,
   type ShareAdjustment,
   type ShareReconciliation,
 } from "@/lib/tenant-bank-share";
@@ -24,9 +26,15 @@ export type { OverpaymentEffectStatus } from "@/lib/labels/overpayment-effect";
  *   - le total crédité au titre du virement (parts des locataires + reprises
  *     créditrices rattachées) ne descend pas sous min(montant du virement,
  *     total avant suppression) ;
- *   - aucun AUTRE locataire ne porte de part ni de reprise sur ce virement
- *     (crédit désigné : la suppression pourrait le reporter sur un autre
- *     locataire, relecture R17) ;
+ *   - aucun AUTRE locataire ne reçoit une part non affectée du virement, et
+ *     aucun autre solde ne change avec la suppression (crédit désigné ;
+ *     relecture R17, règle fine décidée le 17/12/2026). Un autre locataire
+ *     reçoit une part non affectée quand il est le seul bénéficiaire du reste
+ *     du virement (surplus implicite), avant ou après la suppression, ou quand
+ *     il porte sur ce virement une reprise créditrice non rapprochée alors que
+ *     le virement n'est pas entièrement affecté (le crédit revendique ce
+ *     reste). Un virement entièrement affecté ne protège pas une ancienne
+ *     reprise d'un locataire déjà payé : elle suit son motif ordinaire ;
  *   - le virement existe, et la suppression ne fait pas réapparaître un
  *     paiement manuel jusque-là écarté comme écho du virement.
  *
@@ -133,8 +141,8 @@ type TxState = {
   credited: number;
   contrib: Map<string, number>;
   flows: Set<string>;
-  /** Locataires qui portent une part ou une reprise sur ce virement. */
-  involved: Set<string>;
+  /** Locataires qui reçoivent une part non affectée du virement (règle fine du 17/12/2026). */
+  unallocatedTo: Set<string>;
 };
 
 function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string>): TxState | null {
@@ -149,42 +157,30 @@ function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string
   for (const tenantId of data.reconTenantsByTx.get(txId) ?? []) flows.add(tenantId);
   for (const a of txAdjs) if (a.isReconciled) flows.add(a.tenantId);
 
+  // Centimes entiers, comme les soldes.
   const contrib = new Map<string, number>();
   let credited = 0;
   for (const tenantId of flows) {
     const value = tenantShareOfTransaction(share, tenantId);
     contrib.set(tenantId, value);
-    credited += value;
+    credited += toCents(value);
   }
-  for (const a of txAdjs) if (a.amount < 0) credited += -a.amount;
+  for (const a of txAdjs) if (a.amount < 0) credited -= toCents(a.amount);
 
-  const involved = new Set<string>([...flows, ...share.byTenant.keys()]);
-  for (const r of data.shareReconciliations.get(txId) ?? []) if (r.tenantId) involved.add(r.tenantId);
-  for (const a of txAdjs) involved.add(a.tenantId);
-  return { credited: round2(credited), contrib, flows, involved };
+  // Part non affectée : surplus implicite d'un seul bénéficiaire compté, ou reprise
+  // créditrice non rapprochée qui revendique le reste d'un virement non entièrement affecté.
+  const unallocatedTo = new Set<string>();
+  const remainder = unallocatedAmount(share);
+  if (remainder > 0) {
+    for (const tenantId of flows) {
+      if (toCents(contrib.get(tenantId) ?? 0) > toCents(share.byTenant.get(tenantId) ?? 0)) unallocatedTo.add(tenantId);
+    }
+    for (const a of txAdjs) if (!a.isReconciled && a.amount < 0) unallocatedTo.add(a.tenantId);
+  }
+  return { credited: credited / 100, contrib, flows, unallocatedTo };
 }
 
-/**
- * Évalue des lignes dans l'ordre, chacune en tenant compte des lignes déjà
- * retenues (`cumulative: true`, contrôle avant suppression) ou isolément
- * (`cumulative: false`, affichage ligne par ligne).
- */
-export function evaluateOverpaymentLines(
-  data: OverpaymentEffectData,
-  lines: OverpaymentLine[],
-  options: {
-    cumulative: boolean;
-    /**
-     * Statuts retenus en mode cumulé (défaut : DOUBLON et SANS_EFFET). La
-     * confirmation spécifique passe le seul motif confirmé.
-     */
-    accept?: (status: OverpaymentEffectStatus) => boolean;
-  },
-): Map<string, OverpaymentLineEffect> {
-  const accept = options.accept ?? ((status: OverpaymentEffectStatus) => status === "DOUBLON" || status === "SANS_EFFET");
-  const result = new Map<string, OverpaymentLineEffect>();
-  const accepted = new Set<string>();
-
+function balanceCalculator(data: OverpaymentEffectData) {
   /** Part du virement revenant au locataire, recalculée si une reprise du virement est exclue. */
   const shareValue = (txId: string, tenantId: string, excluded: Set<string>) => {
     const tx = data.transactions.get(txId);
@@ -202,9 +198,9 @@ export function evaluateOverpaymentLines(
   };
 
   /**
-   * Solde NON arrondi du locataire sans les reprises exclues : même calcul que
-   * computeTenantBalances (`tenantBalanceFromComponents`), donc au centime près
-   * identique au solde réel après suppression (relecture R17).
+   * Solde du locataire sans les reprises exclues : même calcul que
+   * computeTenantBalances (`tenantBalanceFromComponents`, en centimes entiers),
+   * donc identique au solde réel après suppression (relectures R17 et R19).
    */
   const balanceWithout = (tenantId: string, excluded: Set<string>) => {
     const c = data.components.get(tenantId);
@@ -236,6 +232,32 @@ export function evaluateOverpaymentLines(
         .map((txId) => data.txById.get(txId)?.reference?.trim())
         .filter((r): r is string => Boolean(r)),
     );
+
+  return { balanceWithout, flowRefs };
+}
+
+/**
+ * Évalue des lignes dans l'ordre, chacune en tenant compte des lignes déjà
+ * retenues (`cumulative: true`, contrôle avant suppression) ou isolément
+ * (`cumulative: false`, affichage ligne par ligne).
+ */
+export function evaluateOverpaymentLines(
+  data: OverpaymentEffectData,
+  lines: OverpaymentLine[],
+  options: {
+    cumulative: boolean;
+    /**
+     * Statuts retenus en mode cumulé (défaut : DOUBLON et SANS_EFFET). La
+     * confirmation spécifique passe le seul motif confirmé.
+     */
+    accept?: (status: OverpaymentEffectStatus) => boolean;
+  },
+): Map<string, OverpaymentLineEffect> {
+  const accept = options.accept ?? ((status: OverpaymentEffectStatus) => status === "DOUBLON" || status === "SANS_EFFET");
+  const result = new Map<string, OverpaymentLineEffect>();
+  const accepted = new Set<string>();
+
+  const { balanceWithout, flowRefs } = balanceCalculator(data);
 
   const none = new Set<string>();
   for (const line of lines) {
@@ -272,13 +294,16 @@ export function evaluateOverpaymentLines(
 
     const tx = data.transactions.get(line.transactionId)!;
     const lost = after.credited < Math.min(tx.amount, before.credited) - EPS;
-    // Crédit désigné (relecture R17, cas S1 et S8) : dès qu'un autre locataire porte une
-    // part ou une reprise sur ce virement, le locataire de la ligne n'en est pas l'unique
-    // bénéficiaire et la suppression pourrait reporter le crédit : jamais de report silencieux.
-    let otherChanged = [...before.involved].some((tenantId) => tenantId !== line.tenantId);
+    // Crédit désigné (relecture R17, cas S1 et S8 ; règle fine du 17/12/2026) : un autre
+    // locataire reçoit une part non affectée du virement, avant ou après la suppression,
+    // ou sa part change (son solde changerait) : jamais de report silencieux.
+    let otherChanged = false;
+    for (const tenantId of new Set([...before.unallocatedTo, ...after.unallocatedTo])) {
+      if (tenantId !== line.tenantId) otherChanged = true;
+    }
     for (const tenantId of new Set([...before.contrib.keys(), ...after.contrib.keys()])) {
       if (tenantId === line.tenantId) continue;
-      if (Math.abs((after.contrib.get(tenantId) ?? 0) - (before.contrib.get(tenantId) ?? 0)) > EPS) otherChanged = true;
+      if (toCents(after.contrib.get(tenantId) ?? 0) !== toCents(before.contrib.get(tenantId) ?? 0)) otherChanged = true;
     }
 
     if (lost) refuse("CREDIT_REEL");
@@ -291,4 +316,58 @@ export function evaluateOverpaymentLines(
     }
   }
   return result;
+}
+
+export type OverpaymentGroupPreview = {
+  /** Lignes que le serveur retiendra (dans l'ordre des identifiants, en cumulé). */
+  acceptedIds: string[];
+  /** Crédit total retiré par ces lignes. */
+  totalCredit: number;
+  /** Par locataire : solde avant, solde après la suppression de toutes ses lignes retenues. */
+  tenants: Array<{ tenantId: string; lines: number; creditRemoved: number; balanceBefore: number; balanceAfter: number }>;
+  /** Lignes que l'évaluation cumulée écartera, avec le motif obtenu. */
+  excluded: Array<{ id: string; tenantId: string; amount: number; status: OverpaymentEffectStatus }>;
+};
+
+/**
+ * Aperçu d'une confirmation de groupe (relecture R19) : les lignes sont
+ * évaluées comme le fera le serveur (tri des identifiants, évaluation
+ * cumulée, seul le motif confirmé retenu) ; les soldes sont cumulés par
+ * locataire, jamais ligne par ligne.
+ */
+export function previewOverpaymentGroup(
+  data: OverpaymentEffectData,
+  lines: OverpaymentLine[],
+  reason: OverpaymentEffectStatus,
+): OverpaymentGroupPreview {
+  const sorted = [...lines].sort((a, b) => a.id.localeCompare(b.id));
+  const accept = (status: OverpaymentEffectStatus) => status === reason;
+  const effects = evaluateOverpaymentLines(data, sorted, { cumulative: true, accept });
+  const accepted = new Set<string>();
+  const excluded: OverpaymentGroupPreview["excluded"] = [];
+  const byTenant = new Map<string, { lines: number; credit: number }>();
+  let totalCredit = 0;
+  for (const line of sorted) {
+    const effect = effects.get(line.id)!;
+    if (!accept(effect.status)) {
+      excluded.push({ id: line.id, tenantId: line.tenantId, amount: line.amount, status: effect.status });
+      continue;
+    }
+    accepted.add(line.id);
+    totalCredit += Math.abs(toCents(line.amount));
+    const t = byTenant.get(line.tenantId) ?? { lines: 0, credit: 0 };
+    t.lines += 1;
+    t.credit += Math.abs(toCents(line.amount));
+    byTenant.set(line.tenantId, t);
+  }
+  const { balanceWithout } = balanceCalculator(data);
+  const none = new Set<string>();
+  const tenants = [...byTenant].map(([tenantId, t]) => ({
+    tenantId,
+    lines: t.lines,
+    creditRemoved: t.credit / 100,
+    balanceBefore: round2(balanceWithout(tenantId, none).raw),
+    balanceAfter: round2(balanceWithout(tenantId, accepted).raw),
+  }));
+  return { acceptedIds: [...accepted], totalCredit: totalCredit / 100, tenants, excluded };
 }
