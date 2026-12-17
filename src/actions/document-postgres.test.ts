@@ -3,6 +3,8 @@
 // les migrations appliquées) de la modification d'une fiche sous valeurs attendues
 // (B1, I1) et des deux requêtes SQL de la GED (M5) : recherche dans le texte de la
 // dernière version et sélection de la reprise horaire des lectures IA.
+import { readFileSync } from "node:fs";
+import path from "node:path";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PgliteDatabase } from "@/test/pglite-database";
 
@@ -169,5 +171,30 @@ describe("décision « Extraire l'existant » — sélection de nuit (PostgreSQL
     expect(await ids(textBackfillCandidatesSql(now))).toEqual(["V2", "W1"]);
     // Documents déjà tentés pendant le passage : exclus du lot suivant (revue R18).
     expect(await ids(textBackfillCandidatesSql(now, 25, ["V2"]))).toEqual(["W1"]);
+  });
+});
+
+describe("décision « Relire la nuit » — script de remise à NULL des textes à repères de page (PostgreSQL)", () => {
+  it("seules les lignes « -- N of M -- » entières sont visées ; script idempotent", async () => {
+    await pg.db.exec(`DELETE FROM "Document"`);
+    const pdf = { mimeType: "application/pdf", storagePath: "x" };
+    await insert({ ...pdf, id: "SCAN", fullText: "-- 1 of 1 --" });
+    await insert({ ...pdf, id: "MULTI", fullText: "Bail commercial\n-- 1 of 2 --\n\nLoyer annuel\n-- 2 of 2 --" });
+    await insert({ ...pdf, id: "DEBUT", fullText: "-- 1 of 3 --\nSuite" });
+    await insert({ ...pdf, id: "DANS_LIGNE", fullText: "Montant -- 3 of 4 -- ici" });
+    await insert({ ...pdf, id: "PRESQUE", fullText: "-- 1 sur 2 --\n--1 of 2--\n-- a of b --" });
+    await insert({ ...pdf, id: "PROPRE", fullText: "Bonjour loyer" });
+    await insert({ ...pdf, id: "VIDE", fullText: "" });
+    await insert({ id: "NON_PDF", mimeType: "text/plain", storagePath: "x", fullText: "-- 1 of 1 --" });
+    const script = readFileSync(path.join(process.cwd(), "scripts/20261217_relire_textes_reperes_pages.sql"), "utf8");
+    const control = `SELECT id FROM "Document" WHERE "mimeType" = 'application/pdf' AND "fullText" ~ '(^|\n)-- [0-9]+ of [0-9]+ --(\n|$)'`;
+    expect((await pg.db.query<{ id: string }>(control)).rows.map((r) => r.id).sort()).toEqual(["DEBUT", "MULTI", "SCAN"]);
+    await pg.db.exec(script);
+    const nulls = await pg.db.query<{ id: string }>(`SELECT id FROM "Document" WHERE "fullText" IS NULL ORDER BY id`);
+    expect(nulls.rows.map((r) => r.id)).toEqual(["DEBUT", "MULTI", "SCAN"]);
+    expect((await pg.db.query(control)).rows).toEqual([]);
+    await pg.db.exec(script);
+    const left = await pg.db.query<{ id: string; fullText: string | null }>(`SELECT id, "fullText" FROM "Document" WHERE "fullText" IS NOT NULL ORDER BY id`);
+    expect(left.rows.map((r) => r.id)).toEqual(["DANS_LIGNE", "NON_PDF", "PRESQUE", "PROPRE", "VIDE"]);
   });
 });

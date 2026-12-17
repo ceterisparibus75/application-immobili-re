@@ -8,7 +8,7 @@ import { GET } from "./route";
 
 const call = (auth = "Bearer cron-secret") =>
   GET(new Request("http://localhost/api/cron/extract-document-text", { headers: { Authorization: auth } }) as never);
-const report = (r: Record<string, unknown>) => ({ total: 0, batches: 0, extracted: 0, empty: 0, unreadable: 0, missing: 0, tooLarge: 0, unavailable: 0, skipped: 0, stoppedReason: null, ...r });
+const report = (r: Record<string, unknown>) => ({ total: 0, batches: 0, extracted: 0, empty: 0, unreadable: 0, missing: 0, tooLarge: 0, unavailable: 0, refused: 0, skipped: 0, stoppedReason: null, ...r });
 
 describe("GET /api/cron/extract-document-text", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -55,6 +55,11 @@ describe("GET /api/cron/extract-document-text", () => {
     const res = await call();
     expect(res.status).toBe(200);
     expect(await res.json()).toMatchObject({ success: true, outcome: "success" });
+  });
+
+  it("refus du stockage écarté après des réussites : partiel (207)", async () => {
+    runTextBackfill.mockResolvedValue(report({ total: 3, extracted: 2, refused: 1 }));
+    expect((await call()).status).toBe(207);
   });
 
   it("limite de temps atteinte : pas un échec (200)", async () => {

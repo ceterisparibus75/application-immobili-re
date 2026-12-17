@@ -1,22 +1,28 @@
-// Revues R18 et R19 : téléchargement borné, classement des réponses du stockage
-// (décision « Selon le message » du 17/12/2026), erreurs propres au fichier
-// (décision « Erreurs du fichier »), analyse limitée aux 60 premières pages.
+// Téléchargement borné et classement des réponses du stockage (décision « Selon le
+// message » du 17/12/2026) ; erreurs propres au fichier (« Erreurs du fichier »,
+// « Le marquer ») et analyse isolée dans un worker (« Lecture isolée »), sur de
+// vrais PDF : fichiers de src/test/fixtures/pdf et PDF fabriqués (src/test/pdf-samples.ts).
 // Vrai client supabase-js ; seul `fetch` est simulé, et il refuse toute adresse
 // autre que stockage.invalid (aucun appel réseau).
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { FormatError, InvalidPDFException, PasswordException, UnknownErrorException } from "pdf-parse";
+import { compressedBombPdf, pdfFixture, textPdf } from "@/test/pdf-samples";
 
-const { destroy, getText } = vi.hoisted(() => ({ destroy: vi.fn(), getText: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: { NEXT_PUBLIC_SUPABASE_URL: "https://stockage.invalid", SUPABASE_SERVICE_ROLE_KEY: "cle" } }));
 
 import {
   classifyStorageError,
   DOCUMENT_DOWNLOAD_TIMEOUT_MS,
   DOCUMENT_FULLTEXT_MAX_PAGES,
+  DOCUMENT_FULLTEXT_PARSE_MAX_HEAP_MB,
+  DOCUMENT_FULLTEXT_PARSE_TIMEOUT_MS,
   downloadDocumentFile,
   isPdfFileError,
+  PdfAnalysisLimitError,
   readPdfText,
 } from "./document-fulltext";
+
+const failure = (promise: Promise<unknown>) => promise.then(() => null, (e: unknown) => e as Error & { details?: string });
 
 type Answer = (url: string, init?: RequestInit) => Promise<Response>;
 let answer: Answer;
@@ -125,76 +131,107 @@ describe("classement des erreurs du stockage", () => {
   });
 });
 
-describe("lecture du texte d'un PDF", () => {
-  beforeEach(() => {
-    getText.mockReset();
-    destroy.mockReset();
-    destroy.mockResolvedValue(undefined);
+describe("lecture du texte d'un PDF (worker isolé, vrai pdf-parse)", () => {
+  it("texte d'un PDF ordinaire, sans repère de page", async () => {
+    expect(await readPdfText(pdfFixture("texte-ok"))).toBe("Bonjour loyer");
   });
 
-  it("vrai pdf-parse : un fichier qui n'est pas un PDF lève une erreur du fichier", async () => {
-    const error = await readPdfText(Buffer.from("ceci n'est pas un PDF")).catch((e: unknown) => e);
-    expect(error).toBeInstanceOf(Error);
+  it("PDF sans couche texte (scanné) : chaîne vide, jamais « -- 1 of 1 -- »", async () => {
+    expect(await readPdfText(pdfFixture("blank"))).toBe("");
+  });
+
+  it("60 premières pages seulement, aucun repère « -- N of M -- »", async () => {
+    expect(DOCUMENT_FULLTEXT_MAX_PAGES).toBe(60);
+    const text = await readPdfText(textPdf(61));
+    expect(text).toContain("Page 60");
+    expect(text).not.toContain("Page 61");
+    expect(text).not.toMatch(/-- \d+ of \d+ --/);
+  });
+
+  it("bornes par défaut : 30 s et 512 Mo de tas", () => {
+    expect(DOCUMENT_FULLTEXT_PARSE_TIMEOUT_MS).toBe(30_000);
+    expect(DOCUMENT_FULLTEXT_PARSE_MAX_HEAP_MB).toBe(512);
+  });
+
+  it("PDF à l'arbre de pages cassé (enfant qui n'est pas un dictionnaire) : erreur du fichier", async () => {
+    const error = await failure(readPdfText(pdfFixture("kid-entier")));
+    // Dépendance au texte de pdf.js : si ce test échoue après une mise à jour,
+    // revoir `isPdfFileError`.
+    expect(error?.name).toBe("UnknownErrorException");
+    expect(error?.details).toMatch(/^FormatError: /);
     expect(isPdfFileError(error)).toBe(true);
   });
 
-  it("60 premières pages seulement, analyse libérée après réussite comme après échec", async () => {
-    vi.resetModules();
-    vi.doMock("pdf-parse", () => ({ PDFParse: class { getText = getText; destroy = destroy; } }));
-    try {
-      const { readPdfText: read } = await import("./document-fulltext");
-      getText.mockResolvedValueOnce({ text: "  Bail  " });
-      expect(await read(Buffer.from("x"))).toBe("Bail");
-      expect(getText).toHaveBeenCalledWith({ first: DOCUMENT_FULLTEXT_MAX_PAGES });
-      expect(DOCUMENT_FULLTEXT_MAX_PAGES).toBe(60);
-      getText.mockRejectedValueOnce(new Error("illisible"));
-      await expect(read(Buffer.from("x"))).rejects.toThrow("illisible");
-      expect(destroy).toHaveBeenCalledTimes(2);
-    } finally {
-      vi.doUnmock("pdf-parse");
-    }
+  it("PDF dont /Kids n'est pas un tableau : erreur du fichier", async () => {
+    const error = await failure(readPdfText(pdfFixture("kids-non-tableau")));
+    expect(error?.name).toBe("UnknownErrorException");
+    expect(error?.details).toMatch(/^FormatError: /);
+    expect(isPdfFileError(error)).toBe(true);
+  });
+
+  it("PDF chiffré, tronqué, pas un PDF : erreurs du fichier", async () => {
+    expect((await failure(readPdfText(pdfFixture("chiffre-rc4")))))?.toMatchObject({ name: "PasswordException" });
+    expect(isPdfFileError(await failure(readPdfText(pdfFixture("chiffre-rc4"))))).toBe(true);
+    expect(isPdfFileError(await failure(readPdfText(pdfFixture("tronque"))))).toBe(true);
+    expect(isPdfFileError(await failure(readPdfText(Buffer.from("ceci n'est pas un PDF"))))).toBe(true);
+  });
+
+  it("PDF piégé (flux compressé partagé par 60 pages) : analyse arrêtée au délai, erreur du fichier", async () => {
+    const started = Date.now();
+    const error = await failure(readPdfText(compressedBombPdf(1_000_000, 60), { timeoutMs: 1_500 }));
+    expect(error).toBeInstanceOf(PdfAnalysisLimitError);
+    expect(isPdfFileError(error)).toBe(true);
+    expect(Date.now() - started).toBeLessThan(10_000);
+  }, 30_000);
+
+  it("plafond de mémoire du worker atteint : analyse arrêtée, erreur du fichier", async () => {
+    const error = await failure(readPdfText(compressedBombPdf(1_000_000, 1), { maxHeapMb: 32, timeoutMs: 60_000 }));
+    expect(error).toBeInstanceOf(PdfAnalysisLimitError);
+    expect(error?.message).toContain("mémoire");
+    expect(isPdfFileError(error)).toBe(true);
+  }, 90_000);
+
+  it("worker introuvable : pas une erreur du fichier", async () => {
+    const error = await failure(readPdfText(pdfFixture("texte-ok"), { workerPath: "/inexistant/pdf-text-worker.mjs" }));
+    expect(error).toBeInstanceOf(Error);
+    expect(isPdfFileError(error)).toBe(false);
   });
 });
 
-describe("erreurs propres au fichier (vraies classes de pdf-parse)", () => {
-  it("PDF invalide : erreur du fichier", () => {
+describe("erreurs propres au fichier (classement)", () => {
+  it("classes de pdf-parse : PDF invalide, protégé, format", () => {
     expect(isPdfFileError(new InvalidPDFException("Invalid PDF structure."))).toBe(true);
-  });
-  it("PDF protégé par mot de passe : erreur du fichier", () => {
     expect(isPdfFileError(new PasswordException("No password given"))).toBe(true);
-  });
-  it("structure corrompue : erreur du fichier", () => {
     expect(isPdfFileError(new FormatError("Bad FCHECK in flate stream"))).toBe(true);
   });
-  it("erreur inconnue, module introuvable, erreur quelconque : pas une erreur du fichier", () => {
+  it("texte trop long (RangeError) et bornes du worker : erreurs du fichier", () => {
+    expect(isPdfFileError(new RangeError("Invalid string length"))).toBe(true);
+    expect(isPdfFileError(new PdfAnalysisLimitError("délai"))).toBe(true);
+  });
+  it("erreur inconnue sans « FormatError: », module introuvable, erreur quelconque : pas une erreur du fichier", () => {
     expect(isPdfFileError(new UnknownErrorException("worker"))).toBe(false);
+    expect(isPdfFileError(new UnknownErrorException("x", "TypeError: y"))).toBe(false);
     expect(isPdfFileError(Object.assign(new Error("Cannot find module 'pdfjs-dist'"), { code: "MODULE_NOT_FOUND" }))).toBe(false);
     expect(isPdfFileError(new TypeError("x is undefined"))).toBe(false);
     expect(isPdfFileError("InvalidPDFException")).toBe(false);
   });
 });
 
-describe("extraction au dépôt (revue R19 : mêmes bornes que la nuit)", () => {
-  afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock("pdf-parse"); vi.doUnmock("@/lib/prisma"); });
+describe("extraction au dépôt (mêmes bornes que la nuit)", () => {
+  afterEach(() => { vi.unstubAllGlobals(); vi.doUnmock("@/lib/prisma"); });
 
-  it("PDF de plus de 50 Mo : non analysé, rien d'écrit (la nuit ne le reprend pas non plus)", async () => {
+  it("PDF de plus de 50 Mo : non analysé, rien d'écrit ; PDF ordinaire : texte enregistré", async () => {
     vi.resetModules();
     const update = vi.fn();
     vi.doMock("@/lib/prisma", () => ({ prisma: { document: { update } } }));
-    vi.doMock("pdf-parse", () => ({ PDFParse: class { getText = getText; destroy = destroy; } }));
-    getText.mockReset();
-    destroy.mockReset();
-    destroy.mockResolvedValue(undefined);
-    getText.mockResolvedValue({ text: "texte" });
     const mod = await import("./document-fulltext");
     const big = new Uint8Array(mod.DOCUMENT_FULLTEXT_MAX_FILE_SIZE + 1);
     vi.stubGlobal("fetch", vi.fn(async () => new Response(big, { status: 200 })));
     await mod.extractAndStoreFullText("d1", "documents/s/gros.pdf");
-    expect(getText).not.toHaveBeenCalled();
     expect(update).not.toHaveBeenCalled();
-    vi.stubGlobal("fetch", vi.fn(async () => new Response("%PDF", { status: 200 })));
+    const small = pdfFixture("texte-ok");
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(new Uint8Array(small), { status: 200 })));
     await mod.extractAndStoreFullText("d2", "documents/s/petit.pdf");
-    expect(getText).toHaveBeenCalledWith({ first: 60 });
-    expect(update).toHaveBeenCalledWith({ where: { id: "d2" }, data: { fullText: "texte" } });
+    expect(update).toHaveBeenCalledWith({ where: { id: "d2" }, data: { fullText: "Bonjour loyer" } });
   });
 });
