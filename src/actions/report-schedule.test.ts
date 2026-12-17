@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { UserRole } from "@/generated/prisma/client";
@@ -11,7 +11,10 @@ const { revalidatePath, createAuditLog, computeNextRunAt } = vi.hoisted(() => ({
 
 vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("@/lib/audit", () => ({ createAuditLog }));
-vi.mock("@/lib/reports/consolidated", () => ({ computeNextRunAt }));
+vi.mock("@/lib/reports/consolidated", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/reports/consolidated")>()),
+  computeNextRunAt,
+}));
 
 import {
   createReportSchedule,
@@ -310,55 +313,85 @@ describe("report schedule actions", () => {
     });
   });
 
-  describe("updateReportSchedule — réactivation (relecture A563)", () => {
+  describe("updateReportSchedule — réactivation : « Rattraper la période » (décision du 17/12/2026)", () => {
     const ID = "cm8m6m6m6000008l2a1bcdefg";
+    const at8 = (y: number, m: number) => new Date(y, m - 1, 1, 8, 0, 0, 0);
+    const paused = (frequency: string, nextRunAt: Date) =>
+      prismaMock.reportSchedule.findFirst.mockResolvedValue({ frequency, isActive: false, nextRunAt } as never);
 
-    it("planification en pause dont l'échéance est passée : repart de la prochaine échéance", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+    beforeEach(() => {
       vi.useFakeTimers({ toFake: ["Date"] });
-      vi.setSystemTime(new Date("2026-12-17T10:00:00.000Z"));
-      try {
-        prismaMock.reportSchedule.findFirst.mockResolvedValue({
-          frequency: "MENSUEL",
-          isActive: false,
-          nextRunAt: new Date("2025-12-01T08:00:00.000Z"),
-        } as never);
+      prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 1 } as never);
+    });
+    afterEach(() => vi.useRealTimers());
 
-        const result = await toggleReportSchedule("society-1", ID, true);
+    it("pause le 30/11, réactivation le 01/12 à 9 h : l'échéance du 01/12 est gardée, le rapport de décembre part au passage suivant", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(2026, 11, 1, 9, 0));
+      paused("MENSUEL", at8(2026, 12));
 
-        expect(result).toEqual({ success: true });
-        expect(computeNextRunAt).toHaveBeenCalledWith("MENSUEL");
-        expect(prismaMock.reportSchedule.update).toHaveBeenCalledWith({
-          where: { id: ID, societyId: "society-1" },
-          data: { isActive: true, nextRunAt: new Date("2026-05-01T08:00:00.000Z") },
-        });
-      } finally {
-        vi.useRealTimers();
-      }
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      expect(result).toEqual({ success: true });
+      // Réactivation conditionnelle sur l'état lu (atomique) ; échéance inchangée.
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledWith({
+        where: { id: ID, societyId: "society-1", isActive: false, nextRunAt: at8(2026, 12) },
+        data: { isActive: true },
+      });
+      expect(computeNextRunAt).not.toHaveBeenCalled();
     });
 
-    it("planification en pause dont l'échéance est à venir : échéance conservée", async () => {
+    it("pause du 01/12/2025 réactivée le 17/12/2026 : les périodes antérieures sont sautées, décembre 2026 est rattrapé (jamais « Exercice 2025 »)", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      prismaMock.reportSchedule.findFirst.mockResolvedValue({
-        frequency: "MENSUEL",
-        isActive: false,
-        nextRunAt: new Date(Date.now() + 86_400_000),
-      } as never);
+      vi.setSystemTime(new Date(2026, 11, 17, 10, 0));
+      paused("MENSUEL", at8(2025, 12));
 
       await toggleReportSchedule("society-1", ID, true);
 
-      expect(prismaMock.reportSchedule.update).toHaveBeenCalledWith({
-        where: { id: ID, societyId: "society-1" },
-        data: { isActive: true },
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledWith({
+        where: { id: ID, societyId: "society-1", isActive: false, nextRunAt: at8(2025, 12) },
+        data: { isActive: true, nextRunAt: at8(2026, 12) },
       });
+    });
+
+    it("TRIMESTRIEL : échéance du 01/10 manquée, réactivation le 15/11 → gardée ; échéance du 01/07 → 01/10", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(2026, 10, 15, 10, 0));
+      paused("TRIMESTRIEL", at8(2026, 10));
+      await toggleReportSchedule("society-1", ID, true);
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { isActive: true } })
+      );
+
+      paused("TRIMESTRIEL", at8(2026, 7));
+      await toggleReportSchedule("society-1", ID, true);
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { isActive: true, nextRunAt: at8(2026, 10) } })
+      );
+    });
+
+    it("planification modifiée entre la lecture et l'écriture : rien n'est écrit, message clair", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(2026, 11, 1, 9, 0));
+      paused("MENSUEL", at8(2026, 12));
+      prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 0 } as never);
+
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      expect(result).toEqual({
+        success: false,
+        error: "La planification a été modifiée entre-temps. Rechargez la page puis réessayez.",
+      });
+      expect(createAuditLog).not.toHaveBeenCalled();
     });
 
     it("planification déjà active et due : échéance conservée (pas de période sautée)", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(2026, 11, 17, 10, 0));
       prismaMock.reportSchedule.findFirst.mockResolvedValue({
         frequency: "MENSUEL",
         isActive: true,
-        nextRunAt: new Date("2026-12-01T08:00:00.000Z"),
+        nextRunAt: at8(2026, 12),
       } as never);
 
       await toggleReportSchedule("society-1", ID, true);

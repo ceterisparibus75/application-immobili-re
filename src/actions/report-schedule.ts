@@ -11,7 +11,7 @@ import {
   type CreateReportScheduleInput,
   type UpdateReportScheduleInput,
 } from "@/validations/report";
-import { computeNextRunAt } from "@/lib/reports/consolidated";
+import { computeNextRunAt, reactivationRunAt } from "@/lib/reports/consolidated";
 import { classifyRecipientProofs, REPORT_SCHEDULE_PROOF_ENTITY } from "@/lib/report-delivery-proofs";
 import { REPORT_NOTHING_TO_REPORT_EVENT } from "@/lib/reports/schedule-sending";
 import {
@@ -204,16 +204,36 @@ export async function updateReportSchedule(
     if (data.frequency) {
       updateData.nextRunAt = computeNextRunAt(data.frequency);
     } else if (data.isActive === true) {
-      // Relecture A563 (17/12/2026) : une planification en pause (ou désactivée avec sa
-      // société) dont l'échéance est passée repart de la prochaine échéance. Sinon le
-      // passage suivant enverrait l'exercice de l'ancienne échéance (pause du 01/12/2025
-      // → « Exercice 2025 »). Une planification déjà active garde son échéance due.
+      // Réactivation — décision du 17/12/2026 « Rattraper la période » (`reactivationRunAt`) :
+      // échéance manquée de la période en cours gardée (rapport au passage suivant),
+      // périodes antérieures sautées (relecture A563 : jamais l'exercice d'une ancienne
+      // échéance). Une planification déjà active garde son échéance due.
       const current = await prisma.reportSchedule.findFirst({
         where: { id, societyId },
         select: { frequency: true, isActive: true, nextRunAt: true },
       });
-      if (current && !current.isActive && current.nextRunAt.getTime() <= Date.now()) {
-        updateData.nextRunAt = computeNextRunAt(current.frequency);
+      if (current && !current.isActive) {
+        const catchUp = reactivationRunAt(current.frequency, current.nextRunAt);
+        if (catchUp) updateData.nextRunAt = catchUp;
+        // Écriture conditionnelle sur l'état lu : une modification concurrente (autre
+        // réactivation, changement de fréquence) n'est pas écrasée.
+        const reactivated = await prisma.reportSchedule.updateMany({
+          where: { id, societyId, isActive: false, nextRunAt: current.nextRunAt },
+          data: updateData,
+        });
+        if (reactivated.count === 0) {
+          return { success: false, error: "La planification a été modifiée entre-temps. Rechargez la page puis réessayez." };
+        }
+        await createAuditLog({
+          societyId,
+          userId: context.userId,
+          action: "UPDATE",
+          entity: "ReportSchedule",
+          entityId: id,
+          details: data,
+        });
+        revalidatePath("/rapports/planification");
+        return { success: true };
       }
     }
 

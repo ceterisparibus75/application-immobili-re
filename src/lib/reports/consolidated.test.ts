@@ -12,6 +12,7 @@ import {
   computeReportYear,
   generateConsolidatedReport,
   reportScheduleFileLabel,
+  reactivationRunAt,
 } from "./consolidated";
 
 async function onePagePdf(): Promise<Uint8Array> {
@@ -208,6 +209,43 @@ describe("computeNextRunAt", () => {
     const next = computeNextRunAt("TRIMESTRIEL", fromApril);
     expect(next.getMonth()).toBe(6); // juillet
     expect(next.getDate()).toBe(1);
+  });
+});
+
+describe("reactivationRunAt — « Rattraper la période » (décision du 17/12/2026)", () => {
+  // Échéances à 8 h, heure du serveur (comme computeNextRunAt).
+  const at8 = (y: number, m: number) => new Date(y, m - 1, 1, 8, 0, 0, 0);
+
+  it("MENSUEL — pause le 30/11, réactivation le 01/12 à 9 h : l'échéance du 01/12 est gardée (rapport de décembre au passage suivant)", () => {
+    expect(reactivationRunAt("MENSUEL", at8(2026, 12), new Date(2026, 11, 1, 9, 0))).toBeNull();
+  });
+
+  it("MENSUEL — échéance manquée d'une période antérieure : repart du 1er de la période en cours", () => {
+    expect(reactivationRunAt("MENSUEL", at8(2025, 12), new Date(2026, 11, 17, 10, 0))).toEqual(at8(2026, 12));
+    expect(reactivationRunAt("MENSUEL", at8(2026, 10), new Date(2026, 11, 1, 9, 0))).toEqual(at8(2026, 12));
+  });
+
+  it("TRIMESTRIEL — échéance du 01/10 manquée, réactivation le 15/11 : gardée (même trimestre)", () => {
+    expect(reactivationRunAt("TRIMESTRIEL", at8(2026, 10), new Date(2026, 10, 15, 10, 0))).toBeNull();
+  });
+
+  it("TRIMESTRIEL — échéance du 01/07 manquée, réactivation le 15/11 : le trimestre T3 est sauté, échéance du 01/10", () => {
+    expect(reactivationRunAt("TRIMESTRIEL", at8(2026, 7), new Date(2026, 10, 15, 10, 0))).toEqual(at8(2026, 10));
+  });
+
+  it("SEMESTRIEL et ANNUEL — périodes antérieures sautées, période en cours rattrapée", () => {
+    expect(reactivationRunAt("SEMESTRIEL", at8(2026, 1), new Date(2026, 10, 15, 10, 0))).toEqual(at8(2026, 7));
+    expect(reactivationRunAt("SEMESTRIEL", at8(2026, 7), new Date(2026, 10, 15, 10, 0))).toBeNull();
+    expect(reactivationRunAt("ANNUEL", at8(2025, 1), new Date(2026, 10, 15, 10, 0))).toEqual(at8(2026, 1));
+    expect(reactivationRunAt("ANNUEL", at8(2026, 1), new Date(2026, 10, 15, 10, 0))).toBeNull();
+  });
+
+  it("échéance encore à venir : gardée", () => {
+    expect(reactivationRunAt("MENSUEL", at8(2027, 1), new Date(2026, 11, 17, 10, 0))).toBeNull();
+  });
+
+  it("le 1er avant 8 h, échéance d'une période antérieure : échéance du jour à 8 h", () => {
+    expect(reactivationRunAt("MENSUEL", at8(2026, 10), new Date(2026, 11, 1, 6, 0))).toEqual(at8(2026, 12));
   });
 });
 

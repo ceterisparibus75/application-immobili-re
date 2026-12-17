@@ -146,6 +146,47 @@ export function computeNextRunAt(frequency: string, fromDate?: Date): Date {
   return next;
 }
 
+/** Mois écoulés depuis le début de la période en cours (mois `month`, 0-11). */
+function monthsSincePeriodStart(frequency: string, month: number): number {
+  switch (frequency) {
+    case "TRIMESTRIEL":
+      return month % 3;
+    case "SEMESTRIEL":
+      return month % 6;
+    case "ANNUEL":
+      return month;
+    case "MENSUEL":
+    default:
+      return 0;
+  }
+}
+
+/** Échéance de la période en cours : 1er jour de la période, 8 h (même convention que `computeNextRunAt`). */
+export function currentPeriodRunAt(frequency: string, fromDate?: Date): Date {
+  const now = fromDate ?? new Date();
+  const start = addMonthsClamped(startOfMonth(now), -monthsSincePeriodStart(frequency, now.getMonth()));
+  start.setHours(8, 0, 0, 0);
+  return start;
+}
+
+/**
+ * Échéance à écrire quand une planification en pause est réactivée — décision de
+ * l'utilisateur du 17/12/2026 « Rattraper la période » :
+ * - échéance encore à venir, ou échéance manquée de la PÉRIODE EN COURS (même clé
+ *   `reportSchedulePeriodKey`) : gardée (`null`) — le rapport part au passage suivant
+ *   (pause le 30/11, réactivation le 01/12 à 9 h : rapport de décembre envoyé) ;
+ * - échéance d'une période ANTÉRIEURE : périodes antérieures sautées, échéance de la
+ *   période en cours (`currentPeriodRunAt`), rattrapée au passage suivant — jamais
+ *   l'exercice d'une ancienne échéance (relecture A563).
+ * Pas de double envoi : la tâche réserve l'échéance atomiquement (A362) et les preuves
+ * d'envoi de la période écartent les destinataires déjà servis.
+ */
+export function reactivationRunAt(frequency: string, storedNextRunAt: Date, now: Date = new Date()): Date | null {
+  if (storedNextRunAt.getTime() > now.getTime()) return null;
+  if (reportSchedulePeriodKey(frequency, storedNextRunAt) === reportSchedulePeriodKey(frequency, now)) return null;
+  return currentPeriodRunAt(frequency, now);
+}
+
 /** Type d'entité des preuves d'envoi des rapports programmés (suivi par destinataire, A362). */
 export { REPORT_SCHEDULE_PROOF_ENTITY } from "@/lib/report-delivery-proofs";
 
