@@ -215,10 +215,12 @@ export async function buildFiscalYearCloseChecklist(
   // Écritures hors exercice (A3) : l'ensemble lu par la numérotation et le FEC
   // (`fiscalYearId`) doit coïncider avec les dates de l'exercice.
   const yearRange = fiscalYearDateRange(fy);
-  const [datedOutside, attachedElsewhere] = await Promise.all([
-    db.journalEntry.count({ where: { societyId, fiscalYearId, NOT: { entryDate: yearRange } } }),
-    db.journalEntry.count({ where: { societyId, entryDate: yearRange, fiscalYearId: { not: fiscalYearId } } }),
-  ]);
+  // Requêtes successives : `db` peut être le client d'une transaction
+  // interactive (une seule connexion), jamais de Promise.all (relecture R17).
+  const datedOutside = await db.journalEntry.count({ where: { societyId, fiscalYearId, NOT: { entryDate: yearRange } } });
+  const attachedElsewhere = await db.journalEntry.count({
+    where: { societyId, entryDate: yearRange, fiscalYearId: { not: fiscalYearId } },
+  });
   const outOfYearEntryCount = (datedOutside ?? 0) + (attachedElsewhere ?? 0);
 
   const lines = await db.journalEntryLine.findMany({

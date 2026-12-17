@@ -30,9 +30,12 @@ import { fromCents, linesBalanceInCents, toCents } from "@/lib/money-cents";
 import {
   buildOpeningPlan,
   formatAccountsWithoutOpeningRule,
+  listOpeningResidual,
   OPENING_LOSS_ACCOUNT,
   OPENING_PROFIT_ACCOUNT,
+  openingEntriesCancelOut,
   type OpeningAccountBalance,
+  type OpeningResidual,
 } from "@/lib/accounting-opening";
 import {
   findFiscalYearOverlapError,
@@ -48,7 +51,7 @@ export type ExistingOpeningEntry = {
   piece: string | null;
   label: string;
   date: string;
-  /** Brouillon : supprimable depuis sa page de modification. Validée ou clôturée : consultation seule. */
+  /** Brouillon : supprimable depuis sa page de modification. Validée ou clôturée : à contre-passer dans le journal AN. */
   draft: boolean;
   /** Brouillon : page de modification ; sinon grand livre (la page de modification ne charge que les brouillons). */
   href: string;
@@ -56,7 +59,8 @@ export type ExistingOpeningEntry = {
   note: string | null;
 };
 
-const VALIDATED_OPENING_ENTRY_NOTE = "validée : non supprimable, à contre-passer avec l'expert-comptable";
+const VALIDATED_OPENING_ENTRY_NOTE =
+  "validée : non supprimable, à contre-passer dans le journal « À nouveaux » avec l'expert-comptable";
 
 const EXISTING_OPENING_ENTRIES_SHOWN = 10;
 
@@ -386,6 +390,12 @@ export async function generateOpeningEntries(
       // pas une pièce en cours d'import.
       // Décision du 17/12/2026, « Refuser la génération » : toutes les
       // écritures trouvées sont listées (nombre, dates, libellés, lien).
+      // Décision du 17/12/2026, « Accepter si annulées » (relecture R17) :
+      // génération acceptée si ces écritures ne comptent aucun brouillon et
+      // s'annulent compte par compte au centime (contre-passées dans le
+      // journal AN). Une contre-passation passée dans un autre journal ne
+      // compte pas : seul le journal AN est lu. Contrôle sous les mêmes
+      // verrous (exercice cible FOR UPDATE).
       // Requêtes successives : jamais de Promise.all sur le client d'une
       // transaction interactive (une seule connexion, relecture R15).
       const foreignSelect = { id: true, piece: true, label: true, entryDate: true, status: true } as const;
@@ -404,16 +414,55 @@ export async function generateOpeningEntries(
       const foreignEntries = [...(attached ?? []), ...(undated ?? [])].sort(
         (x, y) => x.entryDate.getTime() - y.entryDate.getTime() || x.id.localeCompare(y.id)
       );
+      let neutralizedOpeningEntries = 0;
       if (foreignEntries.length > 0) {
-        const total =
-          (await tx.journalEntry.count({
-            where: {
-              societyId,
-              journalType: "AN",
-              OR: [{ fiscalYearId: target.id }, { fiscalYearId: null, entryDate: fiscalYearDateRange(target) }],
+        const openingWhere = {
+          societyId,
+          journalType: "AN" as const,
+          OR: [{ fiscalYearId: target.id }, { fiscalYearId: null, entryDate: fiscalYearDateRange(target) }],
+        };
+        const total = Math.max(
+          (await tx.journalEntry.count({ where: openingWhere })) ?? foreignEntries.length,
+          foreignEntries.length
+        );
+        const draftCount =
+          (await tx.journalEntry.count({ where: { ...openingWhere, status: "BROUILLON" } })) ??
+          foreignEntries.filter((entry) => entry.status === "BROUILLON").length;
+        let residual: OpeningResidual[] = [];
+        if (draftCount === 0) {
+          const sums = await tx.journalEntryLine.groupBy({
+            by: ["accountId"],
+            where: { journalEntry: openingWhere },
+            _sum: { debit: true, credit: true },
+          });
+          const net = new Map<string, number>();
+          for (const row of sums ?? []) {
+            const cents = toCents(row._sum.debit ?? 0) - toCents(row._sum.credit ?? 0);
+            if (cents !== 0) net.set(row.accountId, cents);
+          }
+          if (net.size > 0) {
+            const accounts = await tx.accountingAccount.findMany({
+              where: { societyId, id: { in: [...net.keys()] } },
+              select: { id: true, code: true, label: true },
+            });
+            residual = (accounts ?? [])
+              .filter((account) => net.has(account.id))
+              .map((account) => ({ code: account.code, label: account.label, cents: net.get(account.id) ?? 0 }))
+              .sort((x, y) => x.code.localeCompare(y.code));
+            if (residual.length === 0) residual = [...net.values()].map((cents) => ({ code: "?", label: "compte inconnu", cents }));
+          }
+        }
+        if (draftCount > 0 || !openingEntriesCancelOut(residual)) {
+          return {
+            foreign: {
+              total,
+              draftCount,
+              residual,
+              entries: foreignEntries.slice(0, EXISTING_OPENING_ENTRIES_SHOWN),
             },
-          })) ?? foreignEntries.length;
-        return { foreign: { total: Math.max(total, foreignEntries.length), entries: foreignEntries.slice(0, EXISTING_OPENING_ENTRIES_SHOWN) } };
+          };
+        }
+        neutralizedOpeningEntries = total;
       }
 
       const lines = await tx.journalEntryLine.findMany({
@@ -497,7 +546,7 @@ export async function generateOpeningEntries(
         },
         select: { id: true },
       });
-      return { id: created.id, alreadyExists: false };
+      return { id: created.id, alreadyExists: false, neutralizedOpeningEntries };
     });
     if ("sourceOpen" in generated) {
       return { success: false, error: "Les à-nouveaux ne peuvent être générés qu'après clôture de l'exercice source" };
@@ -507,7 +556,7 @@ export async function generateOpeningEntries(
       return { success: false, error: `L'exercice ${target.year} est clôturé : ses à-nouveaux ne peuvent plus être générés.` };
     }
     if ("foreign" in generated && generated.foreign) {
-      const { total, entries } = generated.foreign;
+      const { total, draftCount, residual, entries } = generated.foreign;
       const existingOpeningEntries: ExistingOpeningEntry[] = entries.map((entry) => {
         const draft = entry.status === "BROUILLON";
         return {
@@ -524,13 +573,21 @@ export async function generateOpeningEntries(
         .map((entry) => `${entry.date} « ${entry.piece ? `${entry.piece} — ` : ""}${entry.label} »${entry.note ? ` (${entry.note})` : ""}`)
         .join(" ; ");
       const more = total > entries.length ? ` ; et ${total - entries.length} autre(s)` : "";
+      const why =
+        draftCount > 0
+          ? `Les à-nouveaux ne sont pas générés, pour ne pas reprendre les soldes deux fois : parmi elles, ${draftCount} brouillon(s). `
+          : `Les à-nouveaux ne sont pas générés, pour ne pas reprendre les soldes deux fois : ces écritures ne s'annulent pas compte par compte ` +
+            `(solde restant : ${listOpeningResidual(residual)}). `;
       return {
         success: false,
         error:
           `Le journal des à-nouveaux de l'exercice ${target.year} contient déjà ${total} écriture(s), saisie(s) ou importée(s) : ` +
-          `${list}${more}. Les à-nouveaux ne sont pas générés, pour ne pas reprendre les soldes deux fois. ` +
-          `Pour les régénérer, supprimez ces écritures si ce sont des brouillons (bouton « Supprimer »), ou faites contre-passer avec l'expert-comptable celles qui sont validées, puis relancez la génération ; ` +
-          `pour garder la reprise existante, ne faites rien : les états annuels comparent ces écritures aux soldes de clôture ${target.year - 1}.`,
+          `${list}${more}. ${why}` +
+          `Pour régénérer les à-nouveaux : supprimez les brouillons (bouton « Supprimer ») ; contre-passez chaque écriture validée ` +
+          `dans le journal « À nouveaux » de l'exercice ${target.year} (mêmes comptes, montants inversés, avec l'expert-comptable), ` +
+          `puis relancez la génération : elle est acceptée dès que les écritures de ce journal s'annulent compte par compte. ` +
+          `Une contre-passation passée dans un autre journal (opérations diverses par exemple) ne compte pas. ` +
+          `Pour garder la reprise existante, ne faites rien : les états annuels comparent ces écritures aux soldes de clôture ${target.year - 1}.`,
         existingOpeningEntries,
       };
     }
@@ -546,7 +603,14 @@ export async function generateOpeningEntries(
       action: "CREATE",
       entity: "JournalEntry",
       entityId: entry.id,
-      details: { action: "GENERATE_OPENING_ENTRIES", sourceFiscalYearId, targetFiscalYearId: target.id },
+      details: {
+        action: "GENERATE_OPENING_ENTRIES",
+        sourceFiscalYearId,
+        targetFiscalYearId: target.id,
+        ...("neutralizedOpeningEntries" in generated && generated.neutralizedOpeningEntries
+          ? { neutralizedOpeningEntries: generated.neutralizedOpeningEntries }
+          : {}),
+      },
     });
 
     revalidatePath("/comptabilite");
