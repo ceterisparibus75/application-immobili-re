@@ -258,16 +258,31 @@ describe("buildRevisionLetterData", () => {
   });
 
   // Relecture R14 (17/12/2026).
-  it("habitation validée, effet passé sans demande : ni « applicable depuis » ni régularisation annoncée", () => {
+  // Décision B du 17/12/2026 : nouvelle demande datée.
+  it("habitation validée, effet passé sans demande : nouvelle demande datée, effet au jour du courrier, sans rétroactivité", () => {
     const validated = { ...record, status: "VALIDEE", effectiveDate: d(2026, 9, 1), scheduledDate: d(2026, 9, 1) } as unknown as RevisionLetterRecord;
     const data = buildRevisionLetterData(validated, d(2026, 9, 10));
-    expect(data.effectWithoutDemand).toBe(true);
+    expect(data.datedDemand).toBe(true);
+    expect(data.effectiveDate.getTime()).toBe(d(2026, 9, 10).getTime());
     const c = buildRevisionLetterContent(data);
-    const all = [c.effectSentence, c.rows.find((r) => r.label === "Date d'effet")!.value].join(" ");
+    expect(c.title).toBe("Demande de révision de votre loyer");
+    expect(c.intro).toContain("nous vous demandons la révision annuelle");
+    expect(c.intro).toContain("échéance du 01/09/2026");
+    const effectRow = c.rows.find((r) => r.label === "Date d'effet")!.value;
+    expect(effectRow).toBe("10/09/2026 (date de la présente demande)");
+    expect(c.effectSentence).toContain("prend effet à compter de la présente demande, soit le 10/09/2026");
+    const all = [c.effectSentence, effectRow].join(" ");
     expect(all).not.toContain("applicable depuis");
     expect(all).not.toContain("régularisation");
     expect(all).not.toContain("01/09/2026");
-    expect(c.effectSentence).toContain("prend effet à compter de sa demande");
+    expect(all).not.toContain("information");
+  });
+
+  it("habitation validée dont l'effet n'est pas passé : courrier habituel, pas de demande datée", () => {
+    const validated = { ...record, status: "VALIDEE", effectiveDate: d(2026, 9, 1), scheduledDate: d(2026, 9, 1) } as unknown as RevisionLetterRecord;
+    const data = buildRevisionLetterData(validated, d(2026, 8, 25));
+    expect(data.datedDemand).toBe(false);
+    expect(buildRevisionLetterContent(data).rows.find((r) => r.label === "Date d'effet")!.value).toBe("01/09/2026");
   });
 
   it("triennale « Demande » produite après la date d'effet : effet à la date de la demande, jamais antérieur", () => {

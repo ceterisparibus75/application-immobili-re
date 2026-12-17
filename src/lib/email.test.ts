@@ -5,6 +5,7 @@ const mockCreateEmailDeliveryProof = vi.hoisted(() => vi.fn().mockResolvedValue(
 const mockMarkSent = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const mockMarkFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const mockMarkUncertain = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockFillReserved = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 
 vi.mock("resend", () => {
   const send = mockEmailsSend;
@@ -19,6 +20,7 @@ vi.mock("@/lib/email-delivery-proof", () => ({
   markEmailDeliveryProofSent: mockMarkSent,
   markEmailDeliveryProofFailed: mockMarkFailed,
   markEmailDeliveryProofUncertain: mockMarkUncertain,
+  fillReservedEmailDeliveryProof: mockFillReserved,
   EMAIL_PROOF_TAG: "mygestia_proof",
 }));
 
@@ -50,6 +52,7 @@ beforeEach(() => {
   vi.clearAllMocks();
   mockEmailsSend.mockResolvedValue({ data: { id: "email-123" }, error: null });
   mockCreateEmailDeliveryProof.mockResolvedValue({ id: "proof-1" });
+  mockFillReserved.mockResolvedValue(true);
 });
 
 // ── Société et adresses de démonstration (audit A264) ─────────
@@ -157,6 +160,35 @@ describe("sendMail", () => {
     expect(result.uncertain).toBe(true);
     expect(mockMarkFailed).not.toHaveBeenCalled();
     expect(mockMarkUncertain).toHaveBeenCalledWith("proof-1", expect.stringContaining("Issue incertaine"));
+  });
+
+  // Décision A du 17/12/2026 : preuve de réservation complétée, jamais de seconde preuve.
+  it("preuve réservée : complétée avec le courriel, puis envoi sous sa clé d'idempotence", async () => {
+    const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" };
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx, undefined, {
+      keepProofPendingWhenUncertain: true,
+      reservedProofId: "res-1",
+    });
+    expect(result).toMatchObject({ success: true, proofId: "res-1", emailId: "email-123" });
+    expect(mockCreateEmailDeliveryProof).not.toHaveBeenCalled();
+    expect(mockFillReserved).toHaveBeenCalledWith("res-1", expect.objectContaining({ subject: "Sujet", html: "<p>Test</p>" }));
+    expect(mockEmailsSend.mock.calls[0][1]).toEqual({ idempotencyKey: "mygestia-proof-res-1" });
+    expect(mockMarkSent).toHaveBeenCalledWith("res-1", "email-123");
+  });
+
+  it("preuve réservée impossible à compléter : rien n'est envoyé (notSent)", async () => {
+    for (const failure of [() => mockFillReserved.mockResolvedValueOnce(false), () => mockFillReserved.mockRejectedValueOnce(new Error("base"))]) {
+      mockEmailsSend.mockClear();
+      failure();
+      const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" };
+      const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx, undefined, {
+        reservedProofId: "res-1",
+      });
+      expect(result).toMatchObject({ success: false, notSent: true });
+      expect(result.uncertain).toBeUndefined();
+      expect(mockEmailsSend).not.toHaveBeenCalled();
+      expect(mockCreateEmailDeliveryProof).not.toHaveBeenCalled();
+    }
   });
 
   it("refus explicite de la messagerie : jamais incertain", async () => {

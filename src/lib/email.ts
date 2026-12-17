@@ -7,6 +7,7 @@ import { prisma } from "@/lib/prisma";
 import type { EmailDeliveryProofContext } from "@/lib/email-delivery-proof";
 import {
   createEmailDeliveryProof,
+  fillReservedEmailDeliveryProof,
   markEmailDeliveryProofFailed,
   markEmailDeliveryProofUncertain,
   markEmailDeliveryProofSent,
@@ -15,6 +16,7 @@ import { EMAIL_PROOF_PENDING_TAG, EMAIL_PROOF_TAG } from "@/lib/email-delivery-t
 import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import {
+  DATED_DEMAND_TITLE,
   TRIENNIAL_INFORMATION_EFFECT,
   TRIENNIAL_INFORMATION_EFFECT_ROW,
   TRIENNIAL_INFORMATION_TITLE,
@@ -335,6 +337,8 @@ interface EmailResult {
    * comme refusé (pas de retrait du PDF, pas d'invitation à renvoyer sans vérification).
    */
   uncertain?: boolean;
+  /** Aucun appel à la messagerie n'a eu lieu (réservation non confirmée, décision A du 17/12/2026). */
+  notSent?: boolean;
 }
 
 async function createProofSafely(input: Parameters<typeof createEmailDeliveryProof>[0]): Promise<{ proofId?: string; proofError?: string }> {
@@ -370,6 +374,13 @@ export type SendMailOptions = {
    * webhook. Utilisé par la notification des révisions (relecture R13 du 16/12/2026).
    */
   keepProofPendingWhenUncertain?: boolean;
+  /**
+   * Preuve déjà créée pour réserver cet envoi (décision A du 17/12/2026, notification des
+   * révisions) : elle est complétée avec le contenu du courriel au lieu d'en créer une
+   * nouvelle. Si elle ne peut pas l'être (plus « en cours d'envoi », base indisponible),
+   * RIEN n'est envoyé (`notSent`).
+   */
+  reservedProofId?: string;
 };
 
 /**
@@ -432,7 +443,23 @@ export async function sendMail(
         }
       : null;
 
-    if (proofInput) {
+    if (proofInput && options?.reservedProofId) {
+      // Réservation : la preuve existe déjà ; sans elle complétée, aucun envoi (prudence).
+      let filled = false;
+      try {
+        filled = await fillReservedEmailDeliveryProof(options.reservedProofId, proofInput);
+      } catch (fillException) {
+        console.error("[sendMail] reserved proof fill exception:", fillException);
+      }
+      if (!filled) {
+        return {
+          success: false,
+          notSent: true,
+          error: "La réservation de cet envoi n'a pas pu être confirmée : rien n'a été envoyé. Réessayez dans quelques instants.",
+        };
+      }
+      proofId = options.reservedProofId;
+    } else if (proofInput) {
       const created = await createProofSafely({ ...proofInput, providerMessageId: null, status: "SENDING" });
       proofId = created.proofId;
       proofError = created.proofError;
@@ -644,6 +671,10 @@ interface RevisionNotificationEmailParams {
    * habitation informative après l'effet, triennale « Demande » à la date de la demande (R14).
    */
   effectOverride?: { row: string; sentence: string } | null;
+  /** Habitation, nouvelle demande datée (décision B du 17/12/2026) : le courriel vaut demande, effet à sa date. */
+  datedDemand?: boolean;
+  /** Preuve de réservation à compléter (décision A du 17/12/2026). */
+  reservedProofId?: string;
 }
 
 /** Sujet et corps HTML de la notification de révision (pur, testé). */
@@ -661,7 +692,9 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
     ? TRIENNIAL_INFORMATION_TITLE
     : isTriennial
       ? "Demande de révision triennale du loyer"
-      : "Révision de votre loyer";
+      : regime === "LOI_1989" && params.datedDemand
+        ? DATED_DEMAND_TITLE
+        : "Révision de votre loyer";
   const l145_39Alert = regime ? isL145_39Exceeded(regime, params.newRentHT, params.lastFixationRentHT ?? null) : false;
   const legalBasis = regime ? revisionLegalBasis(regime, { indexType: params.indexType, l145_39Alert }) : [];
 
@@ -670,6 +703,8 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
     ? `Nous vous informons de la révision du loyer que nous entendons demander pour le local situé : <strong>${esc(params.lotLabel)}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
     : isTriennial
     ? `Nous vous informons de notre demande de révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : regime === "LOI_1989" && params.datedDemand
+      ? `Par le présent courriel, nous vous demandons la révision annuelle du loyer du logement situé : <strong>${esc(params.lotLabel)}</strong>, en application de votre bail et de l'article 17-1 de la loi du 6 juillet 1989.`
     : regime === "LOI_1989"
       ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous procédons à la révision annuelle du loyer du logement situé : <strong>${esc(params.lotLabel)}</strong>.`
       : `Conformément aux stipulations de votre bail, nous procédons à la révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>.`;
@@ -723,7 +758,7 @@ export async function sendRevisionNotificationEmail(
     params.bcc,
     params.proofContext,
     undefined,
-    { keepProofPendingWhenUncertain: true }
+    { keepProofPendingWhenUncertain: true, ...(params.reservedProofId ? { reservedProofId: params.reservedProofId } : {}) }
   );
 }
 

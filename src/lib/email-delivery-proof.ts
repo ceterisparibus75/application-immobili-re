@@ -152,6 +152,55 @@ export async function createEmailDeliveryProof(input: {
 }
 
 /**
+ * Complète une preuve créée pour RÉSERVER un envoi (décision A du 17/12/2026, notification
+ * des révisions) avec le contenu réel du courriel, juste avant l'appel à la messagerie.
+ * Écriture conditionnelle : la preuve doit être encore « en cours d'envoi » et sans
+ * identifiant du prestataire. Renvoie false si elle ne l'est plus (rien n'est écrit).
+ */
+export async function fillReservedEmailDeliveryProof(
+  proofId: string,
+  input: {
+    sentById?: string | null;
+    tenantId?: string | null;
+    leaseId?: string | null;
+    recipientEmail: string;
+    recipientName?: string | null;
+    subject: string;
+    html: string;
+    replyTo?: string | null;
+    bcc?: string[];
+    attachments?: EmailAttachmentEvidence[];
+    evidence?: Prisma.InputJsonValue;
+  },
+): Promise<boolean> {
+  const attachment = input.attachments?.[0] ?? null;
+  const { count } = await prisma.emailDeliveryProof.updateMany({
+    where: { id: proofId, status: "SENDING", providerMessageId: null },
+    data: {
+      ...(input.sentById !== undefined ? { sentById: input.sentById } : {}),
+      ...(input.tenantId !== undefined ? { tenantId: input.tenantId } : {}),
+      ...(input.leaseId !== undefined ? { leaseId: input.leaseId } : {}),
+      recipientEmail: input.recipientEmail,
+      recipientName: input.recipientName ?? null,
+      subject: input.subject,
+      replyTo: input.replyTo ?? null,
+      bcc: input.bcc?.length ? input.bcc : undefined,
+      htmlSha256: sha256(input.html),
+      htmlSnapshot: input.html,
+      attachmentFileName: attachment?.filename ?? null,
+      attachmentMimeType: attachment ? (attachment.mimeType ?? "application/pdf") : null,
+      attachmentSha256: attachment ? sha256(attachment.content) : null,
+      attachmentSizeBytes: attachment?.content.length ?? null,
+      attachmentStoragePath: attachment?.storagePath ?? null,
+      evidence: input.evidence,
+      // Date d'envoi = départ réel vers la messagerie, pas la réservation.
+      sentAt: new Date(),
+    },
+  });
+  return count === 1;
+}
+
+/**
  * Rattache l'identifiant Resend à une preuve créée avant l'envoi (A230). Le
  * statut ne passe à SENT que s'il est encore SENDING : un événement immédiat
  * (livré, rejeté…) déjà appliqué n'est pas écrasé.

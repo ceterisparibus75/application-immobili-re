@@ -671,6 +671,11 @@ describe("markRevisionNotified", () => {
 })
 
 describe("sendRevisionNotification", () => {
+  beforeEach(() => {
+    // Décision A du 17/12/2026 : réservation par la preuve d'envoi.
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never)
+    prismaMock.emailDeliveryProof.create.mockResolvedValue({ id: "reservation-1" } as never)
+  })
   const withLease = (overrides: Record<string, unknown> = {}) => ({
     ...pendingRevision(overrides),
     baseQuarter: 1,
