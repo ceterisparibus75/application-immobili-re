@@ -109,6 +109,10 @@ beforeEach(() => {
     return [{ id: "verrou" }];
   }) as any);
   db.invoice.create.mockImplementation((async ({ data }: any) => ({ id: "i" + counter, ...data })) as any);
+  // Exercice 2025 ouvert : facture et écritures datées du début de la période.
+  db.fiscalYear.findFirst.mockResolvedValue(
+    { id: "fy-2025", year: 2025, startDate: new Date("2025-01-01"), endDate: new Date("2025-12-31"), isClosed: false } as never,
+  );
   // Règlement du virement « p<n> », règlement agence « pa<n> » (n = numéro de facture).
   db.payment.create.mockImplementation((async ({ data }: any) => ({ id: (data.collectedByAgency ? "pa" : "p") + counter, ...data })) as any);
   // Transactions exécutées l'une après l'autre (comme deux transactions qui se
@@ -277,7 +281,10 @@ describe("Règlement « encaissé par l'agence »", () => {
 
 describe("Écritures d'un compte rendu confirmé", () => {
   /** Facture créée relue par les écritures comptables, comptes et exercice simulés. */
-  function mockAccounting(fiscalYear: { id: string; isClosed: boolean } | null = { id: "fy-2025", isClosed: false }) {
+  function mockAccounting(
+    fiscalYear: { id: string; year?: number; startDate?: Date; endDate?: Date; isClosed: boolean } | null =
+      { id: "fy-2025", year: 2025, startDate: new Date("2025-01-01"), endDate: new Date("2025-12-31"), isClosed: false },
+  ) {
     const order: string[] = [];
     db.invoice.findFirst.mockImplementation((async () => {
       const created: any = db.invoice.create.mock.calls.at(-1)?.[0].data;
@@ -351,12 +358,38 @@ describe("Écritures d'un compte rendu confirmé", () => {
     ]);
   });
 
-  it("sans exercice ouvert à la date : confirmation refusée, rien n'est enregistré", async () => {
+  it("facture, règlements et écritures datés du début de la période du compte rendu, pas du jour de la confirmation", async () => {
+    mockAccounting();
+    const result = await confirm();
+    expect(result.success, result.error).toBe(true);
+    const start = new Date("2025-01-01");
+    const inv: any = db.invoice.create.mock.calls[0][0].data;
+    expect([inv.issueDate, inv.dueDate]).toEqual([start, start]);
+    expect(createdPayments().map((p: any) => p.paidAt)).toEqual([start, start]);
+    expect(db.journalEntry.create.mock.calls.map((c: any) => c[0].data.entryDate)).toEqual([start, start]);
+    // Exercice cherché à cette date.
+    const where = (db.fiscalYear.findFirst.mock.calls[0]![0] as any).where;
+    expect(where.startDate.lt.getTime()).toBeGreaterThan(start.getTime());
+    expect(where.endDate.gte.getTime()).toBeLessThanOrEqual(start.getTime());
+  });
+
+  it("aucun exercice ne couvre le début de la période : refus qui nomme l'exercice et la date, rien n'est émis", async () => {
     mockAccounting(null);
     const result = await confirm();
     expect(result.success).toBe(false);
-    expect(result.error).toMatch(/^Confirmation impossible : /);
+    expect(result.error).toMatch(/^Confirmation impossible : aucun exercice comptable ne couvre le 01\/01\/2025/);
+    expect(result.error).toMatch(/Créez l'exercice 2025/);
     expect(report.isReconciled).toBe(false);
+    expect(db.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("exercice clôturé : refus qui nomme l'exercice, ses dates et la date du compte rendu", async () => {
+    mockAccounting({ id: "fy-2025", year: 2025, startDate: new Date("2025-01-01"), endDate: new Date("2025-12-31"), isClosed: true });
+    const result = await confirm();
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/l'exercice 2025 \(du 01\/01\/2025 au 31\/12\/2025\), qui couvre le 01\/01\/2025, début de la période du compte rendu, est clôturé/);
+    expect(report.isReconciled).toBe(false);
+    expect(db.invoice.create).not.toHaveBeenCalled();
   });
 });
 

@@ -30,6 +30,7 @@ import { emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-e
 import { primaryLotIdAt, tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { splitManagementReport, type ReportShare } from "@/lib/management-report-split";
 import { getParisDateParts } from "@/lib/paris-date";
+import { fiscalYearCoversDateWhere, formatAccountingDate } from "@/lib/accounting-dates";
 import {
   createAgencyCollectionJournalEntry,
   createCustomerInvoiceJournalEntry,
@@ -62,6 +63,33 @@ class ManagementReportRefusal extends Error {}
 const ALREADY_RECONCILED = "Ce compte rendu est déjà rapproché";
 const NOT_FOUND = "Compte rendu de gestion introuvable";
 const GONE = "Ce compte rendu n'existe plus";
+
+/**
+ * Exercice de la date d'un compte rendu (début de la période : date de la
+ * facture, des règlements et des écritures). Refus nommant l'exercice et la
+ * date s'il n'existe pas ou s'il est clôturé ; null s'il est ouvert. Simple
+ * lecture : l'exercice est verrouillé FOR SHARE plus loin, à chaque écriture
+ * (`requireOpenFiscalYearIdForDate`).
+ */
+async function reportFiscalYearRefusal(
+  tx: Pick<Prisma.TransactionClient, "fiscalYear">,
+  societyId: string,
+  documentDate: Date,
+): Promise<string | null> {
+  const date = formatAccountingDate(documentDate);
+  const fiscalYear = await tx.fiscalYear.findFirst({
+    where: { societyId, ...fiscalYearCoversDateWhere(documentDate) },
+    select: { year: true, startDate: true, endDate: true, isClosed: true },
+    orderBy: { startDate: "asc" },
+  });
+  if (!fiscalYear) {
+    return `Confirmation impossible : aucun exercice comptable ne couvre le ${date}, début de la période du compte rendu, date de la facture et de ses écritures. Créez l'exercice ${getParisDateParts(documentDate).year} (ou celui qui couvre cette date) dans la comptabilité, puis confirmez à nouveau.`;
+  }
+  if (fiscalYear.isClosed) {
+    return `Confirmation impossible : l'exercice ${fiscalYear.year} (du ${formatAccountingDate(fiscalYear.startDate)} au ${formatAccountingDate(fiscalYear.endDate)}), qui couvre le ${date}, début de la période du compte rendu, est clôturé. Aucune facture ni écriture ne peut y être passée.`;
+  }
+  return null;
+}
 
 function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) =>
@@ -186,9 +214,11 @@ async function createReportInvoice(
     lotNumber: string;
     periodLabel: string;
     vatRate: number;
+    /** Début de la période du compte rendu : date de la facture, des règlements et des écritures. */
+    documentDate: Date;
   },
 ): Promise<{ invoiceId: string; paymentId: string | null; agencyPaymentId: string | null }> {
-  const { societyId, leaseId, share, split, lotNumber, periodLabel, vatRate } = input;
+  const { societyId, leaseId, share, split, lotNumber, periodLabel, vatRate, documentDate } = input;
   const dayFmt = (d: Date) => d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
   const partLabel = split
     ? ` (part du ${dayFmt(share.start)} au ${dayFmt(share.end)}, ${share.days}/${share.totalDays} jours)`
@@ -206,8 +236,8 @@ async function createReportInvoice(
       invoiceNumber,
       invoiceType: "APPEL_LOYER",
       status: "PAYE",
-      issueDate: new Date(),
-      dueDate: new Date(),
+      issueDate: documentDate,
+      dueDate: documentDate,
       periodStart: share.start,
       periodEnd: share.end,
       totalHT,
@@ -222,7 +252,10 @@ async function createReportInvoice(
     },
   });
 
-  const paidAt = new Date();
+  // Numéro pris dans la suite de l'année d'émission (`getNextInvoiceNumber`,
+  // jamais réattribué) : une facture datée d'une période passée porte un
+  // numéro postérieur à des factures de date plus récente.
+  const paidAt = documentDate;
   const reference = `${REPORT_PAYMENT_REFERENCE_PREFIX}${periodLabel}`;
   let paymentId: string | null = null;
   if (share.netTransfer > 0) {
@@ -562,6 +595,11 @@ export async function confirmManagementReport(
       //    d'aujourd'hui (A574, `lease-state-at.ts`). Plusieurs titulaires :
       //    une facture par titulaire au prorata des jours (décision du
       //    17/12/2026, `management-report-split.ts`).
+      // Facture, règlements et écritures datés du début de la période du
+      // compte rendu : l'exercice qui couvre cette date doit être ouvert.
+      const fiscalYearRefusal = await reportFiscalYearRefusal(tx, societyId, report.periodStart);
+      if (fiscalYearRefusal) throw new ManagementReportRefusal(fiscalYearRefusal);
+
       const shares = splitManagementReport(report.lease, report.periodStart, report.periodEnd, report);
       const lotNumber = await lotLabelForPeriod(tx, societyId, report.lease, report.periodStart, report.periodEnd);
 
@@ -579,6 +617,7 @@ export async function confirmManagementReport(
           lotNumber,
           periodLabel,
           vatRate,
+          documentDate: report.periodStart,
         });
         invoiceIds.push(invoiceId);
         if (paymentId) paymentIds.push(paymentId);
@@ -637,8 +676,8 @@ export async function confirmManagementReport(
     if (error instanceof NoOpenFiscalYearError || error instanceof ClosedFiscalYearError) {
       return {
         success: false,
-        // Les écritures du compte rendu (vente, encaissement par l'agence) sont
-        // datées du jour de la confirmation.
+        // Exercice clôturé ou supprimé entre le contrôle et l'écriture : les
+        // écritures sont datées du début de la période du compte rendu.
         error: `Confirmation impossible : ${error.message}`,
       };
     }
