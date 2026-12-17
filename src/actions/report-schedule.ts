@@ -208,20 +208,31 @@ export async function updateReportSchedule(
       // échéance manquée de la période en cours gardée (rapport au passage suivant),
       // périodes antérieures sautées (relecture A563 : jamais l'exercice d'une ancienne
       // échéance). Une planification déjà active garde son échéance due.
-      const current = await prisma.reportSchedule.findFirst({
-        where: { id, societyId },
-        select: { frequency: true, isActive: true, nextRunAt: true },
-      });
-      if (current && !current.isActive) {
-        const catchUp = reactivationRunAt(current.frequency, current.nextRunAt);
-        if (catchUp) updateData.nextRunAt = catchUp;
-        // Écriture conditionnelle sur l'état lu : une modification concurrente (autre
-        // réactivation, changement de fréquence) n'est pas écrasée.
-        const reactivated = await prisma.reportSchedule.updateMany({
-          where: { id, societyId, isActive: false, nextRunAt: current.nextRunAt },
-          data: updateData,
+      const readSchedule = () =>
+        prisma.reportSchedule.findFirst({
+          where: { id, societyId },
+          select: { frequency: true, isActive: true, nextRunAt: true },
         });
-        if (reactivated.count === 0) {
+      const current = await readSchedule();
+      if (current && !current.isActive) {
+        // Écriture conditionnelle sur l'état lu : une modification concurrente n'est pas
+        // écrasée. Relecture R17 : en cas d'échec, relecture et un second essai — double
+        // clic (déjà active : réussite) ou fin d'un envoi réservé (échéance avancée par la
+        // tâche : rattrapage recalculé sur la nouvelle échéance).
+        let seen: { frequency: string; isActive: boolean; nextRunAt: Date } | null = current;
+        let done = false;
+        for (let attempt = 0; attempt < 2 && seen && !seen.isActive && !done; attempt++) {
+          const data: Record<string, unknown> = { ...updateData };
+          const catchUp = reactivationRunAt(seen.frequency, seen.nextRunAt);
+          if (catchUp) data.nextRunAt = catchUp;
+          const reactivated = await prisma.reportSchedule.updateMany({
+            where: { id, societyId, isActive: false, nextRunAt: seen.nextRunAt },
+            data,
+          });
+          done = reactivated.count > 0;
+          if (!done) seen = await readSchedule();
+        }
+        if (!done && !(seen && seen.isActive)) {
           return { success: false, error: "La planification a été modifiée entre-temps. Rechargez la page puis réessayez." };
         }
         await createAuditLog({

@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import {
   generateConsolidatedReport,
   computeNextRunAt,
+  nextRunAfterSend,
   computeReportYear,
   getReportLabel,
   getFrequencyLabel,
@@ -54,6 +55,13 @@ async function isSocietyActiveForReports(societyId: string): Promise<boolean> {
   });
   return !!society && society.isActive && !society.isDemo;
 }
+
+/*
+ * Échéance suivante (relecture R17, décision du 17/12/2026 « Les deux périodes ») :
+ * `nextRunAfterSend(frequence, échéance traitée, now)` — la période qui suit l'échéance
+ * traitée, jamais avant la période en cours. Un rattrapage envoyé à la période suivante
+ * laisse la période en cours due (envoyée au passage suivant), sans perte ni doublon.
+ */
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -269,7 +277,7 @@ export async function GET(req: NextRequest) {
         // à l'échéance suivante SANS dernier envoi, l'historique note « rien à signaler ».
         if (emptyReport) {
           const moveOn = (where: { id: string; nextRunAt: Date; isActive?: boolean }) =>
-            prisma.reportSchedule.updateMany({ where, data: { nextRunAt: computeNextRunAt(schedule.frequency, now) } });
+            prisma.reportSchedule.updateMany({ where, data: { nextRunAt: nextRunAfterSend(schedule.frequency, schedule.nextRunAt, now) } });
           const moved = await moveOn({ id: schedule.id, nextRunAt: claimUntil, isActive: true });
           if (moved.count === 0) {
             // R15 (17/12/2026), comme A446 : mise en pause pendant la génération — seconde
@@ -310,7 +318,7 @@ export async function GET(req: NextRequest) {
             // passe à la période suivante SANS dater de dernier envoi (aucune réussite).
             await prisma.reportSchedule.updateMany({
               where: { id: schedule.id, nextRunAt: claimUntil },
-              data: { nextRunAt: computeNextRunAt(schedule.frequency, now) },
+              data: { nextRunAt: nextRunAfterSend(schedule.frequency, schedule.nextRunAt, now) },
             });
           } else {
             await release();
@@ -321,7 +329,7 @@ export async function GET(req: NextRequest) {
         const advance = (where: { id: string; nextRunAt: Date; isActive?: boolean }) =>
           prisma.reportSchedule.updateMany({
             where,
-            data: { lastSentAt: now, nextRunAt: computeNextRunAt(schedule.frequency, now) },
+            data: { lastSentAt: now, nextRunAt: nextRunAfterSend(schedule.frequency, schedule.nextRunAt, now) },
           });
         const advanced = await advance({ id: schedule.id, nextRunAt: claimUntil, isActive: true });
         if (advanced.count === 0) {
