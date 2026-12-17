@@ -93,20 +93,29 @@ describe("GET /api/cron/lease-alerts", () => {
     expect(body.notificationsCreated).toBe(1);
     expect(store).toHaveLength(2);
     const data = store[0];
-    expect(data).toMatchObject({ type: "BAIL_EXPIRING", societyId: "soc-1", userId: "user-1", link: "/baux/lease-1" });
+    // Lien de la fiche, avec l'échéance annoncée (décision du 17/12/2026 : clé de l'occurrence).
+    expect(data).toMatchObject({ type: "BAIL_EXPIRING", societyId: "soc-1", userId: "user-1", link: "/baux/lease-1?echeance=2026-10-25" });
     expect(data.title).toBe("Échéance du bail dans 182 jours");
     expect(data.message).toContain("25/10/2026");
     expect(data.message).toContain("au plus tard le 25/04/2026 (date dépassée)");
     expect(data.message).toContain("L145-9");
-    // Anti-doublon : recherche depuis l'ouverture de la fenêtre d'alerte (terme − 7 mois).
+    // Anti-doublon (décision du 17/12/2026) : seule compte une notification qui annonce la
+    // même échéance — lien portant l'échéance (fiche ou case « Logement meublé »), ou
+    // notification antérieure (lien sans échéance) dont le message cite la date. Fenêtre :
+    // la plus longue possible avant le terme (19 mois), pour l'étape de la première alerte.
     expect(prismaMock.notification.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({
           type: "BAIL_EXPIRING",
-          // Clé = fiche du bail, plus la forme menant à la case « Logement meublé » (R14).
-          link: { in: ["/baux/lease-1", "/baux/lease-1/modifier"] },
+          OR: [
+            { link: { in: ["/baux/lease-1?echeance=2026-10-25", "/baux/lease-1/modifier?echeance=2026-10-25"] } },
+            {
+              link: { in: ["/baux/lease-1", "/baux/lease-1/modifier"] },
+              message: { contains: "arrive à échéance le 25/10/2026." },
+            },
+          ],
           userId: { in: ["user-1", "user-2"] },
-          createdAt: { gte: new Date("2026-03-25T00:00:00.000Z") },
+          createdAt: { gte: new Date("2025-03-25T00:00:00.000Z") },
         }),
       })
     );
@@ -131,7 +140,9 @@ describe("GET /api/cron/lease-alerts", () => {
     installNotificationStore([
       {
         userId: "user-1", societyId: "soc-1", type: "BAIL_EXPIRING", title: "Échéance du bail dans 183 jours",
-        message: "…", link: "/baux/lease-1", createdAt: new Date("2026-04-25T09:30:00.000Z"),
+        // Notification antérieure à la décision du 17/12/2026 : lien sans échéance, date dans le message.
+        message: "Le bail de Jean Dupont (lot A1, Résidence des Lilas) arrive à échéance le 25/10/2026. …",
+        link: "/baux/lease-1", createdAt: new Date("2026-04-25T09:30:00.000Z"),
       },
     ]);
 
@@ -312,7 +323,7 @@ describe("GET /api/cron/lease-alerts — déduplication par objet et par destina
         societyId: "soc-1",
         type: "BAIL_EXPIRING",
         title: "Échéance du bail dans 182 jours",
-        message: "…",
+        message: "Le bail de Jean Dupont (lot A1, Résidence des Lilas) arrive à échéance le 25/10/2026. …",
         link: "/baux/lease-1",
         createdAt: new Date("2026-04-25T09:30:00.000Z"),
       },
@@ -345,6 +356,9 @@ describe("GET /api/cron/lease-alerts — déduplication par objet et par destina
     lot: { number: "A1", building: { name: "Résidence des Lilas" } },
   };
 
+  const LEGACY_MESSAGE_0109 =
+    "Le bail de Jean Dupont (lot A1, Résidence des Lilas) arrive à échéance le 01/09/2026. Logement meublé non renseigné : terme à vérifier.";
+
   it("R14 — case renseignée après l'alerte : pas de seconde notification", async () => {
     prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }, { userId: "user-2" }] as never);
     const store = installNotificationStore();
@@ -353,10 +367,12 @@ describe("GET /api/cron/lease-alerts — déduplication par objet et par destina
     expect(first.notificationsCreated).toBe(1);
     const sent = store.filter((n) => n.type === "BAIL_EXPIRING");
     expect(sent).toHaveLength(2);
-    expect(sent.every((n) => n.link === "/baux/lease-c/modifier")).toBe(true);
+    expect(sent.every((n) => n.link === "/baux/lease-c/modifier?echeance=2026-09-01")).toBe(true);
     expect(sent[0].message).toContain("Logement meublé non renseigné : terme à vérifier");
 
-    // La case est cochée : même échéance, même étape → rien de nouveau.
+    // La case est cochée : même échéance (01/09/2026), même étape → rien de nouveau, y
+    // compris une fois ouverte la fenêtre plus courte du meublé (terme − 4 mois, art. 25-8).
+    vi.setSystemTime(new Date("2026-05-05T10:00:00.000Z"));
     prismaMock.lease.findMany.mockResolvedValue([{ ...colocation, isFurnished: true }] as never);
     const second = await (await GET(authorizedRequest())).json();
     expect(second.notificationsCreated).toBe(0);
@@ -366,7 +382,7 @@ describe("GET /api/cron/lease-alerts — déduplication par objet et par destina
   it("R14 — alerte déjà envoyée sous /baux/<id> : pas de doublon quand la case manque", async () => {
     prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
     const store = installNotificationStore([
-      { userId: "user-1", societyId: "soc-1", type: "BAIL_EXPIRING", title: "Échéance du bail", message: "…",
+      { userId: "user-1", societyId: "soc-1", type: "BAIL_EXPIRING", title: "Échéance du bail", message: LEGACY_MESSAGE_0109,
         link: "/baux/lease-c", createdAt: new Date("2026-04-20T09:30:00.000Z") },
     ]);
     prismaMock.lease.findMany.mockResolvedValue([colocation] as never);
@@ -378,12 +394,78 @@ describe("GET /api/cron/lease-alerts — déduplication par objet et par destina
   it("R14 — alerte déjà envoyée sous /baux/<id>/modifier (forme du lien affiché) : pas de doublon une fois la case cochée", async () => {
     prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
     const store = installNotificationStore([
-      { userId: "user-1", societyId: "soc-1", type: "BAIL_EXPIRING", title: "Échéance du bail", message: "…",
+      { userId: "user-1", societyId: "soc-1", type: "BAIL_EXPIRING", title: "Échéance du bail", message: LEGACY_MESSAGE_0109,
         link: "/baux/lease-c/modifier", createdAt: new Date("2026-04-20T09:30:00.000Z") },
     ]);
+    vi.setSystemTime(new Date("2026-05-05T10:00:00.000Z")); // fenêtre du meublé ouverte
     prismaMock.lease.findMany.mockResolvedValue([{ ...colocation, isFurnished: true }] as never);
     const body = await (await GET(authorizedRequest())).json();
     expect(body.notificationsCreated).toBe(0);
     expect(store.filter((n) => n.type === "BAIL_EXPIRING")).toHaveLength(1);
+  });
+
+  // Relecture R15 et décision du 17/12/2026 (« Nouvelle alerte si date change ») : une
+  // alerte déjà envoyée ne compte que si elle annonce la même échéance.
+  const colocation18 = {
+    ...colocation,
+    startDate: new Date("2024-07-01T00:00:00.000Z"),
+    endDate: new Date("2026-01-01T00:00:00.000Z"),
+    durationMonths: 18,
+  };
+
+  it("R15 — case « meublé » cochée après l'alerte « terme à vérifier » : nouvelle alerte pour le vrai terme", async () => {
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
+    const store = installNotificationStore();
+    // 02/12/2026 : case non renseignée → ancienne règle, reconduction de 18 mois, terme 01/07/2027.
+    vi.setSystemTime(new Date("2026-12-02T10:00:00.000Z"));
+    prismaMock.lease.findMany.mockResolvedValue([colocation18] as never);
+    const first = await (await GET(authorizedRequest())).json();
+    expect(first.notificationsCreated).toBe(1);
+    expect(store[0].message).toContain("arrive à échéance le 01/07/2027");
+    expect(store[0].message).toContain("terme à vérifier");
+
+    // 17/12/2026 : case cochée → meublé, reconduction d'un an, terme 01/01/2027.
+    vi.setSystemTime(new Date("2026-12-17T10:00:00.000Z"));
+    prismaMock.lease.findMany.mockResolvedValue([{ ...colocation18, isFurnished: true }] as never);
+    const second = await (await GET(authorizedRequest())).json();
+    expect(second.notificationsCreated).toBe(1);
+    expect(store).toHaveLength(2);
+    expect(store[1].message).toContain("arrive à échéance le 01/01/2027");
+    expect(store[1].message).toContain("art. 25-8");
+    expect(store[1].message).not.toContain("terme à vérifier");
+    expect(store[1].link).toBe("/baux/lease-c?echeance=2027-01-01");
+
+    // Passage suivant : même échéance, plus de doublon.
+    const third = await (await GET(authorizedRequest())).json();
+    expect(third.notificationsCreated).toBe(0);
+    expect(store).toHaveLength(2);
+  });
+
+  it("R15 — alerte antérieure (lien sans échéance) annonçant une autre date : nouvelle alerte", async () => {
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
+    const store = installNotificationStore([
+      { userId: "user-1", societyId: "soc-1", type: "BAIL_EXPIRING", title: "Échéance du bail dans 211 jours",
+        message: "Le bail de Jean Dupont (lot A1, Résidence des Lilas) arrive à échéance le 01/07/2027. Logement meublé non renseigné : terme à vérifier.",
+        link: "/baux/lease-c/modifier", createdAt: new Date("2026-12-02T09:30:00.000Z") },
+    ]);
+    vi.setSystemTime(new Date("2026-12-17T10:00:00.000Z"));
+    prismaMock.lease.findMany.mockResolvedValue([{ ...colocation18, isFurnished: true }] as never);
+    const body = await (await GET(authorizedRequest())).json();
+    expect(body.notificationsCreated).toBe(1);
+    expect(store[1].message).toContain("arrive à échéance le 01/01/2027");
+  });
+
+  it("R15 — alerte antérieure annonçant la même date : pas de doublon (cas R14)", async () => {
+    prismaMock.userSociety.findMany.mockResolvedValue([{ userId: "user-1" }] as never);
+    const store = installNotificationStore([
+      { userId: "user-1", societyId: "soc-1", type: "BAIL_EXPIRING", title: "Échéance du bail dans 30 jours",
+        message: "Le bail de Jean Dupont (lot A1, Résidence des Lilas) arrive à échéance le 01/01/2027. …",
+        link: "/baux/lease-c", createdAt: new Date("2026-12-02T09:30:00.000Z") },
+    ]);
+    vi.setSystemTime(new Date("2026-12-17T10:00:00.000Z"));
+    prismaMock.lease.findMany.mockResolvedValue([{ ...colocation18, isFurnished: true }] as never);
+    const body = await (await GET(authorizedRequest())).json();
+    expect(body.notificationsCreated).toBe(0);
+    expect(store).toHaveLength(1);
   });
 });

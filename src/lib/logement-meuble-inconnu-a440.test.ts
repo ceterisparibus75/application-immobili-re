@@ -4,12 +4,10 @@
 // (reconduction pour la durée du bail, au moins un an), sans reconduction forcée à
 // un an ni alertes en masse ; « Logement meublé non renseigné : terme à vérifier »
 // sur la fiche du bail et dans l'alerte d'échéance, avec un lien vers la case.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getLeaseTermStatus, type LeaseTermInput } from "./lease-term";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert, leaseRenewalAlertLink } from "./lease-renewal-alert";
-import { IS_FURNISHED_MISSING_WARNING, isFurnishedFillHref, isFurnishedMissing } from "./lease-furnished";
+import { IS_FURNISHED_MISSING_WARNING, isFurnishedFillHref, isFurnishedMissing, showFurnishedMissingBanner } from "./lease-furnished";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 
 const utc = (s: string) => new Date(`${s}T00:00:00.000Z`);
@@ -79,7 +77,7 @@ describe("alerte d'échéance d'une colocation sans case « Logement meublé »"
     expect(alert!.termEnd).toEqual(utc("2027-01-01"));
     expect(alert!.furnishedMissing).toBe(true);
     expect(formatLeaseRenewalAlert(alert!, ctx, now).message).toContain(`${WARNING}.`);
-    expect(leaseRenewalAlertLink(alert!, "bail-1")).toBe("/baux/bail-1/modifier");
+    expect(leaseRenewalAlertLink(alert!, "bail-1")).toBe("/baux/bail-1/modifier?echeance=2027-01-01");
   });
 
   it("case renseignée : ni mention ni lien vers la case", () => {
@@ -87,20 +85,17 @@ describe("alerte d'échéance d'une colocation sans case « Logement meublé »"
     expect(alert).not.toBeNull();
     expect(alert!.furnishedMissing).toBe(false);
     expect(formatLeaseRenewalAlert(alert!, ctx, utc("2026-10-15")).message).not.toContain("non renseigné");
-    expect(leaseRenewalAlertLink(alert!, "bail-1")).toBe("/baux/bail-1");
+    expect(leaseRenewalAlertLink(alert!, "bail-1")).toBe("/baux/bail-1?echeance=2026-12-01");
   });
 
-  it("le passage planifié utilise ce lien", () => {
-    const src = readFileSync(join(process.cwd(), "src/app/api/cron/lease-alerts/route.ts"), "utf8");
-    expect(src).toContain("link: leaseRenewalAlertLink(alert, lease.id)");
-  });
 });
 
 describe("fiche du bail", () => {
-  it("bandeau affiché quel que soit le régime du terme, avec le lien vers la case", () => {
-    const src = readFileSync(join(process.cwd(), "src/app/(app)/baux/[id]/page.tsx"), "utf8");
-    expect(src).toContain("{term.isRunning && isFurnishedMissing(lease.leaseType, lease.isFurnished) && (");
-    expect(src).toContain("href={isFurnishedFillHref(lease.id)}");
-    expect(src).not.toContain('term.regime !== "RECONDUCTION" && (');
+  // Bandeau : `showFurnishedMissingBanner` (relecture R15), testé dans relecture-r15-a440.test.ts.
+  it("bandeau affiché quel que soit le régime du terme (y compris reconduit)", () => {
+    const lease = coloc();
+    const term = getLeaseTermStatus(lease, utc("2025-06-01"));
+    expect(term.regime).toBe("RECONDUCTION");
+    expect(showFurnishedMissingBanner(lease, term)).toBe(true);
   });
 });

@@ -39,8 +39,8 @@ END
 $$;
 
 -- Colocation et sous-location : case « Logement meublé » du bail (décision du
--- 16/12/2026). NULL = inconnu (tous les baux existants) : règle la plus prudente
--- et avertissement jusqu'à ce que la case soit complétée. Aucune valeur posée.
+-- 16/12/2026). NULL = inconnu (tous les baux existants) : ancienne règle +
+-- avertissement jusqu'à ce que la case soit complétée. Aucune valeur posée.
 DO $$
 BEGIN
   IF NOT EXISTS (
@@ -91,7 +91,7 @@ GROUP BY s.id, s.name
 ORDER BY s.name;
 
 -- 4. Colocations et sous-locations à compléter : case « Logement meublé » non
---    renseignée (règle la plus prudente appliquée en attendant). À compléter sur
+--    renseignée (ancienne règle + avertissement en attendant). À compléter sur
 --    la page de modification de chaque bail.
 SELECT s.name AS societe, l.id AS bail, l."leaseNumber", l."leaseType", l."startDate", l."durationMonths"
 FROM "Lease" l

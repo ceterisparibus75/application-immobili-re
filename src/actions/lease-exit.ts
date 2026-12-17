@@ -98,6 +98,8 @@ export async function recordLeaseNotice(
       reducedNotice: data.reducedNotice,
       leaseStartDate: lease.startDate,
       currentTermEnd: term.currentTermEnd,
+      // Colocation ou sous-location meublée : art. 25-8 (relecture R15).
+      isFurnished: lease.isFurnished,
     });
     if (notice.rule.months === null) {
       return { success: false, error: notice.rule.note ?? "Congé impossible pour ce type de bail" };

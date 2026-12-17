@@ -70,6 +70,8 @@ interface LeaseExitPanelProps {
   societyId: string;
   leaseId: string;
   leaseType: string;
+  /** Colocation, sous-location : case « Logement meublé » (null = non renseignée), art. 25-8 si cochée. */
+  isFurnished: boolean | null;
   leaseStartDate: string;
   /** Fin de la période en cours (après reconduction) ; null = durée indéterminée. */
   currentTermEnd: string | null;
@@ -80,6 +82,7 @@ export function LeaseExitPanel({
   societyId,
   leaseId,
   leaseType,
+  isFurnished,
   leaseStartDate,
   currentTermEnd,
   summary,
@@ -97,7 +100,7 @@ export function LeaseExitPanel({
   const [reducedNotice, setReducedNotice] = useState(false);
   const [reducedReason, setReducedReason] = useState<ReducedNoticeReason>("ZONE_TENDUE");
   const [comment, setComment] = useState("");
-  const reducible = canReduceNotice(leaseType, givenBy);
+  const reducible = canReduceNotice(leaseType, givenBy, isFurnished);
   const noticePreview = useMemo(
     () =>
       noticeDate
@@ -108,9 +111,10 @@ export function LeaseExitPanel({
             reducedNotice: reducible && reducedNotice,
             leaseStartDate: new Date(leaseStartDate),
             currentTermEnd: currentTermEnd ? new Date(currentTermEnd) : null,
+            isFurnished,
           })
         : null,
-    [leaseType, givenBy, noticeDate, reducible, reducedNotice, leaseStartDate, currentTermEnd],
+    [leaseType, isFurnished, givenBy, noticeDate, reducible, reducedNotice, leaseStartDate, currentTermEnd],
   );
 
   // ── Sortie ───────────────────────────────────────────────────────────────
