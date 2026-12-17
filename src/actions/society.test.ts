@@ -582,7 +582,7 @@ describe("createSociety — un abonnement par propriétaire (16/12/2026)", () =>
     prismaMock.society.findUnique.mockResolvedValue(null);
     vi.mocked(checkSocietyLimit).mockResolvedValue({ allowed: true, coveredBySubscription: true });
     const tx = txMock();
-    tx.verificationToken.findUnique.mockResolvedValue({ identifier: "x", token: "t", expires: new Date(Date.now() + 60_000) } as never);
+    tx.verificationToken.findFirst.mockResolvedValue({ identifier: "mygestia:owner-billing-change", token: "owner-billing-change:u#r", expires: new Date(Date.now() + 60_000) } as never);
     prismaMock.$transaction.mockImplementation(((fn: (t: typeof tx) => unknown) => fn(tx)) as never);
 
     const result = await createSociety(validCreateInput);

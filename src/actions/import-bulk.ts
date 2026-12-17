@@ -1,5 +1,6 @@
 "use server";
 
+import { assertNoBillingChangeForSociety } from "@/lib/society-subscription";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -107,12 +108,17 @@ async function createLotUnderPlanLimit(
   maxLots: number | null,
   data: Prisma.LotUncheckedCreateInput,
 ): Promise<"created" | "limit"> {
+  // Changement d'abonnement en cours (relecture R14, point 7) : la ligne est refusée
+  // avec « Un changement d'abonnement est en cours… » (sous le verrou `lot-limit:` quand
+  // le plan est plafonné).
   if (maxLots === null) {
+    await assertNoBillingChangeForSociety(prisma, societyId);
     await prisma.lot.create({ data });
     return "created";
   }
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`lot-limit:${societyId}`}))`;
+    await assertNoBillingChangeForSociety(tx, societyId);
     const count = await tx.lot.count({ where: { building: { societyId } } });
     if (count >= maxLots) return "limit";
     await tx.lot.create({ data });

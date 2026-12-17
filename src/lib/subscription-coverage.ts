@@ -31,7 +31,7 @@
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { PLANS, type PlanId } from "@/lib/stripe";
-import { isMandataireSiret, isUserSuperAdmin } from "@/lib/proprietaire-access";
+import { isMandataireSiret } from "@/lib/proprietaire-access";
 
 /** Rang des formules (la meilleure l'emporte). */
 export const PLAN_RANK: Record<PlanId, number> = { STARTER: 1, PRO: 2, ENTERPRISE: 3 };
@@ -191,7 +191,15 @@ const SOCIETY_SELECT = {
   name: true,
   createdAt: true,
   ownerAttachedAt: true,
-  proprietaire: { select: { siret: true, userId: true } },
+  // Rôle SUPER_ADMIN du titulaire du propriétaire lu dans la MÊME requête (relecture R14,
+  // point 3) : sous verrou, aucune lecture ne passe par une autre connexion du pool.
+  proprietaire: {
+    select: {
+      siret: true,
+      userId: true,
+      user: { select: { userSocieties: { where: { role: "SUPER_ADMIN" }, select: { id: true }, take: 1 } } },
+    },
+  },
   subscription: { select: { planId: true, status: true, stripeSubscriptionId: true, trialEnd: true, cancelAt: true, currentPeriodEnd: true } },
 } as const;
 
@@ -200,7 +208,7 @@ type SocietyRow = {
   name: string;
   createdAt: Date;
   ownerAttachedAt?: Date | null;
-  proprietaire: { siret: string | null; userId: string | null } | null;
+  proprietaire: { siret: string | null; userId: string | null; user?: { userSocieties: { id: string }[] } | null } | null;
   subscription: CoverageSubscription | null;
 };
 
@@ -214,18 +222,15 @@ export interface OwnerScope {
   coverage: OwnerCoverage;
 }
 
-async function buildScope(ownerId: string | null, rows: SocietyRow[] | null | undefined): Promise<OwnerScope> {
-  const superAdminCache = new Map<string, boolean>();
+function buildScope(ownerId: string | null, rows: SocietyRow[] | null | undefined): OwnerScope {
   const societies: CoverageSociety[] = [];
   let exemptSocietyCount = 0;
   for (const row of rows ?? []) {
-    if (isMandataireSiret(row.proprietaire?.siret)) {
-      const userId = row.proprietaire?.userId ?? "";
-      if (!superAdminCache.has(userId)) superAdminCache.set(userId, await isUserSuperAdmin(userId || null));
-      if (superAdminCache.get(userId)) {
-        exemptSocietyCount++;
-        continue;
-      }
+    // Exemption (groupe mandataire) : SIRET du mandataire ET titulaire SUPER_ADMIN, lus
+    // avec la société (même règle que `isUserSuperAdmin`).
+    if (isMandataireSiret(row.proprietaire?.siret) && (row.proprietaire?.user?.userSocieties?.length ?? 0) > 0) {
+      exemptSocietyCount++;
+      continue;
     }
     societies.push({ id: row.id, name: row.name, createdAt: row.createdAt, ownerAttachedAt: row.ownerAttachedAt ?? null, subscription: row.subscription ?? null });
   }

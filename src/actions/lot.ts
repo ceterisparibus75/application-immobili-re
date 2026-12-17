@@ -1,5 +1,6 @@
 "use server";
 
+import { assertNoBillingChangeForSociety, BillingChangeInProgressError } from "@/lib/society-subscription";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSubscriptionActive, checkLotLimit } from "@/lib/plan-limits";
@@ -67,6 +68,10 @@ export async function createLot(
       return { success: false, error: lotNumberTakenMessage(number, existing.number) };
     }
 
+    // Changement d'abonnement en cours (relecture R14, point 7) : refus immédiat. La
+    // création d'un lot seul ne prend aucun verrou (contrôle de plafond existant).
+    await assertNoBillingChangeForSociety(prisma, societyId);
+
     const lot = await prisma.lot.create({
       data: {
         buildingId: data.buildingId,
@@ -104,6 +109,9 @@ export async function createLot(
       return { success: false, error: error.message };
     }
     if (error instanceof ForbiddenError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof BillingChangeInProgressError) {
       return { success: false, error: error.message };
     }
     console.error("[createLot]", error);

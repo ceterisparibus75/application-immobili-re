@@ -1401,7 +1401,7 @@ describe("claimSociety — quota de la formule du propriétaire", () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
     prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI Nouvelle" } as never);
-    prismaMock.verificationToken.findUnique.mockResolvedValue({ identifier: "x", token: "t", expires: new Date(Date.now() + 60_000) } as never);
+    prismaMock.verificationToken.findFirst.mockResolvedValue({ identifier: "mygestia:owner-billing-change", token: "owner-billing-change:u#r", expires: new Date(Date.now() + 60_000) } as never);
     expect(await claimSociety("society-new")).toEqual({ success: false, error: "Un changement d'abonnement est en cours, réessayez dans un instant." });
   });
 

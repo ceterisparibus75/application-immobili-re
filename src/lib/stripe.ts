@@ -9,6 +9,12 @@ function getStripeClient(): Stripe {
   return new Stripe(key, {
     apiVersion: "2026-02-25.clover",
     typescript: true,
+    // Appels bornés (relecture R14) : 20 s par essai et 1 seul nouvel essai, au lieu de
+    // 80 s par défaut. La réservation « changement d'abonnement en cours »
+    // (`RESERVATION_TTL_MS`, src/lib/society-subscription.ts) dépasse ainsi la durée
+    // maximale d'un changement.
+    timeout: 20_000,
+    maxNetworkRetries: 1,
   });
 }
 
