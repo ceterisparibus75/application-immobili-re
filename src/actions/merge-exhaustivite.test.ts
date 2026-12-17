@@ -8,6 +8,7 @@ import { UserRole } from "@/generated/prisma/client";
 import {
   BUILDING_MERGE_RELATIONS,
   LOT_MERGE_RELATIONS,
+  TENANT_CONTACT_MERGE_RELATIONS,
   TENANT_MERGE_RELATIONS,
   type MergeRelationMap,
 } from "@/lib/merge-relations";
@@ -132,7 +133,7 @@ describe("fusions — exhaustivité des relations du schéma", () => {
       const db = installFakeDb(seedOneRowPerRelation(map, base()));
 
       const result = await merge(SOCIETY_ID, SOURCE, TARGET);
-      expect(result).toEqual({ success: true });
+      expect(result.success).toBe(true);
 
       for (const [key, rule] of Object.entries(map)) {
         const [relModel, fk] = key.split(".");
@@ -145,4 +146,43 @@ describe("fusions — exhaustivité des relations du schéma", () => {
       }
     });
   }
+
+  // Fiche d'annuaire de la source quand la cible a la sienne (décision D1 du
+  // 17/12/2026) : toute clé étrangère vers `Contact` doit être listée.
+  it("Contact : chaque clé étrangère vers la fiche d'annuaire est listée dans TENANT_CONTACT_MERGE_RELATIONS", () => {
+    const inSchema = foreignKeysTo("Contact").filter((k) => k !== "Contact.tenantId");
+    expect(inSchema.filter((k) => !(k in TENANT_CONTACT_MERGE_RELATIONS)), "relations de la fiche d'annuaire à traiter").toEqual([]);
+    expect(Object.keys(TENANT_CONTACT_MERGE_RELATIONS).filter((k) => !inSchema.includes(k)), "entrées hors schéma").toEqual([]);
+  });
+
+  it("Contact : après fusion, ce qui est rattaché à la fiche de la source passe sur celle de la cible", async () => {
+    const db: FakeDb = {
+      tenant: [
+        { id: SOURCE, societyId: SOCIETY_ID, entityType: "PERSONNE_PHYSIQUE" },
+        { id: TARGET, societyId: SOCIETY_ID, entityType: "PERSONNE_PHYSIQUE" },
+      ],
+      contact: [
+        { id: "fiche-source", tenantId: SOURCE, name: "Source", isActive: true, notes: null, addressLine1: null, city: null, postalCode: null },
+        { id: "fiche-cible", tenantId: TARGET, name: "Cible", isActive: true, notes: null, addressLine1: null, city: null, postalCode: null },
+      ],
+    };
+    let n = 0;
+    for (const key of Object.keys(TENANT_CONTACT_MERGE_RELATIONS)) {
+      const [model, fk] = key.split(".");
+      const table = lowerFirst(model);
+      db[table] ??= [];
+      db[table].push({ id: `${table}-${++n}`, [fk]: "fiche-source" });
+    }
+    const data = installFakeDb(db);
+
+    expect((await mergeTenants(SOCIETY_ID, SOURCE, TARGET)).success).toBe(true);
+
+    for (const key of Object.keys(TENANT_CONTACT_MERGE_RELATIONS)) {
+      const [model, fk] = key.split(".");
+      const rows = data[lowerFirst(model)].filter((r) => fk in r);
+      expect(rows.length, `${key} : ligne perdue`).toBeGreaterThan(0);
+      for (const row of rows) expect(row[fk], `${key} (${row.id})`).toBe("fiche-cible");
+    }
+    expect(data.contact.find((c) => c.id === "fiche-source")).toMatchObject({ tenantId: SOURCE, isActive: false });
+  });
 });
