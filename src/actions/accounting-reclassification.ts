@@ -102,8 +102,10 @@ export async function createRevenueReclassification(
     const outcome = await prisma.$transaction(async (tx) => {
       // A140 (audit Codex du 15/12/2026) : verrou de la société, puis contrôle
       // d'existence SOUS verrou. Deux exécutions simultanées sont sérialisées :
-      // la seconde voit l'écriture de la première et ne crée rien.
-      await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR UPDATE`;
+      // la seconde voit l'écriture de la première et ne crée rien. FOR NO KEY
+      // UPDATE (règle du dépôt, relecture A560) : FOR UPDATE bloquait le FOR KEY
+      // SHARE des clés étrangères et interbloquait (40P01).
+      await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR NO KEY UPDATE`;
       const existing = await tx.journalEntry.findFirst({
         where: { societyId, reference },
         select: { id: true },

@@ -332,71 +332,19 @@ export async function generateOpeningEntries(
     });
     if (existing) return { success: true, data: { id: existing.id, alreadyExists: true } };
 
-    const lines = await prisma.journalEntryLine.findMany({
-      where: {
-        account: { societyId },
-        journalEntry: {
-          entryDate: fiscalYearDateRange(source),
-        },
-      },
-      select: {
-        debit: true,
-        credit: true,
-        accountId: true,
-        account: { select: { code: true, label: true, type: true, accountType: true, collectiveAccountCode: true } },
-      },
-    });
-
-    const totals = new Map<string, OpeningAccountBalance>();
-    for (const line of lines) {
-      const current = totals.get(line.accountId) ?? {
-        accountId: line.accountId,
-        code: line.account.code,
-        label: line.account.label,
-        type: line.account.type,
-        accountType: line.account.accountType ?? null,
-        collectiveAccountCode: line.account.collectiveAccountCode ?? null,
-        balanceCents: 0,
-      };
-      current.balanceCents += toCents(line.debit) - toCents(line.credit);
-      totals.set(line.accountId, current);
-    }
-
-    // Critère unique de classe, celui du bilan de gestion (`openingRule`,
-    // src/lib/accounting-opening.ts, audit A561) : 706100 de classe stockée
-    // « 4 » est un produit, porté au résultat, jamais reporté.
-    const plan = buildOpeningPlan(totals.values());
-    // Comptes non soldés sans règle de report (A560 : LOC001 / FOU001 sans
-    // collectif disparaissaient en silence, le bilan restant équilibré) :
-    // génération refusée avec la liste des comptes à rattacher.
-    if (plan.withoutRule.length > 0) {
-      return { success: false, error: formatAccountsWithoutOpeningRule(plan.withoutRule, source.year) };
-    }
-
-    const openingLines: OpeningEntryLine[] = plan.carried.map((account) => ({
-      accountId: account.accountId,
-      debit: account.balanceCents > 0 ? fromCents(account.balanceCents) : 0,
-      credit: account.balanceCents < 0 ? fromCents(-account.balanceCents) : 0,
-      label: `A-nouveau ${account.code} - ${account.label}`,
-    }));
-
-    if (plan.resultCents > 0) {
-      const resultAccount = await ensureAccountingAccount(societyId, OPENING_PROFIT_ACCOUNT.code, OPENING_PROFIT_ACCOUNT.label, "1");
-      openingLines.push({ accountId: resultAccount.id, debit: 0, credit: fromCents(plan.resultCents), label: "Résultat bénéficiaire reporté" });
-    } else if (plan.resultCents < 0) {
-      const resultAccount = await ensureAccountingAccount(societyId, OPENING_LOSS_ACCOUNT.code, OPENING_LOSS_ACCOUNT.label, "1");
-      openingLines.push({ accountId: resultAccount.id, debit: fromCents(-plan.resultCents), credit: 0, label: "Résultat déficitaire reporté" });
-    }
-
-    if (openingLines.length < 2 || !linesBalanceInCents(openingLines)) {
-      return { success: false, error: "Impossible de générer des à-nouveaux équilibrés" };
-    }
-
-    // Verrou de ligne sur l'exercice cible, puis contrôle d'existence sous
-    // verrou (A105) : deux générations simultanées créaient deux écritures
-    // d'à-nouveaux identiques. La seconde attend la première et retrouve son
-    // écriture.
+    // Tout se passe dans UNE transaction (relecture A560) : soldes et
+    // isClosed de l'exercice source lus sous verrou, contrôle d'existence sous
+    // le verrou de l'exercice cible (A105). Ordre des verrous, stable et
+    // identique pour toutes les générations : société FOR KEY SHARE (pris
+    // d'abord, il attend une liquidation de TVA ou un reclassement en cours
+    // au lieu de s'interbloquer avec eux au moment de créer l'écriture, dont
+    // la clé étrangère vers la société prend ce même verrou), puis exercices
+    // dans l'ordre de leur date de début : source FOR SHARE, cible FOR UPDATE.
     const generated = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR KEY SHARE`;
+      const lockedSource = await tx.$queryRaw<Array<{ isClosed: boolean }>>`
+        SELECT "isClosed" FROM "FiscalYear" WHERE "id" = ${source.id} FOR SHARE`;
+      if (lockedSource?.[0]?.isClosed === false) return { sourceOpen: true as const };
       // isClosed relu sous ce verrou (relecture R3) : un exercice cible clôturé
       // entre la lecture initiale et la transaction ne reçoit pas d'à-nouveaux.
       const lockedTarget = await tx.$queryRaw<Array<{ isClosed: boolean }>>`
@@ -426,6 +374,74 @@ export async function generateOpeningEntries(
           orderBy: { entryDate: "asc" },
         }));
       if (foreign) return { foreign };
+
+      const lines = await tx.journalEntryLine.findMany({
+        where: {
+          account: { societyId },
+          journalEntry: {
+            entryDate: fiscalYearDateRange(source),
+          },
+        },
+        select: {
+          debit: true,
+          credit: true,
+          accountId: true,
+          account: { select: { code: true, label: true, type: true, accountType: true, collectiveAccountCode: true } },
+        },
+      });
+
+      const totals = new Map<string, OpeningAccountBalance>();
+      for (const line of lines) {
+        const current = totals.get(line.accountId) ?? {
+          accountId: line.accountId,
+          code: line.account.code,
+          label: line.account.label,
+          type: line.account.type,
+          accountType: line.account.accountType ?? null,
+          collectiveAccountCode: line.account.collectiveAccountCode ?? null,
+          balanceCents: 0,
+        };
+        current.balanceCents += toCents(line.debit) - toCents(line.credit);
+        totals.set(line.accountId, current);
+      }
+
+      // Critère unique de classe, celui du bilan de gestion (`openingRule`,
+      // src/lib/accounting-opening.ts, audit A561) : 706100 de classe stockée
+      // « 4 » est un produit, porté au résultat, jamais reporté.
+      const plan = buildOpeningPlan(totals.values());
+      // Comptes non soldés sans règle de report (A560 : LOC001 / FOU001 sans
+      // collectif disparaissaient en silence, le bilan restant équilibré) :
+      // génération refusée avec la liste des comptes à rattacher.
+      if (plan.withoutRule.length > 0) {
+        return { refused: formatAccountsWithoutOpeningRule(plan.withoutRule, source.year) };
+      }
+
+      const openingLines: OpeningEntryLine[] = plan.carried.map((account) => ({
+        accountId: account.accountId,
+        debit: account.balanceCents > 0 ? fromCents(account.balanceCents) : 0,
+        credit: account.balanceCents < 0 ? fromCents(-account.balanceCents) : 0,
+        label: `A-nouveau ${account.code} - ${account.label}`,
+      }));
+
+      if (plan.resultCents !== 0) {
+        const resultDef = plan.resultCents > 0 ? OPENING_PROFIT_ACCOUNT : OPENING_LOSS_ACCOUNT;
+        const resultAccount = await tx.accountingAccount.upsert({
+          where: { societyId_code: { societyId, code: resultDef.code } },
+          update: { isActive: true },
+          create: { societyId, code: resultDef.code, label: resultDef.label, type: "1", isActive: true },
+          select: { id: true },
+        });
+        openingLines.push(
+          plan.resultCents > 0
+            ? { accountId: resultAccount.id, debit: 0, credit: fromCents(plan.resultCents), label: "Résultat bénéficiaire reporté" }
+            : { accountId: resultAccount.id, debit: fromCents(-plan.resultCents), credit: 0, label: "Résultat déficitaire reporté" }
+        );
+      }
+
+      if (openingLines.length < 2 || !linesBalanceInCents(openingLines)) {
+        return { refused: "Impossible de générer des à-nouveaux équilibrés" };
+      }
+
       const created = await tx.journalEntry.create({
         data: {
           societyId,
@@ -442,6 +458,10 @@ export async function generateOpeningEntries(
       });
       return { id: created.id, alreadyExists: false };
     });
+    if ("sourceOpen" in generated) {
+      return { success: false, error: "Les à-nouveaux ne peuvent être générés qu'après clôture de l'exercice source" };
+    }
+    if ("refused" in generated && generated.refused) return { success: false, error: generated.refused };
     if ("closed" in generated) {
       return { success: false, error: `L'exercice ${target.year} est clôturé : ses à-nouveaux ne peuvent plus être générés.` };
     }
@@ -457,7 +477,10 @@ export async function generateOpeningEntries(
           `supprimez-la si elle est incomplète, puis relancez la génération.`,
       };
     }
-    if (generated.alreadyExists) return { success: true, data: generated };
+    if (!("id" in generated) || typeof generated.id !== "string") {
+      return { success: false, error: "Erreur lors de la génération des à-nouveaux" };
+    }
+    if (generated.alreadyExists) return { success: true, data: { id: generated.id, alreadyExists: true } };
     const entry = { id: generated.id };
 
     await createAuditLog({

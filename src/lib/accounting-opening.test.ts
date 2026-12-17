@@ -24,8 +24,12 @@ describe("règles de report des à-nouveaux (audit A560 / A561)", () => {
     expect(openingRule({ code: "615100", type: "6" })).toBe("RESULTAT");
     expect(openingRule({ code: "512000", type: "5" })).toBe("REPORT");
     expect(openingRule({ code: "LOC001", type: "4", collectiveAccountCode: "411000" })).toBe("REPORT");
-    expect(openingRule({ code: "LOC001", type: "AUX", accountType: "ACTIF" })).toBe("REPORT");
-    expect(openingRule({ code: "LOC001", type: "AUX", accountType: "CHARGE" })).toBe("RESULTAT");
+    // Auxiliaire sans collectif valide : aucune règle, ni la classe stockée ni la nature ne sont lues (scénario G).
+    expect(openingRule({ code: "LOC001", type: "6" })).toBeNull();
+    expect(openingRule({ code: "LOC001", type: "AUX", accountType: "ACTIF" })).toBeNull();
+    expect(openingRule({ code: "LOC001", type: "AUX", accountType: "CHARGE" })).toBeNull();
+    expect(openingRule({ code: "LOC001", type: "4", collectiveAccountCode: "512" })).toBe("REPORT");
+    expect(openingRule({ code: "LOC001", type: "6", collectiveAccountCode: "abc" })).toBeNull();
     expect(openingRule({ code: "LOC001", type: "AUX" })).toBeNull();
     expect(openingRule({ code: "801000", type: "8" })).toBeNull();
   });
@@ -43,6 +47,14 @@ describe("règles de report des à-nouveaux (audit A560 / A561)", () => {
     expect(message).toContain("LOC001 Compte LOC001 (850,00 € débiteur)");
     expect(message).toContain("FOU001 Compte FOU001 (850,00 € créditeur)");
     expect(message).toContain("Compte collectif");
+    expect(message).not.toContain("classe 8 ou 9");
+  });
+
+  it("classes 8 et 9 : bloquantes (cas à trancher), message adapté", () => {
+    const plan = buildOpeningPlan([account("801000", 100000), account("809000", -100000)]);
+    const message = formatAccountsWithoutOpeningRule(plan.withoutRule, 2025);
+    expect(message).toContain("Un compte de classe 8 ou 9 doit être soldé dans l'exercice 2025.");
+    expect(message).not.toContain("Compte collectif");
   });
 
   it("A561 : 706100 de classe stockée « 4 » est porté au résultat, pas reporté", () => {

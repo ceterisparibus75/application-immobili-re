@@ -260,7 +260,7 @@ describe("audit TVA — A39 et A40", () => {
     // Contrôle sous verrou de la société.
     expect(prismaMock.$queryRaw).toHaveBeenCalled();
     const lockSql = (prismaMock.$queryRaw.mock.calls[0][0] as unknown as string[]).join("?");
-    expect(lockSql).toMatch(/FROM "Society" WHERE "id" = \? FOR UPDATE/);
+    expect(lockSql).toMatch(/FROM "Society" WHERE "id" = \? FOR NO KEY UPDATE/);
   });
 
   it("A39 — accepte février après janvier (périodes contiguës)", async () => {

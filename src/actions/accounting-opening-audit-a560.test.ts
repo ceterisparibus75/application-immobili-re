@@ -9,6 +9,7 @@ import { mockAuthSession } from "@/test/helpers";
 import { generateOpeningEntries } from "@/actions/accounting-fiscal-years";
 import { getAnnualStatements } from "@/actions/annual-statements";
 import { bulkImportAccounts, bulkImportJournalEntries } from "@/actions/accounting-import";
+import { buildFiscalYearCloseChecklist } from "@/actions/accounting-shared";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
@@ -48,7 +49,9 @@ beforeEach(() => {
   entries = [];
   source = [];
   db.$transaction.mockImplementation((async (fn: (tx: typeof db) => unknown) => fn(db)) as never);
-  db.$queryRaw.mockResolvedValue([{ id: "2026", isClosed: false }] as never);
+  // Verrous : exercice relu selon son identifiant (2025 clos, 2026 ouvert).
+  db.$queryRaw.mockImplementation((async (strings: readonly string[], ...values: unknown[]) =>
+    strings.join("?").includes('"FiscalYear"') ? [{ id: String(values[0]), isClosed: String(values[0]) === "2025" }] : []) as never);
   db.fiscalYear.findFirst.mockImplementation((async ({ where }: { where: { id?: string } }) => fy(Number(where.id || 2026))) as never);
   db.fiscalYear.findUnique.mockImplementation((async ({ where }: { where: { societyId_year?: { year: number } } }) =>
     fy(where.societyId_year?.year ?? 2026)) as never);
@@ -150,6 +153,60 @@ describe("A560 — comptes auxiliaires non soldés sans règle de report", () =>
       { code: "FOU001", label: "Compte FOU001", expected: -850, actual: 0 },
       { code: "LOC001", label: "Compte LOC001", expected: 850, actual: 0 },
     ]);
+  });
+});
+
+describe("Relecture A560 — auxiliaires sans collectif de classe stockée « 6 » (scénario G)", () => {
+  it("génération refusée : la classe stockée d'un auxiliaire sans collectif n'est jamais lue", async () => {
+    accounts.push(
+      { id: "512000", code: "512000", label: "Banque", type: "5" },
+      { id: "101000", code: "101000", label: "Capital", type: "1" },
+      { id: "LOC001", code: "LOC001", label: "Locataire", type: "6" },
+      { id: "FOU001", code: "FOU001", label: "Fournisseur", type: "6" }
+    );
+    source = [line("512000", 500), line("101000", -500), line("LOC001", 850), line("FOU001", -850)];
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("LOC001 Locataire (850,00 € débiteur)");
+    expect(op.error).toContain("FOU001 Fournisseur (850,00 € créditeur)");
+    expect(entries).toHaveLength(0);
+  });
+
+  it("liste de clôture : avertissement (non bloquant) listant les comptes que la génération refusera", async () => {
+    accounts.push(
+      { id: "512000", code: "512000", label: "Banque", type: "5" },
+      { id: "101000", code: "101000", label: "Capital", type: "1" },
+      { id: "LOC001", code: "LOC001", label: "Locataire", type: "6" }
+    );
+    source = [line("512000", 500), line("101000", -1350), line("LOC001", 850)];
+    db.journalEntry.count.mockResolvedValue(0);
+    db.journalEntry.findMany.mockResolvedValue([]);
+    db.accountReview.findMany.mockResolvedValue([]);
+    db.accountReview.count.mockResolvedValue(0);
+    db.journalEntryLine.count.mockResolvedValue(0);
+    db.fixedAssetDepreciationLine.count.mockResolvedValue(0);
+    db.journalEntryLine.findMany.mockImplementation((async ({ select }: { select: { account?: unknown } }) =>
+      source.map((l) => ({ ...l, journalEntryId: "e", ...(select.account ? { account: accounts.find((a) => a.id === l.accountId) } : {}) }))) as never);
+
+    const checklist = await buildFiscalYearCloseChecklist(SOCIETY, "2025");
+    const check = checklist?.checks.find((c) => c.key === "openingRule");
+
+    expect(check?.status).toBe("WARNING");
+    expect(check?.detail).toContain("LOC001 Locataire (850,00 € débiteur)");
+  });
+
+  it("exercice source relu sous verrou : rouvert entre-temps → refus, aucune écriture", async () => {
+    await plan({ "512000": "5", "101000": "1" });
+    source = [line("512000", 500), line("101000", -500)];
+    db.$queryRaw.mockImplementation((async (strings: readonly string[], ...values: unknown[]) =>
+      strings.join("?").includes('"FiscalYear"') ? [{ id: String(values[0]), isClosed: false }] : []) as never);
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op).toEqual({ success: false, error: "Les à-nouveaux ne peuvent être générés qu'après clôture de l'exercice source" });
+    expect(entries).toHaveLength(0);
   });
 });
 

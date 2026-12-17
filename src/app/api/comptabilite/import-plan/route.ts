@@ -175,7 +175,9 @@ export async function POST(req: NextRequest) {
           // « classe » du fichier ne la contredit pas (audit A561).
           const type = /^[1-9]/.test(code) ? inferClass(code) : rawType ? rawType.trim().charAt(0) : inferClass(code);
 
-          return { code, label, type: (type >= "1" && type <= "7") ? type : inferClass(code) };
+          // `fileType` : classe telle que lue dans le fichier, transmise à
+          // l'import pour que la correction soit signalée à l'écran (relecture A560).
+          return { code, label, type: (type >= "1" && type <= "7") ? type : inferClass(code), fileType: rawType.trim().charAt(0) || null };
 
         })
 
@@ -284,6 +286,8 @@ export async function POST(req: NextRequest) {
           label: a.label.slice(0, 255),
 
           type: /^[1-9]/.test(a.code.trim()) ? inferClass(a.code) : a.type ?? inferClass(a.code),
+
+          fileType: a.type?.trim().charAt(0) || null,
 
         }));
 

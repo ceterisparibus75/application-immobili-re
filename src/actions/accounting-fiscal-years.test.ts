@@ -141,9 +141,12 @@ describe("generateOpeningEntries — A105 : générations simultanées", () => {
     expect(a.data?.id).toBe("an-1");
     expect(b.data?.id).toBe("an-1");
     // Verrou de ligne pris sur l'exercice cible avant le contrôle d'existence.
-    const lockSql = (prismaMock.$queryRaw.mock.calls[0][0] as unknown as string[]).join("?");
-    expect(lockSql).toContain('FROM "FiscalYear"');
-    expect(lockSql).toContain("FOR UPDATE");
+    // Ordre des verrous (relecture A560) : société FOR KEY SHARE, exercice
+    // source FOR SHARE, exercice cible FOR UPDATE, avant le contrôle d'existence.
+    const lockSqls = prismaMock.$queryRaw.mock.calls.slice(0, 3).map((call) => (call[0] as unknown as string[]).join("?"));
+    expect(lockSqls[0]).toMatch(/FROM "Society" WHERE "id" = \? FOR KEY SHARE/);
+    expect(lockSqls[1]).toMatch(/FROM "FiscalYear" WHERE "id" = \? FOR SHARE/);
+    expect(lockSqls[2]).toMatch(/FROM "FiscalYear" WHERE "id" = \? FOR UPDATE/);
   });
 });
 

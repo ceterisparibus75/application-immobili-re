@@ -2,9 +2,14 @@
 
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
-import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
+import { isZeroAmount, linesBalanceInCents, toCents } from "@/lib/money-cents";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
 import { findNonCompliantEntries } from "@/lib/entry-integrity";
+import {
+  buildOpeningPlan,
+  listAccountsWithoutOpeningRule,
+  type OpeningAccountBalance,
+} from "@/lib/accounting-opening";
 import type { CloseFinalizationStatus } from "@/lib/fiscal-year-close-finalize";
 import {
   findUnbalancedLetteringGroups,
@@ -77,7 +82,16 @@ export type GrandLivreRow = {
 };
 
 export type FiscalYearCloseCheck = {
-  key: "drafts" | "outOfYear" | "balance" | "entries" | "reviews" | "lettering" | "letteringBalance" | "depreciation";
+  key:
+    | "drafts"
+    | "outOfYear"
+    | "balance"
+    | "entries"
+    | "reviews"
+    | "lettering"
+    | "letteringBalance"
+    | "depreciation"
+    | "openingRule";
   label: string;
   status: "PASS" | "BLOCKING" | "WARNING";
   detail: string;
@@ -330,6 +344,37 @@ export async function buildFiscalYearCloseChecklist(
     },
   }) ?? 0;
 
+  // Comptes que la génération des à-nouveaux refusera (relecture A560) :
+  // même lecture (lignes datées dans l'exercice) et même règle
+  // (`buildOpeningPlan`) que `generateOpeningEntries`, pour les traiter AVANT
+  // la clôture — après, un auxiliaire ne se solde plus dans l'exercice.
+  // Avertissement seulement : la clôture reste possible.
+  const reportLines = (await db.journalEntryLine.findMany({
+    where: { account: { societyId }, journalEntry: { entryDate: yearRange } },
+    select: {
+      debit: true,
+      credit: true,
+      accountId: true,
+      account: { select: { code: true, label: true, type: true, accountType: true, collectiveAccountCode: true } },
+    },
+  })) ?? [];
+  const reportBalances = new Map<string, OpeningAccountBalance>();
+  for (const line of reportLines) {
+    if (!line.account) continue;
+    const current = reportBalances.get(line.accountId) ?? {
+      accountId: line.accountId,
+      code: line.account.code,
+      label: line.account.label,
+      type: line.account.type,
+      accountType: line.account.accountType ?? null,
+      collectiveAccountCode: line.account.collectiveAccountCode ?? null,
+      balanceCents: 0,
+    };
+    current.balanceCents += toCents(line.debit) - toCents(line.credit);
+    reportBalances.set(line.accountId, current);
+  }
+  const withoutOpeningRule = buildOpeningPlan(reportBalances.values()).withoutRule;
+
   const checks: FiscalYearCloseCheck[] = [
     {
       key: "drafts",
@@ -411,6 +456,16 @@ export async function buildFiscalYearCloseChecklist(
           : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`,
     },
   ];
+
+  checks.push({
+    key: "openingRule",
+    label: "Comptes reportables aux à-nouveaux",
+    status: withoutOpeningRule.length === 0 ? "PASS" : "WARNING",
+    detail: withoutOpeningRule.length === 0
+      ? "Chaque compte non soldé a une règle de report aux à-nouveaux"
+      : `${withoutOpeningRule.length} compte(s) non soldé(s) sans règle de report : ${listAccountsWithoutOpeningRule(withoutOpeningRule)}. ` +
+        "Les à-nouveaux de l'exercice suivant seront refusés tant qu'ils ne sont pas rattachés à un compte collectif (Comptabilité › Plan comptable › « Compte collectif ») ou soldés dans l'exercice",
+  });
 
   const blockingChecks = checks.filter((check) => check.status === "BLOCKING");
 
