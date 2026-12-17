@@ -76,6 +76,8 @@ function match(row: Row, where: Row): boolean {
       if ("lt" in c) return value !== null && (value as Date) < (c.lt as Date);
       return false;
     }
+    // Égalité de dates par valeur, comme PostgreSQL (réservation gardée par le début de panne).
+    if (value instanceof Date && cond instanceof Date) return value.getTime() === cond.getTime();
     return value === (cond ?? null);
   });
 }
@@ -834,5 +836,84 @@ describe("Relecture R15 : envoi incertain bloqué", () => {
     for (let day = 0; day < 20; day++) await retryPendingSignatureWork(ago(-day));
     expect(blockedNotices()).toHaveLength(1);
     expect(blockedReports()).toHaveLength(1);
+  });
+});
+
+describe("Relecture R17 : famine, réservation et erreurs hors DocuSign", () => {
+  const down = () => new DocuSignApiError("DocuSign API GET -> 503: <html>", 503, "<html>");
+  const blockedNotices = () => vi.mocked(notifyRecipientsOnce).mock.calls.filter(([arg]) => arg.title === "Envoi en signature bloqué");
+  const blockedReports = () => vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.envoi-incertain.bloque");
+  const outageReports = () => vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.docusign.indisponible");
+  const row = (id: string, extra: Row = {}) => ({
+    id, societyId: "s", status: "FAILED", sendError: "x", documentName: "Bail.pdf", leaseId: "b", documentId: "b",
+    updatedAt: ago(2), createdAt: ago(3), envelopeId: null, statusCheckFailures: 0, statusCheckNextAt: null,
+    statusUnavailableSince: null, blockedNoticeSentAt: null, ...extra,
+  });
+
+  it("T4 : un envoi perdu (CREATING) parmi plus de vingt échecs récents est examiné, signalé après 3 jours, puis réglé au retour de DocuSign", async () => {
+    for (let i = 1; i <= 25; i++) store.rows.push(row(`f${i}`));
+    store.rows.push(row("c1", { status: "CREATING", sendError: null, updatedAt: ago(1), createdAt: ago(1) }));
+    orderedFindMany();
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => {
+      throw down();
+    });
+    const lost = () => store.rows.find((r) => r.id === "c1")!;
+    const first = await retryPendingSignatureWork(now);
+    expect(first.statusUnavailable).toBe(1);
+    expect((lost().statusUnavailableSince as Date).getTime()).toBe(now.getTime());
+    for (let day = 1; day <= 4; day++) await retryPendingSignatureWork(ago(-day));
+    expect(blockedNotices()).toHaveLength(1);
+    expect(blockedNotices()[0][0].link).toBe("/baux/b?signature=c1&motif=bloque");
+    expect(blockedReports()).toHaveLength(1);
+
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => null);
+    await retryPendingSignatureWork(ago(-5));
+    expect(lost()).toMatchObject({ status: "FAILED", statusUnavailableSince: null });
+  });
+
+  it("T5 : panne réglée entre la lecture et la réservation de l'avis (bouton) : aucun avis", async () => {
+    store.rows.push(row("r0", { envelopeId: "env-r0", updatedAt: ago(30), createdAt: ago(31), statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    const original = table().updateMany;
+    table().updateMany = async (q) => {
+      if ("blockedNoticeSentAt" in q.data) store.rows[0].statusUnavailableSince = null;
+      return original(q);
+    };
+    await retryPendingSignatureWork(now);
+    expect(blockedNotices()).toHaveLength(0);
+    expect(blockedReports()).toHaveLength(0);
+    expect(store.rows[0].blockedNoticeSentAt).toBeNull();
+  });
+
+  it("T6 : une erreur hors DocuSign (TypeError du code) n'est pas une panne de DocuSign", async () => {
+    store.rows.push(row("c1", { status: "CREATING", sendError: null, createdAt: ago(1) }));
+    orderedFindMany();
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => {
+      throw new TypeError("Cannot read properties of undefined (reading 'envelopes')");
+    });
+    for (let day = 0; day <= 5; day++) {
+      const summary = await retryPendingSignatureWork(ago(-day));
+      expect(summary.statusUnavailable).toBe(0);
+    }
+    expect(store.rows[0]).toMatchObject({ status: "CREATING", statusUnavailableSince: null });
+    expect(blockedNotices()).toHaveLength(0);
+    expect(outageReports()).toHaveLength(0);
+    expect(vi.mocked(reportError).mock.calls.some(([label]) => label === "signature.reprise.rattachement")).toBe(true);
+  });
+
+  it("distingue une panne de DocuSign d'une erreur du code ou de la base", async () => {
+    const { isDocuSignUnavailableError, DocuSignAuthError } = await import("@/lib/docusign-errors");
+    expect(isDocuSignUnavailableError(down())).toBe(true);
+    expect(isDocuSignUnavailableError(new DocuSignAuthError("x", 401))).toBe(true);
+    expect(isDocuSignUnavailableError(new TypeError("fetch failed"))).toBe(true);
+    expect(isDocuSignUnavailableError(Object.assign(new Error("x"), { name: "TimeoutError" }))).toBe(true);
+    expect(isDocuSignUnavailableError(Object.assign(new Error("x"), { cause: { code: "ECONNRESET" } }))).toBe(true);
+    expect(isDocuSignUnavailableError(new DocuSignApiError("DocuSign API GET -> 400: x", 400, '{"errorCode":"INVALID_REQUEST_PARAMETER"}'))).toBe(false);
+    expect(isDocuSignUnavailableError(new TypeError("Cannot read properties of undefined"))).toBe(false);
+    expect(isDocuSignUnavailableError(Object.assign(new Error("Unique constraint failed"), { name: "PrismaClientKnownRequestError", code: "P2002" }))).toBe(false);
+    expect(isDocuSignUnavailableError(null)).toBe(false);
   });
 });

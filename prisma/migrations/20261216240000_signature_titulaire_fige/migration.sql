@@ -12,7 +12,7 @@
 -- "statusCheckNextAt" (date nullable). "statusUnavailableSince" (date nullable,
 -- décision du 17/12/2026 : début d'une panne générale de DocuSign pour la
 -- demande, avis après 3 jours d'envoi incertain bloqué) et "blockedNoticeSentAt"
--- (date nullable, relecture R15 : avis déjà émis pour la demande, une fois).
+-- (date nullable, relecture R15 : dernier avis émis pour la demande, une fois par panne).
 SET lock_timeout = '5s';
 
 DO $$
