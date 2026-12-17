@@ -1,11 +1,12 @@
 // Historique des décisions sur un budget de copropriété (décision de
 // l'utilisateur du 17/12/2026) : soumission, approbation, rejet, réapprobation
 // par une assemblée ultérieure, trace conservée.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock as db } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import { UserRole } from "@/generated/prisma/client";
-import { approveBudget, rejectBudget, submitBudget } from "@/actions/copropriete";
+import { approveBudget, markAssemblyHeld, rejectBudget, submitBudget } from "@/actions/copropriete";
+import { assemblyNotHeldMessage } from "@/lib/copro-assembly-held";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
@@ -73,10 +74,10 @@ describe("historique des décisions d'un budget", () => {
   });
 
   it("assemblée à venir : approbation initiale, rejet et réapprobation refusés avec un message clair", async () => {
-    expect((await approveBudget(S, "budget", "AGF")).error).toMatch(/n'a pas encore été tenue/);
-    expect((await rejectBudget(S, "budget", "AGF")).error).toMatch(/n'a pas encore été tenue/);
+    expect((await approveBudget(S, "budget", "AGF")).error).toMatch(/n'est pas encore tenue/);
+    expect((await rejectBudget(S, "budget", "AGF")).error).toMatch(/n'est pas encore tenue/);
     await rejectBudget(S, "budget", "AG1");
-    expect((await approveBudget(S, "budget", "AGF")).error).toMatch(/n'a pas encore été tenue/);
+    expect((await approveBudget(S, "budget", "AGF")).error).toMatch(/n'est pas encore tenue/);
     expect(budget.status).toBe("REJECTED");
     expect(decisions).toHaveLength(1);
   });
@@ -114,5 +115,92 @@ describe("historique des décisions d'un budget", () => {
     expect([a.success, b.success].filter(Boolean)).toHaveLength(1);
     expect(decisions).toHaveLength(1);
     expect(budget.approvedByAssemblyId).toBe(decisions[0]!.assemblyId);
+  });
+});
+
+describe("Décision « lendemain » (17/12/2026) : assemblée tenue à partir du lendemain, jour civil de Paris", () => {
+  afterEach(() => vi.useRealTimers());
+  const at = (iso: string) => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date(iso));
+  };
+
+  it("assemblée du 17/12 à 18 h (Paris) : refusée le 17 à 20 h, acceptée le 18 à 0 h 00 (Paris)", async () => {
+    assemblies.AGJ = { id: "AGJ", coproprieteId: "copro", date: new Date("2026-12-17T17:00:00Z"), status: "PLANNED" };
+    at("2026-12-17T19:00:00Z");
+    expect((await approveBudget(S, "budget", "AGJ")).error).toBe(
+      "L'assemblée générale du 17/12/2026 n'est pas encore tenue : la décision pourra être enregistrée à partir du 18/12/2026, ou dès que l'assemblée aura été marquée comme tenue",
+    );
+    at("2026-12-17T22:59:59Z"); // 23 h 59 min 59 s à Paris
+    expect((await rejectBudget(S, "budget", "AGJ")).success).toBe(false);
+    at("2026-12-17T23:00:00Z"); // minuit à Paris
+    expect((await approveBudget(S, "budget", "AGJ")).success).toBe(true);
+  });
+
+  it("assemblée saisie sans heure (minuit UTC) : reste sur son jour, acceptée le lendemain à minuit (Paris)", () => {
+    const ag = { date: new Date("2026-12-17T00:00:00Z"), status: "PLANNED" };
+    expect(assemblyNotHeldMessage(ag, new Date("2026-12-16T23:30:00Z"))).toMatch(/du 17\/12\/2026 .* à partir du 18\/12\/2026/);
+    expect(assemblyNotHeldMessage(ag, new Date("2026-12-17T12:00:00Z"))).toMatch(/à partir du 18\/12\/2026/);
+    expect(assemblyNotHeldMessage(ag, new Date("2026-12-17T23:00:00Z"))).toBeNull();
+  });
+
+  it("été (UTC+2) : assemblée du 30/06 à 23 h 30 (Paris), soit 21 h 30 UTC — acceptée à partir du 01/07 0 h (Paris)", () => {
+    const ag = { date: new Date("2026-06-30T21:30:00Z"), status: "PLANNED" };
+    expect(assemblyNotHeldMessage(ag, new Date("2026-06-30T21:59:00Z"))).toMatch(/du 30\/06\/2026 .* à partir du 01\/07\/2026/);
+    expect(assemblyNotHeldMessage(ag, new Date("2026-06-30T22:00:00Z"))).toBeNull();
+  });
+
+  it("assemblée marquée terminée : acceptée le jour même ; annulée : toujours refusée", async () => {
+    assemblies.AGT = { id: "AGT", coproprieteId: "copro", date: new Date("2026-12-17T08:00:00Z"), status: "COMPLETED" };
+    assemblies.AGA = { id: "AGA", coproprieteId: "copro", date: new Date("2026-12-10T08:00:00Z"), status: "CANCELLED" };
+    at("2026-12-17T10:00:00Z");
+    expect((await approveBudget(S, "budget", "AGA")).error).toBe("L'assemblée générale est annulée : elle ne peut pas décider du budget");
+    expect((await approveBudget(S, "budget", "AGT")).success).toBe(true);
+  });
+});
+
+describe("« Marquer comme tenue »", () => {
+  afterEach(() => vi.useRealTimers());
+  let ag: { id: string; coproprieteId: string; date: Date; status: string };
+  beforeEach(() => {
+    ag = { id: "AGM", coproprieteId: "copro", date: new Date("2026-12-17T17:00:00Z"), status: "PLANNED" };
+    db.coproAssembly.findFirst.mockImplementation((async () => ({ ...ag })) as never);
+    db.coproAssembly.updateMany.mockImplementation((async ({ where, data }: { where: { status: string }; data: { status: string } }) => {
+      if (where.status !== ag.status) return { count: 0 };
+      Object.assign(ag, data);
+      return { count: 1 };
+    }) as never);
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-17T19:00:00Z"));
+  });
+
+  it("administrateur, le jour de l'assemblée : statut Terminée, puis la décision est acceptée sans attendre le lendemain", async () => {
+    expect(await markAssemblyHeld(S, "AGM")).toEqual({ success: true });
+    expect(ag.status).toBe("COMPLETED");
+    expect(db.coproAssembly.updateMany.mock.calls[0]![0]).toMatchObject({ where: { id: "AGM", status: "PLANNED" }, data: { status: "COMPLETED" } });
+    expect((await approveBudget(S, "budget", "AGM")).success).toBe(true);
+  });
+
+  it("gestionnaire : refusé par le serveur", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    expect((await markAssemblyHeld(S, "AGM")).success).toBe(false);
+    expect(db.coproAssembly.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("assemblée d'un jour à venir, annulée ou déjà terminée : refusé", async () => {
+    ag.date = new Date("2026-12-18T08:00:00Z");
+    expect((await markAssemblyHeld(S, "AGM")).error).toMatch(/n'a pas encore eu lieu/);
+    ag.date = new Date("2026-12-17T08:00:00Z");
+    ag.status = "CANCELLED";
+    expect((await markAssemblyHeld(S, "AGM")).error).toMatch(/annulée/);
+    ag.status = "COMPLETED";
+    expect((await markAssemblyHeld(S, "AGM")).error).toMatch(/déjà marquée comme tenue/);
+    expect(db.coproAssembly.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("deux demandes simultanées : une seule écriture", async () => {
+    const [a, b] = await Promise.all([markAssemblyHeld(S, "AGM"), markAssemblyHeld(S, "AGM")]);
+    expect([a, b].filter((r) => r.success)).toHaveLength(1);
+    expect([a, b].find((r) => !r.success)?.error).toBe("L'assemblée générale a été modifiée entre-temps : rechargez la page");
   });
 });

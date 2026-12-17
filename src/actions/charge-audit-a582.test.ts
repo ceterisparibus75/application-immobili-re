@@ -8,7 +8,7 @@ import { UserRole } from "@/generated/prisma/client";
 import { approveBudget } from "@/actions/copropriete";
 import { getChargeBudgetSummary } from "@/actions/charge-budget";
 import { getTenantChargeDetail } from "@/actions/charge-tenant-detail";
-import { REGULARIZATION_LEASE_STATUSES, computeBuildingRegularization, sumCalledProvisions } from "@/actions/charge-shared";
+import { REGULARIZATION_LEASE_STATUSES, allocateCents, computeBuildingRegularization, sumCalledProvisions } from "@/actions/charge-shared";
 import { parisMidnight } from "@/lib/accounting-dates";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -396,6 +396,16 @@ describe("Décision « deux colonnes » (17/12/2026) — provisions réglées", 
     ]);
   });
 
+  it("bail géré par un mandataire : relevé égal au net (552 € sur 600 € TTC) → appel réglé en entier, 100 € de provisions réglées", async () => {
+    db.invoice.findMany.mockResolvedValue([
+      { ...call("new", 1, 100, [552]), isThirdPartyManaged: true, expectedNetAmount: 552 },
+      { ...call("new", 2, 100, [276]), isThirdPartyManaged: true, expectedNetAmount: 552 }, // moitié du net → 50 €
+      { ...call("new", 3, 100, [300]), isThirdPartyManaged: true, expectedNetAmount: null }, // net non renseigné : TTC → 50 €
+    ] as never);
+    const rows = await detail();
+    expect(rows[0]).toMatchObject({ totalProvisions: 300, paidProvisions: 200 });
+  });
+
   it("appels sans montant ni règlement chargés : provisions réglées à 0, jamais NaN", async () => {
     db.invoice.findMany.mockResolvedValue([{ leaseId: "L", tenantId: "new", periodStart: parisMidnight(2026, 1, 1), periodEnd: parisMidnight(2026, 1, 31), lines: [{ label: "Provision sur charges", totalHT: 100 }] }] as never);
     const rows = await detail();
@@ -404,7 +414,7 @@ describe("Décision « deux colonnes » (17/12/2026) — provisions réglées", 
 });
 
 describe("Centime des titulaires (relecture R20)", () => {
-  it("appels décalés du 15 au 14 : répartition du total arrondi (100,65) selon les sommes non arrondies (67,742 et 32,903)", async () => {
+  it("appels décalés du 15 au 14 : plus grands restes sur poids normalisés : 100,65 × 67,742 / 100,645 = 67,745 et 32,905 → 67,75 + 32,90", async () => {
     lease.tenantHistories = [
       { tenantId: "old", startDate: new Date("2025-01-01"), endDate: new Date("2026-07-01"), tenant: person("Paul", "Ancien") },
       { tenantId: "new", startDate: new Date("2026-07-01"), endDate: null, tenant: person("Jeanne", "Nouvelle") },
@@ -420,5 +430,20 @@ describe("Centime des titulaires (relecture R20)", () => {
     const rows = await detail();
     expect(rows.map((r) => r.totalProvisions)).toEqual([67.75, 32.9]);
     expect(Math.round(rows.reduce((s, r) => s + r.totalProvisions, 0) * 100) / 100).toBe(total);
+  });
+});
+
+describe("allocateCents — méthode des plus grands restes", () => {
+  it("le centime va au plus grand reste, pas au dernier titulaire", () => {
+    // 10 € en trois parts égales : 3,34 + 3,33 + 3,33 (l'ancienne méthode donnait 3,33 + 3,33 + 3,34).
+    expect(allocateCents(10, [1, 1, 1], [0, 0, 0])).toEqual([3.34, 3.33, 3.33]);
+    // 1 € selon 0,333 / 0,667 : 0,33 + 0,67.
+    expect(allocateCents(1, [0.333, 0.667], [1, 1])).toEqual([0.33, 0.67]);
+  });
+  it("poids nuls : répartition aux jours ; jours nuls : tout au dernier ; poids négatif compté pour 0", () => {
+    expect(allocateCents(100, [0, 0], [181, 184])).toEqual([49.59, 50.41]);
+    expect(allocateCents(100, [0, 0], [0, 0])).toEqual([0, 100]);
+    expect(allocateCents(100, [-20, 120], [1, 1])).toEqual([0, 100]);
+    expect(allocateCents(-30, [1, 2], [1, 1])).toEqual([-10, -20]);
   });
 });
