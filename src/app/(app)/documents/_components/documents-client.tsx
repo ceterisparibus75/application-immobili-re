@@ -18,7 +18,7 @@ import {
   History, Upload, Sparkles,
 } from "lucide-react";
 import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_GROUPS } from "@/lib/document-categories";
-import { getDocuments, updateDocument, deleteDocument, bulkUpdateCategory } from "@/actions/document";
+import { reloadDocuments, updateDocument, deleteDocument, bulkUpdateCategory } from "@/actions/document";
 import { addDocumentToDataroom, addDocumentsToDataroom } from "@/actions/dataroom";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
@@ -43,6 +43,7 @@ type DocumentVersion = {
   aiTags?: string[];
   aiStatus?: string | null;
   aiRetryCount?: number;
+  fileSize?: number | null;
 };
 
 type DocumentItem = {
@@ -566,6 +567,24 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
   }, []);
 
   const dirty = saving || tagInput.trim() !== "" || !sameEditValues(baseline, { category, description, expiresAt, userTags });
+
+  // Revue R13 : le formulaire reste monté (masqué) entre les onglets. Quand la
+  // fiche est relue (recatégorisation groupée, dépôt de version…), un formulaire
+  // non modifié reprend les valeurs à jour ; un formulaire modifié garde la saisie,
+  // l'écran le signale et seuls les champs changés par l'utilisateur sont envoyés.
+  const docValues = editValuesOf(doc);
+  const [syncedValues, setSyncedValues] = useState<EditValues>(docValues);
+  if (!sameEditValues(syncedValues, docValues)) {
+    setSyncedValues(docValues);
+    if (!dirty) {
+      setBaseline(docValues);
+      setCategory(docValues.category);
+      setDescription(docValues.description);
+      setExpiresAt(docValues.expiresAt);
+      setUserTags(docValues.userTags);
+    }
+  }
+  const changedUnderneath = dirty && !sameEditValues(baseline, docValues);
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
@@ -581,7 +600,13 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
   const removeTag = useCallback((tag: string) => setUserTags(prev => prev.filter(t => t !== tag)), []);
 
   const handleSave = async () => {
-    const values: EditValues = { category, description, expiresAt, userTags };
+    // Champ non touché par l'utilisateur → valeur à jour de la fiche.
+    const values: EditValues = {
+      category: category !== baseline.category ? category : docValues.category,
+      description: description !== baseline.description ? description : docValues.description,
+      expiresAt: expiresAt !== baseline.expiresAt ? expiresAt : docValues.expiresAt,
+      userTags: !sameEditValues({ ...baseline, userTags }, baseline) ? userTags : docValues.userTags,
+    };
     setSaving(true); setError(null);
     const result = await updateDocument(societyId, documentId, {
       category: values.category, description: values.description || null, expiresAt: values.expiresAt || null, userTags: values.userTags,
@@ -592,12 +617,21 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
       return;
     }
     setSaving(false);
-    if (result.success) { setBaseline(values); onSuccess(); }
+    if (result.success) {
+      setBaseline(values);
+      setCategory(values.category); setDescription(values.description); setExpiresAt(values.expiresAt); setUserTags(values.userTags);
+      onSuccess();
+    }
     else setError(result.error ?? "Erreur");
   };
   return (
     <div className="space-y-4 p-4">
       {error && <p className="text-xs text-destructive bg-destructive/10 rounded px-2 py-1.5">{error}</p>}
+      {changedUnderneath && (
+        <p role="alert" className="text-xs text-warning bg-warning-soft border border-warning-border rounded px-2 py-1.5">
+          Ce document a été modifié pendant votre saisie. Seuls les champs que vous avez changés seront enregistrés ; les autres prendront les valeurs à jour.
+        </p>
+      )}
       <div className="space-y-1.5">
         <Label className="text-xs">Catégorie</Label>
         <NativeSelect options={CATEGORIES_OPTIONS} value={category} onChange={e => setCategory(e.target.value)} />
@@ -637,7 +671,7 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
 
 /**
  * Onglet Versions. Après un dépôt réussi, la liste est relue (`onRefresh` →
- * `getDocuments`, A548) : l'aperçu passe à la nouvelle version. Si la relecture
+ * `reloadDocuments`, A548) : l'aperçu passe à la nouvelle version. Si la relecture
  * échoue, le dépôt reste acquis : message et bouton « Actualiser », sans
  * second dépôt.
  */
@@ -872,6 +906,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
   const analyzedFile = reading.file;
   const isOriginalFile = analyzedFile.id === doc.id;
   const analyzedCreatedAt = isOriginalFile ? doc.createdAt : (doc.versions.find(v => v.id === analyzedFile.id)?.createdAt ?? doc.createdAt);
+  const displayedFileSize = isOriginalFile ? doc.fileSize : (doc.versions.find(v => v.id === analyzedFile.id)?.fileSize ?? null);
   const result = analysisResult?.fileId === analyzedFile.id ? analysisResult : null;
   const display = {
     aiSummary: result?.summary ?? reading.aiSummary,
@@ -912,15 +947,16 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
     setAnalysisError(null);
     try {
       const res = await fetch(`/api/documents/${fileId}/analyze`, { method: "POST" });
-      if (!mounted.current) return;
+      // Fiche changée entre-temps : rien à afficher ici, mais la liste est relue.
+      if (!mounted.current) { void onRefresh(); return; }
       if (res.ok) {
         const data = await res.json() as { summary?: string; tags?: string[] };
-        if (!mounted.current) return;
+        if (!mounted.current) { void onRefresh(); return; }
         setAnalysisResult({ fileId, summary: data.summary, tags: data.tags });
       } else {
         // Quota IA atteint (429), fichier illisible… : motif affiché, bouton conservé.
         const body = await res.json().catch(() => null) as { error?: string } | null;
-        if (!mounted.current) return;
+        if (!mounted.current) { void onRefresh(); return; }
         setAnalysisError(`L'analyse n'a pas abouti : ${body?.error ?? "erreur inconnue"}.`);
       }
       // Succès : la liste reprend la lecture enregistrée ; échec : le document est
@@ -940,6 +976,8 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
     const res = await deleteDocument(societyId, doc.id).catch(() => ({ success: false as const, error: "Erreur lors de la suppression" }));
     if (mounted.current) setDeleting(false);
     if (!res.success) { toast.error(`Suppression refusée : ${res.error ?? "erreur inconnue"}`); return; }
+    // Document supprimé : sa saisie éventuelle n'a plus d'objet, pas de seconde confirmation (revue R13).
+    onEditDirtyChange?.(false);
     void onRefresh(); onClose();
   };
 
@@ -1084,7 +1122,10 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
         {tab === "chat" && (
           <div className="h-full">
             {/* L'assistant lit le fichier affiché (version « Actuel »). */}
-            <DocumentChat key={currentDocumentFile(doc).id} documentId={currentDocumentFile(doc).id} />
+            {doc.versions.length > 0 && (
+              <p className="px-4 pt-2 text-xs text-muted-foreground">Questions posées sur la version affichée : v{analyzedFile.versionNumber} · {analyzedFile.fileName}</p>
+            )}
+            <DocumentChat key={analyzedFile.id} documentId={analyzedFile.id} />
           </div>
         )}
         {tab === "info" && (
@@ -1093,9 +1134,14 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
             <InfoRow label="Immeuble" value={doc.building?.name ?? "—"} />
             <InfoRow label="Lot" value={doc.lot?.number ?? "—"} />
             <InfoRow label="Locataire" value={getTenantLabel(doc) ?? "—"} />
-            <InfoRow label="Taille" value={doc.fileSize ? formatFileSize(doc.fileSize) : "—"} />
+            {/* Taille et date : celles du fichier affiché (version « Actuel »), comme l'aperçu et l'analyse. */}
+            {doc.versions.length > 0 && (
+              <InfoRow label="Version affichée" value={`v${analyzedFile.versionNumber} · ${analyzedFile.fileName}`} />
+            )}
+            <InfoRow label="Taille" value={displayedFileSize ? formatFileSize(displayedFileSize) : "—"} />
             <InfoRow label="Expiration" value={doc.expiresAt ? new Date(doc.expiresAt).toLocaleDateString("fr-FR") : "—"} />
-            <InfoRow label="Ajouté le" value={new Date(doc.createdAt).toLocaleDateString("fr-FR")} />
+            <InfoRow label={isOriginalFile ? "Ajouté le" : "Version déposée le"} value={new Date(analyzedCreatedAt).toLocaleDateString("fr-FR")} />
+            {!isOriginalFile && <InfoRow label="Document créé le" value={new Date(doc.createdAt).toLocaleDateString("fr-FR")} />}
             {doc.userTags && doc.userTags.length > 0 && (
               <div className="flex items-start gap-2 py-1">
                 <span className="text-muted-foreground w-28 flex-shrink-0">Tags</span>
@@ -1173,15 +1219,19 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
   const tree = useMemo(() => buildTree(documents), [documents]);
 
   /**
-   * Relit la liste par l'action `getDocuments`, avec le même filtre que la page
+   * Relit la liste par l'action `reloadDocuments` (requête de `getDocuments`, échec
+   * explicite sans accès — revue R13), avec le même filtre que la page
    * (A548 : l'ancien appel visait `GET /api/documents`, route inexistante, et
    * l'échec passait inaperçu). Renvoie false en cas d'échec, signalé à l'écran.
    */
   const refresh = useCallback(async (): Promise<boolean> => {
     try {
-      const fresh = await getDocuments(societyId, tenantId ? { tenantId } : undefined);
-      if (!Array.isArray(fresh)) throw new Error("Réponse inattendue");
-      setDocuments(fresh as DocumentItem[]);
+      const res = await reloadDocuments(societyId, tenantId ? { tenantId } : undefined);
+      if (!res.success || !Array.isArray(res.data)) {
+        toast.error(`La liste des documents n'a pas pu être actualisée : ${res.error ?? "réponse inattendue"}`);
+        return false;
+      }
+      setDocuments(res.data as DocumentItem[]);
       return true;
     } catch {
       toast.error("La liste des documents n'a pas pu être actualisée. Rechargez la page.");

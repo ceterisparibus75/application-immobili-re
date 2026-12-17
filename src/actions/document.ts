@@ -24,19 +24,41 @@ const updateDocumentSchema = z.object({
   userTags: z.array(z.string().max(50)).max(20).optional(),
 });
 
-export async function getDocuments(
-  societyId: string,
-  filters?: {
-    buildingId?: string;
-    lotId?: string;
-    leaseId?: string;
-    tenantId?: string;
-    category?: string;
-  }
-) {
+type DocumentListFilters = {
+  buildingId?: string;
+  lotId?: string;
+  leaseId?: string;
+  tenantId?: string;
+  category?: string;
+};
+
+export async function getDocuments(societyId: string, filters?: DocumentListFilters) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return [];
+  return findSocietyDocuments(societyId, filters);
+}
 
+/**
+ * Relecture de la liste par la GED après une action (revue R13 du 16/12/2026) :
+ * contrairement à `getDocuments` (qui renvoie [] sans accès, pour la page), un
+ * accès refusé ou une session expirée est un échec explicite, affiché à l'écran
+ * — la liste n'est jamais vidée en silence.
+ */
+export async function reloadDocuments(
+  societyId: string,
+  filters?: DocumentListFilters
+): Promise<ActionResult<Awaited<ReturnType<typeof findSocietyDocuments>>>> {
+  try {
+    const context = await getOptionalSocietyActionContext(societyId);
+    if (!context) return { success: false, error: "Accès refusé ou session expirée. Rechargez la page." };
+    return { success: true, data: await findSocietyDocuments(societyId, filters) };
+  } catch (error) {
+    console.error("[reloadDocuments]", error);
+    return { success: false, error: "Erreur lors de la lecture des documents" };
+  }
+}
+
+async function findSocietyDocuments(societyId: string, filters?: DocumentListFilters) {
   return prisma.document.findMany({
     where: {
       societyId,
@@ -60,12 +82,13 @@ export async function getDocuments(
       },
       tenant: { select: { id: true, firstName: true, lastName: true, companyName: true, entityType: true } },
       versions: {
-        where: { deletedAt: null },
+        // societyId : défense en profondeur (revue R13), une version suit la société de son parent.
+        where: { deletedAt: null, societyId },
         orderBy: { versionNumber: "desc" },
         // Lecture IA de chaque version (A547) : la fiche affiche celle de la version « Actuel ».
         select: {
           id: true, fileName: true, versionNumber: true, createdAt: true, fileUrl: true, storagePath: true, mimeType: true,
-          aiSummary: true, aiTags: true, aiStatus: true, aiRetryCount: true,
+          fileSize: true, aiSummary: true, aiTags: true, aiStatus: true, aiRetryCount: true,
         },
       },
     },
@@ -87,8 +110,10 @@ export async function updateDocument(
     const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null } });
     if (!doc) return { success: false, error: "Document introuvable" };
 
-    await prisma.document.update({
-      where: { id: documentId },
+    // Écriture conditionnée à la société et à l'absence de suppression (revue R13) :
+    // un document supprimé entre la lecture et l'écriture n'est pas modifié.
+    const written = await prisma.document.updateMany({
+      where: { id: documentId, societyId, deletedAt: null },
       data: {
         category: parsed.data.category,
         description: parsed.data.description ?? null,
@@ -96,6 +121,7 @@ export async function updateDocument(
         userTags: parsed.data.userTags ?? [],
       },
     });
+    if (written.count === 0) return { success: false, error: "Document introuvable" };
 
     await createAuditLog({
       societyId,
@@ -123,10 +149,11 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
     const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null } });
     if (!doc) return { success: false, error: "Document introuvable" };
 
-    await prisma.document.update({
-      where: { id: documentId },
+    const written = await prisma.document.updateMany({
+      where: { id: documentId, societyId, deletedAt: null },
       data: { deletedAt: new Date(), deletedBy: context.userId, archivedReason: "Suppression utilisateur" },
     });
+    if (written.count === 0) return { success: false, error: "Document introuvable" };
 
     await createAuditLog({
       societyId,

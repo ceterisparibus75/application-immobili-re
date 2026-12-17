@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentsClient } from "./documents-client";
-import { deleteDocument, getDocuments, updateDocument } from "@/actions/document";
+import { deleteDocument, reloadDocuments, updateDocument } from "@/actions/document";
 import { mockAuthSession } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 
@@ -19,7 +19,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
 vi.mock("@/lib/document-ai-reading", () => ({ runDocumentAiReading: vi.fn(), DOCUMENT_AI_READING_FAILED: "x" }));
 vi.mock("@/actions/document", () => ({
-  getDocuments: vi.fn(),
+  reloadDocuments: vi.fn(),
   updateDocument: vi.fn(),
   deleteDocument: vi.fn(),
   bulkUpdateCategory: vi.fn(),
@@ -80,7 +80,7 @@ beforeEach(() => {
   net.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
   confirmMock.mockReset();
   confirmMock.mockResolvedValue(true);
-  vi.mocked(getDocuments).mockReset();
+  vi.mocked(reloadDocuments).mockReset();
   vi.mocked(updateDocument).mockReset();
   vi.mocked(deleteDocument).mockReset();
 });
@@ -93,7 +93,7 @@ const pendingV2 = { ...v2, createdAt: new Date(), aiStatus: "pending", aiSummary
 describe("Analyse automatique d'une nouvelle version", () => {
   it("après le dépôt, la fiche annonce la lecture automatique et garde la lecture de la version 1, signalée comme telle", async () => {
     net.mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, version: { id: "v2", versionNumber: 2, aiStatus: "pending" } }) });
-    vi.mocked(getDocuments).mockResolvedValue([{ ...a, versions: [pendingV2] }] as never);
+    vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [{ ...a, versions: [pendingV2] }] } as never);
     const { container } = open([a, b]);
     await click(button("Versions"));
     await act(async () => {
@@ -118,12 +118,12 @@ describe("Analyse automatique d'une nouvelle version", () => {
   it("pendant la lecture automatique, la fiche se relit d'elle-même", async () => {
     vi.useFakeTimers();
     try {
-      vi.mocked(getDocuments).mockResolvedValue([{ ...a, versions: [{ ...pendingV2, aiStatus: "done", aiSummary: "Clause de la V2", aiTags: ["v2"] }] }] as never);
+      vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [{ ...a, versions: [{ ...pendingV2, aiStatus: "done", aiSummary: "Clause de la V2", aiTags: ["v2"] }] }] } as never);
       open([{ ...a, versions: [pendingV2] }]);
       await click(button("IA"));
-      expect(getDocuments).not.toHaveBeenCalled();
+      expect(reloadDocuments).not.toHaveBeenCalled();
       await act(async () => { vi.advanceTimersByTime(15_000); });
-      expect(getDocuments).toHaveBeenCalledTimes(1);
+      expect(reloadDocuments).toHaveBeenCalledTimes(1);
       expect(screen.getByText("Clause de la V2")).toBeTruthy();
     } finally {
       vi.useRealTimers();

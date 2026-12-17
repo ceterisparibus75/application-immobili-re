@@ -7,7 +7,7 @@ import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import { DocumentsClient } from "./documents-client";
-import { deleteDocument, getDocuments, updateDocument } from "@/actions/document";
+import { deleteDocument, reloadDocuments, updateDocument } from "@/actions/document";
 import { mockAuthSession } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 
@@ -19,7 +19,7 @@ vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
 vi.mock("@/lib/document-ai-reading", () => ({ runDocumentAiReading: vi.fn(), DOCUMENT_AI_READING_FAILED: "x" }));
 vi.mock("@/actions/document", () => ({
-  getDocuments: vi.fn(),
+  reloadDocuments: vi.fn(),
   updateDocument: vi.fn(),
   deleteDocument: vi.fn(),
   bulkUpdateCategory: vi.fn(),
@@ -80,7 +80,7 @@ beforeEach(() => {
   net.mockResolvedValue({ ok: false, status: 404, json: async () => ({}) });
   confirmMock.mockReset();
   confirmMock.mockResolvedValue(true);
-  vi.mocked(getDocuments).mockReset();
+  vi.mocked(reloadDocuments).mockReset();
   vi.mocked(updateDocument).mockReset();
   vi.mocked(deleteDocument).mockReset();
 });
@@ -89,7 +89,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 describe("A545 — changer de fiche pendant une édition", () => {
   it("la saisie de Alpha n'est jamais envoyée vers Beta : abandon confirmé, Beta repart de ses propres valeurs", async () => {
     vi.mocked(updateDocument).mockResolvedValue({ success: true });
-    vi.mocked(getDocuments).mockResolvedValue([a, b] as never);
+    vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [a, b] } as never);
     open();
     await click(button("Éditer"));
     fireEvent.change(screen.getByPlaceholderText(/Description optionnelle/), { target: { value: "Saisie Alpha" } });
@@ -113,24 +113,25 @@ describe("A545 — changer de fiche pendant une édition", () => {
     confirmMock.mockResolvedValue(false);
     mockAuthSession("GESTIONNAIRE", "soc");
     prismaMock.document.findFirst.mockResolvedValue(a as never);
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 } as never);
     const actual = await vi.importActual<typeof import("@/actions/document")>("@/actions/document");
     vi.mocked(updateDocument).mockImplementation(actual.updateDocument);
-    vi.mocked(getDocuments).mockResolvedValue([a, b] as never);
+    vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [a, b] } as never);
     open();
     await click(button("Éditer"));
     fireEvent.change(screen.getByPlaceholderText(/Description optionnelle/), { target: { value: "Saisie Alpha" } });
     await click(row("Beta.pdf"));
     expect((screen.getByPlaceholderText(/Description optionnelle/) as HTMLTextAreaElement).value).toBe("Saisie Alpha");
     await click(button("Enregistrer"));
-    const write = prismaMock.document.update.mock.calls.at(-1)![0] as { where: { id: string }; data: { description: string } };
-    expect(write.where.id).toBe("a");
+    const write = prismaMock.document.updateMany.mock.calls.at(-1)![0] as { where: { id: string; societyId: string }; data: { description: string } };
+    expect(write.where).toMatchObject({ id: "a", societyId: "soc" });
     expect(write.data.description).toBe("Saisie Alpha");
   });
 
   it("réponse tardive d'un enregistrement de Alpha : rien ne s'affiche sur la fiche de Beta", async () => {
     const pending = deferred<{ success: boolean; error?: string }>();
     vi.mocked(updateDocument).mockReturnValue(pending.promise as never);
-    vi.mocked(getDocuments).mockResolvedValue([a, b] as never);
+    vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [a, b] } as never);
     open();
     await click(button("Éditer"));
     fireEvent.change(screen.getByPlaceholderText(/Description optionnelle/), { target: { value: "Saisie Alpha" } });
@@ -145,7 +146,7 @@ describe("A545 — changer de fiche pendant une édition", () => {
 
   it("passer à un autre onglet de la même fiche conserve la saisie, toujours protégée au changement de fiche", async () => {
     vi.mocked(updateDocument).mockResolvedValue({ success: true });
-    vi.mocked(getDocuments).mockResolvedValue([a, b] as never);
+    vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [a, b] } as never);
     open();
     await click(button("Éditer"));
     fireEvent.change(screen.getByPlaceholderText(/Description optionnelle/), { target: { value: "Saisie Alpha" } });
@@ -232,29 +233,29 @@ describe("A548 — actualisation après dépôt d'une version", () => {
     });
   };
 
-  it("relit la liste par getDocuments avec le filtre de la page : l'aperçu présente la nouvelle version", async () => {
+  it("relit la liste par reloadDocuments avec le filtre de la page : l'aperçu présente la nouvelle version", async () => {
     net.mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, version: { id: "v2", versionNumber: 2 } }) });
-    vi.mocked(getDocuments).mockResolvedValue([{ ...a, versions: [v2] }] as never);
+    vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [{ ...a, versions: [v2] }] } as never);
     const { container } = open([a, b], { tenantId: "t1" });
     await click(button("Versions"));
     await upload(container);
     expect(net).toHaveBeenCalledTimes(1);
     expect(net.mock.calls[0][0]).toBe("/api/documents/upload-version");
-    expect(getDocuments).toHaveBeenCalledWith("soc", { tenantId: "t1" });
+    expect(reloadDocuments).toHaveBeenCalledWith("soc", { tenantId: "t1" });
     await click(button("Aperçu"));
     expect(screen.getByTitle("Nouveau.pdf").getAttribute("src")).toBe("/v2.pdf");
   });
 
   it("échec de la relecture : erreur affichée et nouvelle lecture sans second dépôt", async () => {
     net.mockResolvedValueOnce({ ok: true, json: async () => ({ success: true, version: { id: "v2", versionNumber: 2 } }) });
-    vi.mocked(getDocuments).mockRejectedValueOnce(new Error("réseau")).mockResolvedValueOnce([{ ...a, versions: [v2] }] as never);
+    vi.mocked(reloadDocuments).mockRejectedValueOnce(new Error("réseau")).mockResolvedValueOnce({ success: true, data: [{ ...a, versions: [v2] }] } as never);
     const { container } = open();
     await click(button("Versions"));
     await upload(container);
     expect(screen.getByText(/La version est déposée, mais la fiche n.a pas pu être actualisée/)).toBeTruthy();
     await click(button("Actualiser"));
     expect(net).toHaveBeenCalledTimes(1);
-    expect(getDocuments).toHaveBeenCalledTimes(2);
+    expect(reloadDocuments).toHaveBeenCalledTimes(2);
     expect(screen.queryByText(/n.a pas pu être actualisée/)).toBeNull();
     await click(button("Aperçu"));
     expect(screen.getByTitle("Nouveau.pdf")).toBeTruthy();
@@ -308,7 +309,7 @@ describe("A550 — suppression groupée avec refus", () => {
   it("annonce supprimés et refusés avec la raison, et garde sélectionné le document refusé", async () => {
     vi.mocked(deleteDocument).mockImplementation(async (_s: string, id: string) =>
       id === "a" ? { success: true } : { success: false, error: "Échec sur Beta" });
-    vi.mocked(getDocuments).mockResolvedValue([b] as never);
+    vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [b] } as never);
     render(<DocumentsClient societyId="soc" initialDocuments={[a, b] as never} datarooms={[]} />);
     await click(screen.getAllByRole("checkbox")[0]);
     await click(button("Supprimer"));
@@ -323,7 +324,7 @@ describe("A550 — suppression groupée avec refus", () => {
 
   it("une action qui lève une exception est comptée comme refusée", async () => {
     vi.mocked(deleteDocument).mockRejectedValue(new Error("coupure"));
-    vi.mocked(getDocuments).mockResolvedValue([a, b] as never);
+    vi.mocked(reloadDocuments).mockResolvedValue({ success: true, data: [a, b] } as never);
     render(<DocumentsClient societyId="soc" initialDocuments={[a, b] as never} datarooms={[]} />);
     await click(screen.getAllByRole("checkbox")[0]);
     await click(button("Supprimer"));
