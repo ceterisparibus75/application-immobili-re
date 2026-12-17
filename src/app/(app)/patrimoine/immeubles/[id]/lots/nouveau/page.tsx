@@ -23,6 +23,7 @@ import { useSociety } from "@/providers/society-provider";
 import { checkNumberFields, numberOr, numberOrNull } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import type { LotType } from "@/generated/prisma/client";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 
 export default function NouveauLotPage() {
   const router = useRouter();
@@ -61,7 +62,7 @@ export default function NouveauLotPage() {
     }
     setIsLoading(true);
 
-    const result = await createLot(activeSociety.id, {
+    const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createLot(activeSociety.id, {
       buildingId: params.id,
       number: data.number,
       lotType: data.lotType as LotType,
@@ -76,7 +77,8 @@ export default function NouveauLotPage() {
       currentRent: numberOrNull(data.currentRent ?? "") ?? undefined,
       // Valeur issue du select A–G (ou vide) ; revalidée par dpeClassSchema côté serveur.
       dpeClass: (data.dpeClass || null) as "A" | "B" | "C" | "D" | "E" | "F" | "G" | null,
-    });
+    },
+      { acceptEndOfPeriodWarning }));
 
     setIsLoading(false);
 

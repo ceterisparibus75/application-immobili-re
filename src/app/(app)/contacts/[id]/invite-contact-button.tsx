@@ -24,6 +24,7 @@ import { inviteContactAsUser } from "@/actions/contact";
 import type { ContactInvitationStatus } from "@/lib/contact-invitation";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 
 const ROLES = [
   { value: "LECTURE", label: "Lecture seule" },
@@ -54,7 +55,7 @@ export function InviteContactButton({
 
   function handleInvite() {
     startTransition(async () => {
-      const result = await inviteContactAsUser(societyId, contactId, role);
+      const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => inviteContactAsUser(societyId, contactId, role, { acceptEndOfPeriodWarning }));
       if (!result.success) {
         // Un échec d'envoi laisse le compte rattaché : l'état « à renvoyer » s'affiche.
         toast.error(result.error);

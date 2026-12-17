@@ -28,6 +28,7 @@ import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
 import type { AiConfirmLine } from "@/components/ai-confirm-dialog";
 import type { BuildingType, LotType } from "@/generated/prisma/client";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 
 type ExtractedLot = {
   number: string;
@@ -253,7 +254,7 @@ export default function NouvelImmeubleePage() {
         const lotType = (lotTypeMap[lot.lotType] ?? "LOCAL_COMMERCIAL") as LotType;
         const area = lot.area && lot.area > 0 ? lot.area : 1;
         const number = lot.number && lot.number.trim() ? lot.number.trim() : String(i + 1);
-        const lotResult = await createLot(activeSociety.id, {
+        const lotResult = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createLot(activeSociety.id, {
           buildingId,
           number,
           lotType,
@@ -261,7 +262,8 @@ export default function NouvelImmeubleePage() {
           floor: lot.floor ?? undefined,
           description: lot.description ?? undefined,
           status: "VACANT",
-        });
+        },
+          { acceptEndOfPeriodWarning }));
         if (!lotResult.success) {
           lotErrors.push(`Lot ${number} : ${lotResult.error}`);
         }

@@ -17,6 +17,8 @@ import {
   loadOwnerScopeForUser,
   societyCountLabel,
   isCancellationScheduled,
+  simulateFinalState,
+  formatEndDate,
   type CoverageDb,
   type CoverageSociety,
   type OwnerCoverage,
@@ -143,6 +145,12 @@ export type SocietyLimitCheck = {
    * (aucun essai ouvert pour elle). false : première société, essai de 14 jours.
    */
   coveredBySubscription?: boolean;
+  /**
+   * Création autorisée grâce aux quotas additionnés d'une période de coexistence, mais
+   * au-delà de la formule de l'état final : avertissement à accepter (décision
+   * « Additionner, prévenir » du 17/12/2026).
+   */
+  endOfPeriodWarning?: string;
 };
 
 /**
@@ -165,9 +173,9 @@ export async function checkSocietyLimit(userId: string, db?: CoverageDb): Promis
   const { coverage } = scope;
   if (coverage.planId) {
     const planName = PLANS[coverage.planId].name;
-    if (coverage.quota === -1) return { allowed: true, coveredBySubscription: true };
-    if (count < coverage.quota) {
-      return { allowed: true, coveredBySubscription: true };
+    if (coverage.quota === -1 || count < coverage.quota) {
+      const endOfPeriodWarning = creationEndOfPeriodWarning(scope);
+      return { allowed: true, coveredBySubscription: true, ...(endOfPeriodWarning ? { endOfPeriodWarning } : {}) };
     }
     return {
       allowed: false,
@@ -179,6 +187,73 @@ export async function checkSocietyLimit(userId: string, db?: CoverageDb): Promis
     allowed: false,
     message: "Sans abonnement payant, une seule société peut être créée, avec son essai gratuit de 14 jours. Souscrivez une formule depuis Compte › Abonnement pour créer d'autres sociétés.",
   };
+}
+
+// ─── Avertissements de fin de période (décision « Additionner, prévenir ») ──
+//
+// Pendant la coexistence de deux contrats (rattachement « Autoriser dès résiliation »),
+// les quotas s'additionnent : création, lots, utilisateurs et formule effective sont
+// accordés sur la couverture provisoire. Quand le geste dépasse l'état final
+// (`simulateFinalState` : contrats à résiliation programmée terminés), l'action exige
+// l'accord de l'utilisateur sur l'avertissement ci-dessous. À la fin de la période, la
+// règle de l'état final s'applique d'elle-même (lecture seule selon l'ordre de
+// couverture, plafonds de la formule restante).
+
+/** Noms des sociétés dont le contrat se termine, pour les avertissements. */
+function endingNames(scope: OwnerScope, ids: string[]): string {
+  const names = ids.map((id) => scope.societies.find((s) => s.id === id)?.name).filter(Boolean).map((n) => `« ${n} »`);
+  return names.join(", ");
+}
+
+/** Nouvelle société couverte pendant la période mais pas dans l'état final. */
+function creationEndOfPeriodWarning(scope: OwnerScope): string | null {
+  const NEW_ID = "__nouvelle_societe__";
+  const added: CoverageSociety = { id: NEW_ID, name: "", createdAt: new Date(), subscription: null };
+  const final = simulateFinalState([...scope.societies, added]);
+  if (final.endingIds.length === 0) return null;
+  const finalCoverage = computeOwnerCoverage(final.societies);
+  if (finalCoverage.coveredIds.has(NEW_ID)) return null;
+  const date = formatEndDate(final.firstEnd);
+  const planText = finalCoverage.planId
+    ? `votre formule ${PLANS[finalCoverage.planId].name} couvrira ${societyCountLabel(finalCoverage.quota)}`
+    : "aucun abonnement ne restera en cours";
+  return `Au-delà de votre formule après le ${date} : la nouvelle société est couverte d'ici là grâce à l'abonnement de ${endingNames(scope, final.endingIds)}, dont la résiliation est programmée ; elle passe après vos autres sociétés, dont ${endingNames(scope, final.endingIds)}. Après le ${date}, ${planText} : elle sera en lecture seule (données conservées) tant que vous ne passez pas à une formule supérieure.`;
+}
+
+/**
+ * Ajout de `adding` lots ou d'un utilisateur dans `societyId` au-delà des plafonds de la
+ * formule de l'état final (la société restant couverte) : avertissement à accepter, sinon
+ * null. Société non couverte à la fin : elle passera en lecture seule de toute façon
+ * (avertissement donné au rattachement ou à la création), rien de plus ici.
+ */
+async function usageEndOfPeriodWarning(societyId: string, kind: "lots" | "users", adding: number): Promise<string | null> {
+  const scope = await loadOwnerScopeForSociety(societyId);
+  if (!scope || !scope.coverage.coveredIds.has(societyId)) return null;
+  const final = simulateFinalState(scope.societies);
+  if (final.endingIds.length === 0) return null;
+  const finalCoverage = computeOwnerCoverage(final.societies);
+  if (!finalCoverage.planId || !finalCoverage.coveredIds.has(societyId)) return null;
+  const limits = PLANS[finalCoverage.planId];
+  const max = kind === "lots" ? limits.maxLots : limits.maxUsers;
+  if (max === -1) return null;
+  const used = kind === "lots"
+    ? await prisma.lot.count({ where: { building: { societyId } } })
+    : await prisma.userSociety.count({ where: { societyId } });
+  if (used + adding <= max) return null;
+  const date = formatEndDate(final.firstEnd);
+  const name = scope.societies.find((s) => s.id === societyId)?.name ?? "";
+  const unit = kind === "lots" ? "lots" : "utilisateurs";
+  return `Au-delà de votre formule après le ${date} : d'ici là, l'abonnement de ${endingNames(scope, final.endingIds)}, dont la résiliation est programmée, s'ajoute au vôtre ; ensuite, la formule ${limits.name} autorise ${max} ${unit} par société et « ${name} » en comptera ${used + adding}. Rien ne sera supprimé, mais aucun ${kind === "lots" ? "lot" : "utilisateur"} ne pourra plus être ajouté après cette date tant que vous ne passez pas à une formule supérieure.`;
+}
+
+/** Lots : avertissement de fin de période (null si le geste reste dans la formule de l'état final). */
+export async function lotEndOfPeriodWarning(societyId: string, adding = 1): Promise<string | null> {
+  return usageEndOfPeriodWarning(societyId, "lots", adding);
+}
+
+/** Utilisateurs : avertissement de fin de période (null si le geste reste dans la formule de l'état final). */
+export async function userEndOfPeriodWarning(societyId: string): Promise<string | null> {
+  return usageEndOfPeriodWarning(societyId, "users", 1);
 }
 
 /**
@@ -654,50 +729,71 @@ export async function computePlanChangeImpact(
   );
   const before = computeOwnerCoverage(simulated);
 
-  // Résiliation : état final complet (audit A532). Les autres abonnements du propriétaire
-  // dont la résiliation est déjà programmée au plus tard à la date d'effet de celle-ci
-  // (fin de période) se terminent aussi : ils ne maintiennent pas la couverture.
-  let finalState = simulated;
-  if (targetPlanId === null) {
-    const target = simulated.find((s) => s.id === societyId)?.subscription;
-    const effective = target?.cancelAt ?? target?.currentPeriodEnd ?? null;
-    finalState = simulated.map((s) => {
-      const sub = s.subscription;
-      if (s.id === societyId || !sub?.cancelAt || !isLivePaidSubscription(sub)) return s;
-      if (effective && sub.cancelAt.getTime() > effective.getTime()) return s;
-      return { ...s, subscription: { ...sub, status: "CANCELED" } };
-    });
-  }
-  const after = computeOwnerCoverage(finalState, { societyId, planId: targetPlanId });
-  const losing = societiesLosingCoverage(before, after);
+  // État final (relecture R15, décision « Additionner, prévenir » du 17/12/2026) : tout
+  // autre contrat du propriétaire dont la résiliation est programmée est simulé terminé,
+  // QUELLE QUE SOIT sa date (`simulateFinalState`, source unique — résiliation A532
+  // comprise : un contrat à résiliation programmée n'est jamais compté comme une
+  // couverture durable).
+  const final = simulateFinalState(simulated, societyId);
+  const finalAfter = computeOwnerCoverage(final.societies, { societyId, planId: targetPlanId });
 
   const visible = await visibleSocietyIds(viewerUserId, scope.societies.map((s) => s.id), db);
   const label = (s: { societyId: string; name: string }) => (visible.has(s.societyId) ? `« ${s.name} »` : null);
+  const describe = (lines: { societyId: string; name: string }[]) => {
+    const named = lines.map(label).filter((n): n is string => n !== null);
+    const others = lines.length - named.length;
+    return [
+      ...named,
+      ...(others > 0 ? [`${others} autre${others > 1 ? "s" : ""} société${others > 1 ? "s" : ""} dont vous n'êtes pas membre`] : []),
+    ].join(", ");
+  };
+
+  if (targetPlanId === null) {
+    const losing = societiesLosingCoverage(before, finalAfter);
+    const readOnlySocieties = losing.filter((s) => visible.has(s.societyId)).map((s) => s.name);
+    const stillCoveredCount = before.societies.filter((s) => s.covered && finalAfter.coveredIds.has(s.societyId)).length;
+    return { blocked: false, messages: [], readOnlySocieties, otherReadOnlyCount: losing.length - readOnlySocieties.length, stillCoveredCount };
+  }
+
+  // Changement de formule : conséquences pendant la période (quotas additionnés) ET sur
+  // l'état final. À la fin de la période, seules comptent les pertes CAUSÉES par le
+  // changement (état final avec la formule actuelle comparé à l'état final avec la
+  // formule visée) : la fin programmée d'un autre contrat n'est pas imputée au changement.
+  const provisionalAfter = computeOwnerCoverage(simulated, { societyId, planId: targetPlanId });
+  const losingNow = societiesLosingCoverage(before, provisionalAfter);
+  const finalBefore = computeOwnerCoverage(final.societies);
+  const losingNowIds = new Set(losingNow.map((l) => l.societyId));
+  const losingAtEnd = final.endingIds.length > 0
+    ? societiesLosingCoverage(finalBefore, finalAfter).filter((l) => !losingNowIds.has(l.societyId))
+    : [];
+  const losing = [...losingNow, ...losingAtEnd];
 
   const readOnlySocieties = losing.filter((s) => visible.has(s.societyId)).map((s) => s.name);
   const otherReadOnlyCount = losing.length - readOnlySocieties.length;
 
-  if (targetPlanId === null) {
-    const stillCoveredCount = before.societies.filter((s) => s.covered && after.coveredIds.has(s.societyId)).length;
-    return { blocked: false, messages: [], readOnlySocieties, otherReadOnlyCount, stillCoveredCount };
-  }
-
   const messages: string[] = [];
   const targetName = PLANS[targetPlanId].name;
-  if (losing.length > 0) {
-    const named = losing.map(label).filter((n): n is string => n !== null);
-    const others = losing.length - named.length;
-    const list = [
-      ...named,
-      ...(others > 0 ? [`${others} autre${others > 1 ? "s" : ""} société${others > 1 ? "s" : ""} dont vous n'êtes pas membre`] : []),
-    ].join(", ");
+  const endDate = formatEndDate(final.firstEnd);
+  if (losingNow.length > 0) {
     messages.push(
-      `La formule ${targetName} couvre ${societyCountLabel(after.quota)} ; votre compte en compte ${scope.societies.length}. Ne seraient plus couvertes : ${list}.`
+      `La formule ${targetName} couvre ${societyCountLabel(provisionalAfter.quota)} ; votre compte en compte ${scope.societies.length}. Ne seraient plus couvertes : ${describe(losingNow)}.`
+    );
+  }
+  if (losingAtEnd.length > 0) {
+    messages.push(
+      `Après le ${endDate} (fin des abonnements dont la résiliation est programmée), la formule ${targetName} couvrirait ${societyCountLabel(finalAfter.quota)} ; ne seraient plus couvertes : ${describe(losingAtEnd)}.`
     );
   }
 
-  // Lots et utilisateurs de chaque société qui resterait couverte, selon la formule appliquée après le changement.
-  messages.push(...(await coveredUsageMessages(after, after.planId ?? targetPlanId, label, db)));
+  // Lots et utilisateurs de chaque société couverte, selon la formule appliquée pendant la
+  // période (quotas additionnés), puis selon celle de l'état final.
+  messages.push(...(await coveredUsageMessages(provisionalAfter, provisionalAfter.planId ?? targetPlanId, label, db)));
+  if (final.endingIds.length > 0 && finalAfter.planId) {
+    const now = new Set(messages);
+    for (const m of await coveredUsageMessages(finalAfter, finalAfter.planId, label, db)) {
+      if (!now.has(m)) messages.push(`Après le ${endDate} : ${m}`);
+    }
+  }
 
   return { blocked: messages.length > 0, messages, readOnlySocieties, otherReadOnlyCount };
 }
@@ -766,6 +862,12 @@ export interface ClaimImpact {
   covered: boolean;
   /** Avertissement à accepter avant validation (rattachement en lecture seule), ou motif du refus. */
   message?: string;
+  /**
+   * Le rattachement exige l'accord de l'utilisateur sur `message` (contrôlé par le
+   * serveur) : société non couverte, ou couverte seulement jusqu'à la fin de la période
+   * de coexistence (relecture R15, I1).
+   */
+  requiresAcceptance?: boolean;
 }
 
 /**
@@ -834,8 +936,30 @@ export async function computeClaimImpact(userId: string, societyId: string, db?:
     return {
       allowed: true,
       covered: false,
+      requiresAcceptance: true,
       message: `Votre formule ${planName} couvre ${societyCountLabel(after.quota)}, toutes déjà utilisées : « ${name} » sera rattachée en lecture seule (données conservées) tant que vous ne passez pas à une formule supérieure.`,
     };
+  }
+  // État final (relecture R15, I1) : couverte pendant la période grâce aux quotas
+  // additionnés, mais plus à la fin des contrats dont la résiliation est programmée
+  // (dont le sien) — avertissement à accepter.
+  if (covered) {
+    const final = simulateFinalState([...scope.societies, added]);
+    if (final.endingIds.length > 0) {
+      const finalCoverage = computeOwnerCoverage(final.societies);
+      if (!finalCoverage.coveredIds.has(societyId)) {
+        const date = formatEndDate(final.firstEnd);
+        const planText = finalCoverage.planId
+          ? `votre formule ${PLANS[finalCoverage.planId].name} couvrira ${societyCountLabel(finalCoverage.quota)}, et « ${name} » passe après vos autres sociétés`
+          : "aucun abonnement ne restera en cours";
+        return {
+          allowed: true,
+          covered: true,
+          requiresAcceptance: true,
+          message: `« ${name} » sera couverte jusqu'au ${date}, puis en lecture seule (données conservées) : à cette date, ${planText}. Passez à une formule supérieure pour la garder modifiable.`,
+        };
+      }
+    }
   }
   return { allowed: true, covered: covered || isImplicitTrialRunning(claimedSub) };
 }

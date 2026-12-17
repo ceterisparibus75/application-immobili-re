@@ -176,6 +176,51 @@ export function computeOwnerCoverage(societies: CoverageSociety[], override?: Co
   };
 }
 
+// ─── État final (décision « Additionner, prévenir » du 17/12/2026) ──────────
+
+/** Contrat en cours dont la résiliation est programmée, quelle que soit sa date : il est terminé dans l'état final. */
+export function endsInFinalState(sub: CoverageSubscription | null | undefined): boolean {
+  return Boolean(sub?.cancelAt) && hasContractInProgress(sub);
+}
+
+export interface FinalState {
+  /** Sociétés avec chaque contrat à résiliation programmée simulé CANCELED. */
+  societies: CoverageSociety[];
+  /** Sociétés dont le contrat se termine dans l'état final. */
+  endingIds: string[];
+  /** Première date de fin parmi ces contrats (null : aucun contrat à résiliation programmée). */
+  firstEnd: Date | null;
+}
+
+/**
+ * État final des contrats du propriétaire (source unique, relecture R15) : tout contrat
+ * en cours dont la résiliation est programmée — rattachement « Autoriser dès
+ * résiliation », ou résiliation déjà demandée — est simulé terminé (CANCELED), QUELLE
+ * QUE SOIT sa date. Pendant la période, les quotas s'additionnent (couverture
+ * provisoire, `computeOwnerCoverage`) ; chaque geste est AUSSI contrôlé sur cet état
+ * final (changement de formule, résiliation, rattachement, création, lots, utilisateurs).
+ * `exceptSocietyId` : société dont la simulation fixe elle-même le contrat (changement de
+ * formule ou résiliation simulés par `computeOwnerCoverage(…, override)`).
+ */
+export function simulateFinalState(societies: CoverageSociety[], exceptSocietyId?: string): FinalState {
+  const endingIds: string[] = [];
+  let firstEnd: Date | null = null;
+  const result = societies.map((s) => {
+    const sub = s.subscription;
+    if (s.id === exceptSocietyId || !sub || !endsInFinalState(sub)) return s;
+    endingIds.push(s.id);
+    if (sub.cancelAt && (!firstEnd || sub.cancelAt.getTime() < firstEnd.getTime())) firstEnd = sub.cancelAt;
+    return { ...s, subscription: { ...sub, status: "CANCELED" } };
+  });
+  return { societies: result, endingIds, firstEnd };
+}
+
+/** Date affichée dans les avertissements de fin de période (jj/mm/aaaa, heure de Paris). */
+export function formatEndDate(date: Date | null): string {
+  if (!date) return "la fin de la période en cours";
+  return date.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris", day: "2-digit", month: "2-digit", year: "numeric" });
+}
+
 /**
  * Simulation d'une NOUVELLE souscription de `planId` sur `societyId` (sans contrat en
  * cours) : la fiche de la société est remplacée par un abonnement en cours.

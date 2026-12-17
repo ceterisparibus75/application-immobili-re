@@ -48,10 +48,11 @@ export function ClaimSocietyDialog({ societies }: { societies: ClaimableSociety[
         setLoadingId(null);
         return;
       }
-      const acceptReadOnly = Boolean(preview.data.message);
+      const acceptReadOnly = Boolean(preview.data.requiresAcceptance ?? preview.data.message);
       if (acceptReadOnly) {
         const ok = await confirm({
-          title: "Rattacher en lecture seule ?",
+          // Couverte seulement jusqu'à la fin de la période de coexistence (relecture R15).
+          title: preview.data.covered ? "Rattacher la société ?" : "Rattacher en lecture seule ?",
           description: preview.data.message,
           confirmLabel: "Rattacher quand même",
         });

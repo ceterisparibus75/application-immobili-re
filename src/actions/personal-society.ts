@@ -5,7 +5,7 @@ import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { checkSocietyLimit, willSocietyBeBillingExempt } from "@/lib/plan-limits";
-import { newSocietySubscriptionData, reserveExemptSocietySlot, reserveOwnedSocietySlot, SocietyQuotaReachedError, BillingChangeInProgressError } from "@/lib/society-subscription";
+import { newSocietySubscriptionData, reserveExemptSocietySlot, reserveOwnedSocietySlot, SocietyQuotaReachedError, BillingChangeInProgressError, EndOfPeriodConfirmationError } from "@/lib/society-subscription";
 import { checkProprietaireLinkable } from "@/lib/proprietaire-access";
 import { revalidatePath } from "next/cache";
 import { z } from "zod";
@@ -35,7 +35,8 @@ export type PersonalSocietyInput = z.infer<typeof personalSocietySchema>;
  * Utilise legalForm = PERSONNE_PHYSIQUE pour distinguer des vraies societes.
  */
 export async function createPersonalSociety(
-  input?: PersonalSocietyInput
+  input?: PersonalSocietyInput,
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult<{ id: string }>> {
   try {
     const context = await requireAuthenticatedActionContext();
@@ -64,6 +65,10 @@ export async function createPersonalSociety(
     if (!billingExempt) {
       const socLimit = await checkSocietyLimit(context.userId);
       if (!socLimit.allowed) return { success: false, error: socLimit.message };
+      // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
+      if (socLimit.endOfPeriodWarning && !options?.acceptEndOfPeriodWarning) {
+        return { success: false, error: socLimit.endOfPeriodWarning, confirmationRequired: socLimit.endOfPeriodWarning };
+      }
     }
 
     // Recuperer le profil utilisateur
@@ -110,6 +115,10 @@ export async function createPersonalSociety(
       const slot = billingExempt
         ? await reserveExemptSocietySlot(tx, context.userId)
         : await reserveOwnedSocietySlot(tx, context.userId, checkSocietyLimit);
+      // Relu sous le verrou : l'avertissement de fin de période doit avoir été accepté.
+      if (slot.endOfPeriodWarning && !options?.acceptEndOfPeriodWarning) {
+        throw new EndOfPeriodConfirmationError(slot.endOfPeriodWarning);
+      }
       const created = await tx.society.create({
         data: {
           name: ownerName,
@@ -163,6 +172,9 @@ export async function createPersonalSociety(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: "Non authentifie" };
+    }
+    if (error instanceof EndOfPeriodConfirmationError) {
+      return { success: false, error: error.message, confirmationRequired: error.message };
     }
     if (error instanceof SocietyQuotaReachedError || error instanceof BillingChangeInProgressError) {
       return { success: false, error: error.message };

@@ -24,6 +24,7 @@ import { ArrowLeft, Loader2, Check, Search, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { checkNumberField, numberOrNull } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 
 interface SiretResult {
   siret: string;
@@ -141,7 +142,7 @@ export default function NouvelleSocietePage() {
     e.preventDefault();
     setError("");
     setIsLoading(true);
-    const result = await createPersonalSociety({
+    const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createPersonalSociety({
       siret: physForm.siret || undefined,
       addressLine1: physForm.addressLine1 || undefined,
       postalCode: physForm.postalCode || undefined,
@@ -150,7 +151,8 @@ export default function NouvelleSocietePage() {
       vatRegime: physForm.vatRegime,
       fiscalRegime: (physForm.fiscalRegime as "MICRO_FONCIER" | "REEL_FONCIER" | "LMNP_MICRO_BIC" | "LMNP_REEL" | "LMP" | "MEUBLE_TOURISME") || undefined,
       proprietaireId: proprietaireIdParam || undefined,
-    });
+    },
+      { acceptEndOfPeriodWarning }));
     setIsLoading(false);
     if (result.success) {
       setPhysSuccess(true);
@@ -324,7 +326,7 @@ export default function NouvelleSocietePage() {
     }
 
     setIsLoading(true);
-    const result = await createSociety({
+    const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createSociety({
       name: data.name,
       legalForm: data.legalForm as CreateSocietyInput["legalForm"],
       siret: data.siret,
@@ -348,7 +350,8 @@ export default function NouvelleSocietePage() {
       shareCapital: numberOrNull(data.shareCapital ?? "") ?? undefined,
       signatoryName: data.signatoryName,
       proprietaireId: proprietaireIdParam || undefined,
-    });
+    },
+      { acceptEndOfPeriodWarning }));
 
     setIsLoading(false);
 

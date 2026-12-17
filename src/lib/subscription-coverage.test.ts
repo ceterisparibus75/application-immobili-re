@@ -596,7 +596,12 @@ describe("rattachement d'une société (computeClaimImpact, relecture R12 point 
       sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }),
       sub("X", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end, currentPeriodEnd: end }),
     ];
-    expect(await computeClaimImpact("u1", "X")).toEqual({ allowed: true, covered: true });
+    // Couverte pendant la période, pas dans l'état final (Pro, 3 places, X en dernier) :
+    // avertissement à accepter (relecture R15, I1).
+    const claim = await computeClaimImpact("u1", "X");
+    expect(claim).toMatchObject({ allowed: true, covered: true, requiresAcceptance: true });
+    expect(claim.message).toContain("« SCI X » sera couverte jusqu'au");
+    expect(claim.message).toContain("puis en lecture seule");
 
     // Rattachée : les deux contrats coexistent, quota Pro 3 + Starter 1 = 4.
     Object.assign(societies[4], { ownerId: "u1", ownerAttachedAt: new Date() });
@@ -643,5 +648,119 @@ describe("rattachement d'une société (computeClaimImpact, relecture R12 point 
     ];
     subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
     expect(await computeClaimImpact("u1", "O")).toEqual({ allowed: true, covered: true });
+  });
+});
+
+// ─── Relecture R15 : état final de la coexistence (« Additionner, prévenir », 17/12/2026) ───
+
+describe("état final de la coexistence (relecture R15)", () => {
+  beforeEach(() => {
+    const base = prismaMock.society.findUnique.getMockImplementation();
+    prismaMock.society.findUnique.mockImplementation((async (args: { where: { id: string } }) => {
+      const s = societies.find((x) => x.id === args.where.id);
+      if (!s) return null;
+      const row = await (base as (a: unknown) => Promise<Record<string, unknown>>)(args);
+      return { ...row, name: s.name, createdAt: s.createdAt, subscription: subs.find((x) => x.societyId === s.id) ?? null };
+    }) as never);
+  });
+  const end = () => new Date(Date.now() + 25 * 86_400_000);
+
+  it("D1 : rattachement couvert pendant la période mais pas après : avertissement « couverte jusqu'au … » à accepter", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+      { id: "C", name: "SCI C", ownerId: "u1", createdAt: day(3) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end(), currentPeriodEnd: end() })];
+    const impact = await computeClaimImpact("u1", "X");
+    expect(impact).toMatchObject({ allowed: true, covered: true, requiresAcceptance: true });
+    expect(impact.message).toMatch(/« SCI X » sera couverte jusqu'au \d{2}\/\d{2}\/\d{4}, puis en lecture seule/);
+  });
+
+  it("D1 bis : place libre dans l'état final : couverte sans avertissement", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end() })];
+    expect(await computeClaimImpact("u1", "X")).toEqual({ allowed: true, covered: true });
+  });
+
+  it("D2 : baisse de formule pendant la coexistence : quota et plafonds contrôlés sur l'état final, refus détaillé", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+      { id: "C", name: "SCI C", ownerId: "u1", createdAt: day(3) },
+      { id: "X", name: "SCI X", ownerId: "u1", createdAt: day(5), ownerAttachedAt: day(9) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end(), currentPeriodEnd: end() })];
+    lots = { A: 45 };
+    memberships = ["A", "B", "C", "X"].map((societyId) => ({ userId: "u1", societyId }));
+    const impact = await computePlanChangeImpact("A", "STARTER", "u1");
+    expect(impact.blocked).toBe(true);
+    expect(impact.messages.join(" ")).toMatch(/Après le \d{2}\/\d{2}\/\d{4} .*la formule Starter couvrirait 1 société ; ne seraient plus couvertes : « SCI B », « SCI C »/);
+    expect(impact.messages.join(" ")).toContain("« SCI A » : 45 lots (limite de la formule Starter : 20)");
+    expect(impact.readOnlySocieties).toEqual(expect.arrayContaining(["SCI B", "SCI C"]));
+  });
+
+  it("D2 bis : changement sans conséquence propre (fin programmée de X non imputée) : non bloqué", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+      { id: "X", name: "SCI X", ownerId: "u1", createdAt: day(5), ownerAttachedAt: day(9) },
+    ];
+    // Pro → Enterprise : rien n'est perdu, ni pendant ni après la période.
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end() })];
+    memberships = ["A", "B", "X"].map((societyId) => ({ userId: "u1", societyId }));
+    expect((await computePlanChangeImpact("A", "ENTERPRISE", "u1")).blocked).toBe(false);
+  });
+
+  it("D3 : création pendant la coexistence au-delà de l'état final : autorisée avec avertissement (« passe après X »)", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: "u1", createdAt: day(5), ownerAttachedAt: day(9) },
+    ];
+    subs = [sub("A", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "ENTERPRISE", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end(), currentPeriodEnd: end() })];
+    // Quotas additionnés : formule effective Enterprise pendant la période (décision).
+    expect(await getEffectivePlan("A")).toBe("ENTERPRISE");
+    const check = await checkSocietyLimit("u1");
+    expect(check).toMatchObject({ allowed: true, coveredBySubscription: true });
+    expect(check.endOfPeriodWarning).toMatch(/^Au-delà de votre formule après le \d{2}\/\d{2}\/\d{4}/);
+    expect(check.endOfPeriodWarning).toContain("passe après vos autres sociétés, dont « SCI X »");
+  });
+
+  it("D3 bis : lots au-delà de la formule de l'état final : avertissement ; dans la formule : aucun", async () => {
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }, { id: "X", name: "SCI X", ownerId: "u1", createdAt: day(5), ownerAttachedAt: day(9) }];
+    subs = [sub("A", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "ENTERPRISE", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end() })];
+    const { lotEndOfPeriodWarning, userEndOfPeriodWarning } = await import("./plan-limits");
+    lots = { A: 20 };
+    expect(await lotEndOfPeriodWarning("A")).toContain("la formule Starter autorise 20 lots par société et « SCI A » en comptera 21");
+    lots = { A: 5 };
+    expect(await lotEndOfPeriodWarning("A")).toBeNull();
+    members = { A: 2 };
+    expect(await userEndOfPeriodWarning("A")).toContain("la formule Starter autorise 2 utilisateurs");
+  });
+
+  it("sans coexistence : aucun avertissement de fin de période", async () => {
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
+    subs = [sub("A", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    const { lotEndOfPeriodWarning } = await import("./plan-limits");
+    lots = { A: 19 };
+    expect(await lotEndOfPeriodWarning("A")).toBeNull();
+  });
+
+  it("D4 : aperçu de résiliation : le contrat de X à résiliation programmée PLUS TARD n'est pas une couverture durable", async () => {
+    const aEnd = new Date(Date.now() + 10 * 86_400_000);
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+      { id: "X", name: "SCI X", ownerId: "u1", createdAt: day(5), ownerAttachedAt: day(9) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A", currentPeriodEnd: aEnd }), sub("X", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end(), currentPeriodEnd: end() })];
+    memberships = ["A", "B", "X"].map((societyId) => ({ userId: "u1", societyId }));
+    const impact = await computePlanChangeImpact("A", null, "u1");
+    expect(impact.stillCoveredCount).toBe(0);
+    expect(impact.readOnlySocieties.sort()).toEqual(["SCI A", "SCI B", "SCI X"]);
   });
 });

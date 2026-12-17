@@ -20,7 +20,7 @@ import {
   importContactRowSchema,
   type ImportEntityType,
 } from "@/validations/import";
-import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
+import { checkSubscriptionActive, getLotQuota, lotEndOfPeriodWarning } from "@/lib/plan-limits";
 import type { Prisma } from "@/generated/prisma/client";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
@@ -323,7 +323,8 @@ export async function importEntities(
   societyId: string,
   entityType: ImportEntityType,
   data: Record<string, string>[],
-  lineNumbers?: number[]
+  lineNumbers?: number[],
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult<BulkImportResult>> {
   try {
     // Numéro de ligne d'origine de chaque enregistrement (A241) : après une ligne vide, l'erreur
@@ -498,6 +499,12 @@ export async function importEntities(
       const limitLabel = quota.limited ? `Plafond de ${quota.maxLots} lots du plan ${quota.planName} atteint` : "";
       if (quota.limited && quota.remaining <= 0) {
         return { success: false, error: `${limitLabel} : aucun lot importé. Passez au plan supérieur.` };
+      }
+      // Au-delà de la formule de l'état final (« Additionner, prévenir », 17/12/2026) :
+      // accord requis avant tout import (compté sur le nombre de lignes du fichier).
+      if (!options?.acceptEndOfPeriodWarning) {
+        const endWarning = await lotEndOfPeriodWarning(societyId, data.length);
+        if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
       }
       const limitRows: number[] = [];
       const seenLots = new Set<string>();

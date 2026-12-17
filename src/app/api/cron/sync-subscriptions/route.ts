@@ -6,6 +6,7 @@ import { cronJsonResponse } from "@/lib/cron-result";
 import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
 import { stripeSubscriptionState, subscriptionStateChanged } from "@/lib/stripe-subscription-state";
 import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
+import { reportOwnersWithDoubleBilling } from "@/lib/owner-billing-anomalies";
 
 /** Abonnements Stripe relus par exécution (rattrapage A308), les moins récemment vérifiés d'abord. */
 const SYNC_BATCH_SIZE = 200;
@@ -147,10 +148,18 @@ export async function GET(req: NextRequest) {
       }
     }
 
+    // 3. Propriétaires facturés deux fois (relecture R15, I4) : contrôle sur l'état en
+    //    base, après la synchronisation — l'alerte « résiliation annulée » du webhook peut
+    //    ne jamais partir. Signalement dédoublonné par jour ; jamais bloquant.
+    const doubleBillingReported = await reportOwnersWithDoubleBilling(now).catch((error) => {
+      console.error("[sync-subscriptions] contrôle des propriétaires facturés deux fois", error);
+      return 0;
+    });
+
     // A248 : règle commune des tâches planifiées (src/lib/cron-result.ts).
     // L'expiration des essais (requête unique) compte comme une opération réussie.
     return cronJsonResponse(
-      { expiredTrials: expiredTrials.count, stripeUpdated, stripeFailed },
+      { expiredTrials: expiredTrials.count, stripeUpdated, stripeFailed, doubleBillingReported },
       { succeeded: 1 + stripeChecked, failed: stripeFailed }
     );
   } catch (error) {

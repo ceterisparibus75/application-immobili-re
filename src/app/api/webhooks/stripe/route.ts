@@ -339,7 +339,7 @@ async function applyStripeSubscription(
 async function releaseReservationsAwaitingWebhook(societyId: string): Promise<void> {
   try {
     const society = await prisma.society.findUnique({ where: { id: societyId }, select: { ownerId: true } });
-    await releaseBillingChangesAwaitingWebhook(prisma, billingOwnerKey(societyId, society?.ownerId));
+    await releaseBillingChangesAwaitingWebhook(prisma, billingOwnerKey(societyId, society?.ownerId), societyId);
   } catch (error) {
     console.error("[webhook stripe] réservation en attente non retirée (elle expirera seule)", error);
   }

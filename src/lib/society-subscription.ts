@@ -27,6 +27,18 @@ export function ownerBillingLockKey(ownerId: string): string {
   return `owner-billing:${ownerId}`;
 }
 
+/**
+ * Geste au-delà de la formule de l'état final pendant une période de coexistence, sans
+ * l'accord de l'utilisateur (décision « Additionner, prévenir » du 17/12/2026) : l'action
+ * renvoie `confirmationRequired` et l'écran redemande avec `acceptEndOfPeriodWarning`.
+ */
+export class EndOfPeriodConfirmationError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "EndOfPeriodConfirmationError";
+  }
+}
+
 /** Changement d'abonnement en cours (réservation active) ou verrou non obtenu à temps. */
 export const BILLING_CHANGE_IN_PROGRESS = "Un changement d'abonnement est en cours, réessayez dans un instant.";
 
@@ -100,8 +112,14 @@ const RESERVATION_IDENTIFIER = "mygestia:owner-billing-change";
  */
 export const RESERVATION_TTL_MS = 6 * 60 * 1000;
 
-/** Suffixe d'une réservation laissée à retirer par le webhook (Stripe modifié, base pas encore à jour). */
-const AWAITING_WEBHOOK_SUFFIX = "#attente-webhook";
+/**
+ * Suffixe d'une réservation laissée à retirer par le webhook (Stripe modifié, base pas
+ * encore à jour), suivi de la société dont l'abonnement a changé (relecture R15, M5) :
+ * le webhook ne retire que les réservations de la société qu'il vient d'écrire.
+ */
+function awaitingWebhookSuffix(societyId: string): string {
+  return `#attente-webhook:${societyId}`;
+}
 
 function reservationPrefix(ownerKey: string): string {
   return `owner-billing-change:${ownerKey}#`;
@@ -154,11 +172,11 @@ export async function releaseBillingChange(db: ReservationDb, reservation: Billi
  * réservation n'est PAS retirée ; elle est marquée pour que le webhook la retire après
  * avoir écrit le nouvel état, sinon elle expire seule. Jamais bloquant.
  */
-export async function leaveBillingChangeToWebhook(db: ReservationDb, reservation: BillingReservation): Promise<void> {
+export async function leaveBillingChangeToWebhook(db: ReservationDb, reservation: BillingReservation, societyId: string): Promise<void> {
   try {
     await db.verificationToken.updateMany({
       where: { identifier: RESERVATION_IDENTIFIER, token: reservation.token },
-      data: { token: `${reservation.token}${AWAITING_WEBHOOK_SUFFIX}` },
+      data: { token: `${reservation.token}${awaitingWebhookSuffix(societyId)}` },
     });
   } catch (error) {
     console.error("[abonnement] réservation non marquée (elle expirera seule)", error);
@@ -166,16 +184,16 @@ export async function leaveBillingChangeToWebhook(db: ReservationDb, reservation
 }
 
 /**
- * Webhook : l'état Stripe vient d'être écrit en base ; les réservations laissées en
- * attente du webhook pour ce propriétaire sont retirées. Une réservation d'un changement
+ * Webhook : l'état Stripe de `societyId` vient d'être écrit en base ; les réservations
+ * laissées en attente du webhook pour CETTE société sont retirées (relecture R15, M5). Une réservation d'un changement
  * EN COURS (non marquée) n'est jamais touchée. Jamais bloquant.
  */
-export async function releaseBillingChangesAwaitingWebhook(db: ReservationDb, ownerKey: string): Promise<void> {
+export async function releaseBillingChangesAwaitingWebhook(db: ReservationDb, ownerKey: string, societyId: string): Promise<void> {
   try {
     await db.verificationToken.deleteMany({
       where: {
         identifier: RESERVATION_IDENTIFIER,
-        token: { startsWith: reservationPrefix(ownerKey), endsWith: AWAITING_WEBHOOK_SUFFIX },
+        token: { startsWith: reservationPrefix(ownerKey), endsWith: awaitingWebhookSuffix(societyId) },
       },
     });
   } catch (error) {
