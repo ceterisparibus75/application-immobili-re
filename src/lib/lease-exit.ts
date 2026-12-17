@@ -21,6 +21,7 @@
  */
 
 import { toUtcDay } from "@/lib/lease-exit-prorata";
+import { getParisDateParts } from "@/lib/paris-date";
 import { IS_FURNISHED_MISSING_WARNING, isFurnishedMissing, leaseAsksFurnished } from "@/lib/lease-furnished";
 
 export type NoticeGivenBy = "LOCATAIRE" | "BAILLEUR";
@@ -458,7 +459,8 @@ export type DepositSettlement = {
   settledAt: Date | null;
   latePenalty: { monthsLate: number; amount: number };
   /**
-   * Sous-location : majoration de retard versée avant SUBLEASE_LATE_PENALTY_CUTOVER,
+   * Sous-location : majoration de retard comprise dans une restitution datée au plus tard
+   * le jour de la mise en ligne de la nouvelle règle (`subleaseLatePenaltyCutover`),
    * reconnue par le motif de la dernière restitution qui en porte un ou par un calcul de
    * l'art. 22 égal au centime au trop-versé ; considérée comme réglée, comptée dans
    * `statement.latePenalty`, jamais présentée comme une dette du locataire.
@@ -470,12 +472,18 @@ export type DepositSettlement = {
 };
 
 /**
- * Sous-location : date de bascule de la règle de la majoration de retard (17/12/2026).
- * Seules les restitutions enregistrées avant cette date ont pu inclure une majoration
- * de l'art. 22 (ancienne règle) ; au-delà, aucune majoration n'est jamais reconnue.
- * Constante datée : ne pas la déplacer après coup.
+ * Sous-location : une restitution peut contenir une majoration « déjà versée » si elle est
+ * DATÉE (date de restitution saisie, `createdAt` = minuit UTC du jour saisi) au plus tard
+ * le jour, à Paris, de la mise en ligne de la nouvelle règle (`cutover`, première
+ * exécution du nouveau code en production, enregistrée une seule fois en base :
+ * `src/lib/sublease-penalty-cutover.ts`). Comparaison au jour : une restitution datée du
+ * jour de la mise en ligne compte. Limite : une restitution saisie après la mise en ligne
+ * mais antidatée passe aussi.
  */
-export const SUBLEASE_LATE_PENALTY_CUTOVER = new Date("2026-12-18T00:00:00.000Z");
+export function refundDatedOnOrBeforeCutover(refundDate: Date, cutover: Date): boolean {
+  const { year, month, day } = getParisDateParts(cutover);
+  return refundDate.getTime() < Date.UTC(year, month - 1, day + 1);
+}
 
 /**
  * Montant « dont majoration de retard 80,00 € » du motif de la DERNIÈRE restitution qui
@@ -509,6 +517,11 @@ export function computeDepositSettlement(params: {
   tenantBalance: number;
   draftInvoicesTTC: number;
   now: Date;
+  /**
+   * Sous-location : mise en ligne de la nouvelle règle de la majoration (valeur enregistrée
+   * en base). Absente (tests, base sans valeur) : borne « maintenant » (`now`).
+   */
+  subleaseLatePenaltyCutover?: Date | null;
 }): DepositSettlement {
   const { movements } = params;
   const sum = (types: string[]) => movements.filter((m) => types.includes(m.type)).reduce((s, m) => s + m.amount, 0);
@@ -543,9 +556,12 @@ export function computeDepositSettlement(params: {
   const lastRefund = refunds.length > 0 ? refunds[refunds.length - 1] : null;
 
   // Sous-location, majoration déjà versée sous l'ancienne règle (« Motif, ou calcul exact ») :
-  // - seules les restitutions antérieures à SUBLEASE_LATE_PENALTY_CUTOVER comptent ;
-  // - motif d'abord : montant du motif de la dernière restitution qui en porte un (jamais
-  //   de somme), plafonné aux restitutions de cette période ;
+  // - seules les restitutions datées au plus tard le jour de la mise en ligne comptent
+  //   (`refundDatedOnOrBeforeCutover`) ;
+  // - motif d'abord, lecture littérale : montant du motif de la dernière restitution qui en
+  //   porte un (jamais de somme), plafonné au total de ces restitutions, pas au trop-versé :
+  //   si la restitution ne dépassait pas le dépôt, la majoration du motif, non versée,
+  //   redevient à restituer ;
   // - sans motif : calcul de l'art. 22 à la date de la dernière de ces restitutions, retenu
   //   seulement s'il égale au centime le trop-versé sur le dépôt (dépôt − retenues) ;
   //   sinon rien n'est acquis et le trop-versé reste dû par le locataire (doublon, faute
@@ -553,7 +569,8 @@ export function computeDepositSettlement(params: {
   //   dette ultérieure du locataire n'efface jamais la créance.
   const acquiredLatePenalty = (() => {
     if (hasDepositRefundDeadline(params.leaseType) || !params.depositRefundDueDate || depositHeld <= 0) return 0;
-    const before = refunds.filter((r) => r.createdAt.getTime() < SUBLEASE_LATE_PENALTY_CUTOVER.getTime());
+    const cutover = params.subleaseLatePenaltyCutover ?? params.now;
+    const before = refunds.filter((r) => refundDatedOnOrBeforeCutover(r.createdAt, cutover));
     if (before.length === 0) return 0;
     const paidBefore = r2(before.reduce((s, r) => s + r.amount, 0));
     const fromReason = lastPenaltyInReasons(before);

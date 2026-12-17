@@ -12,7 +12,6 @@ import {
   exitEventDescriptionForDisplay,
   EXIT_EVENT_TITLE,
   SUBLEASE_DEPOSIT_REFUND_TEXT,
-  SUBLEASE_LATE_PENALTY_CUTOVER,
   type DepositMovementLike,
 } from "./lease-exit";
 import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "./lease-renewal-alert";
@@ -27,9 +26,9 @@ const refund = (id: string, amount: number, date: string, reason: string | null 
 });
 
 describe("B' — majoration déjà versée : motif, ou calcul exact, avant la date de bascule", () => {
-  it("date de bascule fixe et datée", () => {
-    expect(SUBLEASE_LATE_PENALTY_CUTOVER.toISOString()).toBe("2026-12-18T00:00:00.000Z");
-  });
+  // R20 : la borne est la mise en ligne (valeur enregistrée en base), passée au calcul ;
+  // ici, mise en ligne le 18/12/2026.
+  const cutover = { subleaseLatePenaltyCutover: new Date("2026-12-18T09:00:00.000Z") };
 
   it("double restitution par erreur, sans motif de majoration : le doublon reste dû", () => {
     const s = computeDepositSettlement({
@@ -42,7 +41,7 @@ describe("B' — majoration déjà versée : motif, ou calcul exact, avant la da
 
   it("restitutions après la date de bascule : aucune majoration, même avec une ancienne échéance", () => {
     const s = computeDepositSettlement({
-      ...base, depositRefundDueDate: utc("2026-11-01"), now: utc("2027-01-12"),
+      ...base, ...cutover, depositRefundDueDate: utc("2026-11-01"), now: utc("2027-01-12"),
       movements: [enc, refund("r1", 800, "2027-01-10"), refund("r2t", 800, "2027-01-12")],
     });
     expect(s.acquiredLatePenalty).toBe(0);
@@ -52,7 +51,7 @@ describe("B' — majoration déjà versée : motif, ou calcul exact, avant la da
   it("même trop-versé égal à l'art. 22, mais après la date de bascule : reste dû", () => {
     // Échéance 10/01/2027, restitution 15/02/2027 : art. 22 = 2 mois × 100 € = 200 €.
     const s = computeDepositSettlement({
-      ...base, depositRefundDueDate: utc("2027-01-10"), now: utc("2027-03-01"),
+      ...base, ...cutover, depositRefundDueDate: utc("2027-01-10"), now: utc("2027-03-01"),
       movements: [enc, refund("rt", 1000, "2027-02-15", "Restitution du 15/02/2027, dont majoration de retard 200,00 € (art. 22)")],
     });
     expect(s.acquiredLatePenalty).toBe(0);
