@@ -342,6 +342,8 @@ export type SignatureEnvelopeCheckRequest = {
   documentName: string;
   leaseId: string | null;
   statusCheckFailures: number;
+  /** Début de la panne générale en cours pour cette demande (décision du 17/12/2026). */
+  statusUnavailableSince?: Date | null;
 };
 
 /**
@@ -357,7 +359,7 @@ export type SignatureEnvelopeCheckRequest = {
 export type SignatureEnvelopeCheck =
   | { kind: "read"; next: SignatureStatus | null; changed: boolean }
   | { kind: "released" }
-  | { kind: "unavailable"; error: unknown }
+  | { kind: "unavailable"; error: unknown; since: Date }
   | { kind: "envelope_error"; error: unknown; abandoned: boolean };
 
 type EnvelopeRead =
@@ -464,13 +466,13 @@ export function signatureAbandonEpisodeMinMs(): number {
 async function notifySignatureManagers(
   request: { id: string; societyId: string; leaseId: string | null },
   content: { title: string; message: string; errorKey: string; since: Date; reason?: SignatureLinkReason }
-): Promise<void> {
+): Promise<number> {
   try {
     const managers = await prisma.userSociety.findMany({
       where: { societyId: request.societyId, role: { in: ["ADMIN_SOCIETE", "GESTIONNAIRE"] } },
       select: { userId: true },
     });
-    await notifyRecipientsOnce({
+    return await notifyRecipientsOnce({
       societyId: request.societyId,
       userIds: managers.map((m) => m.userId),
       type: "DOCUMENT_SIGNED",
@@ -481,6 +483,7 @@ async function notifySignatureManagers(
     });
   } catch (error) {
     reportError(content.errorKey, error, { signatureRequestId: request.id });
+    return 0;
   }
 }
 
@@ -515,6 +518,38 @@ export function reportDocuSignOutage(
   return true;
 }
 
+/** Délai de panne générale avant l'avis d'envoi incertain bloqué (décision du 17/12/2026 : 3 jours). */
+export const UNCERTAIN_SEND_BLOCKED_NOTICE_MS = 3 * 24 * 60 * 60 * 1000;
+
+/**
+ * Décision du 17/12/2026 (« Signalement après N jours ») : un envoi incertain
+ * (`CREATING` / `FAILED` doté d'une enveloppe) reste bloqué pendant une panne
+ * générale de DocuSign — aucun déblocage d'office. Quand la panne dure depuis
+ * plus de 3 jours pour cette demande (`statusUnavailableSince`), les
+ * gestionnaires reçoivent UN avis (lien `…&motif=bloque`, clé propre) qui
+ * explique le blocage et invite à vérifier dans DocuSign ou à contacter le
+ * support ; un `reportError("signature.envoi-incertain.bloque")` part avec,
+ * seulement quand l'avis vient d'être créé (déduplication par l'avis).
+ * Retourne true si l'avis vient d'être créé.
+ */
+async function notifyBlockedUncertainSend(request: SignatureEnvelopeCheckRequest, since: Date, now: Date): Promise<boolean> {
+  if (request.status !== "CREATING" && request.status !== "FAILED") return false;
+  if (now.getTime() - since.getTime() < UNCERTAIN_SEND_BLOCKED_NOTICE_MS) return false;
+  const created = await notifySignatureManagers(request, {
+    title: "Envoi en signature bloqué",
+    message: `L'envoi de « ${request.documentName} » à DocuSign n'a pas pu être vérifié depuis le ${since.toLocaleDateString("fr-FR")} : DocuSign ne répond pas. Le document reste bloqué pour éviter un double envoi. Vérifiez l'enveloppe directement dans DocuSign ou contactez le support.`,
+    errorKey: "signature.envoi-incertain.bloque.notification",
+    reason: "bloque",
+    since: new Date(0),
+  });
+  if (created === 0) return false;
+  reportError("signature.envoi-incertain.bloque", new Error("Envoi incertain bloqué par une panne de DocuSign"), {
+    signatureRequestId: request.id,
+    unavailableSince: since.toISOString(),
+  });
+  return true;
+}
+
 /**
  * Relit l'enveloppe d'une demande chez DocuSign et applique le résultat
  * (décisions du 16/12/2026). Partagée par la reprise quotidienne (demandes
@@ -545,13 +580,21 @@ export async function checkSignatureEnvelope(
       // Bouton ou renvoi : la reprise quotidienne fait son propre signalement.
       reportDocuSignOutage(read.error, { signatureRequestId: request.id, source: "manuel" }, now);
     }
-    if (options.countFailure) {
+    // Décision du 17/12/2026 : début de la panne noté une fois (premier échec
+    // général depuis la dernière réponse de DocuSign).
+    const since = request.statusUnavailableSince ?? now;
+    if (!request.statusUnavailableSince) {
+      await prisma.signatureRequest.updateMany({
+        where: { id: request.id, status: request.status, envelopeId: request.envelopeId, statusUnavailableSince: null },
+        data: options.countFailure ? { updatedAt: now, statusUnavailableSince: now } : { statusUnavailableSince: now },
+      });
+    } else if (options.countFailure) {
       await prisma.signatureRequest.updateMany({
         where: { id: request.id, status: request.status, envelopeId: request.envelopeId },
         data: { updatedAt: now },
       });
     }
-    return { kind: "unavailable", error: read.error };
+    return { kind: "unavailable", error: read.error, since };
   }
   if (read.kind !== "read") {
     const abandoned = options.countFailure ? await recordStatusCheckFailure(request, now) : false;
@@ -596,6 +639,8 @@ async function recordStatusCheckFailure(request: SignatureEnvelopeCheckRequest, 
       updatedAt: now,
       statusCheckFailures: failures,
       statusCheckNextAt: abandoned ? null : new Date(now.getTime() + signatureStatusCheckDelayMs(failures)),
+      // DocuSign a répondu (refus) : ce n'est pas une panne générale.
+      statusUnavailableSince: null,
     },
   });
   if (!abandoned || written.count !== 1) return false;
@@ -621,6 +666,7 @@ const ENVELOPE_CHECK_SELECT = {
   documentName: true,
   leaseId: true,
   statusCheckFailures: true,
+  statusUnavailableSince: true,
 } as const;
 
 /**
@@ -647,6 +693,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     statusUpdated: 0,
     statusErrors: 0,
     statusUnavailable: 0,
+    blockedNotified: 0,
     statusAbandoned: 0,
     released: 0,
     repaired: 0,
@@ -680,6 +727,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
       summary.statusUnavailable++;
       outage.first ??= { error: check.error };
       console.error("[retryPendingSignatureWork] DocuSign indisponible", request.id, check.error);
+      if (await notifyBlockedUncertainSend(request, check.since, now)) summary.blockedNotified++;
       return;
     }
     if (check.kind === "envelope_error") {

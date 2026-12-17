@@ -3,7 +3,9 @@
 -- (équivalent de prisma/migrations/20261216240000_signature_titulaire_fige).
 -- Idempotent : peut être rejoué sans effet. Aucune donnée modifiée.
 -- Colonnes : "tenantId" (A434), "statusCheckFailures" et "statusCheckNextAt"
--- (A558, suivi des relectures DocuSign : recul exponentiel et abandon signalé).
+-- (A558, suivi des relectures DocuSign : recul exponentiel et abandon signalé),
+-- "statusUnavailableSince" (décision du 17/12/2026 : début d'une panne générale
+-- de DocuSign pour la demande ; avis après 3 jours d'envoi incertain bloqué).
 SET lock_timeout = '5s';
 
 DO $$
@@ -39,15 +41,24 @@ BEGIN
   ) THEN
     ALTER TABLE "SignatureRequest" ADD COLUMN "statusCheckNextAt" TIMESTAMP(3);
   END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'SignatureRequest'
+      AND column_name = 'statusUnavailableSince'
+  ) THEN
+    ALTER TABLE "SignatureRequest" ADD COLUMN "statusUnavailableSince" TIMESTAMP(3);
+  END IF;
 END $$;
 
 RESET lock_timeout;
 
--- Contrôle (lecture seule) : les trois colonnes existent.
+-- Contrôle (lecture seule) : les quatre colonnes existent.
 -- SELECT column_name, data_type, is_nullable, column_default
 -- FROM information_schema.columns
 -- WHERE table_schema = current_schema() AND table_name = 'SignatureRequest'
---   AND column_name IN ('tenantId', 'statusCheckFailures', 'statusCheckNextAt');
+--   AND column_name IN ('tenantId', 'statusCheckFailures', 'statusCheckNextAt', 'statusUnavailableSince');
 
 -- Contrôle (lecture seule, A557) — À LANCER AVANT LE DÉPLOIEMENT : demandes
 -- restées « envoi en cours » ou « échec » alors qu'une enveloppe leur est

@@ -3370,6 +3370,8 @@ model SignatureRequest {
   // (recul exponentiel). Remis à zéro par toute lecture réussie.
   statusCheckFailures Int       @default(0)
   statusCheckNextAt   DateTime?
+  /// Début de la panne générale de DocuSign en cours pour cette demande (lectures impossibles : 401, 5xx, réseau) ; nul dès que DocuSign répond. Envoi incertain bloqué depuis plus de 3 jours → avis aux gestionnaires (décision du 17/12/2026).
+  statusUnavailableSince DateTime?
 
   society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
   lease   Lease?  @relation(fields: [leaseId], references: [id], onDelete: SetNull)

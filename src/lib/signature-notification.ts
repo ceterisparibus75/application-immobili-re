@@ -18,7 +18,7 @@ export const SIGNATURE_LINK_PARAM = "signature";
  * (relecture R14 : l'avis « Enveloppe DocuSign introuvable » était avalé par
  * l'avis d'abandon déjà envoyé pour la même demande).
  */
-export type SignatureLinkReason = "introuvable";
+export type SignatureLinkReason = "introuvable" | "bloque";
 
 export function signatureRequestLink(
   request: { id: string; leaseId: string | null },

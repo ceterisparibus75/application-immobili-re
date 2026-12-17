@@ -161,7 +161,7 @@ describe("signature actions", () => {
       });
       expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
         where: { id: "sig-1", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
-        data: { envelopeId: "env-1", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null },
+        data: { envelopeId: "env-1", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null, statusUnavailableSince: null },
       });
       expect(getEmbeddedSigningUrl).toHaveBeenCalledWith(
         "env-1",
@@ -788,7 +788,7 @@ describe("signature — enregistrement avant envoi et verrou par document", () =
     );
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
       where: { id: "sig-a127", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
-      data: { envelopeId: "env-a127", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null },
+      data: { envelopeId: "env-a127", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null, statusUnavailableSince: null },
     });
   });
 

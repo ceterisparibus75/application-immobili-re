@@ -322,7 +322,16 @@ async function reconcilePriorFailedRequests(societyId: string, keys: string[]): 
       ...ATTACHED_UNSENT_WHERE,
       OR: keys.flatMap((key) => [{ leaseId: key }, { documentId: key }]),
     },
-    select: { id: true, societyId: true, status: true, envelopeId: true, documentName: true, leaseId: true, statusCheckFailures: true },
+    select: {
+      id: true,
+      societyId: true,
+      status: true,
+      envelopeId: true,
+      documentName: true,
+      leaseId: true,
+      statusCheckFailures: true,
+      statusUnavailableSince: true,
+    },
     take: 5,
   });
   for (const request of Array.isArray(attachedUnsent) ? attachedUnsent : []) {
@@ -802,7 +811,7 @@ export async function syncSignatureStatus(
     // automatique à zéro (relance une vérification abandonnée, A558).
     const current = await prisma.signatureRequest.findUnique({
       where: { id: record.id },
-      select: { status: true, statusCheckFailures: true },
+      select: { status: true, statusCheckFailures: true, statusUnavailableSince: true },
     });
     const check = await checkSignatureEnvelope(
       {
@@ -813,6 +822,7 @@ export async function syncSignatureStatus(
         documentName: record.documentName,
         leaseId: record.leaseId,
         statusCheckFailures: current?.statusCheckFailures ?? record.statusCheckFailures,
+        statusUnavailableSince: current ? current.statusUnavailableSince : record.statusUnavailableSince,
       },
       new Date(),
       { countFailure: false }

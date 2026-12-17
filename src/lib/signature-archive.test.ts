@@ -134,7 +134,7 @@ describe("reprise des envois non rattachés (audit Codex A127)", () => {
     expect(findEnvelopeIdByCustomField).toHaveBeenCalledWith("mygestiaSignatureRequestId", "sig-1", new Date("2026-12-15T09:00:00Z"));
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenNthCalledWith(1, {
       where: { id: "sig-1", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
-      data: { envelopeId: "env-trouvee", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null },
+      data: { envelopeId: "env-trouvee", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null, statusUnavailableSince: null },
     });
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "COMPLETED", signedAt: new Date("2026-12-15T11:00:00Z") }),

@@ -196,7 +196,9 @@ export function LeaseSignaturePanel({
                       Envoi incertain : une enveloppe DocuSign est rattachée à cette demande, mais son état n&apos;a pas encore
                       pu être lu chez DocuSign (service indisponible pour le moment). Un nouvel envoi reste bloqué jusqu&apos;à
                       cette lecture, refaite automatiquement chaque jour ou par le bouton ci-dessous pour un gestionnaire ;
-                      la demande prendra alors son vrai statut (envoyée, ouverte, signée, refusée ou annulée).
+                      la demande prendra alors son vrai statut (envoyée, ouverte, signée, refusée ou annulée). Si DocuSign
+                      reste injoignable plus de trois jours, les gestionnaires sont prévenus : vérifiez l&apos;enveloppe dans
+                      DocuSign ou contactez le support.
                     </p>
                   )}
                   {(sr.status === "SENT" || sr.status === "DELIVERED") && sr.statusCheckAbandoned && (
