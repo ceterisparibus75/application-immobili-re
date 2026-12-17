@@ -501,7 +501,7 @@ export async function initDefaultChartOfAccounts(
         societyId,
         code: a.code,
         label: a.label,
-        type: a.type,
+        type: storedAccountType(a.code, a.type).type,
         accountType: a.accountType,
         sensNormal: a.sensNormal,
         isActive: true,

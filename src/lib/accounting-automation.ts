@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { balancedLines } from "@/lib/journal-balance";
 import { requireOpenFiscalYearIdForDate } from "@/lib/accounting-period";
+import { storedAccountType } from "@/lib/accounting-collective";
 
 type AccountingAccountRef = {
   id: string;
@@ -57,7 +58,8 @@ async function ensureAccount(
       societyId,
       code: fallback.code,
       label: fallback.label,
-      type: fallback.type,
+      // Classe = premier chiffre du numéro (décision du 17/12/2026).
+      type: storedAccountType(fallback.code, fallback.type).type,
       isActive: true,
     },
     select: { id: true, code: true, label: true },

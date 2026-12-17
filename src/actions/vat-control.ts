@@ -21,6 +21,7 @@ import {
   findOverlappingVatLiquidation,
   VAT_LIQUIDATION_REFERENCE_PREFIX,
 } from "@/lib/vat-liquidation-periods";
+import { storedAccountType } from "@/lib/accounting-collective";
 
 export type VatAccountRow = {
   accountId: string;
@@ -97,7 +98,8 @@ async function ensureVatAccount(
       societyId,
       code,
       label,
-      type: "4",
+      // Classe = premier chiffre du numéro (décision du 17/12/2026).
+      type: storedAccountType(code, "4").type,
       isActive: true,
     },
     select: { id: true },

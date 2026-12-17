@@ -11,6 +11,8 @@ import {
   getFiscalYearCloseChecklist,
 } from "@/actions/accounting";
 import type { FiscalYearCloseChecklist, FiscalYearRow } from "@/actions/accounting";
+import type { ExistingOpeningEntry } from "@/actions/accounting-fiscal-years";
+import Link from "next/link";
 import { formatDate, formatDateTime } from "@/lib/utils";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -44,6 +46,8 @@ export default function CloturePage() {
   // Année saisie en texte (champ effaçable) : contrôlée et convertie à l'envoi.
   const [newYear, setNewYear] = useState({ year: String(new Date().getFullYear()), startDate: "", endDate: "" });
   const [yearError, setYearError] = useState("");
+  // Écritures déjà présentes dans le journal des à-nouveaux (refus de génération, décision du 17/12/2026).
+  const [openingConflict, setOpeningConflict] = useState<{ message: string; entries: ExistingOpeningEntry[] } | null>(null);
   const yearErrorRef = useScrollToError<HTMLParagraphElement>(yearError);
 
   const reload = useCallback(() => {
@@ -115,7 +119,11 @@ export default function CloturePage() {
     startTransition(async () => {
       const res = await generateOpeningEntries(activeSociety.id, fiscalYearId);
       if (res.success) {
+        setOpeningConflict(null);
         toast.success(res.data?.alreadyExists ? "Les à-nouveaux existent déjà" : "Écriture d'à-nouveaux créée");
+      } else if (res.existingOpeningEntries?.length) {
+        setOpeningConflict({ message: res.error ?? "", entries: res.existingOpeningEntries });
+        toast.error("Le journal des à-nouveaux contient déjà des écritures");
       } else {
         toast.error(res.error ?? "Erreur lors de la génération des à-nouveaux");
       }
@@ -136,6 +144,26 @@ export default function CloturePage() {
           <Plus className="h-4 w-4 mr-1" />Nouvel exercice
         </Button>
       </div>
+
+      {openingConflict && (
+        <Card className="border-warning-border bg-warning-soft">
+          <CardContent className="flex items-start gap-3 py-3 text-sm">
+            <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0 text-warning" />
+            <div className="space-y-1">
+              <p className="font-medium">À-nouveaux non générés : le journal des à-nouveaux contient déjà des écritures</p>
+              <p className="text-muted-foreground">{openingConflict.message}</p>
+              <ul className="list-inside list-disc">
+                {openingConflict.entries.map((entry) => (
+                  <li key={entry.id}>
+                    {entry.date} — {entry.piece ? `${entry.piece} — ` : ""}{entry.label}{" "}
+                    <Link href={entry.href} className="underline">Ouvrir l’écriture</Link>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </CardContent>
+        </Card>
+      )}
 
       {showCreate && (
         <Card>
