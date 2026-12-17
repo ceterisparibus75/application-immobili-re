@@ -1,6 +1,8 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { startOfAccountingDay } from "@/lib/accounting-dates";
+import { assemblyNotHeldMessage, formatParisDay } from "@/lib/copro-assembly-held";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
@@ -361,13 +363,8 @@ async function recordBudgetDecision(
       if (assembly.status === "CANCELLED") {
         return { success: false, error: "L'assemblée générale est annulée : elle ne peut pas décider du budget" };
       }
-      const held = assembly.status === "COMPLETED" || assembly.date.getTime() <= Date.now();
-      if (!held) {
-        return {
-          success: false,
-          error: `L'assemblée générale du ${assembly.date.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })} n'a pas encore été tenue : la décision ne peut être enregistrée qu'après la séance`,
-        };
-      }
+      const notHeld = assemblyNotHeldMessage(assembly, new Date());
+      if (notHeld) return { success: false, error: notHeld };
     }
 
     const allowed: readonly string[] = BUDGET_TRANSITIONS[decision];
@@ -538,6 +535,47 @@ export async function updateAssembly(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[updateAssembly]", error);
     return { success: false, error: "Erreur lors de la mise à jour" };
+  }
+}
+
+/**
+ * « Marquer comme tenue » (administrateur) : passe l'assemblée au statut
+ * terminée (`COMPLETED`). Refusé pour une assemblée annulée, déjà terminée ou
+ * dont le jour (Paris) n'est pas encore arrivé. Écriture conditionnée au statut :
+ * deux demandes simultanées n'en enregistrent qu'une. Comme toute assemblée
+ * terminée, ses votes ne peuvent plus être modifiés.
+ */
+export async function markAssemblyHeld(societyId: string, assemblyId: string): Promise<ActionResult<void>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const assembly = await findAssemblyInSociety(assemblyId, societyId);
+    if (!assembly) return { success: false, error: "Assemblée générale introuvable" };
+    if (assembly.status === "CANCELLED") return { success: false, error: "L'assemblée générale est annulée : elle ne peut pas être marquée comme tenue" };
+    if (assembly.status === "COMPLETED") return { success: false, error: "L'assemblée générale est déjà marquée comme tenue" };
+    if (startOfAccountingDay(assembly.date).getTime() > Date.now()) {
+      return { success: false, error: `L'assemblée générale du ${formatParisDay(assembly.date)} n'a pas encore eu lieu : elle ne peut pas être marquée comme tenue avant ce jour` };
+    }
+    const updated = await prisma.coproAssembly.updateMany({
+      where: { id: assembly.id, status: assembly.status },
+      data: { status: "COMPLETED" },
+    });
+    if (updated.count === 0) return { success: false, error: "L'assemblée générale a été modifiée entre-temps : rechargez la page" };
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "CoproAssembly",
+      entityId: assembly.id,
+      details: { status: "COMPLETED" },
+    });
+    revalidatePath("/copropriete");
+    return { success: true };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[markAssemblyHeld]", error);
+    return { success: false, error: "Erreur lors de la mise à jour de l'assemblée générale" };
   }
 }
 

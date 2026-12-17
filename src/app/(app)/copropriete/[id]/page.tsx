@@ -13,6 +13,7 @@ import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { BudgetDecisionButtons } from "./budget-decision-buttons";
+import { MarkAssemblyHeldButton } from "./mark-assembly-held-button";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -185,12 +186,13 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                         variant={ag.status === "COMPLETED" ? "success" : ag.status === "IN_PROGRESS" ? "default" : "outline"}
                         className="text-xs"
                       >
-                        {ag.status === "COMPLETED" ? "Terminée" : ag.status === "IN_PROGRESS" ? "En cours" : ag.status === "CONVOCATION_SENT" ? "Convoquée" : "Prévue"}
+                        {ag.status === "COMPLETED" ? "Terminée" : ag.status === "IN_PROGRESS" ? "En cours" : ag.status === "CONVOCATION_SENT" ? "Convoquée" : ag.status === "CANCELLED" ? "Annulée" : "Prévue"}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {formatDate(ag.date)} · {ag.type} {ag.isOnline && "· En ligne"}
                     </p>
+                    <MarkAssemblyHeldButton assemblyId={ag.id} title={ag.title} status={ag.status} />
                     {ag.resolutions.length > 0 && (
                       <div className="mt-2 space-y-1">
                         {ag.resolutions.map((res) => (

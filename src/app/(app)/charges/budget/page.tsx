@@ -339,7 +339,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                       </tbody>
                     </table>
                     <p className="mt-3 text-xs text-muted-foreground">
-                      Le solde est calculé sur les provisions appelées, comme la régularisation ; les provisions réglées sont indiquées pour information (un appel impayé reste dû au titre des loyers).
+                      Le solde est calculé sur les provisions appelées, comme la régularisation ; les provisions réglées sont indiquées pour information, d'après les règlements enregistrés à ce jour (un appel impayé reste dû au titre des loyers).
                     </p>
                     {tenants.some((t) => t.sharedLease) && (
                       <p className="mt-3 text-xs text-muted-foreground">

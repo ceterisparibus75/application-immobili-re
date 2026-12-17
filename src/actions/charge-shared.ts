@@ -660,37 +660,40 @@ export async function fetchCalledProvisionsByLease(
 }
 
 /**
- * Répartit `total` (au centime) proportionnellement à `weights` ; poids tous
- * nuls → proportionnellement à `fallback` (jours). Le dernier reçoit le reste :
- * la somme des parts égale toujours `total`.
+ * Répartit `total` (au centime) proportionnellement à `weights` (poids négatifs
+ * comptés pour 0) ; poids tous nuls → proportionnellement à `fallback` (jours),
+ * puis au dernier si `fallback` est nul aussi. Méthode des plus grands restes
+ * (`distributeCents` sur des poids normalisés) : chaque part est l'arrondi le
+ * plus proche possible et la somme des parts égale toujours `total`.
  */
 export function allocateCents(total: number, weights: number[], fallback: number[]): number[] {
-  const base = weights.some((w) => w > 0) ? weights : fallback;
-  const sum = base.reduce((s, w) => s + w, 0);
-  if (base.length === 0) return [];
+  if (weights.length === 0) return [];
+  const positive = (list: number[]) => list.map((w) => (Number.isFinite(w) ? Math.max(0, w) : 0));
+  const w = positive(weights);
+  const base = w.some((x) => x > 0) ? w : positive(fallback);
+  const sum = base.reduce((acc, x) => acc + x, 0);
   if (sum <= 0) return base.map((_, i) => (i === base.length - 1 ? roundMoney(total) : 0));
-  let allocated = 0;
-  return base.map((w, i) => {
-    const value = i === base.length - 1 ? roundMoney(total - allocated) : roundMoney((total * w) / sum);
-    allocated = roundMoney(allocated + value);
-    return value;
-  });
+  return distributeCents(roundMoney(total), base.map((x) => x / sum));
 }
 
 /**
  * Part réglée (0..1) d'un appel de loyer, selon le lettrage existant des
  * paiements (décision de l'utilisateur du 17/12/2026, « deux colonnes ») :
  * montant recouvré (exigible net des avoirs émis − reste dû, règle unique
- * `invoiceNetDue` / `invoiceOutstanding`, base locataire) rapporté à
- * l'exigible net. Un paiement est affecté à l'appel qu'il règle et, s'il est
+ * `invoiceNetDue` / `invoiceOutstanding`, base bailleur) rapporté à
+ * l'exigible net. Base bailleur : pour un appel géré par un mandataire, le
+ * montant attendu est le net reversé (`expectedNetAmount`) quand il est
+ * renseigné, comme pour le passage de l'appel au statut payé — un relevé égal
+ * au net règle l'appel en entier. Paiements comptés à la date du jour (pas de
+ * date d'arrêté) : un règlement de 2027 sur un appel de 2026 est compté. Un paiement est affecté à l'appel qu'il règle et, s'il est
  * partiel, réparti au prorata des lignes de l'appel (loyer et provisions).
  * Exigible nul (appel entièrement crédité) → 0.
  */
 export function invoicePaidRatio(invoice: OutstandingInvoice): number {
-  const netDue = invoiceNetDue(invoice, { basis: "locataire" });
+  const netDue = invoiceNetDue(invoice, { basis: "bailleur" });
   // Montant absent ou nul (données partielles) : rien n'est compté comme réglé.
   if (!Number.isFinite(netDue) || netDue <= 0) return 0;
-  const ratio = (netDue - invoiceOutstanding(invoice, { basis: "locataire" })) / netDue;
+  const ratio = (netDue - invoiceOutstanding(invoice, { basis: "bailleur" })) / netDue;
   return Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
 }
 
