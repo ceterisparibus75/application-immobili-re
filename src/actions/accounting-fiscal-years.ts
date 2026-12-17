@@ -51,7 +51,7 @@ export type ExistingOpeningEntry = {
   piece: string | null;
   label: string;
   date: string;
-  /** Brouillon : supprimable depuis sa page de modification. Validée ou clôturée : à contre-passer dans le journal AN. */
+  /** Brouillon : supprimable depuis sa page de modification. Validée ou clôturée : non supprimable. */
   draft: boolean;
   /** Brouillon : page de modification ; sinon grand livre (la page de modification ne charge que les brouillons). */
   href: string;
@@ -59,8 +59,10 @@ export type ExistingOpeningEntry = {
   note: string | null;
 };
 
-const VALIDATED_OPENING_ENTRY_NOTE =
-  "validée : non supprimable, à contre-passer dans le journal « À nouveaux » avec l'expert-comptable";
+// Mention neutre (relecture R19) : la consigne porte sur les soldes par compte
+// à ramener à zéro, pas sur chaque écriture — après une contre-passation
+// partielle, « contre-passer chaque écriture » recréerait un solde.
+const VALIDATED_OPENING_ENTRY_NOTE = "validée : non supprimable";
 
 const EXISTING_OPENING_ENTRIES_SHOWN = 10;
 
@@ -428,30 +430,27 @@ export async function generateOpeningEntries(
         const draftCount =
           (await tx.journalEntry.count({ where: { ...openingWhere, status: "BROUILLON" } })) ??
           foreignEntries.filter((entry) => entry.status === "BROUILLON").length;
-        let residual: OpeningResidual[] = [];
-        if (draftCount === 0) {
-          const sums = await tx.journalEntryLine.groupBy({
-            by: ["accountId"],
-            where: { journalEntry: openingWhere },
-            _sum: { debit: true, credit: true },
-          });
-          const net = new Map<string, number>();
-          for (const row of sums ?? []) {
-            const cents = toCents(row._sum.debit ?? 0) - toCents(row._sum.credit ?? 0);
-            if (cents !== 0) net.set(row.accountId, cents);
-          }
-          if (net.size > 0) {
-            const accounts = await tx.accountingAccount.findMany({
-              where: { societyId, id: { in: [...net.keys()] } },
-              select: { id: true, code: true, label: true },
-            });
-            residual = (accounts ?? [])
-              .filter((account) => net.has(account.id))
-              .map((account) => ({ code: account.code, label: account.label, cents: net.get(account.id) ?? 0 }))
-              .sort((x, y) => x.code.localeCompare(y.code));
-            if (residual.length === 0) residual = [...net.values()].map((cents) => ({ code: "?", label: "compte inconnu", cents }));
-          }
+        // Solde net par compte des écritures NON brouillon (les brouillons
+        // sont à supprimer), additionné en centimes ligne par ligne comme le
+        // plan des à-nouveaux et les états annuels (relecture R19 : une somme
+        // en euros arrondie ensuite acceptait 0,005 + 0,005 contre 0,01).
+        const existingLines = await tx.journalEntryLine.findMany({
+          where: { journalEntry: { ...openingWhere, status: { not: "BROUILLON" } } },
+          select: { accountId: true, debit: true, credit: true, account: { select: { code: true, label: true } } },
+        });
+        const net = new Map<string, OpeningResidual>();
+        for (const row of existingLines ?? []) {
+          const current = net.get(row.accountId) ?? {
+            code: row.account?.code ?? "?",
+            label: row.account?.label ?? "compte inconnu",
+            cents: 0,
+          };
+          current.cents += toCents(row.debit) - toCents(row.credit);
+          net.set(row.accountId, current);
         }
+        const residual = [...net.values()]
+          .filter((account) => account.cents !== 0)
+          .sort((x, y) => x.code.localeCompare(y.code));
         if (draftCount > 0 || !openingEntriesCancelOut(residual)) {
           return {
             foreign: {
@@ -573,20 +572,22 @@ export async function generateOpeningEntries(
         .map((entry) => `${entry.date} « ${entry.piece ? `${entry.piece} — ` : ""}${entry.label} »${entry.note ? ` (${entry.note})` : ""}`)
         .join(" ; ");
       const more = total > entries.length ? ` ; et ${total - entries.length} autre(s)` : "";
-      const why =
-        draftCount > 0
-          ? `Les à-nouveaux ne sont pas générés, pour ne pas reprendre les soldes deux fois : parmi elles, ${draftCount} brouillon(s). `
-          : `Les à-nouveaux ne sont pas générés, pour ne pas reprendre les soldes deux fois : ces écritures ne s'annulent pas compte par compte ` +
-            `(solde restant : ${listOpeningResidual(residual)}). `;
+      const steps = [
+        draftCount > 0 ? `supprimez les ${draftCount} brouillon(s) (bouton « Supprimer »)` : null,
+        residual.length > 0
+          ? `ramenez à zéro, dans le journal « À nouveaux » de l'exercice ${target.year}, le solde de chacun de ces comptes ` +
+            `(écritures validées, solde restant : ${listOpeningResidual(residual)}), par une écriture qui reprend ces soldes ` +
+            `en sens inverse, avec l'expert-comptable`
+          : null,
+      ].filter(Boolean);
       return {
         success: false,
         error:
           `Le journal des à-nouveaux de l'exercice ${target.year} contient déjà ${total} écriture(s), saisie(s) ou importée(s) : ` +
-          `${list}${more}. ${why}` +
-          `Pour régénérer les à-nouveaux : supprimez les brouillons (bouton « Supprimer ») ; contre-passez chaque écriture validée ` +
-          `dans le journal « À nouveaux » de l'exercice ${target.year} (mêmes comptes, montants inversés, avec l'expert-comptable), ` +
-          `puis relancez la génération : elle est acceptée dès que les écritures de ce journal s'annulent compte par compte. ` +
-          `Une contre-passation passée dans un autre journal (opérations diverses par exemple) ne compte pas. ` +
+          `${list}${more}. Les à-nouveaux ne sont pas générés, pour ne pas reprendre les soldes deux fois. ` +
+          `Pour les régénérer : ${steps.join(" ; puis ")} ; puis relancez la génération : elle est acceptée dès que ce journal ` +
+          `ne contient plus de brouillon et que le solde de chaque compte y est nul. ` +
+          `Une écriture passée dans un autre journal (opérations diverses par exemple) ne compte pas. ` +
           `Pour garder la reprise existante, ne faites rien : les états annuels comparent ces écritures aux soldes de clôture ${target.year - 1}.`,
         existingOpeningEntries,
       };

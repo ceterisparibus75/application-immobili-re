@@ -36,6 +36,9 @@ const line = (code: string, amount: number): Line => ({ accountId: code, debit: 
 function matches(entry: Entry, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === "societyId") return true;
+    if (value && typeof value === "object" && "not" in value) {
+      return (entry as Record<string, unknown>)[key] !== (value as { not: unknown }).not;
+    }
     if (key === "OR") return (value as Record<string, unknown>[]).some((branch) => matches(entry, branch));
     if (value === null) return (entry as Record<string, unknown>)[key] == null;
     if (key === "entryDate" && value && typeof value === "object" && "gte" in value) {
@@ -83,9 +86,15 @@ beforeEach(() => {
     entries.push(row);
     return row;
   }) as never);
-  db.journalEntryLine.findMany.mockImplementation((async ({ where }: { where: { journalEntry: { entryDate: { gte: Date } } } }) => {
+  db.journalEntryLine.findMany.mockImplementation((async ({ where }: { where: { journalEntry: { entryDate?: { gte: Date }; journalType?: string } } }) => {
+    // Lignes des écritures AN existantes (contrôle « Accepter si annulées ») : filtre sur l'écriture.
+    if (where.journalEntry.journalType === "AN" && !where.journalEntry.entryDate) {
+      return entries
+        .filter((e) => matches(e, where.journalEntry))
+        .flatMap((e) => e.lines.create.map((l) => ({ ...l, account: accounts.find((a) => a.id === l.accountId) })));
+    }
     const rows =
-      where.journalEntry.entryDate.gte < fy(2025).endDate
+      where.journalEntry.entryDate && where.journalEntry.entryDate.gte < fy(2025).endDate
         ? source.map((l) => ({ ...l, journalEntry: { journalType: "OD" } }))
         : entries.flatMap((e) => e.lines.create.map((l) => ({ ...l, journalEntry: { journalType: e.journalType } })));
     return rows.map((r) => ({ ...r, account: accounts.find((a) => a.id === r.accountId) }));
@@ -334,7 +343,7 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
 
     expect(op.success).toBe(false);
     expect(op.error).toContain("contient déjà 1 écriture(s), saisie(s) ou importée(s) : 01/01/2026 « AN-2026 — À-nouveaux 2026 »");
-    expect(op.error).toContain("supprimez les brouillons");
+    expect(op.error).toMatch(/supprimez les \d+ brouillon\(s\)/);
     expect(op.error).toContain("Pour garder la reprise existante, ne faites rien");
     expect((op as { existingOpeningEntries?: Array<{ href: string }> }).existingOpeningEntries?.[0].href).toMatch(
       /^\/comptabilite\/ecritures\/e0\/modifier$/
@@ -404,13 +413,13 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
         id: "val",
         draft: false,
         href: "/comptabilite/grand-livre",
-        note: "validée : non supprimable, à contre-passer dans le journal « À nouveaux » avec l'expert-comptable",
+        note: "validée : non supprimable",
       }),
     ]);
     expect(op.error).toContain(
-      "« AN-OLD — Reprise validée » (validée : non supprimable, à contre-passer dans le journal « À nouveaux » avec l'expert-comptable)"
+      "« AN-OLD — Reprise validée » (validée : non supprimable)"
     );
-    expect(op.error).toContain("parmi elles, 1 brouillon(s)");
+    expect(op.error).toContain("supprimez les 1 brouillon(s)");
   });
 
   it("génération concurrente : la seconde retrouve l'écriture de la première (référence interne vue avant le refus)", async () => {
@@ -491,9 +500,10 @@ describe("Décision du 17/12/2026 « Accepter si annulées » — écritures AN 
     const op = await generateOpeningEntries(SOCIETY, "2025");
 
     expect(op.success).toBe(false);
-    expect(op.error).toContain("ces écritures ne s'annulent pas compte par compte");
+    expect(op.error).toContain("le solde de chacun de ces comptes");
     expect(op.error).toMatch(/solde restant : 101000 Compte 101000 \(1\s000,00 € créditeur\) ; 512000 Compte 512000 \(1\s000,00 € débiteur\)/);
-    expect(op.error).toContain("contre-passez chaque écriture validée dans le journal « À nouveaux » de l'exercice 2026");
+    expect(op.error).toContain("ramenez à zéro, dans le journal « À nouveaux » de l'exercice 2026");
+    expect(op.error).not.toContain("contre-passez chaque écriture");
     expect(entries).toHaveLength(2);
   });
 
@@ -504,8 +514,8 @@ describe("Décision du 17/12/2026 « Accepter si annulées » — écritures AN 
 
     expect(op.success).toBe(false);
     expect(op.error).toContain("contient déjà 1 écriture(s)");
-    expect(op.error).toContain("ne s'annulent pas compte par compte");
-    expect(op.error).toContain("Une contre-passation passée dans un autre journal (opérations diverses par exemple) ne compte pas");
+    expect(op.error).toMatch(/solde restant : 101000 Compte 101000 \(7\s000,00 € créditeur\) ; 512000 Compte 512000 \(7\s000,00 € débiteur\)/);
+    expect(op.error).toContain("Une écriture passée dans un autre journal (opérations diverses par exemple) ne compte pas");
     expect(entries).toHaveLength(2);
   });
 
@@ -515,9 +525,28 @@ describe("Décision du 17/12/2026 « Accepter si annulées » — écritures AN 
     const op = await generateOpeningEntries(SOCIETY, "2025");
 
     expect(op.success).toBe(false);
-    expect(op.error).toContain("parmi elles, 1 brouillon(s)");
-    expect(op.error).toContain("supprimez les brouillons");
+    expect(op.error).toContain("supprimez les 1 brouillon(s)");
     expect(entries).toHaveLength(2);
+  });
+
+  it("soldes additionnés en centimes ligne par ligne : 0,005 + 0,005 face à 0,01 n'est pas nul → refus", async () => {
+    entries.push({
+      id: "an-mill",
+      journalType: "AN",
+      status: "VALIDEE",
+      fiscalYearId: "2026",
+      piece: "AN-MILL",
+      entryDate: new Date("2026-01-01"),
+      label: "Reprise au millième",
+      lines: { create: [line("512000", 0.005), line("512000", 0.005), line("101000", -0.01)] },
+    });
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("512000 Compte 512000 (0,02 € débiteur)");
+    expect(op.error).toContain("101000 Compte 101000 (0,01 € créditeur)");
+    expect(entries).toHaveLength(1);
   });
 
   it("générations concurrentes après contre-passation : une seule écriture créée, la seconde la retrouve", async () => {
