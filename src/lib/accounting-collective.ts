@@ -155,7 +155,8 @@ export function storedAccountType(
     return { type: collectiveAccountClass(collectiveAccountCode) ?? "AUX", corrected: false };
   }
   const provided = (providedType ?? "").trim().charAt(0);
-  return { type: trimmed[0], corrected: provided !== "" && provided !== trimmed[0] };
+  // Seule une classe chiffrée contraire est signalée (« Actif » ou vide : rien).
+  return { type: trimmed[0], corrected: /^[1-9]$/.test(provided) && provided !== trimmed[0] };
 }
 
 /**

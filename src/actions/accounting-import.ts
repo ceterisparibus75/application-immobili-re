@@ -89,6 +89,7 @@ export async function bulkImportAccounts(
     let imported = 0;
     let skipped = 0;
     const warnings: string[] = [];
+    let correctedCount = 0;
 
     for (const account of accounts) {
       const code = account.code.trim().slice(0, 10);
@@ -122,6 +123,7 @@ export async function bulkImportAccounts(
           },
         });
         imported++;
+        if (corrected) correctedCount++;
         if (corrected && warnings.length < 50) {
           warnings.push(
             `${code} : classe « ${account.type.trim().charAt(0)} » du fichier remplacée par ${type} (premier chiffre du numéro de compte)`
@@ -136,8 +138,12 @@ export async function bulkImportAccounts(
       action: "CREATE",
       entity: "AccountingAccount",
       entityId: societyId,
-      details: { action: "BULK_IMPORT", imported, skipped, correctedClasses: warnings.length },
+      // Nombre total de classes corrigées (la liste affichée s'arrête à 50).
+      details: { action: "BULK_IMPORT", imported, skipped, correctedClasses: correctedCount },
     });
+    if (correctedCount > warnings.length) {
+      warnings.push(`… et ${correctedCount - warnings.length} autre(s) classe(s) corrigée(s)`);
+    }
 
     revalidatePath("/comptabilite");
     return { success: true, data: { imported, skipped, warnings } };

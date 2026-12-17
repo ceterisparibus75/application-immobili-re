@@ -11,12 +11,18 @@
 // - Classes 6 et 7 : résultat, reporté sur 120000 (bénéfice) ou 129000 (perte).
 // - Classes 1 à 5 et « BILAN » (auxiliaire de nature ACTIF / PASSIF) : solde
 //   reporté compte par compte.
-// - Toute autre classe (auxiliaire sans collectif ni classe connue, classes 8
-//   et 9) au solde non nul : AUCUNE règle de report. La génération est
+// - Auxiliaire sans collectif valide (quelles que soient sa classe stockée et
+//   sa nature), classes 8 et 9, toute autre classe, au solde non nul : AUCUNE
+//   règle de report. La génération est
 //   bloquée avec la liste des comptes (A560 : LOC001 et FOU001, soldes opposés
 //   de 850 €, disparaissaient sans déséquilibrer le bilan).
 
-import { statementAccountClass, type AccountClassInput } from "@/lib/accounting-collective";
+import {
+  collectiveAccountClass,
+  isAuxiliaryAccountCode,
+  statementAccountClass,
+  type AccountClassInput,
+} from "@/lib/accounting-collective";
 
 export const OPENING_PROFIT_ACCOUNT = { code: "120000", label: "Résultat de l'exercice (bénéfice)" } as const;
 export const OPENING_LOSS_ACCOUNT = { code: "129000", label: "Résultat de l'exercice (perte)" } as const;
@@ -30,8 +36,16 @@ export type OpeningAccountBalance = AccountClassInput & {
 
 export type OpeningRule = "RESULTAT" | "REPORT" | null;
 
-/** Règle de report d'un compte selon le critère unique de classe. */
+/**
+ * Règle de report d'un compte selon le critère unique de classe. Compte
+ * auxiliaire SANS collectif valide : aucune règle, quelles que soient sa
+ * classe stockée et sa nature (relecture A560, scénario G : LOC001 et FOU001
+ * de classe « 6 », héritée de l'ancien import du plan, étaient portés au
+ * résultat et leurs soldes disparaissaient sans bruit). Seul le rattachement à
+ * un collectif décide de son report.
+ */
 export function openingRule(account: AccountClassInput): OpeningRule {
+  if (isAuxiliaryAccountCode(account.code) && !collectiveAccountClass(account.collectiveAccountCode)) return null;
   const classe = statementAccountClass(account);
   if (classe === "6" || classe === "7") return "RESULTAT";
   if (classe === "BILAN" || (classe !== null && ["1", "2", "3", "4", "5"].includes(classe))) return "REPORT";
@@ -126,17 +140,27 @@ function describeBalance(cents: number): string {
   return `${EUROS.format(Math.abs(cents) / 100)} € ${cents > 0 ? "débiteur" : "créditeur"}`;
 }
 
-/** Message de blocage : comptes non soldés sans règle de report (A560). */
-export function formatAccountsWithoutOpeningRule(accounts: ReadonlyArray<OpeningAccountBalance>, sourceYear: number): string {
+/** Liste « code intitulé (solde) » des comptes sans règle de report, 20 au plus puis le nombre restant. */
+export function listAccountsWithoutOpeningRule(accounts: ReadonlyArray<OpeningAccountBalance>): string {
   const list = accounts
     .slice(0, 20)
     .map((account) => `${account.code.trim()} ${account.label} (${describeBalance(account.balanceCents)})`)
     .join(" ; ");
-  const more = accounts.length > 20 ? ` ; et ${accounts.length - 20} autre(s)` : "";
+  return accounts.length > 20 ? `${list} ; et ${accounts.length - 20} autre(s)` : list;
+}
+
+/** Message de blocage : comptes non soldés sans règle de report (A560). */
+export function formatAccountsWithoutOpeningRule(accounts: ReadonlyArray<OpeningAccountBalance>, sourceYear: number): string {
+  const hasAuxiliary = accounts.some((account) => isAuxiliaryAccountCode(account.code));
+  const hasNumbered = accounts.some((account) => !isAuxiliaryAccountCode(account.code));
+  const remedies = [
+    hasAuxiliary
+      ? "Rattachez chaque compte auxiliaire à un compte collectif (Comptabilité › Plan comptable › « Compte collectif »), puis relancez la génération."
+      : null,
+    hasNumbered ? `Un compte de classe 8 ou 9 doit être soldé dans l'exercice ${sourceYear}.` : null,
+  ].filter(Boolean);
   return (
     `À-nouveaux non générés : ${accounts.length} compte(s) non soldé(s) à la clôture de l'exercice ${sourceYear} ` +
-    `n'ont pas de règle de report — ${list}${more}. Rattachez chaque compte auxiliaire à un compte collectif ` +
-    `(Comptabilité › Plan comptable › « Compte collectif »), puis relancez la génération. Un compte de classe 8 ou 9 ` +
-    `doit être soldé dans l'exercice ${sourceYear}.`
+    `n'ont pas de règle de report — ${listAccountsWithoutOpeningRule(accounts)}. ${remedies.join(" ")}`
   );
 }

@@ -14,7 +14,7 @@ import { toast } from "sonner";
 import { collectiveAccountOptions, isAuxiliaryAccountCode, suggestCollectiveAccount } from "@/lib/accounting-collective";
 import { CollectiveAccountSelect } from "../../_components/collective-account-select";
 
-type ParsedAccount = { code: string; label: string; type: string };
+type ParsedAccount = { code: string; label: string; type: string; fileType?: string | null };
 
 const CLASS_LABELS: Record<string, string> = {
   "1": "Capitaux", "2": "Immobilisations", "3": "Stocks",
@@ -113,6 +113,9 @@ export default function ImporterPlanComptablePage() {
     if (!activeSociety?.id) return;
     const toImport = accounts
       .filter(a => selected.has(a.code))
+      // Classe lue dans le fichier transmise telle quelle : l'import la remplace
+      // par celle du numéro et liste les corrections (relecture A560).
+      .map(({ fileType, ...a }) => ({ ...a, type: fileType ?? a.type }))
       .map(a => (isAuxiliaryAccountCode(a.code) ? { ...a, collectiveAccountCode: collectives[a.code] || null } : a));
     if (!toImport.length) { toast.error("Sélectionnez au moins un compte"); return; }
 
