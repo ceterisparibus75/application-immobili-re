@@ -11,8 +11,9 @@ export const metadata = { title: "Nettoyage « trop-perçu sur virement »" };
 export default async function TropPercuCleanupPage() {
   const result = await listOverpaymentAdjustments();
   const groups = result.success && result.data ? result.data : [];
-  const totalRows = groups.reduce((s, g) => s + g.count, 0);
-  const totalCredit = groups.reduce((s, g) => s + g.totalCredited, 0);
+  const totalRows = groups.reduce((s, g) => s + g.totalCount, 0);
+  const totalCredit = groups.reduce((s, g) => s + g.totalCreditedAll, 0);
+  const displayedRows = groups.reduce((s, g) => s + g.count, 0);
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -70,6 +71,13 @@ export default async function TropPercuCleanupPage() {
                 sur <span className="font-semibold">{groups.length}</span>{" "}
                 société{groups.length > 1 ? "s" : ""} — crédit total à retirer :{" "}
                 <span className="font-semibold">{formatCurrency(totalCredit)}</span>
+                {displayedRows < totalRows && (
+                  <p className="mt-1 text-muted-foreground">
+                    {displayedRows} ligne{displayedRows > 1 ? "s" : ""} affichée{displayedRows > 1 ? "s" : ""} sur{" "}
+                    {totalRows} : seules les lignes affichées peuvent être supprimées ; les
+                    suivantes apparaîtront au rechargement de la page.
+                  </p>
+                )}
               </div>
             </CardContent>
           </Card>
@@ -81,6 +89,7 @@ export default async function TropPercuCleanupPage() {
               societyName={g.societyName}
               count={g.count}
               totalCredited={g.totalCredited}
+              totalCount={g.totalCount}
               adjustments={g.adjustments.map((a) => ({
                 id: a.id,
                 tenantId: a.tenantId,
