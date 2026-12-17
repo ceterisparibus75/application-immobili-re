@@ -82,6 +82,8 @@ type DocumentItem = {
   } | null;
   tenant: { id: string; firstName: string | null; lastName: string | null; companyName: string | null; entityType: string } | null;
 };
+/** `quiet` : relecture de fond (suivi d'une lecture IA), échec signalé par l'appelant. */
+type RefreshOptions = { quiet?: boolean };
 type SortKey = "fileName" | "fileSize" | "expiresAt" | "createdAt";
 type ExpirationFilter = "all" | "expired" | "expiring";
 
@@ -571,10 +573,15 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
   // fiche est relue (recatégorisation groupée, dépôt de version…), un formulaire
   // non modifié reprend les valeurs à jour ; un formulaire modifié garde la saisie,
   // l'écran le signale et seuls les champs changés par l'utilisateur sont envoyés.
+  // Revue R15 : `reference` = dernières valeurs connues du serveur (fiche relue OU
+  // enregistrement réussi, même si la relecture qui suit échoue) ; seuls les champs
+  // modifiés partent, avec leur valeur de référence pour le contrôle de concurrence.
   const docValues = editValuesOf(doc);
   const [syncedValues, setSyncedValues] = useState<EditValues>(docValues);
+  const [reference, setReference] = useState<EditValues>(docValues);
   if (!sameEditValues(syncedValues, docValues)) {
     setSyncedValues(docValues);
+    setReference(docValues);
     if (!dirty) {
       setBaseline(docValues);
       setCategory(docValues.category);
@@ -583,7 +590,7 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
       setUserTags(docValues.userTags);
     }
   }
-  const changedUnderneath = dirty && !sameEditValues(baseline, docValues);
+  const changedUnderneath = dirty && !sameEditValues(baseline, reference);
   useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
   useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
@@ -599,17 +606,25 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
   const removeTag = useCallback((tag: string) => setUserTags(prev => prev.filter(t => t !== tag)), []);
 
   const handleSave = async () => {
-    // Champ non touché par l'utilisateur → valeur à jour de la fiche.
-    const values: EditValues = {
-      category: category !== baseline.category ? category : docValues.category,
-      description: description !== baseline.description ? description : docValues.description,
-      expiresAt: expiresAt !== baseline.expiresAt ? expiresAt : docValues.expiresAt,
-      userTags: !sameEditValues({ ...baseline, userTags }, baseline) ? userTags : docValues.userTags,
-    };
+    // Champs modifiés par l'utilisateur (par rapport à sa base de saisie) : eux seuls partent.
+    const changes: Partial<EditValues> = {};
+    if (category !== baseline.category) changes.category = category;
+    if (description !== baseline.description) changes.description = description;
+    if (expiresAt !== baseline.expiresAt) changes.expiresAt = expiresAt;
+    if (!sameEditValues({ ...baseline, userTags }, baseline)) changes.userTags = userTags;
+    const keys = Object.keys(changes) as Array<keyof EditValues>;
+    if (keys.length === 0) { setError(null); return; }
+    const toInput = (v: Partial<EditValues>) => ({
+      ...(v.category !== undefined ? { category: v.category } : {}),
+      ...(v.description !== undefined ? { description: v.description || null } : {}),
+      ...(v.expiresAt !== undefined ? { expiresAt: v.expiresAt || null } : {}),
+      ...(v.userTags !== undefined ? { userTags: v.userTags } : {}),
+    });
+    const expected = Object.fromEntries(keys.map(k => [k, reference[k]])) as Partial<EditValues>;
     setSaving(true); setError(null);
-    const result = await updateDocument(societyId, documentId, {
-      category: values.category, description: values.description || null, expiresAt: values.expiresAt || null, userTags: values.userTags,
-    }).catch(() => ({ success: false as const, error: "Erreur lors de la mise à jour" }));
+    const result = await updateDocument(societyId, documentId, { ...toInput(changes), expected: toInput(expected) })
+      .catch(() => ({ success: false as const, error: "Erreur lors de la mise à jour" }));
+    const values: EditValues = { ...reference, ...changes };
     // Réponse tardive : la fiche a changé entre-temps, rien à afficher ici.
     if (!mounted.current) {
       if (result.success) onSuccess();
@@ -617,6 +632,8 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
     }
     setSaving(false);
     if (result.success) {
+      // Valeurs enregistrées = valeurs à jour, même si la relecture qui suit échoue.
+      setReference(values);
       setBaseline(values);
       setCategory(values.category); setDescription(values.description); setExpiresAt(values.expiresAt); setUserTags(values.userTags);
       onSuccess();
@@ -674,7 +691,7 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
  * échoue, le dépôt reste acquis : message et bouton « Actualiser », sans
  * second dépôt.
  */
-function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; societyId: string; onRefresh: () => Promise<boolean> }) {
+function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; societyId: string; onRefresh: (options?: RefreshOptions) => Promise<boolean> }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [refreshFailed, setRefreshFailed] = useState(false);
@@ -883,7 +900,7 @@ function BulkDataroomPickerDialog({ open, onOpenChange, docIds, societyId, datar
 function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDirtyChange }: {
   doc: DocumentItem; societyId: string;
   datarooms: { id: string; name: string }[];
-  onClose: () => void; onRefresh: () => Promise<boolean>;
+  onClose: () => void; onRefresh: (options?: RefreshOptions) => Promise<boolean>;
   onEditDirtyChange?: (dirty: boolean) => void;
 }) {
   const [tab, setTab] = useState<"preview" | "versions" | "ai" | "chat" | "info" | "edit">("preview");
@@ -913,7 +930,8 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
     aiCategory: isOriginalFile ? (doc.aiCategory ?? null) : null,
     aiStatus: result ? "done" : reading.aiStatus,
   };
-  const hasAnalysis = display.aiStatus === "done" && display.aiTags.length > 0;
+  // A597 : un résumé sans étiquette est une lecture valable, affichée telle quelle.
+  const hasAnalysis = display.aiStatus === "done" && (Boolean(display.aiSummary) || display.aiTags.length > 0);
   // Document d'origine en erreur : la relance passe par « Relancer la lecture » (AiReadingError).
   const readingFailed = !analyzing && display.aiStatus === "error" && isOriginalFile;
   // Version en erreur (lecture automatique échouée, quota atteint…) : message, et le
@@ -928,13 +946,23 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
 
   // Lecture automatique en cours : la fiche se relit toutes les 15 s (8 fois au
   // plus) pour afficher le résultat ou l'échec sans recharger la page.
-  const pendingPolls = useRef(0);
+  // Revue R15 : le compteur repart à zéro pour chaque nouvelle version affichée, et
+  // un échec de relecture n'est signalé qu'une fois par suivi.
+  const pendingPolls = useRef({ fileId: analyzedFile.id, count: 0, failureShown: false });
   useEffect(() => {
     if (!readingPending || analyzing) return;
-    const timer = setInterval(() => {
-      if (pendingPolls.current >= 8) { clearInterval(timer); return; }
-      pendingPolls.current += 1;
-      void onRefresh();
+    if (pendingPolls.current.fileId !== analyzedFile.id) {
+      pendingPolls.current = { fileId: analyzedFile.id, count: 0, failureShown: false };
+    }
+    const timer = setInterval(async () => {
+      const poll = pendingPolls.current;
+      if (poll.count >= 8) { clearInterval(timer); return; }
+      poll.count += 1;
+      const ok = await onRefresh({ quiet: true });
+      if (!ok && !poll.failureShown && mounted.current) {
+        poll.failureShown = true;
+        toast.error("La fiche n'a pas pu être actualisée pendant la lecture automatique. Rechargez la page pour voir le résultat.");
+      }
     }, 15_000);
     return () => clearInterval(timer);
   }, [readingPending, analyzing, analyzedFile.id, onRefresh]);
@@ -1212,28 +1240,30 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
   const [bulkDataroomOpen, setBulkDataroomOpen] = useState(false);
   // Recherche dans le contenu (texte extrait) : sur le serveur, après 300 ms sans
   // frappe ; une réponse dépassée par une nouvelle saisie est ignorée.
-  const [contentResult, setContentResult] = useState<{ q: string; ids: Set<string> | null; error: string | null } | null>(null);
+  const [contentResult, setContentResult] = useState<{ q: string; ids: Set<string> | null; limited: boolean; error: string | null } | null>(null);
   const contentQuery = search.trim();
   const contentActive = contentQuery.length >= 2;
   const contentDone = contentActive && contentResult?.q === contentQuery;
   const contentLoading = contentActive && !contentDone;
   const contentIds = contentDone ? contentResult!.ids : null;
   const contentError = contentDone ? contentResult!.error : null;
+  const contentLimited = contentDone && contentResult!.limited;
   useEffect(() => {
     if (!contentActive) return;
     const controller = new AbortController();
     const timer = setTimeout(async () => {
       try {
-        const params = new URLSearchParams({ q: contentQuery });
+        // Mode « contenu seul » (revue R15) : identifiants des documents dont le texte extrait correspond.
+        const params = new URLSearchParams({ q: contentQuery, mode: "contenu" });
         if (tenantId) params.set("tenantId", tenantId);
         const res = await fetch(`/api/documents/search?${params.toString()}`, { signal: controller.signal });
-        const body = await res.json().catch(() => null) as { documents?: { id: string }[]; error?: string } | null;
+        const body = await res.json().catch(() => null) as { ids?: string[]; limited?: boolean; error?: string } | null;
         if (controller.signal.aborted) return;
-        if (!res.ok || !Array.isArray(body?.documents)) throw new Error(body?.error ?? `erreur ${res.status}`);
-        setContentResult({ q: contentQuery, ids: new Set(body.documents.map(d => d.id)), error: null });
+        if (!res.ok || !Array.isArray(body?.ids)) throw new Error(body?.error ?? `erreur ${res.status}`);
+        setContentResult({ q: contentQuery, ids: new Set(body.ids), limited: body.limited === true, error: null });
       } catch (error) {
         if (controller.signal.aborted) return;
-        setContentResult({ q: contentQuery, ids: null, error: error instanceof Error ? error.message : "erreur inconnue" });
+        setContentResult({ q: contentQuery, ids: null, limited: false, error: error instanceof Error ? error.message : "erreur inconnue" });
       }
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
@@ -1251,17 +1281,17 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
    * (A548 : l'ancien appel visait `GET /api/documents`, route inexistante, et
    * l'échec passait inaperçu). Renvoie false en cas d'échec, signalé à l'écran.
    */
-  const refresh = useCallback(async (): Promise<boolean> => {
+  const refresh = useCallback(async (options: RefreshOptions = {}): Promise<boolean> => {
     try {
       const res = await reloadDocuments(societyId, tenantId ? { tenantId } : undefined);
       if (!res.success || !Array.isArray(res.data)) {
-        toast.error(`La liste des documents n'a pas pu être actualisée : ${res.error ?? "réponse inattendue"}`);
+        if (!options.quiet) toast.error(`La liste des documents n'a pas pu être actualisée : ${res.error ?? "réponse inattendue"}`);
         return false;
       }
       setDocuments(res.data as DocumentItem[]);
       return true;
     } catch {
-      toast.error("La liste des documents n'a pas pu être actualisée. Rechargez la page.");
+      if (!options.quiet) toast.error("La liste des documents n'a pas pu être actualisée. Rechargez la page.");
       return false;
     }
   }, [societyId, tenantId]);
@@ -1447,6 +1477,11 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
           </div>
         )}
 
+        {contentLimited && (
+          <p role="status" className="px-4 py-2 border-b text-xs text-warning bg-warning-soft">
+            Résultats limités dans le contenu des documents : affinez la recherche.
+          </p>
+        )}
         {contentError && (
           <p role="alert" className="px-4 py-2 border-b text-xs text-destructive bg-destructive/10">
             La recherche dans le contenu des documents n&apos;a pas abouti ({contentError}). Les résultats affichés portent seulement sur le nom, la description, les étiquettes et le résumé IA.

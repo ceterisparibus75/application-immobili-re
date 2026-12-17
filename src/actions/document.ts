@@ -11,18 +11,58 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { isSocietyStoragePath, storageViewUrl } from "@/lib/society-storage-path";
 import { aiReadingResetData } from "@/lib/document-ai-retry";
 import { DOCUMENT_AI_READING_FAILED, runDocumentAiReading } from "@/lib/document-ai-reading";
-import { scheduleDocumentAiReading } from "@/lib/document-ai-trigger";
-import { isAiSupportedDocumentMimeType } from "@/lib/document-upload-security";
 
-const updateDocumentSchema = z.object({
-  category: z.string().min(1, "Catégorie requise"),
+const documentEditFieldsSchema = z.object({
+  category: z.string().min(1, "Catégorie requise").optional(),
   description: z.string().max(500, "Description trop longue").optional().nullable(),
   expiresAt: z.string().optional().nullable(),
   userTags: z.array(z.string().max(50)).max(20).optional(),
 });
+
+const updateDocumentSchema = documentEditFieldsSchema.extend({
+  /**
+   * Contrôle de concurrence facultatif (revue R15) : valeurs que l'écran tenait
+   * pour à jour, pour chaque champ envoyé. Si l'un d'eux a changé en base
+   * entre-temps (autre utilisateur, recatégorisation groupée…), rien n'est écrit.
+   */
+  expected: documentEditFieldsSchema.optional(),
+});
+
+type DocumentEditInput = z.infer<typeof documentEditFieldsSchema>;
+
+const DOCUMENT_EDIT_FIELD_LABELS: Record<keyof DocumentEditInput, string> = {
+  category: "catégorie",
+  description: "description",
+  expiresAt: "date d'expiration",
+  userTags: "tags",
+};
+
+/** Valeurs Prisma des seuls champs fournis (mise à jour partielle). */
+function documentEditData(fields: DocumentEditInput) {
+  const data: { category?: string; description?: string | null; expiresAt?: Date | null; userTags?: string[] } = {};
+  if (fields.category !== undefined) data.category = fields.category;
+  if (fields.description !== undefined) data.description = fields.description || null;
+  if (fields.expiresAt !== undefined) data.expiresAt = fields.expiresAt ? new Date(fields.expiresAt) : null;
+  if (fields.userTags !== undefined) data.userTags = fields.userTags;
+  return data;
+}
+
+/** Conditions d'écriture : chaque valeur attendue doit être encore celle de la base. */
+function documentExpectedWhere(expected: DocumentEditInput | undefined) {
+  if (!expected) return {};
+  const values = documentEditData(expected);
+  return {
+    ...(values.category !== undefined ? { category: values.category } : {}),
+    // Description vide : NULL ou chaîne vide selon l'historique de la ligne.
+    ...(values.description !== undefined
+      ? values.description === null ? { AND: [{ OR: [{ description: null }, { description: "" }] }] } : { description: values.description }
+      : {}),
+    ...(values.expiresAt !== undefined ? { expiresAt: values.expiresAt } : {}),
+    ...(values.userTags !== undefined ? { userTags: { equals: values.userTags } } : {}),
+  };
+}
 
 type DocumentListFilters = {
   buildingId?: string;
@@ -103,29 +143,40 @@ async function findSocietyDocuments(societyId: string, filters?: DocumentListFil
 export async function updateDocument(
   societyId: string,
   documentId: string,
-  input: { category: string; description?: string | null; expiresAt?: string | null; userTags?: string[] }
-): Promise<ActionResult> {
+  input: DocumentEditInput & { expected?: DocumentEditInput }
+): Promise<ActionResult<{ conflict?: true }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
     const parsed = updateDocumentSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
+    // Mise à jour partielle (revue R15) : seuls les champs fournis sont écrits.
+    const { expected, ...fields } = parsed.data;
+    const data = documentEditData(fields);
+    if (Object.keys(data).length === 0) return { success: false, error: "Aucune modification à enregistrer" };
 
     const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null } });
     if (!doc) return { success: false, error: "Document introuvable" };
 
-    // Écriture conditionnée à la société et à l'absence de suppression (revue R13) :
-    // un document supprimé entre la lecture et l'écriture n'est pas modifié.
+    // Écriture conditionnée à la société, à l'absence de suppression (revue R13)
+    // et, si fournies, aux valeurs attendues (revue R15) : un seul ordre SQL.
     const written = await prisma.document.updateMany({
-      where: { id: documentId, societyId, deletedAt: null },
-      data: {
-        category: parsed.data.category,
-        description: parsed.data.description ?? null,
-        expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
-        userTags: parsed.data.userTags ?? [],
-      },
+      where: { id: documentId, societyId, deletedAt: null, ...documentExpectedWhere(expected) },
+      data,
     });
-    if (written.count === 0) return { success: false, error: "Document introuvable" };
+    if (written.count === 0) {
+      const current = expected
+        ? await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null } })
+        : null;
+      if (!current) return { success: false, error: "Document introuvable" };
+      const changed = (Object.keys(documentEditData(expected!)) as Array<keyof DocumentEditInput>)
+        .map((key) => DOCUMENT_EDIT_FIELD_LABELS[key]);
+      return {
+        success: false,
+        data: { conflict: true },
+        error: `Ce document a été modifié par ailleurs depuis l'ouverture de la fiche (champs concernés : ${changed.join(", ")}). Rien n'a été enregistré : rechargez la page pour voir les valeurs à jour, puis refaites votre modification.`,
+      };
+    }
 
     await createAuditLog({
       societyId,
@@ -133,7 +184,7 @@ export async function updateDocument(
       action: "UPDATE",
       entity: "Document",
       entityId: documentId,
-      details: { category: parsed.data.category, description: parsed.data.description, userTags: parsed.data.userTags },
+      details: { ...fields },
     });
 
     revalidatePath("/documents");
@@ -175,73 +226,6 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[deleteDocument]", error);
     return { success: false, error: "Erreur lors de la suppression" };
-  }
-}
-
-export async function createDocumentVersion(
-  societyId: string,
-  parentDocumentId: string,
-  // fileUrl : ignoré (dérivé de storagePath), conservé pour compatibilité d'appel.
-  input: { fileName: string; fileUrl?: string; storagePath: string; fileSize?: number; mimeType?: string }
-): Promise<ActionResult<{ id: string; versionNumber: number }>> {
-  try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-
-    // Le fichier doit avoir été déposé sous documents/<societyId>/… ; l'URL est
-    // dérivée du chemin (jamais reprise du client) et passe par le contrôle
-    // d'accès de /api/storage/view.
-    if (!isSocietyStoragePath(input.storagePath, "documents", societyId)) {
-      return { success: false, error: "Chemin de fichier invalide" };
-    }
-    const fileUrl = storageViewUrl(input.storagePath);
-
-    const parent = await prisma.document.findFirst({
-      where: { id: parentDocumentId, societyId, deletedAt: null, versionOf: null },
-      include: { versions: { orderBy: { versionNumber: "desc" }, take: 1 } },
-    });
-    if (!parent) return { success: false, error: "Document parent introuvable" };
-
-    const latestVersion = parent.versions[0]?.versionNumber ?? parent.versionNumber;
-    const nextVersion = latestVersion + 1;
-
-    const version = await prisma.document.create({
-      data: {
-        societyId,
-        versionOf: parentDocumentId,
-        versionNumber: nextVersion,
-        fileName: input.fileName,
-        fileUrl,
-        storagePath: input.storagePath,
-        fileSize: input.fileSize ?? null,
-        mimeType: input.mimeType ?? null,
-        category: parent.category,
-        description: parent.description,
-        buildingId: parent.buildingId,
-        lotId: parent.lotId,
-        leaseId: parent.leaseId,
-        tenantId: parent.tenantId,
-        aiStatus: isAiSupportedDocumentMimeType(input.mimeType) ? "pending" : null,
-      },
-    });
-    // Analyse automatique de chaque nouvelle version (décision du 16/12/2026).
-    if (version.aiStatus === "pending") scheduleDocumentAiReading(version.id, "createDocumentVersion.analyze");
-
-    await createAuditLog({
-      societyId,
-      userId: context.userId,
-      action: "CREATE",
-      entity: "Document",
-      entityId: version.id,
-      details: { type: "version", parentId: parentDocumentId, versionNumber: nextVersion, fileName: input.fileName },
-    });
-
-    revalidatePath("/documents");
-    return { success: true, data: { id: version.id, versionNumber: nextVersion } };
-  } catch (error) {
-    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
-    if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[createDocumentVersion]", error);
-    return { success: false, error: "Erreur lors de la création de la version" };
   }
 }
 
@@ -341,11 +325,13 @@ export async function getExpiringDocuments(societyId: string, days = 30) {
   const [expired, expiringSoon] = await Promise.all([
     prisma.document.findMany({
       where: { societyId, deletedAt: null, versionOf: null, expiresAt: { lt: now } },
+      omit: { fullText: true, aiMetadata: true },
       include: { building: { select: { name: true } } },
       orderBy: { expiresAt: "asc" },
     }),
     prisma.document.findMany({
       where: { societyId, deletedAt: null, versionOf: null, expiresAt: { gte: now, lte: future } },
+      omit: { fullText: true, aiMetadata: true },
       include: { building: { select: { name: true } } },
       orderBy: { expiresAt: "asc" },
     }),

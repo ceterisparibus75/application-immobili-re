@@ -55,6 +55,16 @@ export function isAiReadingStalled(
 }
 
 /** Requête de sélection de la tâche horaire (arguments de `prisma.document.findMany`). */
+/**
+ * Documents dont la lecture IA a encore un objet (revue R15) : non supprimés, et,
+ * pour une version, document d'origine non supprimé. Partagé par la lecture
+ * (`runDocumentAiReading`) et la reprise horaire (`aiRetryCandidatesQuery`).
+ */
+export const DOCUMENT_AI_READABLE_WHERE = {
+  deletedAt: null,
+  OR: [{ versionOf: null }, { parentDocument: { deletedAt: null } }],
+};
+
 export function aiRetryCandidatesQuery(now: Date = new Date()) {
   const staleCutoff = aiPendingStaleCutoff(now);
   return {
@@ -71,7 +81,9 @@ export function aiRetryCandidatesQuery(now: Date = new Date()) {
       aiRetryCount: { lt: DOCUMENT_AI_MAX_ATTEMPTS },
       storagePath: { not: null },
       mimeType: { in: DOCUMENT_AI_RETRY_MIME_TYPES },
+      // Supprimé, ou version d'un document supprimé : plus de reprise (revue R15).
       deletedAt: null,
+      AND: [{ OR: DOCUMENT_AI_READABLE_WHERE.OR }],
     },
     orderBy: [{ aiRetryCount: "asc" as const }, { aiLastErrorAt: "asc" as const }, { id: "asc" as const }],
     select: { id: true },

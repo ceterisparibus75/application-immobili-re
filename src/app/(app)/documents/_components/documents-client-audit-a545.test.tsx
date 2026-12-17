@@ -103,10 +103,12 @@ describe("A545 — changer de fiche pendant une édition", () => {
 
     await click(button("Éditer"));
     expect((screen.getByPlaceholderText(/Description optionnelle/) as HTMLTextAreaElement).value).toBe("Second");
+    fireEvent.change(screen.getByPlaceholderText(/Description optionnelle/), { target: { value: "Saisie Beta" } });
     await click(button("Enregistrer"));
     expect(updateDocument).toHaveBeenCalledTimes(1);
     expect(vi.mocked(updateDocument).mock.calls[0][1]).toBe("b");
-    expect(vi.mocked(updateDocument).mock.calls[0][2]).toMatchObject({ description: "Second", category: "autre", userTags: [], expiresAt: null });
+    // Mise à jour partielle (revue R15) : seule la description saisie part, rien de Alpha.
+    expect(vi.mocked(updateDocument).mock.calls[0][2]).toEqual({ description: "Saisie Beta", expected: { description: "Second" } });
   });
 
   it("refus d'abandonner : on reste sur Alpha et l'écriture réelle vise Alpha", async () => {

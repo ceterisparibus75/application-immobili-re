@@ -101,14 +101,14 @@ describe("Recherche dans le contenu sur le serveur", () => {
   afterEach(() => { vi.useRealTimers(); });
 
   it("après 300 ms sans frappe, une seule requête (filtre locataire de la page), indicateur pendant l'attente", async () => {
-    net.mockResolvedValue({ ok: true, json: async () => ({ documents: [{ id: "a" }] }) });
+    net.mockResolvedValue({ ok: true, json: async () => ({ ids: ["a"], limited: false }) });
     renderList({ tenantId: "t1" });
     typeSearch("lo"); typeSearch("loy"); typeSearch("loyer");
     expect(screen.getByRole("status", { name: /Recherche dans le contenu/ })).toBeTruthy();
     await act(async () => { await vi.advanceTimersByTimeAsync(299); });
     expect(searchCalls()).toEqual([]);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(searchCalls()).toEqual(["/api/documents/search?q=loyer&tenantId=t1"]);
+    expect(searchCalls()).toEqual(["/api/documents/search?q=loyer&mode=contenu&tenantId=t1"]);
     expect(screen.queryByRole("status", { name: /Recherche dans le contenu/ })).toBeNull();
     // « loyer » n'est que dans le texte extrait d'Alpha : trouvé par le serveur.
     expect(screen.getByText("Alpha.pdf")).toBeTruthy();
@@ -127,13 +127,13 @@ describe("Recherche dans le contenu sur le serveur", () => {
   it("réponse d'une saisie dépassée : ignorée", async () => {
     let resolveFirst!: (v: unknown) => void;
     net.mockImplementationOnce(() => new Promise((r) => { resolveFirst = r; }))
-      .mockResolvedValueOnce({ ok: true, json: async () => ({ documents: [{ id: "b" }] }) });
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ids: ["b"], limited: false }) });
     renderList();
     typeSearch("loyer");
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     typeSearch("charges");
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
-    await act(async () => { resolveFirst({ ok: true, json: async () => ({ documents: [{ id: "a" }] }) }); });
+    await act(async () => { resolveFirst({ ok: true, json: async () => ({ ids: ["a"], limited: false }) }); });
     expect(screen.getByText("Beta.pdf")).toBeTruthy();
     expect(screen.queryByText("Alpha.pdf")).toBeNull();
   });
@@ -144,5 +144,13 @@ describe("Recherche dans le contenu sur le serveur", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
     expect(searchCalls()).toEqual([]);
     expect(screen.queryByRole("status", { name: /Recherche dans le contenu/ })).toBeNull();
+  });
+
+  it("limite atteinte : « résultats limités, affinez la recherche »", async () => {
+    net.mockResolvedValue({ ok: true, json: async () => ({ ids: ["a", "b"], limited: true }) });
+    renderList();
+    typeSearch("loyer");
+    await act(async () => { await vi.advanceTimersByTimeAsync(300); });
+    expect(screen.getByText(/Résultats limités dans le contenu des documents : affinez la recherche/)).toBeTruthy();
   });
 });
