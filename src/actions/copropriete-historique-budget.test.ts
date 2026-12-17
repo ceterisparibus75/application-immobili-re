@@ -170,8 +170,26 @@ describe("« Marquer comme tenue »", () => {
       Object.assign(ag, data);
       return { count: 1 };
     }) as never);
+    openResolutions = 0;
+    db.coproResolution.count.mockImplementation((async () => openResolutions) as never);
     vi.useFakeTimers({ toFake: ["Date"] });
     vi.setSystemTime(new Date("2026-12-17T19:00:00Z"));
+  });
+  let openResolutions = 0;
+
+  it("résolutions encore ouvertes : refus, avec leur nombre, contrôlé au moment de l'écriture", async () => {
+    openResolutions = 2;
+    expect(await markAssemblyHeld(S, "AGM")).toEqual({
+      success: false,
+      error: "2 résolutions de cette assemblée sont encore ouvertes : clôturez-les (adoptées, rejetées ou ajournées) avant de marquer l'assemblée comme tenue",
+    });
+    openResolutions = 1;
+    expect((await markAssemblyHeld(S, "AGM")).error).toMatch(/^Une résolution de cette assemblée est encore ouverte/);
+    expect(db.coproResolution.count.mock.calls[0]![0]).toEqual({ where: { assemblyId: "AGM", status: "PENDING" } });
+    expect(db.coproAssembly.updateMany).not.toHaveBeenCalled();
+    expect(ag.status).toBe("PLANNED");
+    openResolutions = 0;
+    expect((await markAssemblyHeld(S, "AGM")).success).toBe(true);
   });
 
   it("administrateur, le jour de l'assemblée : statut Terminée, puis la décision est acceptée sans attendre le lendemain", async () => {
@@ -201,6 +219,14 @@ describe("« Marquer comme tenue »", () => {
   it("deux demandes simultanées : une seule écriture", async () => {
     const [a, b] = await Promise.all([markAssemblyHeld(S, "AGM"), markAssemblyHeld(S, "AGM")]);
     expect([a, b].filter((r) => r.success)).toHaveLength(1);
-    expect([a, b].find((r) => !r.success)?.error).toBe("L'assemblée générale a été modifiée entre-temps : rechargez la page");
+    expect([a, b].find((r) => !r.success)?.error).toBe("L'assemblée générale est déjà marquée comme tenue");
+  });
+
+  it("course perdue contre une autre modification (statut relu autre que Terminée) : « modifiée entre-temps »", async () => {
+    db.coproAssembly.updateMany.mockResolvedValue({ count: 0 } as never);
+    db.coproAssembly.findFirst
+      .mockResolvedValueOnce({ ...ag } as never)
+      .mockResolvedValueOnce({ ...ag, status: "CANCELLED" } as never);
+    expect((await markAssemblyHeld(S, "AGM")).error).toBe("L'assemblée générale a été modifiée entre-temps : rechargez la page");
   });
 });
