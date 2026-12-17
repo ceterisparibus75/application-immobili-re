@@ -276,7 +276,7 @@ export const CREATING_STALE_MS = 15 * 60 * 1000;
 export async function failUnfoundCreatingRequest(signatureRequestId: string): Promise<boolean> {
   const failed = await prisma.signatureRequest.updateMany({
     where: { id: signatureRequestId, status: "CREATING", envelopeId: null },
-    data: { status: "FAILED", sendError: SEND_NOT_FOUND_ERROR },
+    data: { status: "FAILED", sendError: SEND_NOT_FOUND_ERROR, statusUnavailableSince: null },
   });
   return failed.count === 1;
 }
@@ -520,34 +520,79 @@ export function reportDocuSignOutage(
 
 /** Délai de panne générale avant l'avis d'envoi incertain bloqué (décision du 17/12/2026 : 3 jours). */
 export const UNCERTAIN_SEND_BLOCKED_NOTICE_MS = 3 * 24 * 60 * 60 * 1000;
+/** Tolérance sur ce délai (passage quotidien un peu plus tôt que la veille). */
+export const UNCERTAIN_SEND_BLOCKED_TOLERANCE_MS = 60 * 60 * 1000;
 
 /**
  * Décision du 17/12/2026 (« Signalement après N jours ») : un envoi incertain
  * (`CREATING` / `FAILED` doté d'une enveloppe) reste bloqué pendant une panne
  * générale de DocuSign — aucun déblocage d'office. Quand la panne dure depuis
  * plus de 3 jours pour cette demande (`statusUnavailableSince`), les
- * gestionnaires reçoivent UN avis (lien `…&motif=bloque`, clé propre) qui
- * explique le blocage et invite à vérifier dans DocuSign ou à contacter le
- * support ; un `reportError("signature.envoi-incertain.bloque")` part avec,
- * seulement quand l'avis vient d'être créé (déduplication par l'avis).
+ * gestionnaires reçoivent UN avis par épisode de panne (lien `…&motif=bloque`,
+ * fenêtre de déduplication = début de la panne en cours) qui explique le
+ * blocage et invite à vérifier dans DocuSign ou à contacter le support ; un
+ * `reportError("signature.envoi-incertain.bloque")` suit la même règle
+ * (réservation `blockedNoticeSentAt`, décision du 17/12/2026 « Un avis par
+ * panne »).
  * Retourne true si l'avis vient d'être créé.
  */
-async function notifyBlockedUncertainSend(request: SignatureEnvelopeCheckRequest, since: Date, now: Date): Promise<boolean> {
+async function notifyBlockedUncertainSend(
+  request: { id: string; societyId: string; status: SignatureStatus; documentName: string; leaseId: string | null },
+  since: Date,
+  now: Date
+): Promise<boolean> {
   if (request.status !== "CREATING" && request.status !== "FAILED") return false;
-  if (now.getTime() - since.getTime() < UNCERTAIN_SEND_BLOCKED_NOTICE_MS) return false;
-  const created = await notifySignatureManagers(request, {
-    title: "Envoi en signature bloqué",
-    message: `L'envoi de « ${request.documentName} » à DocuSign n'a pas pu être vérifié depuis le ${since.toLocaleDateString("fr-FR")} : DocuSign ne répond pas. Le document reste bloqué pour éviter un double envoi. Vérifiez l'enveloppe directement dans DocuSign ou contactez le support.`,
-    errorKey: "signature.envoi-incertain.bloque.notification",
-    reason: "bloque",
-    since: new Date(0),
+  // Tolérance d'une heure : une tâche quotidienne qui passe un peu plus tôt
+  // que la veille prévient quand même au 3ᵉ jour (relecture R15).
+  if (now.getTime() - since.getTime() < UNCERTAIN_SEND_BLOCKED_NOTICE_MS - UNCERTAIN_SEND_BLOCKED_TOLERANCE_MS) return false;
+  // Réservation atomique de l'avis, une fois par épisode de panne (relecture
+  // R15 ; décision du 17/12/2026 « Un avis par panne ») : libre si aucun avis
+  // n'a été émis ou si le dernier date d'une panne précédente (antérieur au
+  // début de la panne en cours). Le signalement au support part même sans
+  // aucun gestionnaire, et deux passages simultanés n'en émettent qu'un.
+  const claimed = await prisma.signatureRequest.updateMany({
+    where: {
+      id: request.id,
+      status: request.status,
+      OR: [{ blockedNoticeSentAt: null }, { blockedNoticeSentAt: { lt: since } }],
+    },
+    data: { blockedNoticeSentAt: now },
   });
-  if (created === 0) return false;
+  if (claimed.count !== 1) return false;
   reportError("signature.envoi-incertain.bloque", new Error("Envoi incertain bloqué par une panne de DocuSign"), {
     signatureRequestId: request.id,
     unavailableSince: since.toISOString(),
   });
+  await notifySignatureManagers(request, {
+    title: "Envoi en signature bloqué",
+    message: `L'envoi de « ${request.documentName} » à DocuSign n'a pas pu être vérifié depuis le ${since.toLocaleDateString("fr-FR")} : DocuSign ne répond pas. Le document reste bloqué pour éviter un double envoi. Vérifiez l'enveloppe directement dans DocuSign ou contactez le support.`,
+    errorKey: "signature.envoi-incertain.bloque.notification",
+    reason: "bloque",
+    // Fenêtre = début de la panne en cours : un nouvel épisode prévient de nouveau.
+    since,
+  });
   return true;
+}
+
+/**
+ * Décision du 17/12/2026 appliquée à l'envoi incertain SANS enveloppe
+ * (`CREATING`, réponse de DocuSign perdue — relecture R15) : la recherche par
+ * référence de corrélation a échoué sur une panne générale. Début de la panne
+ * noté une fois, avis et signalement après 3 jours comme pour un envoi
+ * incertain doté d'une enveloppe. Retourne true si l'avis vient d'être émis.
+ */
+async function recordUnattachedOutage(
+  request: { id: string; societyId: string; status: SignatureStatus; documentName: string; leaseId: string | null; statusUnavailableSince: Date | null },
+  now: Date
+): Promise<boolean> {
+  const since = request.statusUnavailableSince ?? now;
+  if (!request.statusUnavailableSince) {
+    await prisma.signatureRequest.updateMany({
+      where: { id: request.id, status: request.status, envelopeId: null, statusUnavailableSince: null },
+      data: { statusUnavailableSince: now },
+    });
+  }
+  return notifyBlockedUncertainSend(request, since, now);
 }
 
 /**
@@ -597,6 +642,15 @@ export async function checkSignatureEnvelope(
     return { kind: "unavailable", error: read.error, since };
   }
   if (read.kind !== "read") {
+    if (!options.countFailure && request.statusUnavailableSince !== null) {
+      // DocuSign a répondu (refus) au bouton ou au renvoi : la panne générale
+      // est terminée (relecture R15 ; avec countFailure, recordStatusCheckFailure
+      // l'efface).
+      await prisma.signatureRequest.updateMany({
+        where: { id: request.id, statusUnavailableSince: { not: null } },
+        data: { statusUnavailableSince: null },
+      });
+    }
     const abandoned = options.countFailure ? await recordStatusCheckFailure(request, now) : false;
     return { kind: "envelope_error", error: read.error, abandoned };
   }
@@ -786,10 +840,18 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
         { status: "FAILED", createdAt: { gte: failedWindow } },
       ],
     },
-    select: { id: true, status: true, createdAt: true },
+    select: {
+      id: true,
+      societyId: true,
+      status: true,
+      createdAt: true,
+      documentName: true,
+      leaseId: true,
+      statusUnavailableSince: true,
+    },
     take: limit,
   });
-  for (const request of unattached) {
+  for (const request of Array.isArray(unattached) ? unattached : []) {
     try {
       const envelopeId = await reconcileUnattachedSignatureRequest(request);
       if (envelopeId) {
@@ -799,6 +861,18 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
       }
     } catch (error) {
       console.error("[retryPendingSignatureWork] rattachement", request.id, error);
+      // Relecture R15 : envoi incertain sans enveloppe (CREATING) et panne
+      // générale de DocuSign → même règle que l'envoi incertain doté d'une
+      // enveloppe (décision du 17/12/2026).
+      if (request.status === "CREATING" && classifyEnvelopeReadError(error) === "general") {
+        summary.statusUnavailable++;
+        outage.first ??= { error };
+        try {
+          if (await recordUnattachedOutage(request, now)) summary.blockedNotified++;
+        } catch (recordError) {
+          console.error("[retryPendingSignatureWork] panne non enregistrée", request.id, recordError);
+        }
+      }
     }
   }
 

@@ -5,7 +5,8 @@
 -- Colonnes : "tenantId" (A434), "statusCheckFailures" et "statusCheckNextAt"
 -- (A558, suivi des relectures DocuSign : recul exponentiel et abandon signalé),
 -- "statusUnavailableSince" (décision du 17/12/2026 : début d'une panne générale
--- de DocuSign pour la demande ; avis après 3 jours d'envoi incertain bloqué).
+-- de DocuSign pour la demande ; avis après 3 jours d'envoi incertain bloqué),
+-- "blockedNoticeSentAt" (relecture R15 : avis déjà émis, une fois par demande).
 SET lock_timeout = '5s';
 
 DO $$
@@ -50,15 +51,25 @@ BEGIN
   ) THEN
     ALTER TABLE "SignatureRequest" ADD COLUMN "statusUnavailableSince" TIMESTAMP(3);
   END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'SignatureRequest'
+      AND column_name = 'blockedNoticeSentAt'
+  ) THEN
+    ALTER TABLE "SignatureRequest" ADD COLUMN "blockedNoticeSentAt" TIMESTAMP(3);
+  END IF;
 END $$;
 
 RESET lock_timeout;
 
--- Contrôle (lecture seule) : les quatre colonnes existent.
+-- Contrôle (lecture seule) : les cinq colonnes existent.
 -- SELECT column_name, data_type, is_nullable, column_default
 -- FROM information_schema.columns
 -- WHERE table_schema = current_schema() AND table_name = 'SignatureRequest'
---   AND column_name IN ('tenantId', 'statusCheckFailures', 'statusCheckNextAt', 'statusUnavailableSince');
+--   AND column_name IN ('tenantId', 'statusCheckFailures', 'statusCheckNextAt', 'statusUnavailableSince',
+--     'blockedNoticeSentAt');
 
 -- Contrôle (lecture seule, A557) — À LANCER AVANT LE DÉPLOIEMENT : demandes
 -- restées « envoi en cours » ou « échec » alors qu'une enveloppe leur est

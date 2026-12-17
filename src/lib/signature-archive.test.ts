@@ -153,7 +153,7 @@ describe("reprise des envois non rattachés (audit Codex A127)", () => {
     expect(summary.markedFailed).toBe(1);
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
       where: { id: "sig-bloquee", status: "CREATING", envelopeId: null },
-      data: { status: "FAILED", sendError: "Envoi interrompu : aucune enveloppe DocuSign trouvée" },
+      data: { status: "FAILED", sendError: "Envoi interrompu : aucune enveloppe DocuSign trouvée", statusUnavailableSince: null },
     });
   });
 });
