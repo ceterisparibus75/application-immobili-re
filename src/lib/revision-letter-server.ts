@@ -288,8 +288,10 @@ export async function fileRevisionLetterDocumentOnce(input: {
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REVISION_LETTER_FILING_LOCK_NAMESPACE}::int, hashtext(${`${input.societyId}:${input.storagePath}`}))`;
+      // Relecture R20 (décision « Repasser « à classer » ») : un document mis à la corbeille ne
+      // compte pas ; un nouveau document actif est créé, celui de la corbeille n'est pas touché.
       const existing = await tx.document.findFirst({
-        where: { societyId: input.societyId, storagePath: input.storagePath },
+        where: { societyId: input.societyId, storagePath: input.storagePath, deletedAt: null },
         select: { id: true },
       });
       if (existing) return { id: existing.id, created: false };
@@ -318,14 +320,16 @@ export async function fileRevisionLetterDocumentOnce(input: {
  * Courriers rattachés à une révision (`notificationFileUrl`) mais absents de la GED : état
  * « courrier à classer » (décision « Indicateur « à classer » » de l'utilisateur du 17/12/2026,
  * relecture R19), calculé à la lecture, sans colonne. Seuls les chemins des courriers de
- * révision de la société sont examinés. Renvoie l'ensemble des chemins à classer.
+ * révision de la société sont examinés ; un document mis à la corbeille ne compte pas comme
+ * classé (décision « Repasser « à classer » » du 17/12/2026, relecture R20). Renvoie
+ * l'ensemble des chemins à classer.
  */
 export async function revisionLettersToFile(societyId: string, paths: Array<string | null>): Promise<Set<string>> {
   const prefix = revisionLetterStoragePrefix(societyId);
   const candidates = [...new Set(paths.filter((p): p is string => typeof p === "string" && p.startsWith(prefix)))];
   if (candidates.length === 0) return new Set();
   const filed = await prisma.document.findMany({
-    where: { societyId, storagePath: { in: candidates } },
+    where: { societyId, storagePath: { in: candidates }, deletedAt: null },
     select: { storagePath: true },
   });
   const filedPaths = new Set((filed ?? []).map((d) => d.storagePath));

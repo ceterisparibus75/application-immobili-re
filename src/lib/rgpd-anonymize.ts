@@ -205,6 +205,23 @@ export async function anonymizeTenant(
     select: { id: true, storagePath: true, fileUrl: true },
   });
 
+  // Courriers de révision envoyés au locataire (décision « Effacer le lien » de l'utilisateur du
+  // 17/12/2026, relecture R20) : le PDF part avec les autres fichiers, le lien de la révision
+  // (`notificationFileUrl`) et celui de la preuve d'envoi (`attachmentStoragePath`) sont vidés ;
+  // la preuve garde ses empreintes. Plus d'état « courrier à classer » ni de lien mort.
+  const revisionLetters = await prisma.rentRevision.findMany({
+    where: { lease: { societyId, tenantId: tenant.id }, notificationFileUrl: { not: null } },
+    select: { id: true, notificationFileUrl: true },
+  });
+  const revisionLetterPrefix = `leases/${societyId}/revisions/`;
+  const revisionLetterPaths = storagePathsFrom(
+    (revisionLetters ?? []).map((r) => r.notificationFileUrl),
+    societyId
+  ).filter((path) => path.startsWith(revisionLetterPrefix));
+  const revisionIdsWithLetter = (revisionLetters ?? [])
+    .filter((r) => r.notificationFileUrl && revisionLetterPaths.includes(r.notificationFileUrl))
+    .map((r) => r.id);
+
   const filePaths = storagePathsFrom(
     [
       tenant.idDocumentUrl,
@@ -213,6 +230,7 @@ export async function anonymizeTenant(
       ...tenant.guarantees.flatMap((g) => [g.guarantorIdUrl, g.deedFileUrl]),
       ...tenant.documentChecklist.map((d) => d.fileUrl),
       ...deletableDocuments.flatMap((d) => [d.storagePath, d.fileUrl]),
+      ...revisionLetterPaths,
     ],
     societyId
   );
@@ -312,6 +330,13 @@ export async function anonymizeTenant(
 
     if (deletableDocuments.length > 0) {
       await tx.document.deleteMany({ where: { id: { in: deletableDocuments.map((d) => d.id) }, societyId } });
+    }
+    if (revisionIdsWithLetter.length > 0) {
+      await tx.rentRevision.updateMany({ where: { id: { in: revisionIdsWithLetter } }, data: { notificationFileUrl: null } });
+      await tx.emailDeliveryProof.updateMany({
+        where: { societyId, attachmentStoragePath: { in: revisionLetterPaths } },
+        data: { attachmentStoragePath: null },
+      });
     }
 
     // Courriels de la personne dans le journal d'audit et les événements de remise.

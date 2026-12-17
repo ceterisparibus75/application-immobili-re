@@ -855,7 +855,12 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
       row("rev-x", "leases/society-1/revisions/2026/a-classer.pdf"),
       row("rev-y", "leases/society-1/revisions/2026/classe.pdf"),
     ] as never)
-    prismaMock.document.findMany.mockResolvedValue([{ storagePath: "leases/society-1/revisions/2026/classe.pdf" }] as never)
+    // Un document à la corbeille ne compte pas comme classé (R20) : seuls les documents actifs sont lus.
+    prismaMock.document.findMany.mockImplementation((async (args: { where: Record<string, unknown> }) =>
+      args.where.deletedAt === null ? [{ storagePath: "leases/society-1/revisions/2026/classe.pdf" }] : [
+        { storagePath: "leases/society-1/revisions/2026/classe.pdf" },
+        { storagePath: "leases/society-1/revisions/2026/a-classer.pdf" },
+      ]) as never)
     prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never)
     prismaMock.user.findMany.mockResolvedValue([] as never)
     mockAuthSession(UserRole.LECTURE)
@@ -1139,7 +1144,7 @@ describe("R16 — reprises simultanées, « Marquer notifiée », preuve fournie
     const r = await resumeRevisionNotificationRecord(SOCIETY_ID, REVISION_ID)
     expect(r.success).toBe(true)
     expect(prismaMock.document.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { societyId: SOCIETY_ID, storagePath: LETTER_PATH } }),
+      expect.objectContaining({ where: { societyId: SOCIETY_ID, storagePath: LETTER_PATH, deletedAt: null } }),
     )
     expect(prismaMock.document.create).not.toHaveBeenCalled()
   })
@@ -1185,6 +1190,24 @@ describe("R16 — reprises simultanées, « Marquer notifiée », preuve fournie
     expect(r.data?.filed).toBe(true)
     expect(prismaMock.document.create.mock.calls[0][0]).toMatchObject({ data: { storagePath: LETTER_PATH, fileName: "revision.pdf" } })
     expect(auditCalls().filter(([e]) => e.details.action === "file_revision_letter")).toHaveLength(1)
+  })
+
+  it("corbeille (R20) : un courrier dont le document est à la corbeille est reclassé dans un nouveau document actif", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(
+      revisionRow({ indexType: "IRL", notifiedAt: new Date("2026-09-10T08:00:00Z"), notificationFileUrl: LETTER_PATH },
+        { leaseType: "HABITATION", indexationRegime: "LOI_1989" }) as never,
+    )
+    storage.files.set(LETTER_PATH, Buffer.from("%PDF origine"))
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([sentProofRow()] as never)
+    // Seul un document à la corbeille existe sous ce chemin.
+    prismaMock.document.findFirst.mockImplementation((async (args: { where: Record<string, unknown> }) =>
+      args.where.deletedAt === null ? null : { id: "doc-corbeille" }) as never)
+    const r = await fileRevisionLetter(SOCIETY_ID, REVISION_ID)
+    expect(r.success).toBe(true)
+    expect(r.data?.filed).toBe(true)
+    expect(prismaMock.document.create).toHaveBeenCalledTimes(1)
+    expect(prismaMock.document.update).not.toHaveBeenCalled()
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled()
   })
 
   it("F2 (R19) : « Renvoyer » accepté, classement puis demande en panne : les deux avertissements remontent", async () => {
@@ -1258,7 +1281,24 @@ describe("R16 — reprises simultanées, « Marquer notifiée », preuve fournie
       { previousEffectiveDate: d(2026, 9, 1), effectiveDate: d(2026, 9, 10) },
     )
     expect(msg).toContain("un avoir a déjà été émis pour cet appel : écart à vérifier")
-    expect(msg).toContain("Écart total (facturé moins dû), hors 1 appel(s) ayant déjà un avoir, à vérifier à part : +50,00 € TTC")
+    expect(msg).toContain("Écart total (facturé moins dû) : +50,00 € TTC, hors 1 appel(s) ayant déjà un avoir, à vérifier à part.")
+  })
+
+  it("m-d (R20) : total nul avec exclusions : la mention reste ; montant non calculable signalé", () => {
+    const base = { periodStart: null, periodEnd: null, billedTTC: 1040, dueTTC: 1040, hasCreditNote: false }
+    const msg = datedDemandRegularizationMessage(
+      [
+        { ...base, id: "a", invoiceNumber: "AL-09", gapTTC: 20 },
+        { ...base, id: "b", invoiceNumber: "AL-10", gapTTC: -20 },
+        { ...base, id: "c", invoiceNumber: "AL-11", gapTTC: 12, hasCreditNote: true },
+        { ...base, id: "d", invoiceNumber: "AL-12", gapTTC: null, dueTTC: null },
+      ],
+      { previousEffectiveDate: d(2026, 9, 1), effectiveDate: d(2026, 9, 10) },
+    )
+    expect(msg).toContain("AL-12 (facturé 1 040,00 € TTC, montant dû non calculable)")
+    expect(msg).toContain(
+      "Écart total (facturé moins dû) : 0,00 € TTC, hors 1 appel(s) ayant déjà un avoir et 1 appel(s) au montant dû non calculable, à vérifier à part.",
+    )
   })
 
   it("m-d (R17) : mise à jour de la preuve en échec après acceptation : enregistrement fait, jamais « déjà pris en compte »", async () => {

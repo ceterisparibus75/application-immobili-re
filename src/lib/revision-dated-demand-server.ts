@@ -360,16 +360,26 @@ export function datedDemandRegularizationMessage(
     const meaning = i.gapTTC > 0 ? "trop facturé" : "reste dû";
     return `${label} (facturé ${formatEuro(i.billedTTC)}, dû ${formatEuro(i.dueTTC)}, écart ${sign}${formatEuro(Math.abs(i.gapTTC))} TTC : ${meaning} ${formatEuro(Math.abs(i.gapTTC))}${credit})`;
   });
-  // Relecture R19 (m-4) : les appels qui ont déjà un avoir (écart « à vérifier ») n'entrent pas
-  // dans l'écart total ; leur nombre est indiqué à part.
-  const total = invoices.reduce((sum, i) => sum + (i.hasCreditNote ? 0 : (i.gapTTC ?? 0)), 0);
+  // Relecture R19 (m-4), R20 (m-d) : n'entrent pas dans l'écart total les appels qui ont déjà un
+  // avoir (écart « à vérifier ») ni ceux dont le montant dû n'est pas calculable ; leur nombre est
+  // toujours indiqué, même quand le total des autres est nul.
   const credited = invoices.filter((i) => i.hasCreditNote).length;
+  const uncomputable = invoices.filter((i) => !i.hasCreditNote && i.gapTTC === null).length;
+  const total = invoices.reduce((sum, i) => sum + (i.hasCreditNote ? 0 : (i.gapTTC ?? 0)), 0);
+  const exclusions = [
+    credited > 0 ? `${credited} appel(s) ayant déjà un avoir` : null,
+    uncomputable > 0 ? `${uncomputable} appel(s) au montant dû non calculable` : null,
+  ].filter(Boolean);
+  const totalLabel =
+    Math.abs(total) >= 0.01 ? `${total > 0 ? "+" : "−"}${formatEuro(Math.abs(round2(total)))}` : formatEuro(0);
+  const totalSentence =
+    Math.abs(total) >= 0.01 || exclusions.length > 0
+      ? ` Écart total (facturé moins dû) : ${totalLabel} TTC${exclusions.length > 0 ? `, hors ${exclusions.join(" et ")}, à vérifier à part` : ""}.`
+      : "";
   return (
     `${invoices.length} appel(s) de loyer émis depuis le ${formatDateFr(plan.previousEffectiveDate)} sont à régulariser : ` +
     `le loyer révisé n'est dû qu'à compter de la demande (${formatDateFr(plan.effectiveDate)}). ${items.join(" ; ")}.` +
-    (Math.abs(total) >= 0.01
-      ? ` Écart total (facturé moins dû)${credited > 0 ? `, hors ${credited} appel(s) ayant déjà un avoir, à vérifier à part` : ""} : ${total > 0 ? "+" : "−"}${formatEuro(Math.abs(round2(total)))} TTC.`
-      : "") +
+    totalSentence +
     ` Aucune correction automatique : voir « Impact facturation ».`
   );
 }
