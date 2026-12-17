@@ -79,7 +79,8 @@ export default async function MiseEnLocationPage() {
     prisma.lot.count({ where: { status: "VACANT", building: { societyId } } }),
     // A567 : même définition « active » que le tableau Candidatures.
     prisma.candidate.count({ where: activeCandidateWhere(societyId) }),
-    prisma.candidate.count({ where: { societyId, status: "DOSSIER_VALIDATED" } }),
+    // Dossiers validés : candidatures actives à l'étape « Dossier validé ».
+    prisma.candidate.count({ where: { ...activeCandidateWhere(societyId), status: "DOSSIER_VALIDATED" } }),
     prisma.lease.count({ where: { societyId, status: "EN_COURS" } }),
   ]);
 

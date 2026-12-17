@@ -5,9 +5,13 @@ import type { CandidateStatus } from "@/generated/prisma/client";
  *
  * - Dossier **clos** : refusé (`REJECTED`) ou désisté (`WITHDRAWN`). Il sort du
  *   suivi actif ; il ne se convertit pas en locataire sans réouverture.
- * - Candidature **active** : tout dossier non clos, « Accepté » compris (A567 :
- *   une seule définition pour le tableau Candidatures et le parcours Mise en
- *   location).
+ * - Candidature **active** (décision de l'utilisateur du 17/12/2026, « exclure
+ *   les converties ») : nouvelle ou à l'étude (`CANDIDATE_ACTIVE_STATUSES`) ET
+ *   jamais convertie. Les acceptées, les converties, les refusées et les
+ *   désistées ne le sont pas. Seule source pour les compteurs et les filtres
+ *   (A567 : tableau Candidatures et parcours Mise en location).
+ * - « Clos » n'est pas « inactif » : une candidature acceptée non convertie
+ *   n'est pas active mais reste convertible.
  */
 export const CANDIDATE_CLOSED_STATUSES = ["REJECTED", "WITHDRAWN"] as const satisfies readonly CandidateStatus[];
 
@@ -23,13 +27,35 @@ const ALL_STATUSES: readonly CandidateStatus[] = [
   "WITHDRAWN",
 ];
 
+/** Étapes d'une candidature active : nouvelle ou à l'étude. */
+export const CANDIDATE_ACTIVE_STATUSES = [
+  "NEW",
+  "CONTACTED",
+  "VISIT_SCHEDULED",
+  "VISIT_DONE",
+  "DOSSIER_RECEIVED",
+  "DOSSIER_VALIDATED",
+] as const satisfies readonly CandidateStatus[];
+
+/** Candidature active : nouvelle ou à l'étude, jamais convertie. */
+export function isCandidateActive(candidate: { status: string; convertedAt: Date | null }): boolean {
+  return (
+    candidate.convertedAt === null &&
+    (CANDIDATE_ACTIVE_STATUSES as readonly string[]).includes(candidate.status)
+  );
+}
+
 export function isCandidateClosed(status: string): boolean {
   return (CANDIDATE_CLOSED_STATUSES as readonly string[]).includes(status);
 }
 
-/** Filtre Prisma des candidatures actives d'une société (A567). */
+/** Filtre Prisma des candidatures actives d'une société (A567, même règle que `isCandidateActive`). */
 export function activeCandidateWhere(societyId: string) {
-  return { societyId, status: { notIn: [...CANDIDATE_CLOSED_STATUSES] } };
+  return {
+    societyId,
+    convertedAt: null,
+    status: { in: [...CANDIDATE_ACTIVE_STATUSES] as CandidateStatus[] },
+  };
 }
 
 /** Filtre de statut de la prise de conversion : dossier non clos (A566). */

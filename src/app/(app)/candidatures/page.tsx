@@ -13,12 +13,13 @@ import { CANDIDATE_STATUS_LABELS, CANDIDATE_STATUS_TONES } from "@/lib/labels/ca
 import { STATUS_TONE_PANEL_CLASSES, STATUS_TONE_TEXT_CLASSES } from "@/lib/labels/status-tone";
 import { CandidaturesEmptyState } from "./_components/candidatures-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-import { activeCandidateWhere, averageCandidateScore } from "@/lib/candidate-status";
+import { CANDIDATE_ACTIVE_STATUSES, activeCandidateWhere, averageCandidateScore } from "@/lib/candidate-status";
 
 export const metadata: Metadata = { title: "Candidatures" };
 
-// Colonnes du tableau : les dossiers clos (refusés, désistés) n'y figurent pas.
-const PIPELINE_STAGES: CandidateStatus[] = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "VISIT_DONE", "DOSSIER_RECEIVED", "DOSSIER_VALIDATED", "ACCEPTED"];
+// Colonnes du tableau : les étapes d'une candidature active (décision du
+// 17/12/2026) — acceptées, converties, refusées et désistées n'y figurent pas.
+const PIPELINE_STAGES: readonly CandidateStatus[] = CANDIDATE_ACTIVE_STATUSES;
 
 export default async function CandidaturesPage() {
   const session = await getFullSession();

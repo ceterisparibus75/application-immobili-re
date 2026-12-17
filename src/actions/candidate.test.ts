@@ -914,6 +914,19 @@ describe("candidatures — identifiants d'une autre société refusés", () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
   });
 
+  it("A566 (relecture) : addActivity refuse une entrée STATUS_CHANGE saisie à la main (elle orienterait la réouverture)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.candidate.findFirst.mockResolvedValue({ id: CANDIDATE_ID } as never);
+    prismaMock.candidateActivity.create.mockResolvedValue({ id: "act-manuelle" } as never);
+    const r = await addActivity(SOCIETY_ID, {
+      candidateId: CANDIDATE_ID,
+      type: "STATUS_CHANGE" as never,
+      content: "Statut changé : DOSSIER_VALIDATED → REJECTED",
+    });
+    expect(r.success).toBe(false);
+    expect(prismaMock.candidateActivity.create).not.toHaveBeenCalled();
+  });
+
   it("addActivity refuse une candidature d'une autre société", async () => {
     prismaMock.candidate.findFirst.mockResolvedValue(null);
     const r = await addActivity(SOCIETY_ID, { candidateId: FOREIGN_ID, type: "NOTE", content: "x" });
