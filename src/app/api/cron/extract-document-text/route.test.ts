@@ -8,7 +8,7 @@ import { GET } from "./route";
 
 const call = (auth = "Bearer cron-secret") =>
   GET(new Request("http://localhost/api/cron/extract-document-text", { headers: { Authorization: auth } }) as never);
-const report = (r: Record<string, unknown>) => ({ total: 0, extracted: 0, empty: 0, failed: 0, skipped: 0, stoppedReason: null, ...r });
+const report = (r: Record<string, unknown>) => ({ total: 0, batches: 0, extracted: 0, empty: 0, unreadable: 0, missing: 0, unavailable: 0, skipped: 0, stoppedReason: null, ...r });
 
 describe("GET /api/cron/extract-document-text", () => {
   beforeEach(() => vi.clearAllMocks());
@@ -31,7 +31,17 @@ describe("GET /api/cron/extract-document-text", () => {
   });
 
   it("stockage indisponible : échec (500), pour la supervision", async () => {
-    runTextBackfill.mockResolvedValue(report({ total: 3, skipped: 3, stoppedReason: "storage-unavailable" }));
+    runTextBackfill.mockResolvedValue(report({ total: 3, unavailable: 3, stoppedReason: "storage-unavailable" }));
     expect((await call()).status).toBe(500);
+  });
+
+  it("stockage non configuré, rien tenté : échec (500), pas « rien à extraire »", async () => {
+    runTextBackfill.mockResolvedValue(report({ stoppedReason: "storage-unavailable" }));
+    expect((await call()).status).toBe(500);
+  });
+
+  it("échec passager isolé parmi des réussites : partiel (207)", async () => {
+    runTextBackfill.mockResolvedValue(report({ total: 5, extracted: 4, unavailable: 1 }));
+    expect((await call()).status).toBe(207);
   });
 });

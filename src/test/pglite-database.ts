@@ -5,8 +5,8 @@
  * toutes les migrations de `prisma/migrations` appliquées, exposé sur un port local
  * pour un vrai `PrismaClient` (adaptateur `pg`).
  *
- * PGlite et son serveur de connexions viennent de `@prisma/dev` (dépendance de
- * développement de Prisma, présente dans package-lock.json). Clés étrangères
+ * PGlite et son serveur de connexions sont déclarés en dépendances de
+ * développement, épinglés aux versions que `@prisma/dev` (Prisma) installe déjà. Clés étrangères
  * désactivées (`session_replication_role = replica`) pour insérer des lignes sans
  * construire toute la chaîne société / utilisateur.
  */
@@ -33,9 +33,20 @@ export async function createPgliteDatabase(): Promise<PgliteDatabase> {
   }
   await db.exec("SET session_replication_role = replica");
 
-  const port = 40000 + Math.floor(Math.random() * 20000);
-  const server = new PGLiteSocketServer({ db, port, host: "127.0.0.1" });
-  await server.start();
+  // Port local tiré au hasard ; nouvel essai s'il est occupé (revue R18).
+  let server: PGLiteSocketServer | null = null;
+  let port = 0;
+  for (let attempt = 1; !server; attempt++) {
+    port = 40000 + Math.floor(Math.random() * 20000);
+    const candidate = new PGLiteSocketServer({ db, port, host: "127.0.0.1" });
+    try {
+      await candidate.start();
+      server = candidate;
+    } catch (error) {
+      if (attempt >= 5) throw error;
+    }
+  }
+  const started = server;
   const prisma = new PrismaClient({
     adapter: new PrismaPg({ connectionString: `postgresql://postgres:postgres@127.0.0.1:${port}/postgres`, max: 1 }),
   });
@@ -45,7 +56,7 @@ export async function createPgliteDatabase(): Promise<PgliteDatabase> {
     prisma,
     close: async () => {
       await prisma.$disconnect();
-      await server.stop();
+      await started.stop();
       await db.close();
     },
   };
