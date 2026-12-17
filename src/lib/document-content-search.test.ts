@@ -1,5 +1,5 @@
-// Décision « Extraire chaque version » (17/12/2026) : la recherche porte sur le
-// texte de la dernière version extraite. Requête vérifiée sur PostgreSQL embarqué
+// Décisions « Extraire chaque version » et « Dernière version stricte »
+// (17/12/2026) : la recherche porte sur le texte de la dernière version, sans repli. Requête vérifiée sur PostgreSQL embarqué
 // (PGlite) lors de la mise au point ; ici, sa forme et ses paramètres.
 import { describe, expect, it } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
@@ -7,7 +7,7 @@ import { documentContentSearchSql, searchDocumentContent } from "./document-cont
 
 const flat = (text: string) => text.replace(/\s+/g, " ");
 
-describe("recherche dans le texte de la dernière version extraite", () => {
+describe("recherche dans le texte de la dernière version", () => {
   it("correspondance comparée en SQL, jokers échappés, société et documents de la liste seulement", () => {
     const sql = documentContentSearchSql({ societyId: "soc-1", q: "100%_x", limit: 501 });
     const text = flat(sql.text);
@@ -20,9 +20,10 @@ describe("recherche dans le texte de la dernière version extraite", () => {
     expect(sql.values.at(-1)).toBe(501);
   });
 
-  it("le texte retenu est celui de la version de plus haut numéro dont le texte est extrait", () => {
+  it("dernière version stricte : la version de plus haut numéro, avec ou sans texte, sans repli", () => {
     const text = flat(documentContentSearchSql({ societyId: "s", q: "loyer", limit: 10 }).text);
-    expect(text).toContain('x."fullText" IS NOT NULL ORDER BY x."versionNumber" DESC');
+    expect(text).toMatch(/x\."deletedAt" IS NULL AND x\."societyId" = \$\d+\) ORDER BY x\."versionNumber" DESC/);
+    expect(text).not.toContain('x."fullText" IS NOT NULL');
     expect(text).toContain('x."versionOf" = r."id" AND x."deletedAt" IS NULL');
     expect(text).toContain(') IN (SELECT "id" FROM hits)');
   });

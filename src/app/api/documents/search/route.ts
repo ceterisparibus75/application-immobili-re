@@ -22,14 +22,15 @@ const MAX_QUERY_LENGTH = 200;
  * filtre `tenantId` facultatif (même périmètre que la page `/documents?tenantId=…`),
  * saisie de 2 à 200 caractères, jokers d'ILIKE échappés (`escapeLikeWildcards`).
  * Le texte extrait (`fullText`) est comparé en SQL, jamais lu (revue R15), et
- * seulement celui de la dernière version extraite (décision « Extraire chaque
- * version » du 17/12/2026, `searchDocumentContent`).
+ * seulement celui de la dernière version, sans repli sur la précédente (décisions
+ * « Extraire chaque version » et « Dernière version stricte » du 17/12/2026,
+ * `searchDocumentContent`).
  *
  * Deux modes :
  * - par défaut, résultats détaillés (50 au plus, sur 150 candidats) ;
  * - `mode=contenu`, utilisé par la page GED pour le texte extrait : identifiants
- *   des documents dont le texte de la dernière version extraite contient la
- *   saisie, 500 au plus. Le nom, la description, les étiquettes et le
+ *   des documents dont le texte de la dernière version contient la saisie,
+ *   500 au plus. Le nom, la description, les étiquettes et le
  *   résumé de la dernière version analysée sont cherchés sur la page.
  * Les deux réponses portent `limited: true` si la limite est atteinte : la page
  * affiche alors « résultats limités, affinez la recherche ».
@@ -55,7 +56,7 @@ export async function GET(req: NextRequest) {
   };
   const liveVersion = { deletedAt: null, societyId };
 
-  // Texte de la dernière version extraite : identifiants seulement (une requête SQL).
+  // Texte de la dernière version : identifiants seulement (une requête SQL).
   const contentHits = await searchDocumentContent({ societyId, q, tenantId, limit: CONTENT_LIMIT + 1 });
   const contentLimited = contentHits.length > CONTENT_LIMIT;
   const contentIds = contentHits.slice(0, CONTENT_LIMIT);
