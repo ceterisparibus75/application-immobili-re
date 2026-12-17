@@ -573,7 +573,11 @@ export async function generateOpeningEntries(
         .join(" ; ");
       const more = total > entries.length ? ` ; et ${total - entries.length} autre(s)` : "";
       const steps = [
-        draftCount > 0 ? `supprimez les ${draftCount} brouillon(s) (bouton « Supprimer »)` : null,
+        draftCount === 1
+          ? "supprimez le brouillon (bouton « Supprimer »)"
+          : draftCount > 1
+            ? `supprimez les ${draftCount} brouillons (bouton « Supprimer »)`
+            : null,
         residual.length > 0
           ? `ramenez à zéro, dans le journal « À nouveaux » de l'exercice ${target.year}, le solde de chacun de ces comptes ` +
             `(écritures validées, solde restant : ${listOpeningResidual(residual)}), par une écriture qui reprend ces soldes ` +
