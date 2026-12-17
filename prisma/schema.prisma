@@ -3080,6 +3080,9 @@ model Document {
   @@index([expiresAt])
   @@index([aiStatus])
   @@index([versionOf])
+  // Recherche dans le texte extrait (décision du 17/12/2026) : index trigramme
+  // (extension pg_trgm), migration 20261217070000_index_recherche_documents.
+  @@index([fullText(ops: raw("gin_trgm_ops"))], type: Gin, map: "Document_fullText_trgm_idx")
   // Un seul numéro de version par document parent (audit A67) — script
   // scripts/20261217_document_version_unique.sql à exécuter AVANT le déploiement.
   @@unique([versionOf, versionNumber])
