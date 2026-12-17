@@ -33,8 +33,23 @@ describe("parseReportAmount", () => {
   it("garde 0 explicite et rejette l'absence", () => {
     expect(parseReportAmount(0)).toBe(0);
     expect(parseReportAmount(null)).toBeNull();
-    expect(parseReportAmount("1200")).toBeNull();
     expect(parseReportAmount(Number.NaN)).toBeNull();
+  });
+  it("lit une chaîne numérique française ou anglaise", () => {
+    expect(parseReportAmount("1200")).toBe(1200);
+    expect(parseReportAmount("1056.00")).toBe(1056);
+    expect(parseReportAmount("1 056,00")).toBe(1056);
+    expect(parseReportAmount("1\u00a0056,50 €")).toBe(1056.5);
+    expect(parseReportAmount("1.056,00")).toBe(1056);
+    expect(parseReportAmount("1,056.00")).toBe(1056);
+    expect(parseReportAmount("-12,5")).toBe(-12.5);
+  });
+  it("traite une chaîne illisible ou ambiguë comme inconnue", () => {
+    expect(parseReportAmount("nombre ou null")).toBeNull();
+    expect(parseReportAmount("12a")).toBeNull();
+    expect(parseReportAmount("")).toBeNull();
+    expect(parseReportAmount("1.056")).toBeNull();
+    expect(parseReportAmount("1,056")).toBeNull();
   });
 });
 
