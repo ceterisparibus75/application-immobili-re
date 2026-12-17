@@ -22,6 +22,7 @@ import {
   hasRevisionRecordGap,
   type RevisionProofForRecord,
 } from "@/lib/revision-notification-record";
+import { revisionLettersToFile } from "@/lib/revision-letter-server";
 import { revisionListFilterSchema, type RevisionListFilter } from "@/validations/rent-simulation";
 
 function handleError(error: unknown, label: string, fallback: string): { success: false; error: string } {
@@ -78,6 +79,12 @@ export type SocietyRevisionItem = {
    * depuis les preuves d'envoi, sans colonne dédiée.
    */
   notificationRecordPending: boolean;
+  /**
+   * Courrier envoyé rattaché à la révision (`notificationFileUrl`) mais absent de la GED :
+   * « Courrier à classer dans les documents », bouton « Classer le courrier » (décision
+   * « Indicateur « à classer » » du 17/12/2026, relecture R19). Calculé à la lecture, sans colonne.
+   */
+  letterToFile: boolean;
   /**
    * Révision validée (habitation ou triennale) dont l'effet est passé sans demande
    * enregistrée : alerte sur la révision, réglée à la main (décision du 16/12/2026).
@@ -194,6 +201,7 @@ export async function getSocietyRevisions(
         })
       : [];
     const now = new Date();
+    const lettersToFile = await revisionLettersToFile(societyId, revisions.map((r) => r.notificationFileUrl));
     const proofsByRevision = new Map<string, RevisionProofForRecord[]>();
     // Réservations jamais complétées (décision A du 17/12/2026) : aucun courriel n'est parti.
     for (const { entityId, subject, ...proof } of proofRows) {
@@ -250,6 +258,7 @@ export async function getSocietyRevisions(
           createdAt: r.createdAt,
           notifiedAt: r.notifiedAt,
           notificationFileUrl: r.notificationFileUrl,
+          letterToFile: Boolean(r.notificationFileUrl && lettersToFile.has(r.notificationFileUrl)),
           notificationRecordPending: proofsByRevision.has(r.id)
             ? hasRevisionRecordGap(
                 computeRevisionRecordGap(
