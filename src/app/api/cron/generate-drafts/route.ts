@@ -103,6 +103,11 @@ type LeaseNotice = {
    * aucune borne ne court, relecture R17).
    */
   firstAttempt: Date | null;
+  /**
+   * Plus de 7 jours depuis le premier échec : abandon si l'essai de ce passage échoue
+   * encore (décision du 17/12/2026, « Essai réel avant abandon ») ; jamais sans essai.
+   */
+  expired: boolean;
 };
 
 /**
@@ -122,15 +127,35 @@ function pendingNoticeValue(firstAttempt: Date | null, key: string): string {
   return `${NOTICE_PENDING_PREFIX}${firstAttempt ? toParisDayKey(firstAttempt) : ""}|${key}`;
 }
 
-/** Lit `Lease.rentCallNoticeKey` : clé, attente d'envoi et jour du premier échec réel. */
-function parseNoticeValue(stored: string | null | undefined): { key: string | null; pending: boolean; pendingSince: Date | null } {
-  if (!stored) return { key: null, pending: false, pendingSince: null };
+/**
+ * Réservation d'un signalement le temps de l'envoi (relecture R18, course entre deux
+ * exécutions) : `envoi:<AAAA-MM-JJ>|<clé à enregistrer si l'envoi aboutit>`. Une autre
+ * exécution du même jour laisse ce bail de côté ; un jour suivant, la valeur vaut la
+ * clé (fonction interrompue en cours d'envoi : « au plus une fois », relecture R12).
+ */
+const NOTICE_SENDING_PREFIX = "envoi:";
+
+function sendingNoticeValue(now: Date, key: string | null): string {
+  return `${NOTICE_SENDING_PREFIX}${toParisDayKey(now)}|${key ?? ""}`;
+}
+
+/** Lit `Lease.rentCallNoticeKey` : clé, attente d'envoi, jour du premier échec réel, envoi en cours. */
+function parseNoticeValue(stored: string | null | undefined): {
+  key: string | null;
+  pending: boolean;
+  pendingSince: Date | null;
+  sendingDay: string | null;
+} {
+  if (!stored) return { key: null, pending: false, pendingSince: null, sendingDay: null };
+  const sending = stored.match(/^envoi:(\d{4}-\d{2}-\d{2})\|(.*)$/);
+  if (sending) return { key: sending[2] || null, pending: false, pendingSince: null, sendingDay: sending[1] ?? null };
   const match = stored.match(/^attente:(?:(\d{4})-(\d{2})-(\d{2}))?\|(.*)$/);
-  if (!match) return { key: stored, pending: false, pendingSince: null };
+  if (!match) return { key: stored, pending: false, pendingSince: null, sendingDay: null };
   return {
     key: match[4] || null,
     pending: true,
     pendingSince: match[1] ? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3])) : null,
+    sendingDay: null,
   };
 }
 
@@ -554,36 +579,56 @@ async function generateDraftInvoices() {
         list.push(notice);
         notices.set(lease.societyId, list);
       };
-      if (stored.pending && stored.key) {
-        if (stored.pendingSince && stored.pendingSince < addParisDays(today, -NOTICE_RETRY_DAYS)) {
-          // « Limite de 7 jours » (décision du 17/12/2026) : abandon signalé (erreur du
-          // passage et Sentry) ; la période reste à générer depuis « Générer les appels ».
-          // Une clé recalculée différente repart au passage suivant comme un nouveau signalement.
-          const { count } = await prisma.lease.updateMany({
-            where: { id: lease.id, rentCallNoticeKey: previousKey },
-            data: { rentCallNoticeKey: stored.key },
-          });
-          if (count === 1) {
-            errors.push(`Bail ${lease.id}: signalement « à générer à la main » abandonné après ${NOTICE_RETRY_DAYS} jours d'échecs d'envoi`);
-            reportError("cron/generate-drafts.signalement-abandonne", new Error("Signalement « à générer à la main » abandonné après 7 jours d'échecs"), {
-              societyId: lease.societyId,
-              leaseId: lease.id,
-              key: stored.key,
-            });
-          }
-        } else {
-          // Relecture R17 : tant qu'elle est en attente, la clé lue est renvoyée en entier,
-          // même si le recalcul ne la retrouve plus (brouillons validés ou supprimés
-          // entre-temps) ; jamais remise à NULL sans envoi ni abandon tracé.
-          const sent = new Map<string, DraftGap>(gaps.map((g) => [gapKey(g), g]));
-          for (const g of decodeNoticeKey(stored.key, tenantName, lotLabel)) {
-            if (!sent.has(gapKey(g))) sent.set(gapKey(g), g);
-          }
-          const retryKey = [...sent.keys()].sort().join(";");
-          pushNotice({ leaseId: lease.id, previousKey, key, retryKey, gaps: [...sent.values()], firstAttempt: stored.pendingSince });
+      if (stored.sendingDay === toParisDayKey(now)) {
+        // Envoi en cours par une autre exécution du jour (relecture R18) : bail laissé
+        // de côté, il est repris au passage suivant.
+      } else if (stored.pending && stored.key) {
+        // Relecture R17 : tant qu'elle est en attente, la clé lue est renvoyée, même si
+        // le recalcul ne la retrouve plus (brouillons validés ou supprimés entre-temps) ;
+        // jamais remise à NULL sans envoi ni abandon tracé. « Contrôler avant renvoi »
+        // (décision du 17/12/2026) : une période lue mais plus recalculée est d'abord
+        // confrontée aux pièces (tout statut sauf annulée, y compris saisies à la main) et
+        // aux périodes « facturées ailleurs » ; couverte, elle est retirée sans envoi ;
+        // couverte en partie, seule la partie restante est renvoyée.
+        const sent = new Map<string, DraftGap>(gaps.map((g) => [gapKey(g), g]));
+        for (const g of decodeNoticeKey(stored.key, tenantName, lotLabel)) {
+          if (sent.has(gapKey(g))) continue;
+          const range = { periodStart: { lte: g.to }, periodEnd: { gte: g.from } };
+          const [billed, excludedRows] = await Promise.all([
+            prisma.invoice.findMany({
+              where: { leaseId: lease.id, invoiceType: "APPEL_LOYER", status: { not: "ANNULEE" }, ...range },
+              select: { periodStart: true, periodEnd: true },
+            }),
+            prisma.invoiceGenerationExclusion.findMany({
+              where: { leaseId: lease.id, ...range },
+              select: { periodStart: true, periodEnd: true },
+            }),
+          ]);
+          const covering = [...(billed ?? []), ...(excludedRows ?? [])]
+            .filter((r) => r.periodStart && r.periodEnd)
+            .map((r) => ({ start: toParisDay(new Date(r.periodStart!)), end: toParisDay(new Date(r.periodEnd!)) }));
+          const hole = covering.length > 0 ? uncoveredRange(toParisDay(g.from), toParisDay(g.to), covering) : { from: g.from, to: g.to };
+          if (!hole) continue;
+          const rest: DraftGap = { ...g, from: hole.from, to: hole.to };
+          if (!sent.has(gapKey(rest))) sent.set(gapKey(rest), rest);
         }
-      } else if (key && key !== previousKey) {
-        pushNotice({ leaseId: lease.id, previousKey, key, retryKey: key, gaps, firstAttempt: null });
+        if (sent.size === 0) {
+          // Tout est désormais facturé : avertissement retiré sans envoi.
+          await prisma.lease.updateMany({ where: { id: lease.id, rentCallNoticeKey: previousKey }, data: { rentCallNoticeKey: null } });
+        } else {
+          const retryKey = [...sent.keys()].sort().join(";");
+          pushNotice({
+            leaseId: lease.id,
+            previousKey,
+            key,
+            retryKey,
+            gaps: [...sent.values()],
+            firstAttempt: stored.pendingSince,
+            expired: !!stored.pendingSince && stored.pendingSince < addParisDays(today, -NOTICE_RETRY_DAYS),
+          });
+        }
+      } else if (key && key !== stored.key) {
+        pushNotice({ leaseId: lease.id, previousKey, key, retryKey: key, gaps, firstAttempt: null, expired: false });
       } else if (!key && previousKey) {
         await prisma.lease.updateMany({ where: { id: lease.id, rentCallNoticeKey: previousKey }, data: { rentCallNoticeKey: null } });
       }
@@ -662,7 +707,10 @@ async function notifyPendingDrafts(
   });
 
   // Borne en jours Paris (relecture R17) : même nombre d'essais que les signalements.
+  // « Essai réel avant abandon » (décision du 17/12/2026) : un brouillon de plus de
+  // 7 jours est encore annoncé ; il n'est abandonné que si cet essai échoue.
   const retryLimit = addParisDays(today, -DRAFT_NOTIFICATION_RETRY_DAYS);
+  const isExpiredDraft = (inv: { draftNotificationPendingAt: Date }) => toParisDay(inv.draftNotificationPendingAt) < retryLimit;
   /** Réserve (ou solde) un brouillon : vrai si cette exécution a retiré la marque lue. */
   const reserve = async (id: string, read: Date) => {
     const { count } = await prisma.invoice.updateMany({
@@ -678,12 +726,6 @@ async function notifyPendingDrafts(
     if (!read) continue;
     if (inv.status !== "BROUILLON") {
       await reserve(inv.id, read);
-      continue;
-    }
-    if (toParisDay(read) < retryLimit) {
-      if (await reserve(inv.id, read)) {
-        notifyErrors.push(`Société ${inv.societyId}: courriel « Brouillons prêts » abandonné après ${DRAFT_NOTIFICATION_RETRY_DAYS} jours d'échecs (brouillon ${inv.id})`);
-      }
       continue;
     }
     if (!(await reserve(inv.id, read))) continue; // annoncé par une exécution simultanée
@@ -738,13 +780,14 @@ async function notifyPendingDrafts(
     reservedDeletions.set(deletion.societyId, kept);
   }
 
-  // Signalements : réservation par bail (clé lue → nouvelle clé).
+  // Signalements : réservation par bail (clé lue → « envoi en cours », relecture R18).
   const reservedNotices = new Map<string, LeaseNotice[]>();
+  const sendingValue = (notice: LeaseNotice) => sendingNoticeValue(now, notice.key);
   for (const [societyId, list] of notices) {
     for (const notice of list) {
       const { count } = await prisma.lease.updateMany({
         where: { id: notice.leaseId, rentCallNoticeKey: notice.previousKey },
-        data: { rentCallNoticeKey: notice.key },
+        data: { rentCallNoticeKey: sendingValue(notice) },
       });
       if (count !== 1) continue;
       const kept = reservedNotices.get(societyId) ?? [];
@@ -753,28 +796,68 @@ async function notifyPendingDrafts(
     }
   }
 
+  const ABANDON = `abandonné après ${NOTICE_RETRY_DAYS} jours sans envoi reçu (l'essai de ce passage a encore échoué)`;
   /**
-   * Remet en attente ce qui n'a pas été reçu. `failed` : échec d'envoi réel, la borne
-   * de 7 jours court depuis le premier échec ; sinon personne ne pouvait recevoir
-   * (R14 I-1) : rien n'est consommé, aucune borne ne court.
+   * Remet en attente ce qui n'a pas été reçu. `failed` : échec réel (envoi refusé ou
+   * exception) — la borne de 7 jours court depuis le premier échec, et ce qui l'a
+   * dépassée est abandonné après cet essai (« Essai réel avant abandon », décision du
+   * 17/12/2026) ; sinon personne ne pouvait recevoir (R14 I-1) : rien n'est consommé,
+   * aucune borne ne court, aucun abandon.
    */
   const release = async (
+    societyId: string,
     invoices: Array<{ id: string; draftNotificationPendingAt: Date }>,
     leaseNotices: LeaseNotice[],
-    deletionIds: string[] = [],
+    societyDeletions: Array<{ id: string; deletedAt: Date }> = [],
     failed = true,
   ) => {
-    for (const inv of invoices) await releaseDraftNotification(inv.id, inv.draftNotificationPendingAt);
-    if (deletionIds.length > 0) {
+    for (const inv of invoices) {
+      if (failed && isExpiredDraft(inv)) {
+        notifyErrors.push(`Société ${societyId}: courriel « Brouillons prêts » ${ABANDON} (brouillon ${inv.id})`);
+        continue; // marque laissée à NULL : abandon
+      }
+      await releaseDraftNotification(inv.id, inv.draftNotificationPendingAt);
+    }
+    const keptDeletions = societyDeletions.filter((x) => !(failed && isExpiredDeletion(x)));
+    for (const deletion of societyDeletions.filter((x) => failed && isExpiredDeletion(x))) {
+      notifyErrors.push(`Société ${societyId}: signalement « À vérifier » ${ABANDON} (suppression ${deletion.id})`);
+      reportError("cron/generate-drafts.signalement-abandonne", new Error("Signalement « À vérifier » abandonné : 7 jours sans envoi reçu, dernier essai en échec"), {
+        societyId,
+        deletionId: deletion.id,
+      });
+    }
+    if (keptDeletions.length > 0) {
       await prisma.rentCallDraftDeletion.updateMany({
-        where: { id: { in: deletionIds }, noticeSentAt: now },
+        where: { id: { in: keptDeletions.map((x) => x.id) }, noticeSentAt: now },
         data: { noticeSentAt: null },
       });
     }
     for (const notice of leaseNotices) {
+      const abandon = failed && notice.expired;
+      const { count } = await prisma.lease.updateMany({
+        where: { id: notice.leaseId, rentCallNoticeKey: sendingValue(notice) },
+        data: {
+          rentCallNoticeKey: abandon
+            ? notice.retryKey // soldé : la période reste à générer depuis « Générer les appels »
+            : pendingNoticeValue(failed ? notice.firstAttempt ?? today : notice.firstAttempt, notice.retryKey),
+        },
+      });
+      if (abandon && count === 1) {
+        notifyErrors.push(`Bail ${notice.leaseId}: signalement « à générer à la main » ${ABANDON}`);
+        reportError("cron/generate-drafts.signalement-abandonne", new Error("Signalement « à générer à la main » abandonné : 7 jours sans envoi reçu, dernier essai en échec"), {
+          societyId,
+          leaseId: notice.leaseId,
+          key: notice.retryKey,
+        });
+      }
+    }
+  };
+  /** Signalements reçus : clé du jour enregistrée (NULL s'il ne reste rien à signaler). */
+  const settle = async (leaseNotices: LeaseNotice[]) => {
+    for (const notice of leaseNotices) {
       await prisma.lease.updateMany({
-        where: { id: notice.leaseId, rentCallNoticeKey: notice.key },
-        data: { rentCallNoticeKey: pendingNoticeValue(failed ? notice.firstAttempt ?? today : notice.firstAttempt, notice.retryKey) },
+        where: { id: notice.leaseId, rentCallNoticeKey: sendingValue(notice) },
+        data: { rentCallNoticeKey: notice.key },
       });
     }
   };
@@ -827,28 +910,24 @@ async function notifyPendingDrafts(
       //   désactivé) : ce n'est pas un échec (R14, I-1, rétabli par la relecture R17) —
       //   rien n'est consommé, aucune borne ne court, aucune erreur ; l'envoi part dès
       //   qu'un destinataire l'accepte.
+      // - Brouillons : « Les annoncer plus tard » (décision du 17/12/2026) — si personne
+      //   ne peut recevoir, ils restent à annoncer (marques remises, sans abandon) et
+      //   partent dès qu'un destinataire existe, s'ils sont encore brouillons. S'il y a
+      //   des gestionnaires mais tous avec le résumé quotidien, ils sont soldés (le
+      //   résumé les montre).
       const hasSignals = leaseNotices.length > 0 || deletionIds.length > 0;
-      const noRecipient = hasSignals && result.recipients === 0;
+      const noRecipient = result.people === 0;
       const signalsFailed = hasSignals && !noRecipient && result.signalsDelivered === 0;
-      const draftsToRetry = result.draftFailures > 0;
-      // Suppressions de plus de 7 jours encore en échec : abandonnées après cet échec réel.
-      const expiredDeletions = signalsFailed ? societyDeletions.filter(isExpiredDeletion) : [];
-      const expiredIds = new Set(expiredDeletions.map((x) => x.id));
-      if (draftsToRetry || signalsFailed) {
-        await release(
-          draftsToRetry ? invoices : [],
-          signalsFailed ? leaseNotices : [],
-          signalsFailed ? deletionIds.filter((id) => !expiredIds.has(id)) : [],
-        );
+      const draftsFailed = !noRecipient && result.draftFailures > 0;
+      if (noRecipient) {
+        await release(societyId, invoices, leaseNotices, societyDeletions, false);
+      } else {
+        if (draftsFailed || signalsFailed) {
+          await release(societyId, draftsFailed ? invoices : [], signalsFailed ? leaseNotices : [], signalsFailed ? societyDeletions : []);
+        }
+        if (hasSignals && !signalsFailed) await settle(leaseNotices);
       }
-      if (noRecipient) await release([], leaseNotices, deletionIds, false);
-      for (const deletion of expiredDeletions) {
-        notifyErrors.push(`Société ${societyId}: signalement « À vérifier » abandonné après ${NOTICE_RETRY_DAYS} jours d'échecs d'envoi (suppression ${deletion.id})`);
-        reportError("cron/generate-drafts.signalement-abandonne", new Error("Signalement « À vérifier » abandonné après 7 jours d'échecs"), {
-          societyId,
-          deletionId: deletion.id,
-        });
-      }
+      const draftsToRetry = draftsFailed;
       if (result.sent > 0) notified++; // réussite partielle comprise (R16)
       if (result.failures.length > 0) {
         const retried = [draftsToRetry && invoices.length > 0 ? "brouillons" : null, signalsFailed ? "signalements" : null].filter(Boolean);
@@ -861,7 +940,8 @@ async function notifyPendingDrafts(
         );
       }
     } catch (err) {
-      await release(invoices, leaseNotices, deletionIds);
+      // Exception (lecture des destinataires, envoi) : échec réel, borne comprise (R18).
+      await release(societyId, invoices, leaseNotices, societyDeletions);
       const msg = err instanceof Error ? err.message : String(err);
       notifyErrors.push(`Société ${societyId}: ${msg}`);
     }
@@ -902,8 +982,8 @@ async function notifyManagersOfDrafts(
   resend = false,
   deleted: DeletedDraft[] = [],
   contentKey = "",
-): Promise<{ sent: number; failures: string[]; recipients: number; draftFailures: number; signalsDelivered: number }> {
-  const none = { sent: 0, failures: [] as string[], draftFailures: 0, signalsDelivered: 0 };
+): Promise<{ sent: number; failures: string[]; recipients: number; people: number; draftFailures: number; signalsDelivered: number }> {
+  const none = { sent: 0, failures: [] as string[], draftFailures: 0, signalsDelivered: 0, people: 0 };
   const [society, userSocieties] = await Promise.all([
     prisma.society.findUnique({ where: { id: societyId }, select: { name: true } }),
     prisma.userSociety.findMany({
@@ -934,7 +1014,7 @@ async function notifyManagersOfDrafts(
     .map((user) => ({ user, withDrafts: !user.dailyDigestEnabled && drafts.length > 0 }))
     .filter((entry) => entry.withDrafts || hasSignals);
   const signalRecipients = hasSignals ? people.length : 0;
-  if (plan.length === 0) return { ...none, recipients: signalRecipients };
+  if (plan.length === 0) return { ...none, recipients: signalRecipients, people: people.length };
 
   const { sendDraftsReadyEmail } = await import("@/lib/email");
   let sent = 0;
@@ -970,5 +1050,5 @@ async function notifyManagersOfDrafts(
       fail(err instanceof Error ? err.message : String(err));
     }
   }
-  return { sent, failures, recipients: signalRecipients, draftFailures, signalsDelivered };
+  return { sent, failures, recipients: signalRecipients, people: people.length, draftFailures, signalsDelivered };
 }
