@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  listOpeningResidual,
+  openingEntriesCancelOut,
   buildOpeningPlan,
   compareOpeningBalances,
   expectedOpeningBalances,
@@ -94,5 +96,21 @@ describe("règles de report des à-nouveaux (audit A560 / A561)", () => {
     ]);
     const extra = new Map([...expected, ["LOC001", { label: "Locataire", cents: 100 }]]);
     expect(compareOpeningBalances(expected, extra)).toEqual([{ code: "LOC001", label: "Locataire", expected: 0, actual: 1 }]);
+  });
+});
+
+describe("écritures AN existantes neutralisées (décision du 17/12/2026, « Accepter si annulées »)", () => {
+  it("acceptées seulement si le solde net est nul au centime sur chaque compte", () => {
+    expect(openingEntriesCancelOut([])).toBe(true);
+    expect(openingEntriesCancelOut([{ code: "512000", label: "Banque", cents: 0 }])).toBe(true);
+    expect(openingEntriesCancelOut([{ code: "512000", label: "Banque", cents: 1 }])).toBe(false);
+  });
+
+  it("liste les seuls comptes au solde restant, 10 au plus", () => {
+    const residual = Array.from({ length: 12 }, (_, i) => ({ code: `5120${String(i).padStart(2, "0")}`, label: "Banque", cents: i === 0 ? 0 : -100 }));
+    const text = listOpeningResidual(residual);
+    expect(text).not.toContain("512000");
+    expect(text).toMatch(/^512001 Banque \(1,00 € créditeur\)/);
+    expect(text).toMatch(/; et 1 autre\(s\)$/);
   });
 });

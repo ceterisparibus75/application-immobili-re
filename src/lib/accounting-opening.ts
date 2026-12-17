@@ -140,6 +140,28 @@ function describeBalance(cents: number): string {
   return `${EUROS.format(Math.abs(cents) / 100)} € ${cents > 0 ? "débiteur" : "créditeur"}`;
 }
 
+/** Solde net, par compte, des écritures déjà présentes dans le journal des à-nouveaux. */
+export type OpeningResidual = { code: string; label: string; cents: number };
+
+/**
+ * Écritures AN existantes neutralisées (décision du 17/12/2026, « Accepter si
+ * annulées ») : vrai si leur solde net est nul au centime sur chaque compte,
+ * c'est-à-dire si elles ont été contre-passées dans le journal des à-nouveaux.
+ */
+export function openingEntriesCancelOut(residual: ReadonlyArray<OpeningResidual>): boolean {
+  return residual.every((account) => account.cents === 0);
+}
+
+/** Liste « code intitulé (solde) » des comptes dont les écritures AN ne s'annulent pas, 10 au plus puis le nombre restant. */
+export function listOpeningResidual(residual: ReadonlyArray<OpeningResidual>): string {
+  const open = residual.filter((account) => account.cents !== 0);
+  const list = open
+    .slice(0, 10)
+    .map((account) => `${account.code.trim()} ${account.label} (${describeBalance(account.cents)})`)
+    .join(" ; ");
+  return open.length > 10 ? `${list} ; et ${open.length - 10} autre(s)` : list;
+}
+
 /** Compte de classe 8 ou 9 (code numéroté) : comptes spéciaux, jamais repris aux à-nouveaux. */
 export function isSpecialClassAccount(code: string): boolean {
   return /^[89]/.test(code.trim());

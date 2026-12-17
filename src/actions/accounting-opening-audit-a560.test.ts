@@ -36,6 +36,7 @@ const line = (code: string, amount: number): Line => ({ accountId: code, debit: 
 function matches(entry: Entry, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === "societyId") return true;
+    if (key === "OR") return (value as Record<string, unknown>[]).some((branch) => matches(entry, branch));
     if (value === null) return (entry as Record<string, unknown>)[key] == null;
     if (key === "entryDate" && value && typeof value === "object" && "gte" in value) {
       const range = value as { gte: Date; lt: Date };
@@ -89,7 +90,22 @@ beforeEach(() => {
         : entries.flatMap((e) => e.lines.create.map((l) => ({ ...l, journalEntry: { journalType: e.journalType } })));
     return rows.map((r) => ({ ...r, account: accounts.find((a) => a.id === r.accountId) }));
   }) as never);
+  mockGroupByEntries();
 });
+
+/** Lignes des écritures simulées agrégées par compte, comme `journalEntryLine.groupBy` (filtre sur l'écriture). */
+function mockGroupByEntries() {
+  (db.journalEntryLine.groupBy as unknown as Mock).mockImplementation((async ({ where }: { where: { journalEntry: Record<string, unknown> } }) => {
+    const sums = new Map<string, { debit: number; credit: number }>();
+    for (const entry of entries.filter((e) => matches(e, where.journalEntry))) {
+      for (const l of entry.lines.create) {
+        const current = sums.get(l.accountId) ?? { debit: 0, credit: 0 };
+        sums.set(l.accountId, { debit: current.debit + l.debit, credit: current.credit + l.credit });
+      }
+    }
+    return [...sums].map(([accountId, sum]) => ({ accountId, _sum: sum }));
+  }) as never);
+}
 
 /** Soldes de la source agrégés par compte, comme `journalEntryLine.groupBy`. */
 function mockGroupBySource() {
@@ -318,8 +334,8 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
 
     expect(op.success).toBe(false);
     expect(op.error).toContain("contient déjà 1 écriture(s), saisie(s) ou importée(s) : 01/01/2026 « AN-2026 — À-nouveaux 2026 »");
-    expect(op.error).toContain("supprimez ces écritures");
-    expect(op.error).toContain("pour garder la reprise existante, ne faites rien");
+    expect(op.error).toContain("supprimez les brouillons");
+    expect(op.error).toContain("Pour garder la reprise existante, ne faites rien");
     expect((op as { existingOpeningEntries?: Array<{ href: string }> }).existingOpeningEntries?.[0].href).toMatch(
       /^\/comptabilite\/ecritures\/e0\/modifier$/
     );
@@ -388,10 +404,13 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
         id: "val",
         draft: false,
         href: "/comptabilite/grand-livre",
-        note: "validée : non supprimable, à contre-passer avec l'expert-comptable",
+        note: "validée : non supprimable, à contre-passer dans le journal « À nouveaux » avec l'expert-comptable",
       }),
     ]);
-    expect(op.error).toContain("« AN-OLD — Reprise validée » (validée : non supprimable, à contre-passer avec l'expert-comptable)");
+    expect(op.error).toContain(
+      "« AN-OLD — Reprise validée » (validée : non supprimable, à contre-passer dans le journal « À nouveaux » avec l'expert-comptable)"
+    );
+    expect(op.error).toContain("parmi elles, 1 brouillon(s)");
   });
 
   it("génération concurrente : la seconde retrouve l'écriture de la première (référence interne vue avant le refus)", async () => {
@@ -432,5 +451,88 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
       ["101000", -7500, -15000],
       ["512000", 7500, 15000],
     ]);
+  });
+});
+
+describe("Décision du 17/12/2026 « Accepter si annulées » — écritures AN validées contre-passées dans le journal AN", () => {
+  const validated = (id: string, journalType: string, amount: number, extra: Partial<Entry> = {}): Entry => ({
+    id,
+    journalType,
+    status: "VALIDEE",
+    fiscalYearId: "2026",
+    piece: id.toUpperCase(),
+    entryDate: new Date("2026-01-01"),
+    label: `Écriture ${id}`,
+    lines: { create: [line("512000", amount), line("101000", -amount)] },
+    ...extra,
+  });
+
+  beforeEach(async () => {
+    await plan({ "512000": "5", "101000": "1" });
+    source = [line("512000", 7500), line("101000", -7500)];
+  });
+
+  it("contre-passation complète dans le journal AN : génération acceptée, reprise conforme", async () => {
+    entries.push(validated("an-old", "AN", 7000), validated("an-ext", "AN", -7000));
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(true);
+    expect(op.data?.alreadyExists).toBe(false);
+    expect(entries).toHaveLength(3);
+    expect(entries[2]).toMatchObject({ journalType: "AN", reference: "opening:2025:2026", status: "BROUILLON" });
+    const après = await report("2026");
+    expect([après.actif, après.reprise.status]).toEqual([7500, "CONFORME"]);
+  });
+
+  it("contre-passation partielle : refus, comptes au solde restant listés, rien n'est créé", async () => {
+    entries.push(validated("an-old", "AN", 7000), validated("an-ext", "AN", -6000));
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("ces écritures ne s'annulent pas compte par compte");
+    expect(op.error).toMatch(/solde restant : 101000 Compte 101000 \(1\s000,00 € créditeur\) ; 512000 Compte 512000 \(1\s000,00 € débiteur\)/);
+    expect(op.error).toContain("contre-passez chaque écriture validée dans le journal « À nouveaux » de l'exercice 2026");
+    expect(entries).toHaveLength(2);
+  });
+
+  it("contre-passation passée en OD : refus, le message dit qu'elle doit être saisie dans le journal AN", async () => {
+    entries.push(validated("an-old", "AN", 7000), validated("od-ext", "OD", -7000));
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("contient déjà 1 écriture(s)");
+    expect(op.error).toContain("ne s'annulent pas compte par compte");
+    expect(op.error).toContain("Une contre-passation passée dans un autre journal (opérations diverses par exemple) ne compte pas");
+    expect(entries).toHaveLength(2);
+  });
+
+  it("écritures qui s'annulent mais dont une est un brouillon : refus, le brouillon est à supprimer", async () => {
+    entries.push(validated("an-old", "AN", 7000), validated("an-ext", "AN", -7000, { status: "BROUILLON" }));
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("parmi elles, 1 brouillon(s)");
+    expect(op.error).toContain("supprimez les brouillons");
+    expect(entries).toHaveLength(2);
+  });
+
+  it("générations concurrentes après contre-passation : une seule écriture créée, la seconde la retrouve", async () => {
+    entries.push(validated("an-old", "AN", 7000), validated("an-ext", "AN", -7000));
+    let chain: Promise<unknown> = Promise.resolve();
+    db.$transaction.mockImplementation(((fn: (tx: typeof db) => Promise<unknown>) => {
+      const run = chain.then(() => fn(db));
+      chain = run.catch(() => undefined);
+      return run;
+    }) as never);
+
+    const [a, b] = await Promise.all([generateOpeningEntries(SOCIETY, "2025"), generateOpeningEntries(SOCIETY, "2025")]);
+
+    expect(entries).toHaveLength(3);
+    expect([a.data?.alreadyExists, b.data?.alreadyExists].sort()).toEqual([false, true]);
+    expect(b.error).toBeUndefined();
   });
 });
