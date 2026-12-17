@@ -41,10 +41,14 @@ import {
 const REVALIDATE_PATH = "/comptabilite/immobilisations";
 
 /**
- * Délais explicites de la transaction de création (relecture R17) : elle
- * attend le verrou partagé des exercices, qu'une clôture en cours tient en
- * exclusif. Attente d'une connexion 15 s, durée totale 30 s ; au-delà
- * (P2028), message clair, rien n'est créé.
+ * Délais de la transaction de création (relecture R17 ; décision du
+ * 17/12/2026 « Garder, corriger la doc », relecture R18) : attente d'une
+ * connexion 15 s, durée 30 s. La transaction attend le verrou partagé des
+ * exercices, qu'une clôture en cours tient en exclusif : cette attente n'est
+ * PAS bornée à 30 s, Prisma ne rend la main qu'à la fin de la requête
+ * bloquée, c'est-à-dire à la fin de la clôture (une minute au plus, délai de
+ * la transaction de clôture). Si les 30 s sont alors dépassées (P2028),
+ * message clair, rien n'est créé.
  */
 const CREATE_FIXED_ASSET_TRANSACTION_OPTIONS = { maxWait: 15_000, timeout: 30_000 } as const;
 const CREATE_FIXED_ASSET_TIMEOUT_MESSAGE =
