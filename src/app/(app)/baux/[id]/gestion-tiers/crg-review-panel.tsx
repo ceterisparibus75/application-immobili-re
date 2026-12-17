@@ -5,13 +5,19 @@
 // compte rendu non rapproché. Un champ non lu par l'IA s'affiche « Non lu » et
 // reste vide dans la saisie, jamais avec sa valeur de remplacement.
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { useSociety } from "@/providers/society-provider";
-import { completeManagementReport, confirmManagementReport } from "@/actions/management-report";
+import {
+  completeManagementReport,
+  confirmManagementReport,
+  getManagementReportSplit,
+  type ManagementReportSplitPart,
+} from "@/actions/management-report";
 import {
   MANAGEMENT_REPORT_FIELD_LABELS,
   managementReportBlockingReason,
+  noTransferNotice,
   type ManagementReportRequiredField,
 } from "@/lib/management-report-completeness";
 import { checkNumberFields, normalizeNumberInput, type NumberFieldRule } from "@/lib/number-input";
@@ -89,6 +95,10 @@ function editFromReport(analysis: CRGAnalysis): Record<EditableField, string> {
   return out;
 }
 
+function dayLabel(iso: string): string {
+  return new Date(iso).toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", year: "numeric", timeZone: "UTC" });
+}
+
 export function CRGReviewPanel({
   analysis: initial,
   onClose,
@@ -108,11 +118,31 @@ export function CRGReviewPanel({
   const [isSaving, setIsSaving] = useState(false);
   const [isConfirming, setIsConfirming] = useState(false);
   const errorRef = useScrollToError(error);
+  const [split, setSplit] = useState<ManagementReportSplitPart[]>([]);
+
+  // Répartition entre titulaires annoncée avant confirmation (décision du
+  // 17/12/2026) : recalculée à l'ouverture et après chaque enregistrement.
+  const reportVersion = `${analysis.report.periodStart}|${analysis.report.periodEnd}|${analysis.report.grossRent}|${analysis.report.feeAmountTTC}|${analysis.report.netTransfer}`;
+  useEffect(() => {
+    const societyIdForSplit = activeSociety?.id;
+    if (!societyIdForSplit) return;
+    let cancelled = false;
+    getManagementReportSplit(societyIdForSplit, analysis.id).then((result) => {
+      if (!cancelled) setSplit(result.success && result.data ? result.data.parts : []);
+    });
+    return () => {
+      cancelled = true;
+    };
+  }, [activeSociety?.id, analysis.id, reportVersion]);
 
   const missing = new Set<string>(analysis.missingFields);
   const missingPeriod = missing.has("periodStart") || missing.has("periodEnd");
-  const amountOrUnknown = (field: "grossRent" | "feeAmountTTC" | "netTransfer") =>
-    missing.has(field) ? "Non lu : à saisir" : formatCurrency(analysis.report[field]);
+  const amountOrUnknown = (field: "grossRent" | "feeAmountTTC" | "netTransfer") => {
+    if (missing.has(field)) return "Non lu : à saisir";
+    const value = analysis.report[field];
+    if (field === "netTransfer" && value < 0) return `Dû à l'agence : ${formatCurrency(-value)}`;
+    return formatCurrency(value);
+  };
   const blocking = managementReportBlockingReason({
     aiAnalyzed: analysis.report.aiAnalyzed,
     aiRawResponse: analysis.report.aiRawResponse,
@@ -300,6 +330,32 @@ export function CRGReviewPanel({
         {blocking && (
           <div className="rounded-md border border-warning-border bg-warning-soft p-3">
             <p className="text-sm text-warning">{blocking}</p>
+          </div>
+        )}
+
+        {!blocking && split.length > 1 && (
+          <div className="rounded-md border border-warning-border bg-warning-soft p-3 space-y-1">
+            <p className="text-sm font-medium text-warning">
+              La période couvre {split.length} titulaires : {split.length} factures seront créées, au prorata des jours.
+            </p>
+            <ul className="list-disc list-inside space-y-0.5">
+              {split.map((part, i) => (
+                <li key={i} className="text-sm text-warning">
+                  {part.tenantName}, du {dayLabel(part.start)} au {dayLabel(part.end)} ({part.days}/{part.totalDays} jours) :
+                  loyer {formatCurrency(part.grossRent)}, honoraires {formatCurrency(part.feeAmountTTC)}, virement{" "}
+                  {formatCurrency(part.netTransfer)}
+                </li>
+              ))}
+            </ul>
+            <p className="text-xs text-warning">
+              Si l&apos;agence a réparti autrement, corrigez ensuite les factures à la main.
+            </p>
+          </div>
+        )}
+
+        {!blocking && noTransferNotice(analysis.report.netTransfer) && (
+          <div className="rounded-md border border-warning-border bg-warning-soft p-3">
+            <p className="text-sm text-warning">{noTransferNotice(analysis.report.netTransfer)}</p>
           </div>
         )}
 
