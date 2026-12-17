@@ -388,7 +388,7 @@ describe("revue R15 — updateDocument partiel sous valeurs attendues", () => {
     expect(r.success).toBe(true);
     const args = prismaMock.document.updateMany.mock.calls.at(-1)![0] as { where: Record<string, unknown>; data: Record<string, unknown> };
     expect(args.data).toEqual({ description: "Deuxième" });
-    expect(args.where).toEqual({ id: DOC_ID, societyId: SOCIETY_ID, deletedAt: null, description: "Premier" });
+    expect(args.where).toEqual({ id: DOC_ID, societyId: SOCIETY_ID, deletedAt: null, AND: [{ description: "Premier" }] });
   });
 
   it("description attendue vide : NULL ou chaîne vide", async () => {
@@ -405,6 +405,24 @@ describe("revue R15 — updateDocument partiel sous valeurs attendues", () => {
     expect(r.data).toEqual({ conflict: true });
     expect(r.error).toMatch(/modifié par ailleurs.*catégorie/);
     expect(createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("revue R17 — valeurs attendues vides : NULL accepté (tags [], catégorie « autre »)", async () => {
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 } as never);
+    await updateDocument(SOCIETY_ID, DOC_ID, { userTags: ["bail"], category: "bail", expected: { userTags: [], category: "autre" } });
+    const args = prismaMock.document.updateMany.mock.calls.at(-1)![0] as { where: { AND: unknown[] } };
+    expect(args.where.AND).toEqual([
+      { OR: [{ category: null }, { category: "autre" }] },
+      { OR: [{ userTags: { equals: null } }, { userTags: { isEmpty: true } }] },
+    ]);
+  });
+
+  it("revue R17 — valeur attendue plus longue que les limites de saisie : acceptée", async () => {
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 } as never);
+    const r = await updateDocument(SOCIETY_ID, DOC_ID, { description: "Courte", expected: { description: "x".repeat(600) } });
+    expect(r.success).toBe(true);
+    const tooLong = await updateDocument(SOCIETY_ID, DOC_ID, { description: "x".repeat(501) });
+    expect(tooLong.success).toBe(false);
   });
 
   it("aucun champ : refus sans écriture", async () => {

@@ -69,7 +69,7 @@ describe("GET /api/cron/ai-retry", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(207);
-    expect(body).toEqual({ success: false, outcome: "partial", total: 2, retried: 1, failed: 1 });
+    expect(body).toEqual({ success: false, outcome: "partial", total: 2, retried: 1, failed: 1, skipped: 0 });
     expect(fetch).toHaveBeenCalledTimes(2);
   });
 
@@ -85,6 +85,22 @@ describe("GET /api/cron/ai-retry", () => {
     expect(prismaMock.document.findMany).not.toHaveBeenCalled();
   });
 
+  it("revue R17 — version remplacée ou déjà lue entre la sélection et l'appel : ni échec, ni essai compté, pas de 500", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([{ id: "doc-1" }, { id: "doc-2" }] as never);
+    vi.mocked(fetch)
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ code: "SUPERSEDED" }) } as never)
+      .mockResolvedValueOnce({ ok: false, status: 409, json: async () => ({ code: "ALREADY_READ" }) } as never);
+    const response = await GET(
+      new Request("http://localhost/api/cron/ai-retry", {
+        headers: { Authorization: "Bearer cron-secret" },
+      }) as never
+    );
+    const body = await response.json();
+    expect(response.status).toBe(200);
+    expect(body).toMatchObject({ total: 2, retried: 0, failed: 0, skipped: 2, success: true });
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
   it("compte un échec si fetch rejette", async () => {
     prismaMock.$queryRaw.mockResolvedValue([{ id: "doc-1" }] as never);
     vi.mocked(fetch).mockRejectedValueOnce(new Error("network error"));
@@ -96,7 +112,7 @@ describe("GET /api/cron/ai-retry", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(500);
-    expect(body).toEqual({ success: false, outcome: "failure", total: 1, retried: 0, failed: 1 });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, retried: 0, failed: 1, skipped: 0 });
   });
 
   it("retourne 500 si la BDD échoue", async () => {
