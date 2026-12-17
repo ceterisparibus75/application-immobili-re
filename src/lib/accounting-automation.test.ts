@@ -4,7 +4,9 @@ import {
   classifyInvoiceLine,
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
+  ensureNatureAccount,
   InvoiceJournalEntryError,
+  type InvoiceLineNature,
   rentNatureForLease,
 } from "./accounting-automation";
 
@@ -460,5 +462,17 @@ describe("signe des lignes de vente (audit A274)", () => {
     }) as never);
     expect(await createCustomerInvoiceJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID)).toBeNull();
     expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("création des comptes de repli : classe du numéro (décision du 17/12/2026)", () => {
+  it("ensureNatureAccount crée chaque compte de repli avec le premier chiffre de son numéro", async () => {
+    const natures: InvoiceLineNature[] = ["LOYER_HABITATION", "LOYER_COMMERCIAL", "LOYER_PARKING", "LOYER_DIVERS", "CHARGES", "DEPOT_GARANTIE"];
+    prismaMock.accountingAccount.findFirst.mockResolvedValue(null);
+    prismaMock.accountingAccount.upsert.mockImplementation((async ({ create }: { create: { code: string } }) => ({ id: create.code, code: create.code, label: "x" })) as never);
+    for (const nature of natures) await ensureNatureAccount(prismaMock as never, SOCIETY_ID, nature);
+    const created = prismaMock.accountingAccount.upsert.mock.calls.map((call) => (call[0] as { create: { code: string; type: string } }).create);
+    expect(created).toHaveLength(natures.length);
+    for (const account of created) expect(account.type, account.code).toBe(account.code.trim()[0]);
   });
 });

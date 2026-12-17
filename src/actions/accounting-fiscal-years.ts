@@ -43,7 +43,20 @@ import {
 // ─── Exercices fiscaux ────────────────────────────────────────────────────────
 
 /** Écriture déjà présente dans le journal des à-nouveaux de l'exercice cible (refus de génération). */
-export type ExistingOpeningEntry = { id: string; piece: string | null; label: string; date: string; href: string };
+export type ExistingOpeningEntry = {
+  id: string;
+  piece: string | null;
+  label: string;
+  date: string;
+  /** Brouillon : supprimable depuis sa page de modification. Validée ou clôturée : consultation seule. */
+  draft: boolean;
+  /** Brouillon : page de modification ; sinon grand livre (la page de modification ne charge que les brouillons). */
+  href: string;
+  /** Mention affichée pour une écriture validée. */
+  note: string | null;
+};
+
+const VALIDATED_OPENING_ENTRY_NOTE = "validée : non supprimable, à contre-passer avec l'expert-comptable";
 
 const EXISTING_OPENING_ENTRIES_SHOWN = 10;
 
@@ -339,12 +352,16 @@ export async function generateOpeningEntries(
 
     // Tout se passe dans UNE transaction (relecture A560) : soldes et
     // isClosed de l'exercice source lus sous verrou, contrôle d'existence sous
-    // le verrou de l'exercice cible (A105). Ordre des verrous, stable et
-    // identique pour toutes les générations : société FOR KEY SHARE (pris
-    // d'abord, il attend une liquidation de TVA ou un reclassement en cours
-    // au lieu de s'interbloquer avec eux au moment de créer l'écriture, dont
-    // la clé étrangère vers la société prend ce même verrou), puis exercices
-    // dans l'ordre de leur date de début : source FOR SHARE, cible FOR UPDATE.
+    // le verrou de l'exercice cible (A105). Ordre des verrous, identique pour
+    // toutes les générations :
+    // 1. société FOR KEY SHARE. Créer l'écriture prend de toute façon ce
+    //    verrou (clé étrangère vers Society) ; le prendre EN PREMIER évite
+    //    d'attendre la société en tenant déjà l'exercice cible. FOR KEY SHARE
+    //    n'est bloqué que par FOR UPDATE (ou une modification de clé) : il est
+    //    compatible avec le FOR NO KEY UPDATE de la liquidation de TVA et du
+    //    reclassement, qui ne bloquent donc plus la génération.
+    // 2. exercices dans l'ordre de leur date de début : source FOR SHARE,
+    //    puis cible FOR UPDATE.
     const generated = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR KEY SHARE`;
       const lockedSource = await tx.$queryRaw<Array<{ isClosed: boolean }>>`
@@ -369,21 +386,21 @@ export async function generateOpeningEntries(
       // pas une pièce en cours d'import.
       // Décision du 17/12/2026, « Refuser la génération » : toutes les
       // écritures trouvées sont listées (nombre, dates, libellés, lien).
-      const foreignSelect = { id: true, piece: true, label: true, entryDate: true } as const;
-      const [attached, undated] = await Promise.all([
-        tx.journalEntry.findMany({
-          where: { societyId, journalType: "AN", fiscalYearId: target.id },
-          select: foreignSelect,
-          orderBy: [{ entryDate: "asc" }, { id: "asc" }],
-          take: EXISTING_OPENING_ENTRIES_SHOWN + 1,
-        }),
-        tx.journalEntry.findMany({
-          where: { societyId, journalType: "AN", fiscalYearId: null, entryDate: fiscalYearDateRange(target) },
-          select: foreignSelect,
-          orderBy: [{ entryDate: "asc" }, { id: "asc" }],
-          take: EXISTING_OPENING_ENTRIES_SHOWN + 1,
-        }),
-      ]);
+      // Requêtes successives : jamais de Promise.all sur le client d'une
+      // transaction interactive (une seule connexion, relecture R15).
+      const foreignSelect = { id: true, piece: true, label: true, entryDate: true, status: true } as const;
+      const attached = await tx.journalEntry.findMany({
+        where: { societyId, journalType: "AN", fiscalYearId: target.id },
+        select: foreignSelect,
+        orderBy: [{ entryDate: "asc" }, { id: "asc" }],
+        take: EXISTING_OPENING_ENTRIES_SHOWN + 1,
+      });
+      const undated = await tx.journalEntry.findMany({
+        where: { societyId, journalType: "AN", fiscalYearId: null, entryDate: fiscalYearDateRange(target) },
+        select: foreignSelect,
+        orderBy: [{ entryDate: "asc" }, { id: "asc" }],
+        take: EXISTING_OPENING_ENTRIES_SHOWN + 1,
+      });
       const foreignEntries = [...(attached ?? []), ...(undated ?? [])].sort(
         (x, y) => x.entryDate.getTime() - y.entryDate.getTime() || x.id.localeCompare(y.id)
       );
@@ -491,15 +508,20 @@ export async function generateOpeningEntries(
     }
     if ("foreign" in generated && generated.foreign) {
       const { total, entries } = generated.foreign;
-      const existingOpeningEntries: ExistingOpeningEntry[] = entries.map((entry) => ({
-        id: entry.id,
-        piece: entry.piece,
-        label: entry.label,
-        date: formatAccountingDate(entry.entryDate),
-        href: `/comptabilite/ecritures/${entry.id}/modifier`,
-      }));
+      const existingOpeningEntries: ExistingOpeningEntry[] = entries.map((entry) => {
+        const draft = entry.status === "BROUILLON";
+        return {
+          id: entry.id,
+          piece: entry.piece,
+          label: entry.label,
+          date: formatAccountingDate(entry.entryDate),
+          draft,
+          href: draft ? `/comptabilite/ecritures/${entry.id}/modifier` : "/comptabilite/grand-livre",
+          note: draft ? null : VALIDATED_OPENING_ENTRY_NOTE,
+        };
+      });
       const list = existingOpeningEntries
-        .map((entry) => `${entry.date} « ${entry.piece ? `${entry.piece} — ` : ""}${entry.label} »`)
+        .map((entry) => `${entry.date} « ${entry.piece ? `${entry.piece} — ` : ""}${entry.label} »${entry.note ? ` (${entry.note})` : ""}`)
         .join(" ; ");
       const more = total > entries.length ? ` ; et ${total - entries.length} autre(s)` : "";
       return {
@@ -507,7 +529,7 @@ export async function generateOpeningEntries(
         error:
           `Le journal des à-nouveaux de l'exercice ${target.year} contient déjà ${total} écriture(s), saisie(s) ou importée(s) : ` +
           `${list}${more}. Les à-nouveaux ne sont pas générés, pour ne pas reprendre les soldes deux fois. ` +
-          `Pour les régénérer, supprimez ces écritures (bouton « Supprimer » de chaque écriture, brouillons seulement), puis relancez la génération ; ` +
+          `Pour les régénérer, supprimez ces écritures si ce sont des brouillons (bouton « Supprimer »), ou faites contre-passer avec l'expert-comptable celles qui sont validées, puis relancez la génération ; ` +
           `pour garder la reprise existante, ne faites rien : les états annuels comparent ces écritures aux soldes de clôture ${target.year - 1}.`,
         existingOpeningEntries,
       };

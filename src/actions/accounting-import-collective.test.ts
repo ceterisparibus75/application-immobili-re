@@ -32,6 +32,8 @@ describe("plan comptable par défaut : valeurs des enums (audit A389)", () => {
     ]);
     expect(data.find((a) => a.code === "512000")).toMatchObject({ accountType: "ACTIF", sensNormal: "DEBIT" });
     expect(data.find((a) => a.code === "401000")).toMatchObject({ accountType: "PASSIF", sensNormal: "CREDIT" });
+    // Classe = premier chiffre du numéro pour chaque compte (décision du 17/12/2026).
+    for (const account of data) expect(account.type, account.code).toBe(account.code[0]);
   });
 });
 

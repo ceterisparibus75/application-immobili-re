@@ -3,7 +3,7 @@
 // generateOpeningEntries et getAnnualStatements, Prisma simulé en mémoire.
 // Chaque scénario gardait un bilan équilibré : le défaut ne doit plus se
 // produire, et le contrôle de reprise compte par compte doit le signaler.
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 import { prismaMock as db } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import { generateOpeningEntries } from "@/actions/accounting-fiscal-years";
@@ -26,7 +26,7 @@ const fy = (year: number) => ({
 
 type Account = { id: string; code: string; label: string; type: string; accountType?: string | null; collectiveAccountCode?: string | null };
 type Line = { accountId: string; debit: number; credit: number };
-type Entry = { id: string; journalType: string; fiscalYearId?: string; piece?: string; reference?: string; entryDate: Date; label: string; lines: { create: Line[] } };
+type Entry = { id: string; journalType: string; status?: string; fiscalYearId?: string; piece?: string; reference?: string; entryDate: Date; label: string; lines: { create: Line[] } };
 
 let accounts: Account[];
 let entries: Entry[];
@@ -90,6 +90,18 @@ beforeEach(() => {
     return rows.map((r) => ({ ...r, account: accounts.find((a) => a.id === r.accountId) }));
   }) as never);
 });
+
+/** Soldes de la source agrégés par compte, comme `journalEntryLine.groupBy`. */
+function mockGroupBySource() {
+  (db.journalEntryLine.groupBy as unknown as Mock).mockImplementation((async () => {
+    const sums = new Map<string, { debit: number; credit: number }>();
+    for (const l of source) {
+      const current = sums.get(l.accountId) ?? { debit: 0, credit: 0 };
+      sums.set(l.accountId, { debit: current.debit + l.debit, credit: current.credit + l.credit });
+    }
+    return [...sums].map(([accountId, sum]) => ({ accountId, _sum: sum }));
+  }) as never);
+}
 
 async function plan(codes: Record<string, string>) {
   const result = await bulkImportAccounts(
@@ -192,8 +204,8 @@ describe("Relecture A560 — auxiliaires sans collectif de classe stockée « 6 
     db.accountReview.count.mockResolvedValue(0);
     db.journalEntryLine.count.mockResolvedValue(0);
     db.fixedAssetDepreciationLine.count.mockResolvedValue(0);
-    db.journalEntryLine.findMany.mockImplementation((async ({ select }: { select: { account?: unknown } }) =>
-      source.map((l) => ({ ...l, journalEntryId: "e", ...(select.account ? { account: accounts.find((a) => a.id === l.accountId) } : {}) }))) as never);
+    db.journalEntryLine.findMany.mockImplementation((async () => source.map((l) => ({ ...l, journalEntryId: "e" }))) as never);
+    mockGroupBySource();
 
     const checklist = await buildFiscalYearCloseChecklist(SOCIETY, "2025");
     const check = checklist?.checks.find((c) => c.key === "openingRule");
@@ -216,8 +228,8 @@ describe("Relecture A560 — auxiliaires sans collectif de classe stockée « 6 
     db.accountReview.count.mockResolvedValue(0);
     db.journalEntryLine.count.mockResolvedValue(0);
     db.fixedAssetDepreciationLine.count.mockResolvedValue(0);
-    db.journalEntryLine.findMany.mockImplementation((async ({ select }: { select: { account?: unknown } }) =>
-      source.map((l) => ({ ...l, journalEntryId: "e", ...(select.account ? { account: accounts.find((a) => a.id === l.accountId) } : {}) }))) as never);
+    db.journalEntryLine.findMany.mockImplementation((async () => source.map((l) => ({ ...l, journalEntryId: "e" }))) as never);
+    mockGroupBySource();
 
     const checklist = await buildFiscalYearCloseChecklist(SOCIETY, "2025");
     const special = checklist?.checks.find((c) => c.key === "specialAccounts");
@@ -340,7 +352,7 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
     source = [line("512000", 7500), line("101000", -7500)];
     for (const [id, piece, label, date] of [["imp", "AN01", "Reprise banque", "2026-01-01"], ["man", null, "Reprise capital", "2026-01-02"]] as const) {
       entries.push({
-        id, journalType: "AN", fiscalYearId: "2026", ...(piece ? { piece } : {}), entryDate: new Date(date), label,
+        id, journalType: "AN", status: "BROUILLON", fiscalYearId: "2026", ...(piece ? { piece } : {}), entryDate: new Date(date), label,
         lines: { create: [line("512000", 1), line("101000", -1)] },
       });
     }
@@ -355,6 +367,31 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
       expect.objectContaining({ id: "man", href: "/comptabilite/ecritures/man/modifier" }),
     ]);
     expect(entries).toHaveLength(2);
+  });
+
+  it("écriture AN validée : lien vers le grand livre et mention « non supprimable » (la page de modification ne charge que les brouillons)", async () => {
+    await plan({ "512000": "5", "101000": "1" });
+    source = [line("512000", 7500), line("101000", -7500)];
+    entries.push(
+      { id: "val", journalType: "AN", fiscalYearId: "2026", piece: "AN-OLD", entryDate: new Date("2026-01-01"), label: "Reprise validée",
+        status: "VALIDEE", lines: { create: [line("512000", 1), line("101000", -1)] } } as Entry,
+      { id: "brou", journalType: "AN", fiscalYearId: "2026", entryDate: new Date("2026-01-01"), label: "Reprise brouillon",
+        status: "BROUILLON", lines: { create: [line("512000", 1), line("101000", -1)] } } as Entry
+    );
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.existingOpeningEntries).toEqual([
+      expect.objectContaining({ id: "brou", draft: true, href: "/comptabilite/ecritures/brou/modifier", note: null }),
+      expect.objectContaining({
+        id: "val",
+        draft: false,
+        href: "/comptabilite/grand-livre",
+        note: "validée : non supprimable, à contre-passer avec l'expert-comptable",
+      }),
+    ]);
+    expect(op.error).toContain("« AN-OLD — Reprise validée » (validée : non supprimable, à contre-passer avec l'expert-comptable)");
   });
 
   it("génération concurrente : la seconde retrouve l'écriture de la première (référence interne vue avant le refus)", async () => {

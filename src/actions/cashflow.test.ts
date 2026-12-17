@@ -173,6 +173,8 @@ describe("categorizeTransactions", () => {
     expect(prismaMock.accountingAccount.upsert).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { societyId_code: { societyId: SOCIETY_ID, code: "606100" } },
+        // Classe du numéro (décision du 17/12/2026).
+        create: expect.objectContaining({ code: "606100", type: "6" }),
       })
     );
     expect(prismaMock.journalEntryLine.updateMany).toHaveBeenCalledWith({
