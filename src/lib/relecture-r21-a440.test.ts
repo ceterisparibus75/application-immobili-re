@@ -104,6 +104,33 @@ describe("aucun autre écrivain du motif « dont majoration de retard … € »
     expect(source).toMatch(/reason: summary\.latePenalty\.amount > 0\s*\?\s*`Restitution du \$\{fmt\(refundedAt\)\}, dont majoration de retard/);
   });
 
+  // Option A-1 (relecture R22) : liste EXACTE des fichiers source contenant « majoration de
+  // retard », sans distinction de casse (le motif est lu sans distinction de casse,
+  // `lastPenaltyInReasons`). Détecte un écrivain qui construirait le motif par
+  // concaténation, à partir d'une constante ou d'un libellé partagé.
+  it("liste exacte des fichiers source contenant « majoration de retard »", () => {
+    const expected = [
+      join("src", "actions", "lease-exit.ts"), // seul écrivain du motif (recordDepositRefund, majoration non nulle)
+      join("src", "app", "(app)", "baux", "[id]", "_components", "lease-exit-panel.tsx"), // libellés affichés
+      join("src", "app", "aide", "locatif", "page.tsx"), // aide
+      join("src", "lib", "lease-exit.ts"), // lecture du motif et commentaires
+      join("src", "lib", "sublease-penalty-cutover.ts"), // commentaires
+    ].sort();
+    const actual = files
+      .filter((f) => /majoration de retard/i.test(readFileSync(f, "utf8")))
+      .map((f) => relative(root, f))
+      .sort();
+    expect(
+      actual,
+      "La liste des fichiers source contenant « majoration de retard » a changé. Avant de la mettre à jour, " +
+        "vérifiez que le nouveau fichier n'écrit pas ce texte dans le motif d'un mouvement de dépôt " +
+        "(DepositMovement.reason), ni directement, ni par concaténation, constante ou libellé partagé : " +
+        "un tel motif sur une sous-location serait reconnu comme une majoration déjà versée, quelle que soit " +
+        "sa date (computeDepositSettlement, « Motif sans date »). Seul recordDepositRefund (src/actions/lease-exit.ts) " +
+        "peut l'écrire, et jamais pour une sous-location.",
+    ).toEqual(expected);
+  });
+
   it("la majoration de l'art. 22 vaut 0 pour une sous-location : le motif n'y est jamais écrit", async () => {
     const { computeDepositLatePenalty } = await import("./lease-exit");
     expect(computeDepositLatePenalty({ leaseType: "SOUS_LOCATION", monthlyRentHT: 1000, dueDate: utc("2026-01-10"), referenceDate: utc("2026-12-10") }).amount).toBe(0);
