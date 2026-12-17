@@ -120,6 +120,22 @@ export function Footer() {
         {/* Copyright et présence en ligne */}
         <div className="mt-12 pt-8 border-t flex flex-col-reverse sm:flex-row gap-4 justify-between items-center text-sm text-muted-foreground">
           <p>&copy; {new Date().getFullYear()} {APP_NAME} — {PUBLISHER_LEGAL_IDENTITY}. Tous droits réservés.</p>
+          {/* Badge FranceSaaS : condition du référencement gratuit, ne pas masquer ni passer en nofollow. */}
+          <a
+            href="https://francesaas.fr/saas/mygestia?utm_source=site-editeur&utm_medium=referral&utm_campaign=badges-partenaires&utm_content=svg"
+            target="_blank"
+            rel="noopener"
+            title="Profil du SaaS MyGestia sur FranceSaaS.fr"
+          >
+            {/* eslint-disable-next-line @next/next/no-img-element */}
+            <img
+              src="https://francesaas.fr/badge-francesaas.svg"
+              alt="Badge FranceSaaS"
+              width={200}
+              height={44}
+              style={{ height: "auto" }}
+            />
+          </a>
           <nav aria-label="MyGestia sur les réseaux" className="flex items-center gap-2">
             {SOCIALS.map(({ label, title, url, icon: Icon }) => (
               <a
