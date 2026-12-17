@@ -106,7 +106,7 @@ async function docuSignFetch<T>(
   if (!res.ok) {
     const err = await res.text();
     // Statut conservé : un refus 4xx est certain, un 5xx indéterminé (A432).
-    throw new DocuSignApiError(`DocuSign API ${method} ${path} -> ${res.status}: ${err}`, res.status);
+    throw new DocuSignApiError(`DocuSign API ${method} ${path} -> ${res.status}: ${err}`, res.status, err);
   }
 
   return res.json() as Promise<T>;

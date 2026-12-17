@@ -31,10 +31,10 @@ export class DocuSignAuthError extends Error {
   }
 }
 
-/** Réponse HTTP non 2xx de l'API eSignature. */
+/** Réponse HTTP non 2xx de l'API eSignature (`body` : corps brut de la réponse). */
 export class DocuSignApiError extends Error {
   readonly name = "DocuSignApiError";
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly body?: string) {
     super(message);
   }
 }
@@ -58,9 +58,10 @@ export function isDefiniteEnvelopeRejection(error: unknown): boolean {
 /**
  * Classement d'un échec de LECTURE d'enveloppe (décision du 16/12/2026) :
  * - `not_found` : DocuSign répond que l'enveloppe n'existe pas — réponse 400
- *   ou 404 portant le code `ENVELOPE_DOES_NOT_EXIST`. Un 404 sans ce code
- *   (adresse d'API erronée, page d'erreur d'un intermédiaire) n'est pas
- *   « introuvable » ;
+ *   ou 404 dont le corps JSON porte `errorCode` = `ENVELOPE_DOES_NOT_EXIST`
+ *   (comparaison exacte du code analysé, jamais une sous-chaîne du message,
+ *   relecture R14). Un 404 sans ce code (adresse d'API erronée, page d'erreur
+ *   d'un intermédiaire) n'est pas « introuvable » ;
  * - `general` : panne ou refus qui ne dit rien de l'enveloppe — configuration
  *   absente, authentification refusée (401, 403), délai dépassé (408), trop
  *   de requêtes (429), erreur du serveur (5xx), coupure réseau, réponse
@@ -74,11 +75,39 @@ export type EnvelopeReadErrorKind = "not_found" | "general" | "envelope";
 
 export const ENVELOPE_NOT_FOUND_CODE = "ENVELOPE_DOES_NOT_EXIST";
 
+/**
+ * Code d'erreur DocuSign (`errorCode`) du corps JSON de la réponse, ou null.
+ * Corps lu dans `body` ; à défaut (erreur construite sans corps), dans la
+ * partie du message qui suit « -> <statut>: », format de `docuSignFetch`. Le
+ * corps doit être un objet JSON valide : aucune recherche dans le texte.
+ */
+export function docuSignErrorCode(error: unknown): string | null {
+  if (!error || typeof error !== "object") return null;
+  const { body, message, status } = error as { body?: unknown; message?: unknown; status?: unknown };
+  let raw: string | null = typeof body === "string" ? body : null;
+  if (raw === null && typeof message === "string" && typeof status === "number") {
+    const marker = `-> ${status}: `;
+    const index = message.indexOf(marker);
+    if (index >= 0) raw = message.slice(index + marker.length);
+  }
+  if (!raw) return null;
+  try {
+    const parsed: unknown = JSON.parse(raw);
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+      const code = (parsed as { errorCode?: unknown }).errorCode;
+      return typeof code === "string" ? code : null;
+    }
+  } catch {
+    return null;
+  }
+  return null;
+}
+
 export function classifyEnvelopeReadError(error: unknown): EnvelopeReadErrorKind {
   if (!error || typeof error !== "object") return "general";
-  const { name, status, message } = error as { name?: unknown; status?: unknown; message?: unknown };
+  const { name, status } = error as { name?: unknown; status?: unknown };
   if (name !== "DocuSignApiError" || typeof status !== "number") return "general";
-  if ((status === 400 || status === 404) && typeof message === "string" && message.includes(ENVELOPE_NOT_FOUND_CODE)) {
+  if ((status === 400 || status === 404) && docuSignErrorCode(error) === ENVELOPE_NOT_FOUND_CODE) {
     return "not_found";
   }
   if (status === 401 || status === 403 || status === 408 || status === 429 || status >= 500 || status < 400) {
