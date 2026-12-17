@@ -252,7 +252,7 @@ export function closedFiscalYearsOfSchedule(
 ): number[] {
   const years = new Set<number>();
   for (const line of schedule) {
-    if (!(line.amount > 0)) continue;
+    if (Math.round(line.amount * 100) <= 0) continue; // règle des centimes de la génération
     const entryDate = depreciationEntryDate(line.periodEnd);
     for (const fiscalYear of fiscalYears) {
       if (fiscalYear.isClosed && isDateInFiscalYear(entryDate, fiscalYear)) years.add(fiscalYear.year);
