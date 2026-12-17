@@ -196,7 +196,7 @@ describe("relecture R13 — plan déjà enregistré à chronologie inversée", (
     expect(check?.detail).not.toContain("2 dotation(s)");
     expect(check?.detail).toContain("ne reprenez pas les montants du plan, calculés depuis une date erronée");
     expect(check?.detail).toContain("précède la date d'acquisition");
-    expect(check?.detail).toContain("Plan à régulariser");
+    expect(check?.detail).toContain("la clôture ne peut donc pas l'exiger");
     expect(check?.detail).toContain("Avec l'expert-comptable");
     expect(check?.detail).not.toContain("à poster via Immobilisations");
     expect(check?.detail).not.toContain("régénérez-les");

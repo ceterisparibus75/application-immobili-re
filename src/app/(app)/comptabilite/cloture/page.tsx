@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useTransition, useEffect, useCallback } from "react";
+import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
 import {
   getFiscalYears,
@@ -207,6 +208,15 @@ export default function CloturePage() {
                   {check.label}
                 </div>
                 <p className="text-xs text-muted-foreground">{check.detail}</p>
+                {check.links && check.links.length > 0 && (
+                  <ul className="mt-2 flex flex-wrap gap-x-3 gap-y-1 text-xs">
+                    {check.links.map((link) => (
+                      <li key={link.href}>
+                        <Link href={link.href} className="text-primary underline-offset-2 hover:underline">{link.label}</Link>
+                      </li>
+                    ))}
+                  </ul>
+                )}
               </div>
             ))}
           </CardContent>
