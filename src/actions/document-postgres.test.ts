@@ -162,5 +162,7 @@ describe("décision « Extraire l'existant » — sélection de nuit (PostgreSQL
     await insert({ ...base, id: "S2", versionOf: "S1", versionNumber: 2 }); // d'un document supprimé
     await insert({ ...base, id: "N1", storagePath: null });
     expect(await ids(textBackfillCandidatesSql(now))).toEqual(["V2", "W1"]);
+    // Documents déjà tentés pendant le passage : exclus du lot suivant (revue R18).
+    expect(await ids(textBackfillCandidatesSql(now, 25, ["V2"]))).toEqual(["W1"]);
   });
 });
