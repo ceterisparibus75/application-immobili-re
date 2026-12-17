@@ -49,7 +49,7 @@ import {
   IS_FURNISHED_FILL_LINK_LABEL,
   IS_FURNISHED_MISSING_WARNING,
   isFurnishedFillHref,
-  isFurnishedMissing,
+  showFurnishedMissingBanner,
 } from "@/lib/lease-furnished";
 import { isLeaseRevisable } from "@/lib/rent-revision-proposal";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
@@ -233,8 +233,8 @@ export default async function BailDetailPage({
 
       {/* Colocation / sous-location sans « Logement meublé » : règle antérieure appliquée,
           terme à vérifier (décision du 16/12/2026 « ancienne règle + avertissement ») ;
-          rien sur un bail résilié ou terminé (relecture R14). */}
-      {term.isRunning && isFurnishedMissing(lease.leaseType, lease.isFurnished) && (
+          rien sur un bail résilié ou terminé (relecture R14, showFurnishedMissingBanner). */}
+      {showFurnishedMissingBanner(lease, term) && (
         <div role="alert" className="rounded-md border border-warning-border bg-warning-soft p-3 text-sm text-warning">
           {IS_FURNISHED_MISSING_WARNING}.{" "}
           <Link href={isFurnishedFillHref(lease.id)} className="underline">{IS_FURNISHED_FILL_LINK_LABEL}</Link>
@@ -402,6 +402,7 @@ export default async function BailDetailPage({
               societyId={societyId}
               leaseId={lease.id}
               leaseType={lease.leaseType}
+              isFurnished={lease.isFurnished}
               leaseStartDate={lease.startDate.toISOString()}
               currentTermEnd={term.currentTermEnd?.toISOString() ?? null}
               summary={exitSummary}

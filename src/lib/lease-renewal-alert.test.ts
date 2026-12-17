@@ -94,7 +94,10 @@ describe("rappel avant la date limite du congé du bailleur", () => {
   it("date limite dépassée : retour à l'alerte simple, sans nouveau rappel", () => {
     const alert = getLeaseRenewalAlert(l, d("2026-12-31"))!;
     expect(alert.stage).toBe("ALERTE");
-    expect(alert.dedupeFrom).toEqual(alert.alertFrom);
+    // Décision du 17/12/2026 : la première alerte se dédoublonne sur l'échéance annoncée,
+    // depuis la plus longue fenêtre possible (19 mois avant le terme) — un changement de
+    // régime qui raccourcit la fenêtre ne renvoie pas l'alerte d'une même échéance.
+    expect(alert.dedupeFrom).toEqual(d("2025-11-30"));
   });
 
   it("pas de rappel quand le bailleur ne peut pas donner congé (bail mobilité)", () => {

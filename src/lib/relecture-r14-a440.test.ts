@@ -1,9 +1,8 @@
-// Relecture adverse R14 (17/12/2026) : TVA d'une sous-location déclarée vide et
-// bandeau « terme à vérifier » réservé aux baux en cours. La déduplication des
+// Relecture adverse R14 (17/12/2026) : TVA d'une sous-location déclarée vide. Le
+// bandeau « terme à vérifier » réservé aux baux en cours est testé (fonction pure
+// `showFurnishedMissingBanner`) dans src/lib/relecture-r15-a440.test.ts. La déduplication des
 // alertes d'échéance est testée dans src/app/api/cron/lease-alerts/route.test.ts
 // et src/lib/notifications-internal.test.ts.
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 
@@ -26,9 +25,3 @@ describe("TVA d'une sous-location", () => {
   });
 });
 
-describe("bandeau « Logement meublé non renseigné : terme à vérifier »", () => {
-  it("affiché seulement pour un bail en cours (rien sur un bail résilié ou terminé)", () => {
-    const src = readFileSync(join(process.cwd(), "src/app/(app)/baux/[id]/page.tsx"), "utf8");
-    expect(src).toContain("{term.isRunning && isFurnishedMissing(lease.leaseType, lease.isFurnished) && (");
-  });
-});

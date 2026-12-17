@@ -4,9 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
-import { formatLeaseRenewalAlert, getLeaseRenewalAlert, leaseRenewalAlertLink } from "@/lib/lease-renewal-alert";
+import { formatLeaseRenewalAlert, getLeaseRenewalAlert, leaseRenewalAlertDedupe } from "@/lib/lease-renewal-alert";
 import { naturalPersonLessorOf } from "@/lib/lease-term";
-import { isFurnishedFillHref } from "@/lib/lease-furnished";
 import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
 import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
 import { retryPendingSignatureWork } from "@/lib/signature-archive";
@@ -86,7 +85,7 @@ export async function GET(req: NextRequest) {
       if (!alert) continue;
       expiringLeases++;
 
-      // Une notification par bail, par échéance, par étape (alerte, puis rappel
+      // Une notification par bail, par échéance annoncée, par étape (alerte, puis rappel
       // 15 jours avant la date limite du congé du bailleur) ET par destinataire
       // (A174) : un destinataire qui l'a reçue depuis le début de l'étape n'en
       // reçoit pas d'autre ; un passage interrompu est complété au suivant.
@@ -111,12 +110,11 @@ export async function GET(req: NextRequest) {
         title,
         message,
         // Case « Logement meublé » manquante : le lien affiché mène à la case (décision du
-        // 16/12/2026) ; la clé de déduplication reste la fiche du bail, pour que cocher la
-        // case ne renvoie pas la même alerte (relecture R14).
-        link: leaseRenewalAlertLink(alert, lease.id),
-        dedupeLink: `/baux/${lease.id}`,
-        dedupeAlsoLinks: [isFurnishedFillHref(lease.id)],
-        since: alert.dedupeFrom,
+        // 16/12/2026) ; la clé de déduplication reste la fiche du bail (relecture R14) et
+        // seule compte une alerte qui annonce la même échéance (décision du 17/12/2026,
+        // relecture R15) : cocher la case sans changer le terme ne renvoie rien, un terme
+        // corrigé part en nouvelle alerte.
+        ...leaseRenewalAlertDedupe(alert, lease.id),
       });
       if (created > 0) notificationsCreated++;
     }

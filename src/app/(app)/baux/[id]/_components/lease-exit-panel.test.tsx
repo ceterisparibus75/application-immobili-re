@@ -51,6 +51,7 @@ function renderPanel(status = "EN_COURS") {
       societyId="soc-1"
       leaseId="lease-1"
       leaseType="HABITATION"
+      isFurnished={null}
       leaseStartDate="2024-01-01T00:00:00.000Z"
       currentTermEnd="2027-01-01T00:00:00.000Z"
       summary={summary(status)}
@@ -100,6 +101,7 @@ describe("LeaseExitPanel — restitution du dépôt (A281)", { timeout: 20000 },
         societyId="soc-1"
         leaseId="lease-1"
         leaseType="HABITATION"
+        isFurnished={null}
         leaseStartDate="2024-01-01T00:00:00.000Z"
         currentTermEnd={null}
         summary={s}

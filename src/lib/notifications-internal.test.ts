@@ -105,6 +105,51 @@ describe("notifyRecipientsOnce (A173, A174)", () => {
     expect(lockKey).toBe("notification:BAIL_EXPIRING:/baux/b-1");
   });
 
+  it("décision du 17/12/2026 — filtre d'occurrence : seule compte une notification annonçant la même échéance", async () => {
+    const at = new Date("2026-04-20T00:00:00.000Z");
+    const store = installNotificationStore([
+      // Nouvelle forme, même échéance (lien affiché différent) : compte.
+      { userId: "u-1", societyId: SOCIETY_ID, type: "BAIL_EXPIRING", title: "t", message: "m", link: "/baux/b-1/modifier?echeance=2027-01-01", createdAt: at },
+      // Nouvelle forme, autre échéance : ne compte pas.
+      { userId: "u-2", societyId: SOCIETY_ID, type: "BAIL_EXPIRING", title: "t", message: "m", link: "/baux/b-1?echeance=2027-07-01", createdAt: at },
+      // Forme antérieure (lien sans échéance), date citée dans le message : compte.
+      { userId: "u-3", societyId: SOCIETY_ID, type: "BAIL_EXPIRING", title: "t", message: "Le bail arrive à échéance le 01/01/2027. …", link: "/baux/b-1", createdAt: at },
+      // Forme antérieure, autre date : ne compte pas.
+      { userId: "u-4", societyId: SOCIETY_ID, type: "BAIL_EXPIRING", title: "t", message: "Le bail arrive à échéance le 01/07/2027. …", link: "/baux/b-1/modifier", createdAt: at },
+    ]);
+    prismaMock.$executeRaw.mockResolvedValue(1 as never);
+
+    const created = await notifyRecipientsOnce({
+      ...key,
+      type: "BAIL_EXPIRING",
+      link: "/baux/b-1?echeance=2027-01-01",
+      dedupeLink: "/baux/b-1",
+      dedupeAlsoLinks: ["/baux/b-1/modifier"],
+      occurrence: {
+        links: ["/baux/b-1?echeance=2027-01-01", "/baux/b-1/modifier?echeance=2027-01-01"],
+        legacyMessageContains: "arrive à échéance le 01/01/2027.",
+      },
+      userIds: ["u-1", "u-2", "u-3", "u-4"],
+    });
+
+    expect(created).toBe(2);
+    expect(store.slice(4).map((n) => n.userId)).toEqual(["u-2", "u-4"]);
+    // Verrou inchangé : la fiche du bail, quelle que soit l'échéance.
+    expect((prismaMock.$executeRaw.mock.calls[0] as unknown[])[1]).toBe("notification:BAIL_EXPIRING:/baux/b-1");
+  });
+
+  it("sans filtre d'occurrence : comportement inchangé pour les autres appelants", async () => {
+    installNotificationStore([
+      { userId: "u-1", societyId: SOCIETY_ID, type: "BAIL_EXPIRING", title: "t", message: "autre date", link: "/baux/b-1", createdAt: new Date("2026-04-20T00:00:00.000Z") },
+    ]);
+    prismaMock.$executeRaw.mockResolvedValue(1 as never);
+    const created = await notifyRecipientsOnce({ ...key, type: "BAIL_EXPIRING", link: "/baux/b-1", userIds: ["u-1"] });
+    expect(created).toBe(0);
+    const where = (prismaMock.notification.findMany.mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where.OR).toBeUndefined();
+    expect(where.link).toEqual({ in: ["/baux/b-1"] });
+  });
+
   it("aucun destinataire : aucune requête", async () => {
     expect(await notifyRecipientsOnce({ ...key, userIds: [] })).toBe(0);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();

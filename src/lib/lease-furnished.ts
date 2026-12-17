@@ -46,3 +46,16 @@ export function isFurnishedFillHref(leaseId: string): string {
 export function isFurnishedMissing(leaseType: string | null | undefined, isFurnished: boolean | null | undefined): boolean {
   return leaseAsksFurnished(leaseType) && (isFurnished === null || isFurnished === undefined);
 }
+
+/**
+ * Bandeau « Logement meublé non renseigné : terme à vérifier » de la fiche du bail
+ * (relecture R14 puis R15, 17/12/2026) : colocation ou sous-location sans case, bail
+ * qui court encore (`term.isRunning` : en cours, reconduit, ou sortie programmée dans
+ * le futur) ; rien sur un bail résilié ou dont la sortie est passée.
+ */
+export function showFurnishedMissingBanner(
+  lease: { leaseType: string | null | undefined; isFurnished: boolean | null | undefined },
+  term: { isRunning: boolean },
+): boolean {
+  return term.isRunning && isFurnishedMissing(lease.leaseType, lease.isFurnished);
+}

@@ -46,8 +46,8 @@ END
 $$;
 
 -- Colocation et sous-location : case « Logement meublé » du bail (décision du
--- 16/12/2026). NULL = inconnu (tous les baux existants) : règle la plus prudente
--- et avertissement jusqu'à ce que la case soit complétée. Aucune valeur posée.
+-- 16/12/2026). NULL = inconnu (tous les baux existants) : ancienne règle +
+-- avertissement jusqu'à ce que la case soit complétée. Aucune valeur posée.
 DO $$
 BEGIN
   IF NOT EXISTS (

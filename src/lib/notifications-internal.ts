@@ -41,6 +41,15 @@ type DedupedNotificationKey = {
   dedupeAlsoLinks?: string[];
   /** Début de la fenêtre : une notification créée avant ne compte pas (nouvelle échéance). */
   since: Date;
+  /**
+   * Filtre optionnel d'occurrence (décision du 17/12/2026, alertes d'échéance des baux) :
+   * une notification antérieure ne compte que si elle concerne la même occurrence —
+   * lien parmi `links` (forme qui porte l'occurrence), ou lien parmi les clés
+   * (`dedupeLink`, `dedupeAlsoLinks` : notifications antérieures sans occurrence dans
+   * le lien) ET message contenant `legacyMessageContains`. Absent : toute
+   * notification des clés compte (comportement des autres appelants).
+   */
+  occurrence?: { links: string[]; legacyMessageContains: string };
 };
 
 function dedupeKeyOf(key: DedupedNotificationKey): string {
@@ -61,11 +70,20 @@ export async function alreadyNotifiedUserIds(
   db: Pick<typeof prisma, "notification"> = prisma,
 ): Promise<Set<string>> {
   if (key.userIds.length === 0) return new Set();
+  const links = dedupeLinksOf(key);
+  const linkFilter = key.occurrence
+    ? {
+        OR: [
+          { link: { in: key.occurrence.links } },
+          { link: { in: links }, message: { contains: key.occurrence.legacyMessageContains } },
+        ],
+      }
+    : { link: { in: links } };
   const rows = await db.notification.findMany({
     where: {
       societyId: key.societyId,
       type: key.type,
-      link: { in: dedupeLinksOf(key) },
+      ...linkFilter,
       userId: { in: key.userIds },
       createdAt: { gte: key.since },
     },
@@ -80,6 +98,8 @@ export async function alreadyNotifiedUserIds(
  * d'une société :
  * - clé = `dedupeLink` (à défaut `link`) propre à l'objet (un diagnostic, un bail),
  *   jamais l'immeuble seul ; `dedupeAlsoLinks` couvre les autres formes déjà envoyées ;
+ * - `occurrence` (facultatif, cron des baux) : seule compte une notification de la
+ *   même occurrence (même échéance annoncée) ;
  * - seuls les destinataires sans notification depuis `since` en reçoivent une : un
  *   passage interrompu est complété au suivant, sans doublon ;
  * - lecture et écriture dans une transaction sous verrou consultatif

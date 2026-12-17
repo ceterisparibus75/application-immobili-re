@@ -6,9 +6,16 @@
  * Sources : loi n° 89-462 du 6 juillet 1989 art. 15 (bail vide), 25-8 (meublé),
  * 25-12 (mobilité), 22 (dépôt de garantie) ; code de commerce L145-4, L145-9 ;
  * loi n° 86-1290 art. 57 A (bail professionnel).
+ *
+ * Colocation et sous-location (relecture R15, 17/12/2026) : la case « Logement
+ * meublé » (`Lease.isFurnished`) fixe le régime — meublé : art. 25-8 (titre Ier
+ * bis, champ défini à l'art. 25-3 ; l'art. 15 n'y figure pas parmi les articles
+ * applicables) ; vide : art. 15 I ; non renseignée : ancienne règle (logement
+ * vide) et avertissement (décision du 16/12/2026).
  */
 
 import { toUtcDay } from "@/lib/lease-exit-prorata";
+import { IS_FURNISHED_MISSING_WARNING, isFurnishedMissing, leaseAsksFurnished } from "@/lib/lease-furnished";
 
 export type NoticeGivenBy = "LOCATAIRE" | "BAILLEUR";
 
@@ -39,6 +46,12 @@ export type ReducedNoticeReason = keyof typeof REDUCED_NOTICE_REASONS;
 
 type NoticeFamily = "VIDE" | "MEUBLE" | "MOBILITE" | "COMMERCIAL" | "PROFESSIONNEL" | "AUTRE";
 
+/**
+ * Régime de congé par type de bail. COLOCATION et SOUS_LOCATION : « VIDE » est la
+ * règle par défaut (case « Logement meublé » non renseignée ou décochée) ;
+ * `noticeFamilyOf` les classe en « MEUBLE » quand la case est cochée. Ne jamais lire
+ * cette table directement : passer par `noticeFamilyOf`.
+ */
 const FAMILY_BY_TYPE: Record<string, NoticeFamily> = {
   HABITATION: "VIDE",
   ANAH: "VIDE",
@@ -62,9 +75,19 @@ export function isLoi1989Lease(leaseType: string): boolean {
   return LOI_1989_TYPES.has(leaseType);
 }
 
+/**
+ * Régime de congé d'un bail : colocation ou sous-location meublée (case cochée) →
+ * meublé (art. 25-8) ; sinon selon le type (case non renseignée : ancienne règle,
+ * logement vide).
+ */
+function noticeFamilyOf(leaseType: string, isFurnished?: boolean | null): NoticeFamily {
+  if (leaseAsksFurnished(leaseType) && isFurnished === true) return "MEUBLE";
+  return FAMILY_BY_TYPE[leaseType] ?? "AUTRE";
+}
+
 /** Le préavis réduit à un mois est-il possible (bail vide, congé du locataire) ? */
-export function canReduceNotice(leaseType: string, givenBy: NoticeGivenBy): boolean {
-  return givenBy === "LOCATAIRE" && FAMILY_BY_TYPE[leaseType] === "VIDE";
+export function canReduceNotice(leaseType: string, givenBy: NoticeGivenBy, isFurnished?: boolean | null): boolean {
+  return givenBy === "LOCATAIRE" && noticeFamilyOf(leaseType, isFurnished) === "VIDE";
 }
 
 export type NoticeRule = {
@@ -76,8 +99,17 @@ export type NoticeRule = {
   note: string | null;
 };
 
-export function getNoticeRule(leaseType: string, givenBy: NoticeGivenBy, reducedNotice = false): NoticeRule {
-  const family = FAMILY_BY_TYPE[leaseType] ?? "AUTRE";
+/**
+ * Préavis d'un congé. `isFurnished` : case « Logement meublé » d'une colocation ou
+ * d'une sous-location (ignorée pour les autres types).
+ */
+export function getNoticeRule(
+  leaseType: string,
+  givenBy: NoticeGivenBy,
+  reducedNotice = false,
+  isFurnished?: boolean | null,
+): NoticeRule {
+  const family = noticeFamilyOf(leaseType, isFurnished);
   const tenant = givenBy === "LOCATAIRE";
   switch (family) {
     case "VIDE":
@@ -163,6 +195,9 @@ function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
 }
 
+/** Avertissement d'un congé sur une colocation ou sous-location sans case « Logement meublé ». */
+export const FURNISHED_MISSING_NOTICE_WARNING = `${IS_FURNISHED_MISSING_WARNING}. Préavis calculé selon la règle du logement vide (art. 15 I de la loi du 6 juillet 1989) ; en meublé (art. 25-8) : 3 mois pour le congé du bailleur, 1 mois pour celui du locataire.`;
+
 export type NoticeComputation = {
   rule: NoticeRule;
   /** Fin du préavis (réception du congé + durée). */
@@ -184,15 +219,19 @@ export function computeNotice(params: {
   reducedNotice?: boolean;
   leaseStartDate: Date;
   currentTermEnd: Date | null;
+  /** Colocation, sous-location : case « Logement meublé » (null = non renseignée). */
+  isFurnished?: boolean | null;
 }): NoticeComputation {
-  const reduced = Boolean(params.reducedNotice) && canReduceNotice(params.leaseType, params.givenBy);
-  const rule = getNoticeRule(params.leaseType, params.givenBy, reduced);
+  const reduced = Boolean(params.reducedNotice) && canReduceNotice(params.leaseType, params.givenBy, params.isFurnished);
+  const rule = getNoticeRule(params.leaseType, params.givenBy, reduced, params.isFurnished);
   const warnings: string[] = [];
+  // Case non renseignée : ancienne règle (logement vide), avec avertissement (décision du 16/12/2026).
+  if (isFurnishedMissing(params.leaseType, params.isFurnished)) warnings.push(FURNISHED_MISSING_NOTICE_WARNING);
   if (rule.months === null) {
-    return { rule, noticeEndDate: null, exitDate: params.currentTermEnd, warnings: rule.note ? [rule.note] : [] };
+    return { rule, noticeEndDate: null, exitDate: params.currentTermEnd, warnings: [...warnings, ...(rule.note ? [rule.note] : [])] };
   }
   const noticeEndDate = addMonthsUtc(params.noticeDate, rule.months);
-  const family = FAMILY_BY_TYPE[params.leaseType] ?? "AUTRE";
+  const family = noticeFamilyOf(params.leaseType, params.isFurnished);
 
   // Locataire d'un bail commercial : sortie à la fin d'une période triennale.
   if (family === "COMMERCIAL" && params.givenBy === "LOCATAIRE") {

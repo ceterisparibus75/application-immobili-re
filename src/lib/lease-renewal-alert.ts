@@ -19,7 +19,14 @@
  * L'alerte part un mois avant la date limite du congé le plus long
  * (terme − délai − 1 mois), pour laisser le temps de le délivrer. Un rappel
  * part 15 jours avant la date limite du congé du bailleur, tant qu'elle n'est
- * pas dépassée (`stage` = "RAPPEL", dédoublonné depuis `dedupeFrom`). Un bail
+ * pas dépassée (`stage` = "RAPPEL", dédoublonné depuis `dedupeFrom`).
+ *
+ * Nouvelle alerte si l'échéance change (décision du 17/12/2026, relecture R15) :
+ * une notification déjà envoyée ne compte que si elle annonce la même échéance
+ * (`leaseRenewalAlertDedupe`) — ex. case « Logement meublé » cochée sur une
+ * colocation : le terme passe du 01/07/2027 (règle antérieure) au 01/01/2027
+ * (meublé), l'avis du vrai terme part. Même échéance : pas de doublon, même si
+ * le lien affiché ou le délai de congé (donc la fenêtre) a changé. Un bail
  * commercial en tacite prolongation (durée indéterminée) n'a pas de terme :
  * pas d'alerte. Fonctions pures ; `now` injectable.
  */
@@ -34,6 +41,14 @@ export const RENEWAL_ALERT_MARGIN_MONTHS = 1;
 
 /** Rappel avant la date limite du congé du bailleur, en jours. */
 export const RENEWAL_REMINDER_DAYS = 15;
+
+/**
+ * Plus longue fenêtre d'alerte possible, en mois avant le terme (bail rural :
+ * 18 mois + marge). La première alerte d'une échéance se dédoublonne depuis cette
+ * date : un changement de régime qui raccourcit la fenêtre (colocation déclarée
+ * meublée) ne renvoie pas l'alerte d'une même échéance.
+ */
+const LONGEST_ALERT_WINDOW_MONTHS = 18 + RENEWAL_ALERT_MARGIN_MONTHS;
 
 /** Délai par défaut (mois) quand la loi ne fixe pas de préavis. */
 const DEFAULT_NOTICE_MONTHS = 6;
@@ -57,7 +72,11 @@ export type LeaseRenewalAlert = {
   alertFrom: Date;
   /** Première alerte, ou rappel avant la date limite du congé du bailleur. */
   stage: "ALERTE" | "RAPPEL";
-  /** Une notification créée depuis cette date vaut pour l'étape en cours (pas de doublon). */
+  /**
+   * Une notification annonçant la même échéance créée depuis cette date vaut pour
+   * l'étape en cours (pas de doublon) : début de la plus longue fenêtre possible pour
+   * la première alerte, début du rappel pour le rappel.
+   */
   dedupeFrom: Date;
   /** Délai de congé du bailleur (mois) ; null = le bailleur ne peut pas donner congé. */
   landlordNoticeMonths: number | null;
@@ -79,11 +98,21 @@ function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
 }
 
-function noticeMonths(leaseType: string): { landlord: number | null; tenant: number | null; basis: string } {
+/** Jour au format AAAA-MM-JJ (paramètre `echeance` du lien de la notification). */
+function isoDay(date: Date): string {
+  return date.toISOString().slice(0, 10);
+}
+
+function noticeMonths(
+  leaseType: string,
+  isFurnished: boolean | null,
+): { landlord: number | null; tenant: number | null; basis: string } {
   const override = NOTICE_OVERRIDES[leaseType];
   if (override) return override;
-  const landlord = getNoticeRule(leaseType, "BAILLEUR");
-  const tenant = getNoticeRule(leaseType, "LOCATAIRE");
+  // Colocation ou sous-location meublée : art. 25-8 (relecture R15) ; case non
+  // renseignée : ancienne règle (logement vide), signalée par `furnishedMissing`.
+  const landlord = getNoticeRule(leaseType, "BAILLEUR", false, isFurnished);
+  const tenant = getNoticeRule(leaseType, "LOCATAIRE", false, isFurnished);
   // Préavis « 0 » = pas de préavis légal (contrat) : délai de prudence.
   if (landlord.months === 0 && tenant.months === 0) {
     return { landlord: DEFAULT_NOTICE_MONTHS, tenant: DEFAULT_NOTICE_MONTHS, basis: "délai de prudence (stipulations du contrat)" };
@@ -118,7 +147,7 @@ export function getLeaseRenewalAlert(lease: LeaseTermInput, now: Date = new Date
   const today = toUtcDay(now);
   if (termEnd.getTime() < today.getTime()) return null; // terme dépassé (bail échu) : hors périmètre
 
-  const months = noticeMonths(lease.leaseType);
+  const months = noticeMonths(lease.leaseType, lease.isFurnished);
   const longest = Math.max(months.landlord ?? 0, months.tenant ?? 0);
   const alertFrom = addMonthsUtc(termEnd, -(longest + RENEWAL_ALERT_MARGIN_MONTHS));
   if (today.getTime() < alertFrom.getTime()) return null;
@@ -138,7 +167,7 @@ export function getLeaseRenewalAlert(lease: LeaseTermInput, now: Date = new Date
     termEnd,
     alertFrom,
     stage: isReminder ? "RAPPEL" : "ALERTE",
-    dedupeFrom: isReminder ? reminderFrom! : alertFrom,
+    dedupeFrom: isReminder ? reminderFrom! : addMonthsUtc(termEnd, -LONGEST_ALERT_WINDOW_MONTHS),
     landlordNoticeMonths: months.landlord,
     tenantNoticeMonths: months.tenant,
     landlordDeadline,
@@ -148,9 +177,47 @@ export function getLeaseRenewalAlert(lease: LeaseTermInput, now: Date = new Date
   };
 }
 
-/** Lien de la notification : la case à renseigner si elle manque, sinon la fiche du bail. */
+/** Paramètre du lien qui porte l'échéance annoncée (clé de l'occurrence, 17/12/2026). */
+function withTerm(href: string, termEnd: Date): string {
+  return `${href}?echeance=${isoDay(termEnd)}`;
+}
+
+/**
+ * Lien de la notification : la case à renseigner si elle manque, sinon la fiche du
+ * bail ; avec l'échéance annoncée (`?echeance=AAAA-MM-JJ`, ignoré par les pages).
+ */
 export function leaseRenewalAlertLink(alert: LeaseRenewalAlert, leaseId: string): string {
-  return alert.furnishedMissing ? isFurnishedFillHref(leaseId) : `/baux/${leaseId}`;
+  return withTerm(alert.furnishedMissing ? isFurnishedFillHref(leaseId) : `/baux/${leaseId}`, alert.termEnd);
+}
+
+/** Texte de la notification qui annonce l'échéance (repère des notifications antérieures). */
+function termSentence(termEnd: Date): string {
+  return `arrive à échéance le ${fmt(termEnd)}.`;
+}
+
+/**
+ * Paramètres de déduplication de l'alerte pour `notifyRecipientsOnce` (décision du
+ * 17/12/2026 « Nouvelle alerte si date change ») :
+ * - verrou et clé : la fiche du bail (`/baux/<id>`), quel que soit le lien affiché (R14) ;
+ * - seule compte une notification qui annonce la même échéance : lien portant
+ *   `?echeance=` (fiche ou case « Logement meublé »), ou notification antérieure
+ *   (lien sans échéance : `/baux/<id>` ou `/baux/<id>/modifier`) dont le message
+ *   contient « arrive à échéance le JJ/MM/AAAA. » ;
+ * - depuis `dedupeFrom` (étape de l'alerte).
+ */
+export function leaseRenewalAlertDedupe(alert: LeaseRenewalAlert, leaseId: string) {
+  const sheet = `/baux/${leaseId}`;
+  const fill = isFurnishedFillHref(leaseId);
+  return {
+    link: leaseRenewalAlertLink(alert, leaseId),
+    dedupeLink: sheet,
+    dedupeAlsoLinks: [fill],
+    since: alert.dedupeFrom,
+    occurrence: {
+      links: [withTerm(sheet, alert.termEnd), withTerm(fill, alert.termEnd)],
+      legacyMessageContains: termSentence(alert.termEnd),
+    },
+  };
 }
 
 /** Texte de la notification. */
@@ -160,7 +227,9 @@ export function formatLeaseRenewalAlert(
   now: Date = new Date(),
 ): { title: string; message: string } {
   const days = Math.round((alert.termEnd.getTime() - toUtcDay(now).getTime()) / (24 * 60 * 60 * 1000));
-  const parts = [`Le bail de ${context.tenantName} (${context.lotLabel}) arrive à échéance le ${fmt(alert.termEnd)}.`];
+  // Phrase repère de l'échéance : ne pas la reformuler (déduplication des notifications
+  // antérieures au 17/12/2026, `leaseRenewalAlertDedupe`).
+  const parts = [`Le bail de ${context.tenantName} (${context.lotLabel}) ${termSentence(alert.termEnd)}`];
   if (alert.landlordDeadline && alert.landlordNoticeMonths) {
     const passed = alert.landlordDeadline.getTime() < toUtcDay(now).getTime();
     parts.push(
