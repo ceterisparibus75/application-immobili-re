@@ -293,6 +293,12 @@ export async function createCoproBudget(
   }
 }
 
+/**
+ * Statuts depuis lesquels un budget peut être approuvé (A586). Un budget déjà
+ * approuvé ou rejeté n'est pas réécrit : aucune révision n'est modélisée.
+ */
+const APPROVABLE_BUDGET_STATUSES = ["DRAFT", "SUBMITTED"] as const;
+
 export async function approveBudget(
   societyId: string,
   budgetId: string,
@@ -311,14 +317,26 @@ export async function approveBudget(
       }
     }
 
-    await prisma.coproBudget.update({
-      where: { id: budget.id },
+    // A586 (17/12/2026) : seule une approbation initiale est enregistrée. Écriture
+    // conditionnée au statut (une seule ligne, atomique) : une seconde demande,
+    // même simultanée, ne remplace ni l'assemblée ni la date de la décision.
+    const approved = await prisma.coproBudget.updateMany({
+      where: { id: budget.id, status: { in: [...APPROVABLE_BUDGET_STATUSES] } },
       data: {
         status: "APPROVED",
         approvedAt: new Date(),
         approvedByAssemblyId: assemblyId,
       },
     });
+    if (approved.count === 0) {
+      const current = await prisma.coproBudget.findFirst({ where: { id: budget.id }, select: { status: true } });
+      return {
+        success: false,
+        error: current?.status === "APPROVED"
+          ? "Ce budget est déjà approuvé : la décision initiale (assemblée et date) est conservée"
+          : "Ce budget ne peut pas être approuvé dans son état actuel",
+      };
+    }
 
     await createAuditLog({
       societyId,

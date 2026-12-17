@@ -222,23 +222,35 @@ describe("approveBudget", () => {
     expect(r.success).toBe(false);
   });
 
-  it("approuve le budget avec le statut APPROVED", async () => {
+  it("approuve le budget avec le statut APPROVED, seulement depuis un brouillon ou un budget soumis (A586)", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
-    prismaMock.coproBudget.update.mockResolvedValue({} as never);
+    prismaMock.coproBudget.updateMany.mockResolvedValue({ count: 1 } as never);
 
     const r = await approveBudget(SOCIETY_ID, BUDGET_ID, ASSEMBLY_ID);
     expect(r.success).toBe(true);
-    expect(prismaMock.coproBudget.update).toHaveBeenCalledWith(
+    expect(prismaMock.coproBudget.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: BUDGET_ID },
+        where: { id: BUDGET_ID, status: { in: ["DRAFT", "SUBMITTED"] } },
         data: expect.objectContaining({ status: "APPROVED", approvedByAssemblyId: ASSEMBLY_ID }),
       })
     );
   });
 
+  it("A586 — budget déjà approuvé : refus explicite, rien n'est réécrit", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.coproBudget.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.coproBudget.findFirst
+      .mockResolvedValueOnce({ id: BUDGET_ID, coproprieteId: COPRO_ID } as never)
+      .mockResolvedValueOnce({ status: "APPROVED" } as never);
+
+    const r = await approveBudget(SOCIETY_ID, BUDGET_ID, ASSEMBLY_ID);
+    expect(r).toEqual({ success: false, error: "Ce budget est déjà approuvé : la décision initiale (assemblée et date) est conservée" });
+    expect(prismaMock.coproBudget.update).not.toHaveBeenCalled();
+  });
+
   it("retourne une erreur générique si la BDD échoue dans approveBudget", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
-    prismaMock.coproBudget.update.mockRejectedValue(new Error("DB error"));
+    prismaMock.coproBudget.updateMany.mockRejectedValue(new Error("DB error"));
     const r = await approveBudget(SOCIETY_ID, BUDGET_ID);
     expect(r).toEqual({ success: false, error: "Erreur lors de l'approbation" });
   });
