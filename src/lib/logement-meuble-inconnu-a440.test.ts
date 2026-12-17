@@ -99,7 +99,7 @@ describe("alerte d'échéance d'une colocation sans case « Logement meublé »"
 describe("fiche du bail", () => {
   it("bandeau affiché quel que soit le régime du terme, avec le lien vers la case", () => {
     const src = readFileSync(join(process.cwd(), "src/app/(app)/baux/[id]/page.tsx"), "utf8");
-    expect(src).toContain("{isFurnishedMissing(lease.leaseType, lease.isFurnished) && (");
+    expect(src).toContain("{term.isRunning && isFurnishedMissing(lease.leaseType, lease.isFurnished) && (");
     expect(src).toContain("href={isFurnishedFillHref(lease.id)}");
     expect(src).not.toContain('term.regime !== "RECONDUCTION" && (');
   });

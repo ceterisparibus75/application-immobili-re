@@ -83,6 +83,28 @@ describe("notifyRecipientsOnce (A173, A174)", () => {
     expect(sql).toContain("pg_advisory_xact_lock");
   });
 
+  it("R14 — clé de déduplication distincte du lien affiché, autres formes comptées", async () => {
+    const store = installNotificationStore([
+      { userId: "u-1", societyId: SOCIETY_ID, type: "BAIL_EXPIRING", title: "t", message: "m", link: "/baux/b-1", createdAt: new Date("2026-04-20T00:00:00.000Z") },
+      { userId: "u-2", societyId: SOCIETY_ID, type: "BAIL_EXPIRING", title: "t", message: "m", link: "/baux/b-1/modifier", createdAt: new Date("2026-04-20T00:00:00.000Z") },
+    ]);
+    prismaMock.$executeRaw.mockResolvedValue(1 as never);
+
+    const created = await notifyRecipientsOnce({
+      ...key,
+      type: "BAIL_EXPIRING",
+      link: "/baux/b-1/modifier",
+      dedupeLink: "/baux/b-1",
+      dedupeAlsoLinks: ["/baux/b-1/modifier"],
+      userIds: ["u-1", "u-2", "u-3"],
+    });
+
+    expect(created).toBe(1);
+    expect(store.slice(2)).toEqual([expect.objectContaining({ userId: "u-3", link: "/baux/b-1/modifier" })]);
+    const lockKey = (prismaMock.$executeRaw.mock.calls[0] as unknown[])[1];
+    expect(lockKey).toBe("notification:BAIL_EXPIRING:/baux/b-1");
+  });
+
   it("aucun destinataire : aucune requête", async () => {
     expect(await notifyRecipientsOnce({ ...key, userIds: [] })).toBe(0);
     expect(prismaMock.$transaction).not.toHaveBeenCalled();

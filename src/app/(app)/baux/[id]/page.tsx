@@ -232,8 +232,9 @@ export default async function BailDetailPage({
       )}
 
       {/* Colocation / sous-location sans « Logement meublé » : règle antérieure appliquée,
-          terme à vérifier (décision du 16/12/2026 « ancienne règle + avertissement »). */}
-      {isFurnishedMissing(lease.leaseType, lease.isFurnished) && (
+          terme à vérifier (décision du 16/12/2026 « ancienne règle + avertissement ») ;
+          rien sur un bail résilié ou terminé (relecture R14). */}
+      {term.isRunning && isFurnishedMissing(lease.leaseType, lease.isFurnished) && (
         <div role="alert" className="rounded-md border border-warning-border bg-warning-soft p-3 text-sm text-warning">
           {IS_FURNISHED_MISSING_WARNING}.{" "}
           <Link href={isFurnishedFillHref(lease.id)} className="underline">{IS_FURNISHED_FILL_LINK_LABEL}</Link>

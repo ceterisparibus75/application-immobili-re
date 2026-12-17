@@ -174,9 +174,11 @@ export function isDpeFreezeOverseas(postalCode: string | null | undefined): bool
  * Données manquantes (aucune devinette) : sans `endDate`, la reconduction ne
  * peut pas être calculée → seuil appliqué à la seule date de révision
  * (comportement antérieur, gel le plus large) ; de même quand la qualité du
- * bailleur ou, en colocation et sous-location, le caractère meublé du logement
- * est inconnu alors que la durée de reconduction en dépend ; sans
- * code postal → seuil de métropole (le plus tôt).
+ * bailleur est inconnue alors que la durée de reconduction en dépend ; en
+ * colocation et sous-location, caractère meublé inconnu → règle antérieure,
+ * reconduction pour la durée du bail, au moins un an (décision du 16/12/2026
+ * « ancienne règle + avertissement », comme `lease-term.ts`) ; sans code postal
+ * → seuil de métropole (le plus tôt).
  */
 export function dpeFreezeStartDate(input: DpeFreezeInput): Date | null {
   if (input.regime !== "LOI_1989") return null;
