@@ -34,7 +34,7 @@ export default function CandidaturesPage() {
           ))}
         </div>
         <p className="mt-4">
-          Le statut d&apos;une candidature est affiché sur sa fiche et détermine sa colonne dans le tableau. L&apos;application le fixe elle-même : « Nouveau » à la création, « Accepté » quand vous créez le locataire. Aucun écran ne permet pour l&apos;instant de le modifier à la main. Les statuts « Refusé » et « Désisté » ne se rencontrent que sur des candidatures issues de données anciennes : ces dossiers sont clos, ne figurent pas dans le tableau et restent consultables par leur fiche. Une <strong>candidature active</strong> est une candidature nouvelle ou à l&apos;étude (les 6 étapes ci-dessus) dont le locataire n&apos;a pas encore été créé : les candidatures acceptées, converties en locataire, refusées ou désistées ne sont pas actives et ne figurent pas dans le tableau. Le tableau Candidatures et le parcours Mise en location affichent le même nombre de candidatures actives ; les « Dossiers validés » de Mise en location en font partie.
+          Le statut d&apos;une candidature est affiché sur sa fiche et détermine sa colonne dans le tableau. L&apos;application le fixe elle-même : « Nouveau » à la création, « Accepté » quand vous créez le locataire. Aucun écran ne permet pour l&apos;instant de le modifier à la main. Les statuts « Refusé » et « Désisté » ne se rencontrent que sur des candidatures issues de données anciennes : ces dossiers sont clos, ne figurent pas dans le tableau et restent consultables par leur fiche. Une <strong>candidature active</strong> est une candidature nouvelle ou à l&apos;étude (les 6 étapes ci-dessus) dont le locataire n&apos;a pas encore été créé : les candidatures acceptées, converties en locataire, refusées ou désistées ne sont pas actives et ne figurent pas dans le tableau. Les acceptées et les converties se retrouvent sous le tableau, dans le bloc repliable <strong>Acceptées / converties</strong>, qui n&apos;entre pas dans les compteurs. Le tableau Candidatures et le parcours Mise en location affichent le même nombre de candidatures actives ; les « Dossiers validés » de Mise en location en font partie.
         </p>
       </HelpSection>
 
@@ -46,15 +46,15 @@ export default function CandidaturesPage() {
           <p>Cliquez sur <strong>Nouvelle candidature</strong>. Renseignez le nom du candidat, son email, son téléphone et le lot visé.</p>
         </HelpStep>
         <HelpStep number={3} title="Évaluez et notez">
-          <p>Attribuez un score au dossier (revenus, stabilité professionnelle, garants). Le tableau classe automatiquement les candidats du meilleur score au plus bas.</p>
+          <p>Dans le même formulaire de création, attribuez un score au dossier (revenus, stabilité professionnelle, garants) et saisissez vos notes. Le score et les notes ne se saisissent qu&apos;à la création : la fiche du candidat les affiche ensuite sans les modifier. Le tableau classe automatiquement les candidats du meilleur score au plus bas.</p>
         </HelpStep>
         <HelpStep number={4} title="Créez le locataire">
-          <p>Quand le dossier vous convient, cliquez sur <strong>Créer le locataire</strong> depuis la fiche du candidat : la candidature passe à « Accepté » et quitte le tableau (elle n&apos;est plus active), puis vous préparez le bail depuis la fiche du candidat ou depuis le module Baux.</p>
+          <p>Quand le dossier vous convient, cliquez sur <strong>Créer le locataire</strong> depuis la fiche du candidat : la candidature passe à « Accepté » et quitte le tableau (elle n&apos;est plus active), puis vous préparez le bail depuis la fiche du candidat ou depuis le module Baux. Vous la retrouvez sous le tableau, dans le bloc repliable <strong>Acceptées / converties</strong> : replié à l&apos;arrivée, il indique leur nombre et mène à la fiche de chacune. Ces candidatures ne comptent pas dans les candidatures actives.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Vous avez un T3 vacant à Lyon. 4 candidats se manifestent. Vous les ajoutez au suivi, planifiez les visites, recevez les dossiers. Jean Dupont obtient un score de 87/100 (CDI cadre, revenus 3&times; le loyer, garant solide). Marie Martin obtient 72/100 (CDD mais garant bancaire). Vous acceptez Jean Dupont et créez son bail directement depuis la fiche candidature.
+            Vous avez un T3 vacant à Lyon. 4 candidats se manifestent : vous créez une candidature pour chacun avec ses coordonnées, le lot visé et un score. Jean Dupont obtient 87/100 (CDI cadre, revenus 3&times; le loyer, garant solide), Marie Martin 72/100 (CDD mais garant bancaire). Le tableau les présente dans la colonne « Nouveau », Jean Dupont en tête. Vous retenez Jean Dupont : sur sa fiche, vous cliquez sur <strong>Créer le locataire</strong>, puis sur <strong>Préparer un bail</strong>, qui ouvre le bail complet avec le lot et le locataire déjà choisis. Sa candidature passe dans le bloc <strong>Acceptées / converties</strong> ; les trois autres restent dans le tableau.
           </p>
         </div>
       </HelpSection>
@@ -72,7 +72,7 @@ export default function CandidaturesPage() {
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment écarter une candidature ?</p>
-            <p>Aucun écran ne permet pour l&apos;instant de passer une candidature à « Refusé » ou « Désisté » : ne créez simplement pas de locataire à partir d&apos;elle, et notez votre décision dans les notes du dossier si besoin.</p>
+            <p>Aucun écran ne permet pour l&apos;instant de passer une candidature à « Refusé » ou « Désisté » : ne créez simplement pas de locataire à partir d&apos;elle : elle reste dans le tableau à son étape. Les notes et le score ne se saisissent qu&apos;à la création de la candidature ; sur la fiche, seul <strong>Modifier les coordonnées</strong> permet de corriger le prénom, le nom, le courriel, le téléphone ou l&apos;employeur.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment créer le locataire depuis une candidature ?</p>

@@ -28,8 +28,11 @@ import MiseEnLocationPage from "../location/mise-en-location/page";
 type Row = { id: string; societyId: string; status: string; score: number | null; convertedAt?: Date | null };
 
 // Base simulée : applique réellement les filtres de statut transmis à Prisma.
-function matches(row: Row, where: { societyId: string; status?: unknown; convertedAt?: null }) {
-  if (row.societyId !== where.societyId) return false;
+type Where = { societyId?: string; status?: unknown; convertedAt?: null | { not: null }; OR?: Where[] };
+function matches(row: Row, where: Where): boolean {
+  if (where.societyId !== undefined && row.societyId !== where.societyId) return false;
+  if (where.OR && !where.OR.some((w) => matches(row, w))) return false;
+  if (where.convertedAt && typeof where.convertedAt === "object" && !row.convertedAt) return false;
   if ("convertedAt" in where && where.convertedAt === null && row.convertedAt) return false;
   const status = where.status;
   if (status === undefined) return true;
@@ -45,9 +48,9 @@ function seed(rows: Row[]) {
     firstName: "Jean", lastName: "Test", email: null, company: null, phone: null, source: null,
     monthlyIncome: null, tags: [], documents: [], createdAt: new Date(), convertedTenantId: null, ...r, convertedAt: r.convertedAt ?? null,
   }));
-  prismaMock.candidate.findMany.mockImplementation((async (q: { where: { societyId: string } }) =>
+  prismaMock.candidate.findMany.mockImplementation((async (q: { where: Where }) =>
     full.filter((r) => matches(r, q.where))) as never);
-  prismaMock.candidate.count.mockImplementation((async (q: { where: { societyId: string } }) =>
+  prismaMock.candidate.count.mockImplementation((async (q: { where: Where }) =>
     full.filter((r) => matches(r, q.where)).length) as never);
   prismaMock.lot.count.mockResolvedValue(0 as never);
   prismaMock.lease.count.mockResolvedValue(0 as never);
@@ -73,7 +76,9 @@ describe("compteurs de candidatures actives (A567, décision du 17/12/2026 : exc
   it("le tableau Candidatures et le parcours Mise en location affichent le même nombre (nouvelles ou à l'étude seulement)", async () => {
     const board = render(await CandidaturesPage());
     expect(board.container.textContent).toContain("2 candidatures actives");
-    // Plus de colonne « Accepté » : le tableau ne montre que les candidatures actives.
+    // Plus de colonne « Accepté » : le tableau ne montre que les candidatures
+    // actives (les acceptées sont dans le bloc repliable, retiré ici).
+    board.container.querySelector("details")?.remove();
     expect(board.container.textContent).not.toContain("Accepté");
     cleanup();
 
@@ -108,5 +113,44 @@ describe("score moyen (A568)", () => {
     seed([row("a", "NEW", 70), row("b", "NEW", 75), row("c", "NEW", null)]);
     const { container } = render(await CandidaturesPage());
     expect(container.textContent).toContain("Score moyen : 73/100 (2 dossiers notés sur 3)");
+  });
+});
+
+describe("bloc « Acceptées / converties » (décision du 17/12/2026 : bloc repliable)", () => {
+  it("replié à l'arrivée, nombre visible, lien vers chaque fiche, hors compteurs", async () => {
+    seed([
+      row("a", "ACCEPTED", 90),
+      row("b", "NEW", 60),
+      row("c", "REJECTED", 10),
+      { ...row("f", "DOSSIER_VALIDATED", 70), convertedAt: new Date("2026-12-01") },
+    ]);
+    const { container } = render(await CandidaturesPage());
+
+    expect(container.textContent).toContain("1 candidature active");
+    const details = container.querySelector("details");
+    expect(details).not.toBeNull();
+    expect(details?.open).toBe(false);
+    expect(details?.querySelector("summary")?.textContent).toContain("Acceptées / converties (2)");
+    const hrefs = Array.from(details!.querySelectorAll("a")).map((a) => a.getAttribute("href"));
+    expect(hrefs.sort()).toEqual(["/candidatures/a", "/candidatures/f"]);
+    // Les dossiers clos n'y figurent pas.
+    expect(hrefs).not.toContain("/candidatures/c");
+  });
+
+  it("seules des candidatures converties : pas d'état « pipeline vide », le bloc est proposé", async () => {
+    seed([{ ...row("a", "ACCEPTED", 90), convertedAt: new Date("2026-12-01") }]);
+    const { container } = render(await CandidaturesPage());
+
+    expect(container.textContent).not.toContain("Le pipeline est vide");
+    expect(container.textContent).toContain("0 candidature active");
+    expect(container.querySelector("details summary")?.textContent).toContain("Acceptées / converties (1)");
+  });
+
+  it("aucune candidature : état vide, pas de bloc", async () => {
+    seed([]);
+    const { container } = render(await CandidaturesPage());
+
+    expect(container.textContent).toContain("Le pipeline est vide");
+    expect(container.querySelector("details")).toBeNull();
   });
 });

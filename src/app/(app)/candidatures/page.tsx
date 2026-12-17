@@ -4,16 +4,21 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { Plus, UserPlus, Users } from "lucide-react";
+import { ChevronRight, Plus, UserPlus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import type { CandidateStatus } from "@/generated/prisma/client";
 import { CANDIDATE_STATUS_LABELS, CANDIDATE_STATUS_TONES } from "@/lib/labels/candidate-status";
 import { STATUS_TONE_PANEL_CLASSES, STATUS_TONE_TEXT_CLASSES } from "@/lib/labels/status-tone";
 import { CandidaturesEmptyState } from "./_components/candidatures-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-import { CANDIDATE_ACTIVE_STATUSES, activeCandidateWhere, averageCandidateScore } from "@/lib/candidate-status";
+import {
+  CANDIDATE_ACTIVE_STATUSES,
+  acceptedOrConvertedCandidateWhere,
+  activeCandidateWhere,
+  averageCandidateScore,
+} from "@/lib/candidate-status";
 
 export const metadata: Metadata = { title: "Candidatures" };
 
@@ -29,11 +34,20 @@ export default async function CandidaturesPage() {
   const societyId = await requirePageSocietyAccess(cookieStore.get("active-society-id")?.value);
   if (!societyId) redirect("/");
 
-  const candidates = await prisma.candidate.findMany({
-    // A567 : même définition « active » que le parcours Mise en location.
-    where: activeCandidateWhere(societyId),
-    orderBy: [{ score: "desc" }, { createdAt: "desc" }],
-  });
+  const [candidates, acceptedOrConverted] = await Promise.all([
+    prisma.candidate.findMany({
+      // A567 : même définition « active » que le parcours Mise en location.
+      where: activeCandidateWhere(societyId),
+      orderBy: [{ score: "desc" }, { createdAt: "desc" }],
+    }),
+    // Bloc repliable « Acceptées / converties » (décision du 17/12/2026),
+    // hors compteurs : seul accès aux fiches des candidatures converties.
+    prisma.candidate.findMany({
+      where: acceptedOrConvertedCandidateWhere(societyId),
+      orderBy: [{ convertedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+      select: { id: true, firstName: true, lastName: true, status: true, convertedAt: true },
+    }),
+  ]);
 
   // Group by status
   const grouped = new Map<string, typeof candidates>();
@@ -87,9 +101,9 @@ export default async function CandidaturesPage() {
         </div>
       </div>
 
-      {totalActive === 0 ? (
+      {totalActive === 0 && acceptedOrConverted.length === 0 ? (
         <CandidaturesEmptyState />
-      ) : (
+      ) : totalActive === 0 ? null : (
         /* Pipeline board */
         <div className="overflow-x-auto pb-4">
           <div className="flex gap-4 min-w-max">
@@ -170,6 +184,37 @@ export default async function CandidaturesPage() {
             })}
           </div>
         </div>
+      )}
+
+      {acceptedOrConverted.length > 0 && (
+        <details className="group rounded-lg border">
+          <summary className="flex cursor-pointer select-none list-none items-center gap-2 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+            <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />
+            Acceptées / converties ({acceptedOrConverted.length})
+          </summary>
+          <div className="space-y-2 px-4 pb-4">
+            <p className="text-xs text-muted-foreground">
+              Hors suivi actif et hors compteurs : candidatures acceptées ou dont le locataire a été créé.
+            </p>
+            <ul className="divide-y rounded-md border">
+              {acceptedOrConverted.map((candidate) => (
+                <li key={candidate.id}>
+                  <Link
+                    href={`/candidatures/${candidate.id}`}
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-muted/40"
+                  >
+                    <span className="font-medium">{candidate.firstName} {candidate.lastName}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {candidate.convertedAt
+                        ? `Locataire créé le ${formatDate(candidate.convertedAt)}`
+                        : CANDIDATE_STATUS_LABELS[candidate.status]}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
       )}
     </div>
   );
