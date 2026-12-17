@@ -343,7 +343,7 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
 
     expect(op.success).toBe(false);
     expect(op.error).toContain("contient déjà 1 écriture(s), saisie(s) ou importée(s) : 01/01/2026 « AN-2026 — À-nouveaux 2026 »");
-    expect(op.error).toMatch(/supprimez les \d+ brouillon\(s\)/);
+    expect(op.error).toContain("supprimez le brouillon (bouton « Supprimer »)");
     expect(op.error).toContain("Pour garder la reprise existante, ne faites rien");
     expect((op as { existingOpeningEntries?: Array<{ href: string }> }).existingOpeningEntries?.[0].href).toMatch(
       /^\/comptabilite\/ecritures\/e0\/modifier$/
@@ -387,6 +387,8 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
     expect(op.success).toBe(false);
     expect(op.error).toContain("contient déjà 2 écriture(s)");
     expect(op.error).toContain("01/01/2026 « AN01 — Reprise banque » ; 02/01/2026 « Reprise capital »");
+    expect(op.error).toContain("supprimez les 2 brouillons (bouton « Supprimer »)");
+    expect(op.error).not.toContain("brouillon(s)");
     expect((op as { existingOpeningEntries?: Array<{ id: string; href: string }> }).existingOpeningEntries).toEqual([
       expect.objectContaining({ id: "imp", href: "/comptabilite/ecritures/imp/modifier" }),
       expect.objectContaining({ id: "man", href: "/comptabilite/ecritures/man/modifier" }),
@@ -419,7 +421,7 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
     expect(op.error).toContain(
       "« AN-OLD — Reprise validée » (validée : non supprimable)"
     );
-    expect(op.error).toContain("supprimez les 1 brouillon(s)");
+    expect(op.error).toContain("supprimez le brouillon (bouton « Supprimer »)");
   });
 
   it("génération concurrente : la seconde retrouve l'écriture de la première (référence interne vue avant le refus)", async () => {
@@ -525,7 +527,7 @@ describe("Décision du 17/12/2026 « Accepter si annulées » — écritures AN 
     const op = await generateOpeningEntries(SOCIETY, "2025");
 
     expect(op.success).toBe(false);
-    expect(op.error).toContain("supprimez les 1 brouillon(s)");
+    expect(op.error).toContain("supprimez le brouillon (bouton « Supprimer »)");
     expect(entries).toHaveLength(2);
   });
 
