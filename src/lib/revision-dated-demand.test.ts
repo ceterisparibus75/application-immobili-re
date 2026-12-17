@@ -64,3 +64,12 @@ describe("planRentStepShift", () => {
     expect(planRentStepShift([initial, { ...revised, endDate: d(2026, 9, 5) }], input).ok).toBe(false)
   })
 })
+
+// Décision du 17/12/2026 (relecture R15) : dernier jour du délai d'un an = même quantième,
+// inclus, apprécié au jour de Paris (01/09/2026 → 01/09/2027 inclus).
+describe("délai d'un an : 01/09/2026 → 01/09/2027 inclus (jour de Paris)", () => {
+  it("le 01/09/2027 à 23 h 30 à Paris : dans le délai ; le 02/09/2027 à 0 h 30 à Paris : hors délai", () => {
+    expect(datedDemandLateRefusal(d(2026, 9, 1), new Date("2027-09-01T21:30:00Z"))).toBeNull()
+    expect(datedDemandLateRefusal(d(2026, 9, 1), new Date("2027-09-01T22:30:00Z"))).toContain("a expiré le 01/09/2027")
+  })
+})

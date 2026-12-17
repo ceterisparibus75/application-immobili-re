@@ -16,6 +16,25 @@ const EMAIL_PROOF_STATUSES = new Set<EmailDeliveryProofStatus>([
  */
 export const DELIVERY_FAILURE_STATUSES = ["BOUNCED", "FAILED"] as const satisfies readonly EmailDeliveryProofStatus[];
 
+/**
+ * Objet provisoire d'une preuve qui RÉSERVE un envoi (notification des révisions, décision A
+ * du 17/12/2026), remplacé par le vrai objet juste avant l'appel à la messagerie. Une preuve
+ * qui le porte encore n'a jamais été transmise : ce n'est pas un envoi.
+ */
+export const EMAIL_PROOF_RESERVATION_SUBJECT = "Notification de révision de loyer : envoi réservé, en préparation";
+
+/** Durée d'une réservation : au-delà de 10 minutes sans être complétée, elle est abandonnée. */
+export const EMAIL_PROOF_RESERVATION_TTL_MS = 10 * 60_000;
+
+/**
+ * Exclut les réservations jamais complétées (relecture R15) du registre des preuves, de la
+ * fiche d'une preuve, des preuves liées, des compteurs et de l'export : elles ne sont pas des
+ * envois.
+ */
+export const notReservationProofWhere = {
+  NOT: { subject: EMAIL_PROOF_RESERVATION_SUBJECT },
+} as const satisfies Prisma.EmailDeliveryProofWhereInput;
+
 const EMAIL_PROOF_ENTITY_TYPES = new Set(["INVOICE", "RECEIPT", "CHARGE_STATEMENT", "LETTER"]);
 
 export type EmailDeliveryProofSearchParams = Record<string, string | string[] | undefined>;
@@ -74,6 +93,7 @@ export function buildEmailDeliveryProofWhere(
 ): Prisma.EmailDeliveryProofWhereInput {
   return {
     societyId,
+    ...notReservationProofWhere,
     ...(filters.statuses ? { status: { in: filters.statuses } } : filters.status ? { status: filters.status } : {}),
     ...(filters.entityType ? { entityType: filters.entityType } : {}),
     ...(filters.from || filters.to

@@ -381,6 +381,14 @@ export type SendMailOptions = {
    * RIEN n'est envoyé (`notSent`).
    */
   reservedProofId?: string;
+  /**
+   * Reprise d'un envoi à l'issue incertaine (« Renvoyer » dans les 24 heures, décision du
+   * 17/12/2026, relecture R15) : la preuve existe et a déjà été complétée ; le courriel part
+   * avec LA MÊME clé d'idempotence (`mygestia-proof-<id>`) et le même contenu, pour que
+   * Resend écarte le doublon si le premier envoi est parti. Aucune preuve n'est créée ni
+   * complétée. Un conflit d'idempotence (409) reste une issue incertaine, jamais un échec.
+   */
+  retryProofId?: string;
 };
 
 /**
@@ -443,7 +451,10 @@ export async function sendMail(
         }
       : null;
 
-    if (proofInput && options?.reservedProofId) {
+    if (options?.retryProofId) {
+      // Reprise d'un envoi incertain : même preuve, même clé, rien n'est créé ni complété.
+      proofId = options.retryProofId;
+    } else if (proofInput && options?.reservedProofId) {
       // Réservation : la preuve existe déjà ; sans elle complétée, aucun envoi (prudence).
       let filled = false;
       try {
@@ -501,7 +512,12 @@ export async function sendMail(
     // réponse illisible → `error.statusCode` null ; erreur du serveur → 5xx. Dans ces cas le
     // courriel a pu partir : issue incertaine. Les 4xx restent un refus.
     const errorStatus = error ? (error as { statusCode?: number | null }).statusCode : undefined;
-    const errorUncertain = Boolean(error) && (errorStatus === null || (typeof errorStatus === "number" && errorStatus >= 500));
+    // Reprise d'un envoi incertain (R15) : toute erreur laisse l'issue incertaine — l'envoi
+    // d'origine a pu partir, sa preuve ne passe jamais en échec (conflit d'idempotence 409
+    // `invalid_idempotent_request` / `concurrent_idempotent_requests` compris).
+    const errorUncertain =
+      Boolean(error) &&
+      (Boolean(options?.retryProofId) || errorStatus === null || (typeof errorStatus === "number" && errorStatus >= 500));
     if (error && errorUncertain && keepPending) {
       console.error("[sendMail] Resend : issue incertaine", error);
       const reason = `Issue incertaine (réponse ${errorStatus ?? "absente"} de la messagerie) : ${(error as { message?: string }).message ?? String(error)}`;
@@ -560,7 +576,7 @@ export async function sendMail(
     return { success: true, emailId: data?.id, proofId, proofError };
   } catch (error) {
     console.error("[sendMail] exception:", error);
-    const uncertain = sendStarted && !responded;
+    const uncertain = (sendStarted && !responded) || Boolean(options?.retryProofId);
     if (proofId) {
       const failedId = proofId;
       if (uncertain && options?.keepProofPendingWhenUncertain) {
@@ -759,6 +775,35 @@ export async function sendRevisionNotificationEmail(
     params.proofContext,
     undefined,
     { keepProofPendingWhenUncertain: true, ...(params.reservedProofId ? { reservedProofId: params.reservedProofId } : {}) }
+  );
+}
+
+/**
+ * « Renvoyer » un envoi de révision à l'issue incertaine, dans les 24 heures (décision du
+ * 17/12/2026, relecture R15) : renvoie EXACTEMENT le courriel d'origine (destinataire, objet,
+ * HTML conservé sur la preuve, réponse à, copies, pièce jointe relue dans le stockage) avec la
+ * même clé d'idempotence : Resend écarte le doublon si le premier est parti.
+ */
+export async function resendUncertainEmailDeliveryProof(params: {
+  proofId: string;
+  societyId: string;
+  to: string;
+  subject: string;
+  html: string;
+  replyTo?: string | null;
+  bcc?: string[];
+  attachments?: Array<{ filename: string; content: Buffer; storagePath?: string | null }>;
+}): Promise<EmailResult> {
+  return sendMail(
+    params.to,
+    params.subject,
+    params.html,
+    params.attachments?.length ? params.attachments : undefined,
+    params.replyTo ?? undefined,
+    params.bcc?.length ? params.bcc : undefined,
+    undefined,
+    params.societyId,
+    { keepProofPendingWhenUncertain: true, retryProofId: params.proofId },
   );
 }
 

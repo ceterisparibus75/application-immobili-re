@@ -6,6 +6,9 @@ import {
   lastAcceptedRevisionSendAt,
   proofDatedDemand,
   proofIsDemand,
+  proofReferenceDate,
+  REVISION_SEND_RESERVATION_SUBJECT,
+  revisionSendReservationDecision,
   revisionSendReservationRefusal,
 } from "./revision-notification-record"
 
@@ -75,7 +78,11 @@ describe("isEffectWithoutDemand (décision « Courriel informatif » du 16/12/20
 describe("revisionSendReservationRefusal", () => {
   const now = new Date("2026-09-10T10:00:00Z")
   const at = (iso: string) => new Date(iso)
-  const p = (status: string, providerMessageId: string | null, iso: string) => ({ status, providerMessageId, createdAt: at(iso), sentAt: at(iso) })
+  // Sans précision, une preuve SENDING sans identifiant est une RÉSERVATION (objet provisoire).
+  const p = (status: string, providerMessageId: string | null, iso: string) => ({
+    status, providerMessageId, createdAt: at(iso), sentAt: at(iso),
+    subject: status === "SENDING" && !providerMessageId ? REVISION_SEND_RESERVATION_SUBJECT : "Révision de votre loyer",
+  })
 
   it("aucune preuve : réservation permise", () => {
     expect(revisionSendReservationRefusal([], now)).toBeNull()
@@ -124,5 +131,44 @@ describe("nouvelle demande datée dans la reprise", () => {
     const gap = computeRevisionRecordGap(rev({ status: "VALIDEE", effectiveDate: d(2026, 8, 1) }), [proof({ evidence: dated })])
     expect(gap.demand).toBeUndefined()
     expect(gap.demandConflict).toBeTruthy()
+  })
+})
+
+// Relecture R15 et décision « Renvoyer » du 17/12/2026.
+describe("revisionSendReservationDecision — réservation ou envoi incertain", () => {
+  const now = new Date("2026-09-10T10:00:00Z")
+  const at = (iso: string) => new Date(iso)
+  const filled = (iso: string, id = "pu") => ({ id, status: "SENDING", providerMessageId: null, createdAt: at(iso), sentAt: at(iso), subject: "Révision de votre loyer" })
+  const reservation = (iso: string) => ({ id: "r", status: "SENDING", providerMessageId: null, createdAt: at(iso), sentAt: at(iso), subject: REVISION_SEND_RESERVATION_SUBJECT })
+
+  it("la règle des 10 minutes ne vaut que pour une réservation à l'objet provisoire", () => {
+    expect(revisionSendReservationDecision([reservation("2026-09-10T09:49:00Z")], now)).toEqual({ kind: "new" })
+    // Preuve complétée de 11 min, issue incertaine : jamais « abandonnée ».
+    const refused = revisionSendReservationDecision([filled("2026-09-10T09:49:00Z")], now)
+    expect(refused.kind).toBe("refuse")
+    expect(refused.kind === "refuse" && refused.error).toContain("Renvoyer")
+  })
+  it("issue incertaine, « Renvoyer » dans les 24 h : reprise de la même preuve", () => {
+    expect(revisionSendReservationDecision([filled("2026-09-09T10:00:01Z")], now, { resend: true })).toEqual({ kind: "retry", proofId: "pu" })
+    expect(revisionSendReservationDecision([filled("2026-09-10T09:59:00Z")], now, { resend: true })).toEqual({ kind: "retry", proofId: "pu" })
+  })
+  it("issue incertaine, « Renvoyer » 24 h après ou plus : nouvel envoi", () => {
+    expect(revisionSendReservationDecision([filled("2026-09-09T10:00:00Z")], now, { resend: true })).toEqual({ kind: "new" })
+  })
+  it("issue incertaine plus ancienne qu'un envoi accepté : règles de l'envoi accepté", () => {
+    const accepted = { id: "pa", status: "DELIVERED", providerMessageId: "e1", createdAt: at("2026-09-09T12:00:00Z"), sentAt: at("2026-09-09T12:00:00Z"), subject: "x" }
+    expect(revisionSendReservationDecision([filled("2026-09-09T11:00:00Z"), accepted], now, { resend: true })).toEqual({ kind: "new" })
+    expect(revisionSendReservationDecision([filled("2026-09-09T11:00:00Z"), accepted], now).kind).toBe("refuse")
+  })
+})
+
+describe("proofReferenceDate (défaut 9 : passage de minuit)", () => {
+  it("la reprise date la demande à la date de référence de l'envoi, pas à son départ", () => {
+    expect(proofReferenceDate({ referenceDate: "2026-09-10T21:59:59.000Z" })).toEqual(new Date("2026-09-10T21:59:59.000Z"))
+    expect(proofReferenceDate({})).toBeNull()
+    const gap = computeRevisionRecordGap(rev(), [
+      proof({ sentAt: new Date("2026-09-10T22:00:30Z"), evidence: { isDemand: true, referenceDate: "2026-09-10T21:59:59.000Z" } }),
+    ])
+    expect(gap.demand?.notifiedAt).toEqual(new Date("2026-09-10T21:59:59.000Z"))
   })
 })

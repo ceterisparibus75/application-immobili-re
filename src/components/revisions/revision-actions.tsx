@@ -162,7 +162,10 @@ export function RevisionActions({
   const isTriennial = revision.regime === "REVISION_TRIENNALE";
   const isDatedDemand = Boolean(revision.effectWithoutDemand) && revision.regime === "LOI_1989";
   // Décision A du 17/12/2026 : un envoi déjà accepté n'est renvoyé que par « Renvoyer ».
-  const alreadySent = Boolean(revision.notifiedAt || revision.lastAcceptedSendAt);
+  // Relecture R15 : un envoi à l'issue incertaine se reprend aussi par « Renvoyer » (même envoi
+  // pendant 24 heures, la messagerie écarte le doublon ; nouvel envoi au-delà).
+  const uncertainSend = revision.notificationUncertain ?? null;
+  const alreadySent = Boolean(revision.notifiedAt || revision.lastAcceptedSendAt || uncertainSend);
   const btn = size === "xs" ? "h-7 text-xs" : "text-xs";
 
   function openDialog(kind: DialogKind) {
@@ -310,7 +313,8 @@ export function RevisionActions({
     const result = await markRevisionNotified(societyId, { revisionId: revision.id, notifiedAt: new Date(y, m - 1, d) });
     setBusy(null);
     if (result.success) {
-      toast.success("Date de notification enregistrée");
+      if (result.data && "warning" in result.data) toast.warning(result.data.warning, { duration: 20_000 });
+      else toast.success("Date de notification enregistrée");
       setDialog(null);
       router.refresh();
     } else {
@@ -331,9 +335,10 @@ export function RevisionActions({
           {isDatedDemand ? (
             <span>
               Révision appliquée depuis le {effectLabel} sans demande enregistrée au locataire : le loyer révisé n&apos;est
-              dû qu&apos;à compter de la demande. Si une demande a été faite au plus tard le {effectLabel}, enregistrez-la
-              avec « Marquer notifiée ». Sinon, « Nouvelle demande » envoie une demande datée du jour : la révision
-              prendra effet à cette date.
+              dû qu&apos;à compter de la demande. Si une demande a été faite hors application (lettre recommandée,
+              par exemple), enregistrez sa date avec « Marquer notifiée » : au plus tard le {effectLabel}, la date
+              d&apos;effet est conservée ; après, la révision prend effet à la date de cette demande. Sinon,
+              « Nouvelle demande » envoie une demande datée du jour : la révision prendra effet à cette date.
             </span>
           ) : (
             <span>
@@ -350,8 +355,8 @@ export function RevisionActions({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             {revision.notificationUncertain.toVerify
-              ? `Envoi du ${formatDate(revision.notificationUncertain.since)} à vérifier. ${PROOF_TO_VERIFY_MESSAGE}`
-              : `Envoi du ${formatDate(revision.notificationUncertain.since)} en attente de confirmation de la messagerie : ne le renvoyez pas sans avoir vérifié sa preuve d'envoi.`}
+              ? `Envoi du ${formatDate(revision.notificationUncertain.since)} à vérifier. ${PROOF_TO_VERIFY_MESSAGE} Plus de 24 heures après cet envoi, « Renvoyer » adresse un nouvel envoi.`
+              : `Envoi du ${formatDate(revision.notificationUncertain.since)} en attente de confirmation de la messagerie : le courriel a pu partir. Vérifiez sa preuve d'envoi ; pour l'adresser, utilisez « Renvoyer » : dans les 24 heures qui suivent cet envoi, le renvoi reprend le même envoi et la messagerie écarte le doublon si le premier est parti.`}
           </span>
         </p>
       )}
@@ -517,7 +522,10 @@ export function RevisionActions({
                   Un email est envoyé au locataire avec le courrier de révision en PDF, et une preuve d&apos;envoi est
                   conservée. Si la messagerie refuse le courriel, rien n&apos;est envoyé ni enregistré et le message
                   « Courriel refusé par la messagerie » l&apos;indique : vous pouvez renvoyer après correction. Si elle
-                  ne répond pas à temps, l&apos;issue est incertaine : vérifiez la preuve d&apos;envoi avant de renvoyer.
+                  ne répond pas à temps, l&apos;issue est incertaine : vérifiez la preuve d&apos;envoi, puis utilisez
+                  « Renvoyer » — dans les 24 heures, le renvoi reprend le même envoi (même contenu) et la messagerie
+                  écarte le doublon si le premier est parti ; au-delà, c&apos;est un nouvel envoi.
+                  {uncertainSend ? ` Envoi incertain du ${formatDate(uncertainSend.since)} : il sera repris tel quel s'il date de moins de 24 heures.` : ""}
                   {revision.notifiedAt
                     ? ` La date de notification initiale (${formatDate(revision.notifiedAt)}) est conservée.`
                     : isPending && revision.regime === "LOI_1989"
@@ -537,9 +545,10 @@ export function RevisionActions({
                   <p>
                     Nouvelle demande datée : cette révision a pris effet le {effectLabel} sans demande enregistrée. Le
                     courriel vaudra demande de révision, datée du jour de l&apos;envoi, et la révision prendra effet à
-                    cette date (art. 17-1, I de la loi du 6 juillet 1989). Les appels de loyer émis avant la demande ne
-                    sont pas régularisés ; ceux de la période qui suit seront signalés « à régulariser », sans
-                    correction automatique.
+                    cette date (art. 17-1, I de la loi du 6 juillet 1989). Les appels de loyer déjà émis depuis le{" "}
+                    {effectLabel} et facturés au loyer révisé seront signalés « à régulariser », avec l&apos;écart
+                    (facturé moins dû : le loyer révisé n&apos;est dû qu&apos;à compter de la demande), sans correction
+                    automatique.
                   </p>
                   {datedPreview?.loading && (
                     <p className="flex items-center gap-1.5">{spinner} Calcul de la nouvelle demande…</p>
@@ -588,8 +597,9 @@ export function RevisionActions({
                 <DialogDescription>
                   Pour un envoi hors application (LRAR, acte de commissaire de justice, remise en main propre). En
                   habitation et en triennale, cette date est la date de la demande : l&apos;effet ne peut pas la précéder.
-                  Pour une révision déjà validée, une date postérieure à sa date d&apos;effet est refusée : la
-                  révision doit d&apos;abord être régularisée.
+                  {isValidated && revision.regime === "LOI_1989" && !revision.notifiedAt
+                    ? " Habitation : une date postérieure à la date d'effet vaut nouvelle demande datée — la révision prendra effet à cette date, après les mêmes contrôles que l'envoi (délai d'un an, logements F et G, paliers), et les appels déjà émis au loyer révisé seront signalés « à régulariser »."
+                    : " Pour une révision déjà validée, une date postérieure à sa date d'effet est refusée : la révision doit d'abord être régularisée."}
                 </DialogDescription>
               </DialogHeader>
               <div className="space-y-2">
@@ -601,6 +611,10 @@ export function RevisionActions({
                   max={todayInputValue()}
                   onChange={(e) => setNotifiedDate(e.target.value)}
                 />
+                <p className="text-xs text-muted-foreground">
+                  Date saisie par vous, non prouvée par l&apos;application : conservez l&apos;avis de réception ou
+                  l&apos;acte.
+                </p>
               </div>
               <DialogFooter className="gap-2 sm:gap-0">
                 <Button variant="outline" onClick={() => setDialog(null)}>Annuler</Button>

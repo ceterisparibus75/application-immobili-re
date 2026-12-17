@@ -191,6 +191,35 @@ describe("sendMail", () => {
     }
   });
 
+  // Relecture R15 : « Renvoyer » un envoi incertain dans les 24 h = même preuve, même clé.
+  it("reprise d'un envoi incertain : même clé d'idempotence, aucune preuve créée ni complétée", async () => {
+    const { resendUncertainEmailDeliveryProof } = await import("./email");
+    const result = await resendUncertainEmailDeliveryProof({
+      proofId: "pu", societyId: "soc-1", to: "to@example.com", subject: "Sujet", html: "<p>Origine</p>", replyTo: "r@example.com",
+    });
+    expect(result).toMatchObject({ success: true, proofId: "pu", emailId: "email-123" });
+    expect(mockCreateEmailDeliveryProof).not.toHaveBeenCalled();
+    expect(mockFillReserved).not.toHaveBeenCalled();
+    expect(mockEmailsSend.mock.calls[0][0]).toMatchObject({ subject: "Sujet", html: "<p>Origine</p>", replyTo: "r@example.com" });
+    expect(mockEmailsSend.mock.calls[0][1]).toEqual({ idempotencyKey: "mygestia-proof-pu" });
+    expect(mockMarkSent).toHaveBeenCalledWith("pu", "email-123");
+  });
+
+  it("reprise d'un envoi incertain : un conflit d'idempotence (409) ou un refus reste incertain, jamais en échec", async () => {
+    const { resendUncertainEmailDeliveryProof } = await import("./email");
+    for (const error of [
+      { name: "invalid_idempotent_request", message: "Clé déjà utilisée", statusCode: 409 },
+      { name: "concurrent_idempotent_requests", message: "En cours", statusCode: 409 },
+      { name: "validation_error", message: "Invalide", statusCode: 422 },
+    ]) {
+      mockMarkFailed.mockClear();
+      mockEmailsSend.mockResolvedValueOnce({ data: null, error });
+      const result = await resendUncertainEmailDeliveryProof({ proofId: "pu", societyId: "soc-1", to: "to@example.com", subject: "S", html: "<p>x</p>" });
+      expect(result).toMatchObject({ success: false, uncertain: true, proofId: "pu" });
+      expect(mockMarkFailed).not.toHaveBeenCalled();
+    }
+  });
+
   it("refus explicite de la messagerie : jamais incertain", async () => {
     mockEmailsSend.mockResolvedValue({ data: null, error: { message: "Invalid API key" } });
     const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>");
