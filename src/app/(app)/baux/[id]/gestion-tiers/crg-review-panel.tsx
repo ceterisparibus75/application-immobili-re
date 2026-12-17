@@ -119,6 +119,7 @@ export function CRGReviewPanel({
   const [isConfirming, setIsConfirming] = useState(false);
   const errorRef = useScrollToError(error);
   const [split, setSplit] = useState<ManagementReportSplitPart[]>([]);
+  const [feeGap, setFeeGap] = useState<number | null>(null);
 
   // Répartition entre titulaires annoncée avant confirmation (décision du
   // 17/12/2026) : recalculée à l'ouverture et après chaque enregistrement.
@@ -128,7 +129,10 @@ export function CRGReviewPanel({
     if (!societyIdForSplit) return;
     let cancelled = false;
     getManagementReportSplit(societyIdForSplit, analysis.id).then((result) => {
-      if (!cancelled) setSplit(result.success && result.data ? result.data.parts : []);
+      if (!cancelled) {
+        setSplit(result.success && result.data ? result.data.parts : []);
+        setFeeGap(result.success && result.data ? result.data.feeGap : null);
+      }
     });
     return () => {
       cancelled = true;
@@ -332,6 +336,17 @@ export function CRGReviewPanel({
         {blocking && (
           <div className="rounded-md border border-warning-border bg-warning-soft p-3">
             <p className="text-sm text-warning">{blocking}</p>
+          </div>
+        )}
+
+        {!blocking && feeGap !== null && (
+          <div role="alert" className="rounded-md border border-warning-border bg-warning-soft p-3">
+            <p className="text-sm text-warning">
+              Écart inhabituel : la part gardée par l&apos;agence (loyer facturé moins virement net)
+              {feeGap > 0 ? " dépasse " : " est inférieure à "}ses honoraires TTC de {formatCurrency(Math.abs(feeGap))}. Vérifiez le compte rendu (loyer déjà TTC, taux de TVA du
+              bail, autre retenue de l&apos;agence) avant de confirmer : cet écart sera enregistré comme encaissé par
+              l&apos;agence.
+            </p>
           </div>
         )}
 

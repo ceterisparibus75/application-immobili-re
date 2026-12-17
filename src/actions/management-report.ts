@@ -31,7 +31,14 @@ import { primaryLotIdAt, tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { splitManagementReport, type ReportShare } from "@/lib/management-report-split";
 import { getParisDateParts } from "@/lib/paris-date";
 import {
+  createAgencyCollectionJournalEntry,
+  createCustomerInvoiceJournalEntry,
+  InvoiceJournalEntryError,
+} from "@/lib/accounting-automation";
+import { ClosedFiscalYearError, NoOpenFiscalYearError } from "@/lib/accounting-period";
+import {
   AGENCY_PAYMENT_METHOD,
+  agencyFeeGap,
   agencyRetainedAmount,
   REPORT_PAYMENT_REFERENCE_PREFIX,
 } from "@/lib/agency-payment";
@@ -115,6 +122,48 @@ function round2(amount: number): number {
 }
 
 /**
+ * Lignes d'une facture de compte rendu (loyer, charges s'il y en a), TVA du
+ * bail, arrondies au centime par ligne ; totaux = somme des lignes (règle
+ * unique A287). Partagé par la confirmation et la répartition annoncée.
+ */
+function reportInvoiceLines(share: ReportShare, vatRate: number, labelSuffix: string) {
+  const lines: {
+    label: string;
+    quantity: number;
+    unitPrice: number;
+    vatRate: number;
+    totalHT: number;
+    totalVAT: number;
+    totalTTC: number;
+  }[] = [];
+  const rentHT = share.grossRent;
+  const rentVAT = rentHT * (vatRate / 100);
+  lines.push({
+    label: `Loyer ${labelSuffix}`,
+    quantity: 1,
+    unitPrice: rentHT,
+    vatRate,
+    totalHT: rentHT,
+    totalVAT: rentVAT,
+    totalTTC: rentHT + rentVAT,
+  });
+  if (share.chargesAmount && share.chargesAmount > 0) {
+    const chargesHT = share.chargesAmount;
+    const chargesVAT = chargesHT * (vatRate / 100);
+    lines.push({
+      label: `Charges ${labelSuffix}`,
+      quantity: 1,
+      unitPrice: chargesHT,
+      vatRate,
+      totalHT: chargesHT,
+      totalVAT: chargesVAT,
+      totalTTC: chargesHT + chargesVAT,
+    });
+  }
+  return roundInvoiceLines(lines);
+}
+
+/**
  * Facture d'une part du compte rendu (toute la période, ou un segment d'un
  * titulaire) : statut PAYE (l'agence a encaissé le loyer). Deux règlements :
  * - le virement net s'il est positif (« Virement agence », rapprochable avec
@@ -122,8 +171,10 @@ function round2(amount: number): number {
  * - la part retenue par l'agence (`collectedByAgency`, `agency-payment.ts`) :
  *   TTC − net, ou tout le TTC si le net est nul ou négatif. Le compte du
  *   locataire est ainsi soldé ; ce règlement n'entre dans aucun rapprochement
- *   bancaire ni aucune écriture de banque.
- * `expectedNetAmount` porte le net (≤ 0 possible : somme due à l'agence).
+ *   bancaire ni aucune écriture d'encaissement de banque.
+ * Écritures : vente, puis encaissement par l'agence (467), voir
+ * `createAgencyCollectionJournalEntry`. `expectedNetAmount` porte le net
+ * (≤ 0 possible : somme due à l'agence).
  */
 async function createReportInvoice(
   tx: Prisma.TransactionClient,
@@ -143,41 +194,7 @@ async function createReportInvoice(
     ? ` (part du ${dayFmt(share.start)} au ${dayFmt(share.end)}, ${share.days}/${share.totalDays} jours)`
     : "";
 
-  const lines: {
-    label: string;
-    quantity: number;
-    unitPrice: number;
-    vatRate: number;
-    totalHT: number;
-    totalVAT: number;
-    totalTTC: number;
-  }[] = [];
-  const rentHT = share.grossRent;
-  const rentVAT = rentHT * (vatRate / 100);
-  lines.push({
-    label: `Loyer ${lotNumber} - ${periodLabel}${partLabel}`,
-    quantity: 1,
-    unitPrice: rentHT,
-    vatRate,
-    totalHT: rentHT,
-    totalVAT: rentVAT,
-    totalTTC: rentHT + rentVAT,
-  });
-  if (share.chargesAmount && share.chargesAmount > 0) {
-    const chargesHT = share.chargesAmount;
-    const chargesVAT = chargesHT * (vatRate / 100);
-    lines.push({
-      label: `Charges ${lotNumber} - ${periodLabel}${partLabel}`,
-      quantity: 1,
-      unitPrice: chargesHT,
-      vatRate,
-      totalHT: chargesHT,
-      totalVAT: chargesVAT,
-      totalTTC: chargesHT + chargesVAT,
-    });
-  }
-  // Arrondi au centime par ligne, totaux = somme des lignes (règle unique A287).
-  const rounded = roundInvoiceLines(lines);
+  const rounded = reportInvoiceLines(share, vatRate, `${lotNumber} - ${periodLabel}${partLabel}`);
   const { totalHT, totalVAT, totalTTC } = rounded.totals;
 
   const invoiceNumber = await getNextInvoiceNumber(societyId, tx);
@@ -235,6 +252,16 @@ async function createReportInvoice(
     });
     agencyPaymentId = agencyPayment.id;
   }
+  // Écritures complètes : vente (411 / 706 / 44571), puis encaissement par
+  // l'agence (467 / 411, et 622 / 467 sans virement à venir). Exercice
+  // verrouillé FOR SHARE avant chaque écriture ; sans exercice ouvert, la
+  // confirmation est refusée et annulée.
+  await createCustomerInvoiceJournalEntry(tx, societyId, invoice.id);
+  await createAgencyCollectionJournalEntry(tx, societyId, invoice.id, {
+    entryDate: paidAt,
+    netTransfer: share.netTransfer,
+    feeAmountTTC: share.feeAmountTTC,
+  });
   return { invoiceId: invoice.id, paymentId, agencyPaymentId };
 }
 
@@ -607,6 +634,15 @@ export async function confirmManagementReport(
     };
   } catch (error) {
     if (error instanceof ManagementReportRefusal) return { success: false, error: error.message };
+    if (error instanceof NoOpenFiscalYearError || error instanceof ClosedFiscalYearError) {
+      return {
+        success: false,
+        // Les écritures du compte rendu (vente, encaissement par l'agence) sont
+        // datées du jour de la confirmation.
+        error: `Confirmation impossible : ${error.message}`,
+      };
+    }
+    if (error instanceof InvoiceJournalEntryError) return { success: false, error: error.message };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[confirmManagementReport]", error);
@@ -636,12 +672,12 @@ export type ManagementReportSplitPart = {
 export async function getManagementReportSplit(
   societyId: string,
   reportId: string
-): Promise<ActionResult<{ parts: ManagementReportSplitPart[] }>> {
+): Promise<ActionResult<{ parts: ManagementReportSplitPart[]; feeGap: number | null }>> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     const report = await prisma.managementReport.findFirst({
       where: { id: reportId, societyId },
-      include: { lease: { select: { tenantId: true, tenantHistories: tenantHistoriesSelect } } },
+      include: { lease: { select: { tenantId: true, vatRate: true, tenantHistories: tenantHistoriesSelect } } },
     });
     if (!report) return { success: false, error: GONE };
     const shares = splitManagementReport(report.lease, report.periodStart, report.periodEnd, report);
@@ -656,9 +692,21 @@ export async function getManagementReportSplit(
         ? (t.companyName ?? "Titulaire")
         : `${t.firstName ?? ""} ${t.lastName ?? ""}`.trim() || "Titulaire";
     };
+    // Part gardée par l'agence (TTC − net) comparée à ses honoraires TTC :
+    // un écart (TVA ajoutée à un loyer déjà TTC, autre retenue) serait soldé
+    // sans bruit par le règlement agence — l'écran l'annonce avant confirmation.
+    const vatRate = report.lease.vatRate ?? 20;
+    const feeGap = agencyFeeGap(
+      shares.map((s) => ({
+        totalTTC: reportInvoiceLines(s, vatRate, "").totals.totalTTC,
+        netTransfer: s.netTransfer,
+        feeAmountTTC: s.feeAmountTTC,
+      })),
+    );
     return {
       success: true,
       data: {
+        feeGap,
         parts: shares.map((s) => ({
           tenantName: nameOf(s.tenantId),
           start: s.start.toISOString(),

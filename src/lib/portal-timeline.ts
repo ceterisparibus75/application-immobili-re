@@ -41,7 +41,7 @@ type TimelineInvoice = {
   dueDate: Date | null;
   isThirdPartyManaged?: boolean | null;
   expectedNetAmount?: number | null;
-  payments: Array<{ id: string; amount: number; paidAt: Date }>;
+  payments: Array<{ id: string; amount: number; paidAt: Date; collectedByAgency?: boolean | null }>;
   creditNotes?: Array<{ totalTTC: number; status?: string | null; invoiceType?: string | null }> | null;
 };
 
@@ -122,7 +122,8 @@ function paymentEvents(inv: TimelineInvoice, since: Date): PortalTimelineEvent[]
     events.push({
       id: `payment-${payment.id}`,
       type: "payment",
-      title: `${partial ? "Paiement partiel" : "Paiement reçu"} — ${invoiceLabel(inv)} — ${euros(payment.amount)}`,
+      // Part du loyer encaissée par l'agence de gestion (honoraires) : distinguée du virement.
+      title: `${payment.collectedByAgency ? "Réglé auprès de l'agence de gestion" : partial ? "Paiement partiel" : "Paiement reçu"} — ${invoiceLabel(inv)} — ${euros(payment.amount)}`,
       description: partial ? `Reste dû après ce paiement : ${euros(remaining)}` : undefined,
       date: payment.paidAt.toISOString(),
       tone: partial ? "warning" : "success",

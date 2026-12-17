@@ -29,6 +29,7 @@ import type {
   VerificationResult,
 } from "@/actions/third-party-statement-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { settleAgencyShare } from "@/lib/agency-settlement";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 export async function createStatement(
@@ -731,6 +732,11 @@ export async function reconcileWithStatement(
             where: { id: invoice.id },
             data: { status: newStatus },
           });
+          // Facture gérée par un tiers soldée par le net : la part gardée par
+          // l'agence (loyer moins net) est enregistrée comme encaissée par elle.
+          if (newStatus === "PAYE" && invoice.isThirdPartyManaged) {
+            await settleAgencyShare(tx, societyId, invoice.id, transaction.transactionDate);
+          }
           statementOutcome.paymentIds.push(payment.id);
           if (becamePaid(invoice.status, newStatus)) statementOutcome.paidInvoiceIds.push(invoice.id);
 

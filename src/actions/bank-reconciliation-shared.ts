@@ -19,6 +19,9 @@ import {
 } from "@/lib/accounting-category-mapping";
 import { getCategoryLabel } from "@/lib/cashflow-categories";
 import { bankTransactionConsumed, lockBankTransaction, PaymentConflictError } from "@/lib/payment-locks";
+import { sumMatchesAmount, toCents } from "@/lib/agency-payment";
+import { settleAgencyShare } from "@/lib/agency-settlement";
+import { agencyCollectionReference, ensureAgencyAccount } from "@/lib/accounting-automation";
 
 // ============================================================
 // TYPES
@@ -62,6 +65,8 @@ export type BankJournalTransaction = {
     accountName: string;
   } | null;
   reconciliations: Array<{
+    /** Montant rapproché (sert à répartir le crédit entre 467 et 411 si les factures sont mêlées). */
+    amount?: number | null;
     payment: {
       invoice: {
         /** Identifiant de la facture : les honoraires d'une facture ne comptent qu'une fois. */
@@ -80,6 +85,55 @@ export type BankJournalTransaction = {
  * toutes). Une facture sans identifiant connu compte une fois au plus
  * (comportement historique : une seule facture retenue).
  */
+/**
+ * Factures de compte rendu d'agence parmi celles rapprochées : celles dont
+ * l'encaissement par l'agence est déjà constaté au 467
+ * (`createAgencyCollectionJournalEntry`). Leur virement crédite le 467 de
+ * l'agence, pas le 411 du locataire (déjà soldé).
+ */
+export async function agencyCollectedInvoiceIds(
+  client: Pick<Prisma.TransactionClient, "journalEntry">,
+  societyId: string,
+  reconciliations: BankJournalTransaction["reconciliations"],
+): Promise<Set<string>> {
+  // Seules les factures en gestion de tiers peuvent venir d'un compte rendu.
+  const ids = [...new Set(
+    reconciliations
+      .filter((r) => r.payment?.invoice?.isThirdPartyManaged)
+      .map((r) => r.payment?.invoice?.id)
+      .filter((id): id is string => Boolean(id)),
+  )];
+  if (ids.length === 0) return new Set();
+  const entries = await client.journalEntry.findMany({
+    where: { societyId, reference: { in: ids.map(agencyCollectionReference) } },
+    select: { reference: true },
+  });
+  const found = new Set((entries ?? []).map((e) => e.reference));
+  return new Set(ids.filter((id) => found.has(agencyCollectionReference(id))));
+}
+
+/**
+ * Part du crédit d'un virement à porter au 467 de l'agence, en centimes :
+ * tout (net + honoraires) si toutes les factures sont des comptes rendus ;
+ * rien si aucune ; sinon montants rapprochés et honoraires des seules
+ * factures de compte rendu (montant inconnu : tout au 411, comportement
+ * historique).
+ */
+function agencyCreditCents(
+  reconciliations: BankJournalTransaction["reconciliations"],
+  agencyIds: Set<string>,
+  grossCents: number,
+): number {
+  if (agencyIds.size === 0) return 0;
+  const isAgency = (r: BankJournalTransaction["reconciliations"][number]) =>
+    Boolean(r.payment?.invoice?.id && agencyIds.has(r.payment.invoice.id));
+  if (reconciliations.every(isAgency)) return grossCents;
+  const agencyRecs = reconciliations.filter(isAgency);
+  if (agencyRecs.some((r) => typeof r.amount !== "number")) return 0;
+  const amounts = agencyRecs.reduce((s, r) => s + toCents(r.amount as number), 0);
+  return amounts + toCents(thirdPartyManagementFees(agencyRecs));
+}
+
 export function thirdPartyManagementFees(reconciliations: BankJournalTransaction["reconciliations"]): number {
   const fees = new Map<string, number>();
   for (const r of reconciliations) {
@@ -400,15 +454,29 @@ export async function createBankJournalEntryForTransaction(
 
   const feeAmount = thirdPartyManagementFees(transaction.reconciliations);
   const contraAccount = hasInvoice ? compte411 : categoryContraAccount ?? compte658;
+  // Comptes rendus d'agence : le locataire est soldé par l'encaissement de
+  // l'agence (467 / 411) ; le virement solde le 467 (512 net, 622 honoraires).
+  const agencyIds = isIncome && hasInvoice
+    ? await agencyCollectedInvoiceIds(client, societyId, transaction.reconciliations)
+    : new Set<string>();
 
   let journalLines;
-  if (isIncome && feeAmount > 0) {
-    const grossAmount = amount + feeAmount;
+  if (isIncome && (feeAmount > 0 || agencyIds.size > 0)) {
+    const grossCents = toCents(amount) + toCents(feeAmount);
+    const agencyCents = agencyCreditCents(transaction.reconciliations, agencyIds, grossCents);
     journalLines = [
       { accountId: compte512.id, debit: amount, credit: 0, label: "Virement agence (net)" },
-      { accountId: compte622.id, debit: roundCents(feeAmount), credit: 0, label: "Honoraires de gestion" },
-      { accountId: compte411.id, debit: 0, credit: roundCents(grossAmount), label: "Loyer brut TTC" },
+      ...(feeAmount > 0
+        ? [{ accountId: compte622.id, debit: roundCents(feeAmount), credit: 0, label: "Honoraires de gestion" }]
+        : []),
     ];
+    if (agencyCents > 0) {
+      const compte467 = await ensureAgencyAccount(client, societyId);
+      journalLines.push({ accountId: compte467.id, debit: 0, credit: agencyCents / 100, label: "Agence de gestion" });
+    }
+    if (grossCents - agencyCents > 0) {
+      journalLines.push({ accountId: compte411.id, debit: 0, credit: (grossCents - agencyCents) / 100, label: "Loyer brut TTC" });
+    }
   } else if (isIncome) {
     journalLines = [
       { accountId: compte512.id, debit: amount, credit: 0, label: transaction.label },
@@ -608,6 +676,7 @@ export async function createReconciliationRecord(
     transaction: Omit<BankJournalTransaction, "reconciliations">;
     payment: {
       invoice: {
+        id?: string;
         isThirdPartyManaged: boolean;
         managementFeeTTC?: number | null;
       } | null;
@@ -641,6 +710,12 @@ export async function createReconciliationRecord(
         where: { id: paymentId },
         data: { isReconciled: true },
       });
+      // Facture en gestion de tiers soldée par ce net (passe automatique,
+      // rapprochement manuel) : part gardée par l'agence, une seule fois.
+      const invoice = journalContext.payment.invoice;
+      if (invoice?.isThirdPartyManaged && invoice.id) {
+        await settleAgencyShare(tx, journalContext.societyId, invoice.id, journalContext.transaction.transactionDate);
+      }
     });
     return;
   }
@@ -668,7 +743,15 @@ export async function createReconciliationRecord(
   ]);
 }
 
-export type GroupedReportPayment = {
+/**
+ * Marqueur (BankReconciliation.notes) des rapprochements d'un virement avec
+ * plusieurs règlements existants (passe automatique « Regrouper par compte
+ * rendu » ou rapprochement manuel de plusieurs règlements) : l'annulation de
+ * l'un d'eux annule tout le groupe (`unreconcile`).
+ */
+export const GROUPED_RECONCILIATION_NOTE = "Rapprochement groupé de plusieurs règlements";
+
+export type GroupedPayment = {
   id: string;
   amount: number;
   invoice: {
@@ -679,44 +762,46 @@ export type GroupedReportPayment = {
 };
 
 /**
- * Rapprochement d'un virement d'agence avec les règlements d'un même compte
- * rendu (une facture par segment de titularité) : tout ou rien, dans une
- * transaction, en suivant l'ordre de verrouillage des encaissements
- * (`payment-locks.ts`) :
+ * Rapprochement d'un virement avec plusieurs règlements existants (virement
+ * d'une agence pour un compte rendu réparti ou pour plusieurs baux) : tout ou
+ * rien, dans une transaction, en suivant l'ordre de verrouillage des
+ * encaissements (`payment-locks.ts`) :
  *   1. transaction bancaire verrouillée et relue (refus si déjà rapprochée ou
- *      déjà affectée, ou si la somme ne correspond plus) ;
+ *      déjà affectée, ou si la somme ne correspond plus, en centimes entiers) ;
  *   2. chaque règlement réservé par une mise à jour conditionnelle (non
  *      rapproché, jamais un règlement agence), dans l'ordre des identifiants ;
  *   3. une seule écriture de banque (512 net, 622 honoraires de toutes les
- *      factures, 411 brut), ou l'écriture déjà liée à la transaction.
- * Un règlement qui a sa propre écriture d'encaissement (saisi à la main) rend
- * le groupe ambigu : BankEntryConflictError, rien n'est enregistré.
+ *      factures, 467 ou 411), ou l'écriture déjà liée à la transaction.
+ * Un règlement qui a sa propre écriture d'encaissement (saisi à la main) :
+ * BankEntryConflictError, rien n'est enregistré. Chaque rapprochement porte
+ * GROUPED_RECONCILIATION_NOTE.
  */
-export async function createGroupedReportReconciliation(
+export async function createGroupedReconciliation(
   societyId: string,
   transaction: Omit<BankJournalTransaction, "reconciliations">,
-  payments: GroupedReportPayment[],
+  payments: GroupedPayment[],
   validatedBy?: string,
 ): Promise<void> {
   const sorted = [...payments].sort((a, b) => (a.id < b.id ? -1 : a.id > b.id ? 1 : 0));
-  const total = roundCents(sorted.reduce((sum, p) => sum + p.amount, 0));
   await prisma.$transaction(async (tx) => {
     const locked = await lockBankTransaction(tx, transaction.id);
     if (locked.isReconciled) throw new PaymentConflictError("Transaction déjà rapprochée");
     const consumed = await bankTransactionConsumed(tx, transaction.id);
-    if (consumed > 0.009) throw new PaymentConflictError("Transaction déjà affectée en partie");
-    if (Math.abs(total - roundCents(locked.amount)) > 0.01) {
-      throw new PaymentConflictError("La somme des règlements ne correspond plus au virement");
+    if (toCents(consumed) > 0) throw new PaymentConflictError("Transaction déjà affectée en partie");
+    if (!sumMatchesAmount(sorted, locked.amount)) {
+      throw new PaymentConflictError("La somme des règlements ne correspond pas au virement");
     }
     for (const payment of sorted) {
       const reserved = await tx.payment.updateMany({
         where: { id: payment.id, isReconciled: false, collectedByAgency: false, invoice: { societyId } },
         data: { isReconciled: true },
       });
-      if (reserved.count !== 1) throw new PaymentConflictError("Un règlement du compte rendu a changé entre-temps");
+      if (reserved.count !== 1) throw new PaymentConflictError("Un des règlements a changé entre-temps : rechargez la page.");
       const ownEntry = await findOwnPaymentJournalEntry(tx, societyId, payment.id);
       if (ownEntry) {
-        throw new BankEntryConflictError("Un règlement du compte rendu a déjà sa propre écriture d'encaissement");
+        throw new BankEntryConflictError(
+          "Un des règlements a déjà sa propre écriture d'encaissement : rapprochez-le seul, avec un virement de même montant",
+        );
       }
     }
     for (const payment of sorted) {
@@ -728,7 +813,7 @@ export async function createGroupedReportReconciliation(
           isValidated: true,
           validatedAt: new Date(),
           validatedBy: validatedBy ?? null,
-          notes: null,
+          notes: GROUPED_RECONCILIATION_NOTE,
         },
       });
     }
@@ -739,7 +824,7 @@ export async function createGroupedReportReconciliation(
         {
           ...transaction,
           journalEntryId: null,
-          reconciliations: sorted.map((p) => ({ payment: { invoice: p.invoice } })),
+          reconciliations: sorted.map((p) => ({ amount: p.amount, payment: { invoice: p.invoice } })),
         },
         { linkTransaction: false },
       );

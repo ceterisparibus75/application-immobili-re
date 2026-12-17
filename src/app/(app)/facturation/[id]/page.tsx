@@ -4,6 +4,7 @@ import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { computeAccountSituation } from "@/lib/invoice-pdf-format";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { loadReceiptPayments } from "@/lib/receipt-payments";
+import { AGENCY_QUITTANCE_REFUSAL } from "@/lib/agency-payment";
 import { getInvoiceById } from "@/actions/invoice";
 import { LATE_PAYMENT_MENTION, shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
 import { prisma } from "@/lib/prisma";
@@ -151,7 +152,10 @@ export default async function FactureDetailPage({
   const remaining = isReceipt ? 0 : invoice.invoiceType === "AVOIR"
     ? invoice.totalTTC - totalPaid
     : invoiceOutstanding(invoice, { basis: "locataire" });
-  const isMissingQuittance = invoice.invoiceType === "APPEL_LOYER" && isPaid && totalPaid > 0 && !existingQuittance;
+  // Loyer encaissé par l'agence de gestion : pas de quittance de l'application.
+  const collectedByAgency = !isReceipt && invoice.payments.some((p) => p.collectedByAgency);
+  const isMissingQuittance =
+    invoice.invoiceType === "APPEL_LOYER" && isPaid && totalPaid > 0 && !existingQuittance && !collectedByAgency;
 
   return (
     <div className="space-y-6">
@@ -212,6 +216,9 @@ export default async function FactureDetailPage({
           )}
           {isMissingQuittance && (
             <GenerateQuittanceButton invoiceId={invoice.id} societyId={societyId} />
+          )}
+          {invoice.invoiceType === "APPEL_LOYER" && isPaid && collectedByAgency && !existingQuittance && (
+            <p className="max-w-xs text-xs text-muted-foreground">{AGENCY_QUITTANCE_REFUSAL}</p>
           )}
 
           <InvoiceMoreActionsMenu

@@ -1,5 +1,13 @@
 import { describe, it, expect } from "vitest";
-import { agencyRetainedAmount, findReportPaymentGroup, reportPaymentGroupKey } from "./agency-payment";
+import {
+  agencyFeeGap,
+  agencyRetainedAmount,
+  findReportPaymentGroup,
+  reportPaymentGroupKey,
+  splitCollectedAmounts,
+  sumMatchesAmount,
+  toCents,
+} from "./agency-payment";
 import { thirdPartyManagementFees } from "@/actions/bank-reconciliation-shared";
 
 describe("agencyRetainedAmount — part retenue par l'agence", () => {
@@ -56,5 +64,41 @@ describe("thirdPartyManagementFees — honoraires de l'écriture du virement", (
   it("facture hors gestion de tiers ou sans honoraires : 0", () => {
     expect(thirdPartyManagementFees([{ payment: { invoice: { id: "i", isThirdPartyManaged: false, managementFeeTTC: 10 } } }])).toBe(0);
     expect(thirdPartyManagementFees([{ payment: null }])).toBe(0);
+  });
+});
+
+describe("comparaisons en centimes entiers", () => {
+  it("toCents arrondit au centime, sans erreur de flottant", () => {
+    expect(toCents(0.1 + 0.2)).toBe(30);
+    expect(toCents(510.97)).toBe(51097);
+  });
+  it("sumMatchesAmount : somme des règlements égale au virement, à un centime près", () => {
+    expect(sumMatchesAmount([{ amount: 0.1 }, { amount: 0.2 }], 0.3)).toBe(true);
+    expect(sumMatchesAmount([{ amount: 510.97 }, { amount: 545.03 }], 1056.01)).toBe(true);
+    expect(sumMatchesAmount([{ amount: 510.97 }, { amount: 545.03 }], 1056.02)).toBe(false);
+  });
+});
+
+describe("agencyFeeGap — écart entre la part gardée par l'agence et ses honoraires", () => {
+  it("écart normal (arrondis de répartition) : null", () => {
+    expect(agencyFeeGap([{ totalTTC: 1200, netTransfer: 1056, feeAmountTTC: 144 }])).toBeNull();
+    expect(agencyFeeGap([
+      { totalTTC: 580.65, netTransfer: 510.97, feeAmountTTC: 69.67 },
+      { totalTTC: 619.35, netTransfer: 545.03, feeAmountTTC: 74.33 },
+    ])).toBeNull();
+  });
+  it("loyer saisi HT comme TTC ou retenue de travaux : écart signalé, en euros", () => {
+    expect(agencyFeeGap([{ totalTTC: 1440, netTransfer: 1056, feeAmountTTC: 144 }])).toBe(240);
+    expect(agencyFeeGap([{ totalTTC: 1000, netTransfer: 1056, feeAmountTTC: 144 }])).toBe(-200);
+  });
+});
+
+describe("splitCollectedAmounts — viré au propriétaire et encaissé par l'agence", () => {
+  it("sépare les deux parts", () => {
+    expect(splitCollectedAmounts([
+      { amount: 1056, collectedByAgency: false },
+      { amount: 144, collectedByAgency: true },
+      { amount: null },
+    ])).toEqual({ total: 1200, owner: 1056, agency: 144 });
   });
 });

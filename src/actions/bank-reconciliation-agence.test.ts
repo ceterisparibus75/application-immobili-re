@@ -17,6 +17,8 @@ import {
   getBankReconciliationSuggestions,
   getUnreconciledPayments,
   manualReconcile,
+  manualReconcileGroup,
+  unreconcile,
 } from "./bank-reconciliation";
 
 /* eslint-disable @typescript-eslint/no-explicit-any */
@@ -174,5 +176,120 @@ describe("Part retenue par l'agence — jamais rapprochée", () => {
       expect((call[0] as any).where).toMatchObject({ collectedByAgency: false });
     }
     expect(prismaMock.payment.findMany).toHaveBeenCalled();
+  });
+});
+
+describe("Compte rendu confirmé : le virement de l'agence solde le compte 467 de l'agence", () => {
+  it("factures du compte rendu déjà encaissées par l'agence : 512 net et 622 honoraires au débit, 467 au crédit du TTC", async () => {
+    prismaMock.journalEntry.findMany.mockImplementation((async ({ where }: any) =>
+      where.reference.in.map((reference: string) => ({ reference }))) as any);
+    const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
+    expect(r.success, r.error).toBe(true);
+    const lines = (prismaMock.journalEntry.create.mock.calls[0]![0] as any).data.lines.create;
+    expect(lines.map((l: any) => [l.accountId.replace(/^account-/, ""), l.debit, l.credit])).toEqual([
+      ["512000", 1056, 0],
+      ["622", 144, 0],
+      ["467100", 0, 1200],
+    ].map(([code, d, c]) => [code === "512000" ? expect.stringMatching(/^512/) : code, d, c]));
+    expect((prismaMock.journalEntry.findMany.mock.calls[0]![0] as any).where.reference.in).toEqual([
+      "invoice:cinvA:agence",
+      "invoice:cinvB:agence",
+    ]);
+  });
+});
+
+describe("Rapprochement manuel de plusieurs règlements avec un seul virement", () => {
+  beforeEach(() => {
+    // Un virement de l'agence pour deux baux différents (aucun groupe automatique).
+    payments = {
+      cpayA: reportPayment("cpayA", "cinvA", 1056, 144, { reference: "CRG janvier 2025 - janvier 2025" }),
+      cpayB: reportPayment("cpayB", "cinvB", 1056, 144, {
+        reference: "CRG janvier 2025 - janvier 2025",
+        invoice: { id: "cinvB", leaseId: "clease0002", isThirdPartyManaged: true, expectedNetAmount: 1056, managementFeeTTC: 144 },
+      }),
+    };
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(transaction({ amount: 2112 }) as never);
+    prismaMock.bankTransaction.findMany.mockResolvedValue([transaction({ amount: 2112 })] as never);
+  });
+
+  it("la passe automatique ne rapproche pas un virement pour deux baux", async () => {
+    const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
+    expect(r.data?.matched).toBe(0);
+  });
+
+  it("les règlements cochés dont la somme égale le virement sont rapprochés ensemble, en une écriture", async () => {
+    const r = await manualReconcileGroup(SOCIETY_ID, { transactionId: TX_ID, paymentIds: ["cpayA", "cpayB"] });
+    expect(r.success, r.error).toBe(true);
+    expect(r.data?.reconciled).toBe(2);
+    expect(reconciliations.map((x) => [x.paymentId, x.amount, x.notes])).toEqual([
+      ["cpayA", 1056, "Rapprochement groupé de plusieurs règlements"],
+      ["cpayB", 1056, "Rapprochement groupé de plusieurs règlements"],
+    ]);
+    expect(prismaMock.journalEntry.create).toHaveBeenCalledTimes(1);
+    expect(prismaMock.bankTransaction.update).toHaveBeenCalledWith({
+      where: { id: TX_ID },
+      data: { isReconciled: true, journalEntryId: "cjournal01" },
+    });
+  });
+
+  it("refuse une somme différente du virement, la part de l'agence, un seul règlement", async () => {
+    payments.cpayB.amount = 1000;
+    let r = await manualReconcileGroup(SOCIETY_ID, { transactionId: TX_ID, paymentIds: ["cpayA", "cpayB"] });
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(/ne correspond pas au montant du virement/);
+
+    payments.cpayB = reportPayment("cpayB", "cinvB", 1056, 144, { collectedByAgency: true });
+    r = await manualReconcileGroup(SOCIETY_ID, { transactionId: TX_ID, paymentIds: ["cpayA", "cpayB"] });
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(/part retenue par l'agence/);
+
+    r = await manualReconcileGroup(SOCIETY_ID, { transactionId: TX_ID, paymentIds: ["cpayA"] });
+    expect(r.success).toBe(false);
+    expect(prismaMock.bankReconciliation.create).not.toHaveBeenCalled();
+  });
+
+  it("transaction déjà affectée en partie : refus sous verrou, rien n'est écrit", async () => {
+    reconciliations.push({ amount: 100 });
+    const r = await manualReconcileGroup(SOCIETY_ID, { transactionId: TX_ID, paymentIds: ["cpayA", "cpayB"] });
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(/déjà affectée en partie/);
+    expect(prismaMock.bankReconciliation.create).not.toHaveBeenCalled();
+  });
+});
+
+describe("Annulation d'un rapprochement groupé", () => {
+  it("annule tout le groupe : les règlements redeviennent à rapprocher ensemble", async () => {
+    prismaMock.bankReconciliation.findFirst.mockResolvedValue({
+      id: "crecA",
+      transactionId: TX_ID,
+      paymentId: "cpayA",
+      amount: 510.97,
+      notes: "Rapprochement groupé de plusieurs règlements",
+      transaction: { id: TX_ID, journalEntryId: null, journalEntry: null, reconciliations: [{ id: "crecA" }, { id: "crecB" }] },
+      payment: {
+        id: "cpayA",
+        createdAt: new Date("2025-02-01"),
+        notes: null,
+        invoice: { id: "cinvA", tenantId: "t1", status: "PAYE", totalTTC: 580.65, dueDate: new Date("2025-02-01"), sentAt: null, isThirdPartyManaged: true, expectedNetAmount: 510.97, creditNotes: [] },
+        reconciliations: [{ id: "crecA" }],
+      },
+    } as never);
+    prismaMock.bankReconciliation.findMany.mockResolvedValue([
+      { id: "crecA", paymentId: "cpayA" },
+      { id: "crecB", paymentId: "cpayB" },
+    ] as never);
+    prismaMock.bankReconciliation.aggregate.mockResolvedValue({ _sum: { amount: null } } as never);
+    prismaMock.tenantBalanceAdjustment.deleteMany.mockResolvedValue({ count: 0 } as never);
+    const r = await unreconcile(SOCIETY_ID, "crecA");
+    expect(r.success, r.error).toBe(true);
+    expect(prismaMock.bankReconciliation.deleteMany).toHaveBeenCalledWith({ where: { id: { in: ["crecA", "crecB"] } } });
+    expect(prismaMock.payment.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["cpayA", "cpayB"] } },
+      data: { isReconciled: false },
+    });
+    expect(prismaMock.bankTransaction.update).toHaveBeenCalledWith({
+      where: { id: TX_ID },
+      data: { isReconciled: false, journalEntryId: null },
+    });
   });
 });

@@ -8,7 +8,9 @@ export const createManagementReportSchema = z.object({
   chargesAmount: z.coerce.number().min(0).optional().nullable(),
   feeAmountHT: z.coerce.number().min(0, "Les honoraires HT sont requis"),
   feeAmountTTC: z.coerce.number().min(0, "Les honoraires TTC sont requis"),
-  netTransfer: z.coerce.number().min(0, "Le montant net est requis"),
+  // Négatif accepté, comme à l'import : l'agence a gardé plus que le loyer
+  // (travaux, honoraires) et le propriétaire lui doit la différence.
+  netTransfer: z.coerce.number({ invalid_type_error: "Le montant net est requis" }).finite("Le montant net est requis"),
   notes: z.string().max(5000).optional().nullable(),
 });
 
