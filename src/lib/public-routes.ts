@@ -38,6 +38,8 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
     pathname === "/manifest.json" ||
     pathname === "/llms.txt" ||
     pathname === "/llms-full.txt" ||
+    // Fichier clé IndexNow (signalement Bing/Yandex), chemin exact.
+    pathname === "/ebcd5a7c78464730554259ac1ec99c74.txt" ||
     // Page « À propos » du site vitrine (chemin exact).
     pathname === "/a-propos" ||
     // Pages d'arrivée du programme pilote (campagnes, noindex) : chemins exacts.
