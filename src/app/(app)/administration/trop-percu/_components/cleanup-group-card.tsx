@@ -36,7 +36,20 @@ interface Props {
   societyName: string;
   count: number;
   totalCredited: number;
+  /** Nombre réel de lignes éligibles (peut dépasser les lignes affichées). */
+  totalCount: number;
   adjustments: Adjustment[];
+}
+
+function deletionToast(deleted: number, requested: number) {
+  const skipped = requested - deleted;
+  if (skipped > 0) {
+    toast.warning(
+      `${deleted} ajustement(s) supprimé(s) ; ${skipped} n'existai${skipped > 1 ? "en" : ""}t plus (déjà retiré${skipped > 1 ? "s" : ""} entre-temps).`,
+    );
+  } else {
+    toast.success(`${deleted} ajustement(s) supprimé(s)`);
+  }
 }
 
 export function CleanupGroupCard({
@@ -44,8 +57,10 @@ export function CleanupGroupCard({
   societyName,
   count,
   totalCredited,
+  totalCount,
   adjustments,
 }: Props) {
+  const hidden = Math.max(0, totalCount - count);
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -78,9 +93,10 @@ export function CleanupGroupCard({
       return;
     }
     startTransition(async () => {
-      const r = await deleteOverpaymentAdjustments(societyId, Array.from(selected));
+      const ids = Array.from(selected);
+      const r = await deleteOverpaymentAdjustments(societyId, ids);
       if (r.success) {
-        toast.success(`${r.data?.deleted ?? 0} ajustement(s) supprimé(s)`);
+        deletionToast(r.data?.deleted ?? 0, r.data?.requested ?? ids.length);
         setSelected(new Set());
         router.refresh();
       } else {
@@ -90,9 +106,15 @@ export function CleanupGroupCard({
   }
 
   async function handleDeleteAll() {
+    // A592 : seuls les identifiants affichés (donc confirmés) sont envoyés.
+    const ids = adjustments.map((a) => a.id);
+    if (ids.length === 0) return;
     const ok = await confirm({
-      title: `Supprimer les ${count} ajustements fantômes de « ${societyName} » ?`,
-      description: "Cette action est irréversible.",
+      title: `Supprimer les ${ids.length} ajustements affichés de « ${societyName} » (crédit ${formatCurrency(totalCredited)}) ?`,
+      description:
+        hidden > 0
+          ? `Cette action est irréversible. ${hidden} autre${hidden > 1 ? "s" : ""} ajustement${hidden > 1 ? "s" : ""}, non affiché${hidden > 1 ? "s" : ""}, ne ${hidden > 1 ? "sont" : "est"} pas concerné${hidden > 1 ? "s" : ""} : ${hidden > 1 ? "ils apparaîtront" : "il apparaîtra"} au rechargement de la page.`
+          : "Cette action est irréversible.",
       confirmLabel: "Tout supprimer",
       destructive: true,
     });
@@ -100,9 +122,9 @@ export function CleanupGroupCard({
       return;
     }
     startTransition(async () => {
-      const r = await deleteOverpaymentAdjustments(societyId);
+      const r = await deleteOverpaymentAdjustments(societyId, ids);
       if (r.success) {
-        toast.success(`${r.data?.deleted ?? 0} ajustement(s) supprimé(s)`);
+        deletionToast(r.data?.deleted ?? 0, r.data?.requested ?? ids.length);
         router.refresh();
       } else {
         toast.error(r.error ?? "Erreur");
@@ -118,9 +140,10 @@ export function CleanupGroupCard({
         <CardTitle className="flex items-center justify-between gap-3 text-base">
           <div className="flex items-center gap-2">
             <span>{societyName}</span>
-            <Badge variant="outline">{count} à nettoyer</Badge>
+            <Badge variant="outline">{totalCount} à nettoyer</Badge>
             <span className="text-sm text-muted-foreground">
-              — crédit cumulé : {formatCurrency(totalCredited)}
+              — crédit affiché : {formatCurrency(totalCredited)}
+              {hidden > 0 && ` (${count} affiché${count > 1 ? "s" : ""}, ${hidden} non affiché${hidden > 1 ? "s" : ""})`}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -136,10 +159,10 @@ export function CleanupGroupCard({
               variant="destructive"
               size="sm"
               onClick={handleDeleteAll}
-              disabled={isPending}
+              disabled={isPending || adjustments.length === 0}
             >
               {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
-              Tout supprimer
+              {hidden > 0 ? "Supprimer les lignes affichées" : "Tout supprimer"}
             </Button>
           </div>
         </CardTitle>
