@@ -101,3 +101,24 @@ export async function lockSocietyFiscalYears(
 ): Promise<void> {
   await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR NO KEY UPDATE`;
 }
+
+/**
+ * Bornes de l'exercice « couvrant » des écritures orphelines (A578, audit du
+ * 17/12/2026) : du 1er janvier de l'année de la plus ancienne au 31 décembre
+ * de l'année de la plus récente, années lues en jours civils de Paris — sur un
+ * serveur UTC, une écriture du 1er janvier à 00 h 30 (Paris) tombait le 31
+ * décembre précédent et créait l'exercice de l'année d'avant. Bornes stockées
+ * à minuit UTC, comme `createFiscalYear` (jour civil identique à Paris).
+ */
+export function coveringFiscalYearBounds(
+  minDate: Date,
+  maxDate: Date
+): { year: number; startDate: Date; endDate: Date } {
+  const year = getAccountingDateParts(minDate).year;
+  const lastYear = Math.max(year, getAccountingDateParts(maxDate).year);
+  return {
+    year,
+    startDate: new Date(Date.UTC(year, 0, 1)),
+    endDate: new Date(Date.UTC(lastYear, 11, 31)),
+  };
+}

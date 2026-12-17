@@ -31,6 +31,9 @@ interface Props {
   maxDate: string;
   formattedMinDate: string;
   formattedMaxDate: string;
+  coveringYear: number;
+  formattedCoveringStart: string;
+  formattedCoveringEnd: string;
   entries: Array<{
     id: string;
     entryDate: string;
@@ -44,8 +47,13 @@ export function OrphanGroupCard({
   societyId,
   societyName,
   count,
+  minDate,
+  maxDate,
   formattedMinDate,
   formattedMaxDate,
+  coveringYear,
+  formattedCoveringStart,
+  formattedCoveringEnd,
   entries,
 }: Props) {
   const router = useRouter();
@@ -104,13 +112,13 @@ export function OrphanGroupCard({
     if (
       !(await confirm({
         title: "Créer un exercice couvrant ?",
-        description: `Un nouvel exercice du ${formattedMinDate} au ${formattedMaxDate} sera créé et les ${count} orphelines y seront rattachées.`,
+        description: `L'exercice ${coveringYear}, du ${formattedCoveringStart} au ${formattedCoveringEnd}, sera créé et les ${count} écritures orphelines datées du ${formattedMinDate} au ${formattedMaxDate} y seront rattachées. Si ces écritures ont changé depuis l'affichage de la page, rien n'est créé.`,
         confirmLabel: "Créer et rattacher",
       }))
     )
       return;
     startTransition(async () => {
-      const res = await createCoveringFiscalYearAndAttach(societyId);
+      const res = await createCoveringFiscalYearAndAttach(societyId, { count, minDate, maxDate });
       if (res.success && res.data) {
         toast.success(
           `Exercice ${res.data.year} créé — ${res.data.attached} écriture(s) rattachée(s)`,
@@ -145,7 +153,7 @@ export function OrphanGroupCard({
             Créer un nouvel exercice couvrant cette plage
           </div>
           <p className="text-xs text-muted-foreground">
-            Crée automatiquement un exercice {new Date(formattedMinDate.split("/").reverse().join("-")).getFullYear()} de janvier à décembre,
+            Crée l&apos;exercice {coveringYear} (du {formattedCoveringStart} au {formattedCoveringEnd}),
             puis rattache les {count} orpheline{count > 1 ? "s" : ""} à ce nouvel exercice.
             Refusé si un exercice existant chevauche déjà la plage.
           </p>
@@ -218,6 +226,7 @@ export function OrphanGroupCard({
           >
             {expanded ? <ChevronUp className="h-4 w-4" /> : <ChevronDown className="h-4 w-4" />}
             Détail des {count} écriture{count > 1 ? "s" : ""}
+            {entries.length < count ? ` (les ${entries.length} plus anciennes affichées)` : ""}
           </button>
           {expanded && (
             <div className="mt-2 max-h-64 overflow-y-auto border rounded-md">

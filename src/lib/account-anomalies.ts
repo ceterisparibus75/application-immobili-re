@@ -10,9 +10,12 @@
  * de comptes :
  *   - UNLETTERED_LINES : lignes mouvementées non lettrées sur un compte de
  *     tiers (classe 4).
- *   - BALANCE_MISMATCH : écart débit / crédit sur un compte de bilan
- *     (classes 1 à 5) ; sur une classe 6 / 7 le solde non nul est normal
- *     (c'est le résultat).
+ *   - BALANCE_MISMATCH : écriture de l'exercice touchant le compte dont les
+ *     débits et les crédits diffèrent au centime (règle unique
+ *     `checkEntryIntegrity`). Le solde d'un compte n'est jamais une anomalie
+ *     en soi : une OD 512000 / 101000 de 1 000 € laisse deux soldes opposés
+ *     sur une écriture équilibrée (A581, audit du 17/12/2026 — avant, chaque
+ *     compte de bilan non soldé levait une alerte critique).
  *   - NEGATIVE_AMOUNTS : au moins une ligne avec débit ou crédit négatif —
  *     interdit, on utilise une contrepartie et un montant positif.
  *   - DUPLICATE_PIECES : même numéro de pièce porté par plusieurs écritures
@@ -22,7 +25,8 @@
  */
 
 import { prisma } from "@/lib/prisma";
-import { fiscalYearDateRange } from "@/lib/accounting-dates";
+import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
+import { checkEntryIntegrity } from "@/lib/entry-integrity";
 
 export type AccountAnomalyType =
   | "UNLETTERED_LINES"
@@ -42,16 +46,6 @@ export type AccountAnomaly = {
 
 function roundCents(value: number): number {
   return Math.round(value * 100) / 100;
-}
-
-function isBalanceSheetAccount(code: string): boolean {
-  return (
-    code.startsWith("1") ||
-    code.startsWith("2") ||
-    code.startsWith("3") ||
-    code.startsWith("4") ||
-    code.startsWith("5")
-  );
 }
 
 /**
@@ -81,9 +75,8 @@ export async function detectAccountAnomalies(
   // Journée de clôture incluse en entier (A17, audit du 17/12/2026).
   const dateFilter = fiscalYearDateRange(fiscalYear);
   const isClass4 = account.code.startsWith("4");
-  const isBalanceSheet = isBalanceSheetAccount(account.code);
 
-  const [aggregates, unletteredCount, negativeCount, pieceEntries] =
+  const [aggregates, unletteredCount, negativeCount, accountEntriesResult] =
     await Promise.all([
       prisma.journalEntryLine.aggregate({
         where: {
@@ -112,21 +105,22 @@ export async function detectAccountAnomalies(
           OR: [{ debit: { lt: 0 } }, { credit: { lt: 0 } }],
         },
       }),
-      // DUPLICATE_PIECES : on récupère les pièces des écritures touchant le
-      // compte, puis on regroupe en JS. Reste rapide (une pièce par écriture,
-      // pas par ligne).
+      // DUPLICATE_PIECES et BALANCE_MISMATCH : écritures de l'exercice
+      // touchant le compte, avec toutes leurs lignes (montants seulement),
+      // regroupées en JS.
       prisma.journalEntry.findMany({
         where: {
           societyId,
           entryDate: dateFilter,
-          piece: { not: null },
           lines: { some: { accountId: account.id } },
         },
-        select: { piece: true },
+        select: { id: true, piece: true, entryDate: true, lines: { select: { debit: true, credit: true } } },
+        orderBy: [{ entryDate: "asc" }, { id: "asc" }],
       }),
     ]);
 
   const anomalies: AccountAnomaly[] = [];
+  const accountEntries = accountEntriesResult ?? [];
   const totalDebit = roundCents(aggregates._sum.debit ?? 0);
   const totalCredit = roundCents(aggregates._sum.credit ?? 0);
   const balance = roundCents(totalDebit - totalCredit);
@@ -140,12 +134,21 @@ export async function detectAccountAnomalies(
     });
   }
 
-  if (isBalanceSheet && Math.abs(balance) > 0.01) {
+  // BALANCE_MISMATCH : équilibre contrôlé écriture par écriture (A581).
+  const unbalanced = accountEntries
+    .map((entry) => ({ entry, report: checkEntryIntegrity(entry.lines ?? []) }))
+    .filter(({ entry, report }) => (entry.lines?.length ?? 0) > 0 && report.debitCents !== report.creditCents);
+  if (unbalanced.length > 0) {
+    const preview = unbalanced.slice(0, 5).map(({ entry, report }) => {
+      const gap = ((report.debitCents - report.creditCents) / 100).toFixed(2);
+      return `${entry.piece ?? "sans pièce"} du ${formatAccountingDate(entry.entryDate)} (écart ${gap} €)`;
+    });
+    const more = unbalanced.length > preview.length ? `, +${unbalanced.length - preview.length} autre(s)` : "";
     anomalies.push({
       type: "BALANCE_MISMATCH",
       severity: "CRITICAL",
-      message: `Débit ${totalDebit.toFixed(2)} € vs crédit ${totalCredit.toFixed(2)} € : écart de ${balance.toFixed(2)} €. Un compte de bilan clos doit être équilibré.`,
-      fix: "Rechercher la contrepartie manquante ou l'OD de régularisation.",
+      message: `${unbalanced.length} écriture${unbalanced.length > 1 ? "s" : ""} déséquilibrée${unbalanced.length > 1 ? "s" : ""} (débits ≠ crédits) touche${unbalanced.length > 1 ? "nt" : ""} ce compte : ${preview.join(", ")}${more}.`,
+      fix: "Corriger l'écriture : ajouter la contrepartie manquante ou rectifier le montant.",
     });
   }
 
@@ -160,9 +163,9 @@ export async function detectAccountAnomalies(
 
   // DUPLICATE_PIECES : regroupement JS, remonte au plus 5 pièces dans le
   // message pour rester lisible.
-  if (pieceEntries.length > 0) {
+  if (accountEntries.length > 0) {
     const counts = new Map<string, number>();
-    for (const entry of pieceEntries) {
+    for (const entry of accountEntries) {
       if (!entry.piece) continue;
       counts.set(entry.piece, (counts.get(entry.piece) ?? 0) + 1);
     }
