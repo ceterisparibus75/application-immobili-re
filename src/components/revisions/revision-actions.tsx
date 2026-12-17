@@ -147,12 +147,18 @@ export function RevisionActions({
   societyId,
   revision,
   canEdit = true,
+  canWrite = false,
   size = "sm",
 }: {
   societyId: string;
   revision: RevisionActionTarget;
   /** Bail en cours : actions de décision disponibles */
   canEdit?: boolean;
+  /**
+   * Droit de modification de l'utilisateur (GESTIONNAIRE et plus), indépendant de l'état du
+   * bail : « Classer le courrier » reste possible sur un bail résilié (relecture R21).
+   */
+  canWrite?: boolean;
   size?: "sm" | "xs";
 }) {
   const router = useRouter();
@@ -385,7 +391,7 @@ export function RevisionActions({
           <span>
             Courrier à classer dans les documents : le courrier envoyé est rattaché à la révision (lien « Courrier envoyé »)
             mais n&apos;est pas classé dans les documents du bail et du locataire (classement en échec, ou document mis à la
-            corbeille).{canEdit ? " Utilisez « Classer le courrier »." : ""}
+            corbeille).{canWrite ? " Utilisez « Classer le courrier »." : ""}
           </span>
         </p>
       )}
@@ -432,7 +438,7 @@ export function RevisionActions({
             </Button>
           </>
         )}
-        {revision.letterToFile && canEdit && (
+        {revision.letterToFile && canWrite && (
           <Button variant="outline" size="sm" className={btn} onClick={handleFileLetter} disabled={busy !== null}>
             {busy === "file" ? spinner : <FileText className="mr-1 h-3.5 w-3.5" />}
             Classer le courrier

@@ -22,12 +22,12 @@ export function RevisionCard({
   revision,
   societyId,
   showLease = false,
-  canEdit = true,
+  canEdit,
 }: {
   revision: SocietyRevisionItem;
   societyId: string;
-  /** Rôle autorisé à décider (GESTIONNAIRE+) ; le serveur contrôle de toute façon. */
-  canEdit?: boolean;
+  /** Rôle autorisé à décider (GESTIONNAIRE+) ; le serveur contrôle de toute façon. Obligatoire. */
+  canEdit: boolean;
   /** Affiche le locataire / lot et le lien vers le bail (liste société) */
   showLease?: boolean;
 }) {
@@ -123,6 +123,7 @@ export function RevisionCard({
         <RevisionActions
           societyId={societyId}
           canEdit={leaseActive}
+          canWrite={canEdit}
           size="xs"
           revision={{
             id: revision.id,

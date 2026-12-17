@@ -13,8 +13,12 @@ vi.mock("@/lib/env", () => ({
 }));
 
 import {
+  ANONYMIZED_LABEL,
+  ERASED_FILE_LABEL,
+  NOMINATIVE_EVIDENCE_KEYS,
   anonymizeTenant,
   anonymizedEmailFor,
+  tenantTraceTerms,
   eraseTenantRelatedPerson,
   escapePostgresRegex,
   isAnonymizedEmail,
@@ -25,6 +29,9 @@ function mockTenant(overrides: Record<string, unknown> = {}) {
   prismaMock.tenant.findFirst.mockResolvedValue({
     id: "t-1",
     entityType: "PERSONNE_PHYSIQUE",
+    displayName: "Alice Martin",
+    firstName: "Alice",
+    lastName: "Martin",
     email: "Alice@Example.com",
     billingEmail: "compta@alice.fr",
     legalRepEmail: null,
@@ -142,7 +149,7 @@ describe("anonymizeTenant", () => {
       expect.objectContaining({ where: expect.objectContaining({ lease: { societyId: "soc-1", tenantId: "t-1" } }) })
     );
     expect(prismaMock.rentRevision.updateMany).toHaveBeenCalledWith({
-      where: { id: { in: ["rev-1"] } },
+      where: { lease: { societyId: "soc-1" }, notificationFileUrl: { in: [letter] } },
       data: { notificationFileUrl: null },
     });
     expect(prismaMock.emailDeliveryProof.updateMany).toHaveBeenCalledWith({
@@ -154,6 +161,115 @@ describe("anonymizeTenant", () => {
     const paths = (prismaMock.rgpdStorageDeletion.createMany.mock.calls[0][0]!.data as Array<{ storagePath: string }>).map((r) => r.storagePath);
     expect(paths).toContain(letter);
     expect(paths).not.toContain("leases/autre-societe/revisions/2027/x.pdf");
+  });
+
+  const LETTER_1 = "leases/soc-1/revisions/2027/1798000000000_a_revision-loyer_2027-01-01_Lot_A1_Alice_Martin.pdf";
+  const LETTER_2 = "leases/soc-1/revisions/2027/1798100000000_b_revision-loyer_2027-01-01_Lot_A1_Alice_Martin.pdf";
+  const queuedPaths = () =>
+    (prismaMock.rgpdStorageDeletion.createMany.mock.calls[0][0]!.data as Array<{ storagePath: string }>).map((r) => r.storagePath);
+  const sqlCalls = () =>
+    prismaMock.$executeRaw.mock.calls.map((call) => ({ sql: (call[0] as unknown as string[]).join("?"), values: call.slice(1) }));
+  // Preuves de révision du locataire (source 1) ; la recherche des preuves « du locataire » pour
+  // l'effacement des destinataires renvoie la preuve proof-1.
+  const revisionProofsOf = (rows: Array<{ entityId: string; attachmentStoragePath: string }>) =>
+    prismaMock.emailDeliveryProof.findMany.mockImplementation((async (args: { where: Record<string, unknown> }) =>
+      args.where.entityType === "RentRevision" ? rows : [{ id: "proof-1" }]) as never);
+
+  it("C1 bail cédé : courrier retrouvé par la preuve du locataire, délié sur la révision du repreneur et mis en file", async () => {
+    mockTenant();
+    prismaMock.rentRevision.findMany.mockResolvedValue([] as never); // le bail appartient au repreneur
+    prismaMock.lease.findMany.mockResolvedValue([] as never);
+    revisionProofsOf([{ entityId: "rev-cede", attachmentStoragePath: LETTER_1 }]);
+
+    await anonymizeTenant("soc-1", "t-1");
+
+    expect(prismaMock.emailDeliveryProof.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        where: { societyId: "soc-1", tenantId: "t-1", entityType: "RentRevision", attachmentStoragePath: { startsWith: "leases/soc-1/revisions/" } },
+      })
+    );
+    expect(queuedPaths()).toContain(LETTER_1);
+    expect(prismaMock.rentRevision.updateMany).toHaveBeenCalledWith({
+      where: { lease: { societyId: "soc-1" }, notificationFileUrl: { in: [LETTER_1] } },
+      data: { notificationFileUrl: null },
+    });
+    expect(prismaMock.emailDeliveryProof.updateMany).toHaveBeenCalledWith({
+      where: { societyId: "soc-1", attachmentStoragePath: { in: [LETTER_1] } },
+      data: { attachmentStoragePath: null },
+    });
+    // Le journal de la révision cédée est réécrit (elle concerne ce locataire).
+    const journal = sqlCalls().filter((c) => c.sql.includes('"AuditLog"') && c.sql.includes("'RentRevision'") && c.values.includes(ERASED_FILE_LABEL));
+    expect(journal.length).toBeGreaterThan(0);
+    expect(journal.every((c) => c.values.some((v) => Array.isArray(v) && v.includes("rev-cede")))).toBe(true);
+  });
+
+  it("C2 envois successifs : l'ancien et le nouveau courrier sont tous deux effacés et déliés", async () => {
+    mockTenant();
+    prismaMock.lease.findMany.mockResolvedValue([{ id: "lease-1" }] as never);
+    prismaMock.rentRevision.findMany.mockResolvedValue([{ id: "rev-1", notificationFileUrl: LETTER_2 }] as never);
+    revisionProofsOf([
+      { entityId: "rev-1", attachmentStoragePath: LETTER_1 },
+      { entityId: "rev-1", attachmentStoragePath: LETTER_2 },
+    ]);
+
+    await anonymizeTenant("soc-1", "t-1");
+
+    expect(queuedPaths()).toEqual(expect.arrayContaining([LETTER_1, LETTER_2]));
+    const proofUpdate = prismaMock.emailDeliveryProof.updateMany.mock.calls.find(
+      (c) => (c[0]!.data as Record<string, unknown>).attachmentStoragePath === null
+    )!;
+    expect((proofUpdate[0]!.where as { attachmentStoragePath: { in: string[] } }).attachmentStoragePath.in.sort()).toEqual(
+      [LETTER_1, LETTER_2].sort()
+    );
+  });
+
+  it("C3 courrier joint seulement à la preuve (ni document ni révision) : mis en file et délié", async () => {
+    mockTenant();
+    prismaMock.lease.findMany.mockResolvedValue([] as never);
+    prismaMock.rentRevision.findMany.mockResolvedValue([] as never);
+    revisionProofsOf([{ entityId: "rev-x", attachmentStoragePath: LETTER_1 }]);
+
+    await anonymizeTenant("soc-1", "t-1");
+
+    expect(queuedPaths()).toContain(LETTER_1);
+    expect(prismaMock.emailDeliveryProof.updateMany).toHaveBeenCalledWith({
+      where: { societyId: "soc-1", attachmentStoragePath: { in: [LETTER_1] } },
+      data: { attachmentStoragePath: null },
+    });
+  });
+
+  it("preuves du locataire : clés nominatives retirées du JSON et nom du fichier joint vidé, empreintes intactes", async () => {
+    mockTenant();
+    await anonymizeTenant("soc-1", "t-1");
+    const evidence = sqlCalls().find((c) => c.sql.includes('"EmailDeliveryProof"') && c.sql.includes('"evidence"'))!;
+    expect(evidence.sql).toContain('"attachmentFileName" = NULL');
+    expect(evidence.sql).not.toMatch(/Sha256|SizeBytes/);
+    expect(evidence.values).toContainEqual([...NOMINATIVE_EVIDENCE_KEYS]);
+    expect(evidence.values).toContainEqual(["proof-1"]);
+    expect([...NOMINATIVE_EVIDENCE_KEYS]).toEqual(expect.arrayContaining(["letterStoragePath", "pdfFileName"]));
+  });
+
+  it("journal : réécriture limitée à la société et aux entrées du locataire (fiche, baux, révisions, preuves, documents)", async () => {
+    mockTenant();
+    prismaMock.lease.findMany.mockResolvedValue([{ id: "lease-1" }] as never);
+    prismaMock.rentRevision.findMany.mockResolvedValue([{ id: "rev-1", notificationFileUrl: LETTER_1 }] as never);
+    revisionProofsOf([{ entityId: "rev-1", attachmentStoragePath: LETTER_1 }]);
+
+    await anonymizeTenant("soc-1", "t-1");
+
+    const nameRewrites = sqlCalls().filter((c) => c.sql.includes('"AuditLog"') && c.values.includes(ANONYMIZED_LABEL));
+    expect(nameRewrites.length).toBeGreaterThan(0);
+    for (const call of nameRewrites) {
+      expect(call.sql).toContain('"societyId" = ?');
+      expect(call.sql).toContain(`"entity" = 'Tenant' AND "entityId" = ?`);
+      expect(call.values).toContain("soc-1");
+      expect(call.values).toContain("t-1");
+      expect(call.values).toContainEqual(["lease-1"]);
+      expect(call.values).toContainEqual(["rev-1"]);
+      expect(call.values).toContainEqual(["proof-1"]);
+    }
+    const fileRewrites = sqlCalls().filter((c) => c.sql.includes('"AuditLog"') && c.values.includes(ERASED_FILE_LABEL));
+    expect(fileRewrites.some((c) => c.values.includes(escapePostgresRegex(LETTER_1)))).toBe(true);
   });
 
   it("A252 — un échec du stockage laisse les fichiers dans la file et le signale (filesPending)", async () => {
@@ -311,6 +427,25 @@ describe("eraseTenantRelatedPerson", () => {
     expect(prismaMock.tenantMandataire.deleteMany).toHaveBeenCalledWith({
       where: { email: { equals: "Bob@Ex.fr", mode: "insensitive" }, tenant: { societyId: "soc-1" } },
     });
+  });
+});
+
+describe("tenantTraceTerms", () => {
+  it("chemins et noms de fichiers d'abord (les plus longs), puis le nom d'une personne physique", () => {
+    const terms = tenantTraceTerms({
+      isNaturalPerson: true,
+      names: ["Alice Martin", "Martin Alice", null, "Al"],
+      paths: ["leases/soc-1/revisions/2027/x_Alice_Martin.pdf"],
+    });
+    expect(terms[0]).toEqual({ term: "leases/soc-1/revisions/2027/x_Alice_Martin.pdf", replacement: ERASED_FILE_LABEL });
+    expect(terms).toContainEqual({ term: "x_Alice_Martin.pdf", replacement: ERASED_FILE_LABEL });
+    expect(terms).toContainEqual({ term: "Alice Martin", replacement: ANONYMIZED_LABEL });
+    expect(terms.some((t) => t.term === "Al")).toBe(false);
+  });
+
+  it("personne morale : raison sociale conservée ; termes avec guillemet ou barre oblique inverse écartés", () => {
+    const terms = tenantTraceTerms({ isNaturalPerson: false, names: ["SARL Dupont"], paths: ['leases/soc-1/revisions/a"b.pdf'] });
+    expect(terms).toEqual([]);
   });
 });
 

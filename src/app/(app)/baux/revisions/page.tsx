@@ -86,7 +86,7 @@ export default async function RevisionsPage({
       </nav>
 
       {tab === "historique" ? (
-        <HistoryTab societyId={societyId} statut={params.statut} />
+        <HistoryTab societyId={societyId} statut={params.statut} canEdit={canEdit} />
       ) : (
         <IndexationTabs
           societyId={societyId}
@@ -115,7 +115,15 @@ function RevisionsHeader() {
   );
 }
 
-async function HistoryTab({ societyId, statut }: { societyId: string; statut: string | string[] | undefined }) {
+async function HistoryTab({
+  societyId,
+  statut,
+  canEdit,
+}: {
+  societyId: string;
+  statut: string | string[] | undefined;
+  canEdit: boolean;
+}) {
   const filter = parseFilter(statut);
   const result = await getSocietyRevisions(societyId, { limit: 500 });
   const all = result.success && result.data ? result.data : [];
@@ -151,7 +159,7 @@ async function HistoryTab({ societyId, statut }: { societyId: string; statut: st
 
       {!result.success && <p className="text-sm text-destructive">{result.error}</p>}
 
-      <RevisionList revisions={revisions} societyId={societyId} filter={filter} />
+      <RevisionList revisions={revisions} societyId={societyId} filter={filter} canEdit={canEdit} />
     </div>
   );
 }

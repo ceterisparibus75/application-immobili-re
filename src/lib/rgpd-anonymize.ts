@@ -68,6 +68,78 @@ export const NOT_ANONYMIZED_TENANT_FILTER = {
   ],
 };
 
+/**
+ * Clés du JSON d'une preuve d'envoi qui portent un nom ou un chemin de fichier (donc le nom du
+ * locataire) : courrier de révision, facture, décompte de charges, courrier type.
+ */
+export const NOMINATIVE_EVIDENCE_KEYS = [
+  "letterStoragePath",
+  "pdfFileName",
+  "fileName",
+  "filename",
+  "attachmentFileName",
+  "attachmentFilename",
+  "tenantName",
+] as const;
+
+/** Libellé qui remplace un chemin ou un nom de fichier effacé dans le journal d'audit. */
+export const ERASED_FILE_LABEL = "[fichier effacé]";
+
+/**
+ * Termes à remplacer dans le journal d'audit à l'anonymisation d'un locataire (décision
+ * « Preuve et journal » du 17/12/2026) : chemins et noms de fichiers effacés (le nom du
+ * locataire y figure), puis son nom pour une personne physique (la raison sociale d'une personne
+ * morale est conservée). Les plus longs d'abord (un chemin avant le nom qu'il contient) ;
+ * termes trop courts (moins de 3 caractères) ou contenant un guillemet ou une barre oblique
+ * inverse écartés, pour ne jamais casser le JSON.
+ */
+export function tenantTraceTerms(input: {
+  isNaturalPerson: boolean;
+  names: Array<string | null | undefined>;
+  paths: Array<string | null | undefined>;
+}): Array<{ term: string; replacement: string }> {
+  const usable = (v: string | null | undefined): v is string => typeof v === "string" && v.trim().length >= 3 && !/["\\]/.test(v);
+  const files = new Set<string>();
+  for (const path of input.paths.filter(usable)) {
+    files.add(path.trim());
+    const base = path.trim().split("/").pop();
+    if (base && usable(base)) files.add(base);
+  }
+  const terms = [...files].map((term) => ({ term, replacement: ERASED_FILE_LABEL }));
+  if (input.isNaturalPerson) {
+    for (const name of new Set(input.names.filter(usable).map((n) => n.trim()))) {
+      if (name !== ANONYMIZED_LABEL) terms.push({ term: name, replacement: ANONYMIZED_LABEL });
+    }
+  }
+  return terms.sort((a, b) => b.term.length - a.term.length);
+}
+
+/**
+ * Remplace les termes (`tenantTraceTerms`) dans le journal d'audit de la société, dans les seules
+ * entrées qui concernent le locataire : sa fiche, ses baux, ses révisions, ses preuves d'envoi et
+ * ses documents supprimés. Une entrée d'un autre locataire ou d'une autre société n'est jamais
+ * touchée, même si elle contient le même nom. Même méthode que pour les adresses électroniques.
+ */
+export async function rewriteTenantTracesInAuditLog(
+  tx: { $executeRaw: (query: TemplateStringsArray, ...values: unknown[]) => Promise<number> },
+  input: {
+    societyId: string;
+    tenantId: string;
+    leaseIds: string[];
+    revisionIds: string[];
+    proofIds: string[];
+    documentIds: string[];
+    terms: Array<{ term: string; replacement: string }>;
+  }
+): Promise<void> {
+  const { societyId, tenantId, leaseIds, revisionIds, proofIds, documentIds } = input;
+  for (const { term, replacement } of input.terms) {
+    const pattern = escapePostgresRegex(term);
+    const like = "%" + escapeLikeWildcards(term) + "%";
+    await tx.$executeRaw`UPDATE "AuditLog" SET "details" = regexp_replace("details"::text, ${pattern}, ${replacement}, 'gi')::jsonb WHERE "societyId" = ${societyId} AND "details" IS NOT NULL AND "details"::text ILIKE ${like} AND (("entity" = 'Tenant' AND "entityId" = ${tenantId}) OR ("entity" = 'Lease' AND "entityId" = ANY(${leaseIds})) OR ("entity" = 'RentRevision' AND "entityId" = ANY(${revisionIds})) OR ("entity" = 'EmailDeliveryProof' AND "entityId" = ANY(${proofIds})) OR ("entity" = 'Document' AND "entityId" = ANY(${documentIds})))`;
+  }
+}
+
 /** Échappe une valeur pour une expression régulière PostgreSQL (syntaxe ARE). */
 export function escapePostgresRegex(value: string): string {
   return value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -160,6 +232,9 @@ export async function anonymizeTenant(
     select: {
       id: true,
       entityType: true,
+      displayName: true,
+      firstName: true,
+      lastName: true,
       email: true,
       billingEmail: true,
       legalRepEmail: true,
@@ -206,21 +281,38 @@ export async function anonymizeTenant(
   });
 
   // Courriers de révision envoyés au locataire (décision « Effacer le lien » de l'utilisateur du
-  // 17/12/2026, relecture R20) : le PDF part avec les autres fichiers, le lien de la révision
-  // (`notificationFileUrl`) et celui de la preuve d'envoi (`attachmentStoragePath`) sont vidés ;
-  // la preuve garde ses empreintes. Plus d'état « courrier à classer » ni de lien mort.
-  const revisionLetters = await prisma.rentRevision.findMany({
-    where: { lease: { societyId, tenantId: tenant.id }, notificationFileUrl: { not: null } },
-    select: { id: true, notificationFileUrl: true },
-  });
+  // 17/12/2026, relectures R20 et R21) : chemins réunis depuis trois sources — ses preuves d'envoi
+  // de révision, ses documents supprimables placés sous le préfixe des courriers, et les révisions
+  // de ses baux (bail cédé depuis : la preuve et le document restent à son nom). Les PDF partent
+  // avec les autres fichiers ; ces chemins sont vidés sur toute révision (`notificationFileUrl`)
+  // et toute preuve (`attachmentStoragePath`) de la société. Les empreintes sont gardées.
   const revisionLetterPrefix = `leases/${societyId}/revisions/`;
+  const tenantRevisionProofs =
+    (await prisma.emailDeliveryProof.findMany({
+      where: { societyId, tenantId: tenant.id, entityType: "RentRevision", attachmentStoragePath: { startsWith: revisionLetterPrefix } },
+      select: { entityId: true, attachmentStoragePath: true },
+    })) ?? [];
+  const tenantLeases = (await prisma.lease.findMany({ where: { societyId, tenantId: tenant.id }, select: { id: true } })) ?? [];
+  const revisionLetters =
+    (await prisma.rentRevision.findMany({
+      where: { lease: { societyId, tenantId: tenant.id }, notificationFileUrl: { not: null } },
+      select: { id: true, notificationFileUrl: true },
+    })) ?? [];
   const revisionLetterPaths = storagePathsFrom(
-    (revisionLetters ?? []).map((r) => r.notificationFileUrl),
+    [
+      ...tenantRevisionProofs.map((p) => p.attachmentStoragePath),
+      ...deletableDocuments.flatMap((d) => [d.storagePath, d.fileUrl]),
+      ...revisionLetters.map((r) => r.notificationFileUrl),
+    ],
     societyId
   ).filter((path) => path.startsWith(revisionLetterPrefix));
-  const revisionIdsWithLetter = (revisionLetters ?? [])
-    .filter((r) => r.notificationFileUrl && revisionLetterPaths.includes(r.notificationFileUrl))
-    .map((r) => r.id);
+  // Révisions concernées par ce locataire (journal) : celles de ses baux et celles de ses preuves.
+  const tenantRevisionIds = [
+    ...new Set([
+      ...revisionLetters.map((r) => r.id),
+      ...tenantRevisionProofs.map((p) => p.entityId).filter((id): id is string => Boolean(id)),
+    ]),
+  ];
 
   const filePaths = storagePathsFrom(
     [
@@ -331,13 +423,42 @@ export async function anonymizeTenant(
     if (deletableDocuments.length > 0) {
       await tx.document.deleteMany({ where: { id: { in: deletableDocuments.map((d) => d.id) }, societyId } });
     }
-    if (revisionIdsWithLetter.length > 0) {
-      await tx.rentRevision.updateMany({ where: { id: { in: revisionIdsWithLetter } }, data: { notificationFileUrl: null } });
+    if (revisionLetterPaths.length > 0) {
+      await tx.rentRevision.updateMany({
+        where: { lease: { societyId }, notificationFileUrl: { in: revisionLetterPaths } },
+        data: { notificationFileUrl: null },
+      });
       await tx.emailDeliveryProof.updateMany({
         where: { societyId, attachmentStoragePath: { in: revisionLetterPaths } },
         data: { attachmentStoragePath: null },
       });
     }
+
+    // Décision « Preuve et journal » de l'utilisateur du 17/12/2026 (relecture R21) : le nom du
+    // locataire figure dans le nom des fichiers joints. Ses preuves perdent les clés nominatives
+    // du JSON et le nom du fichier joint ; les empreintes restent intactes.
+    const tenantProofIds = proofs.map((p) => p.id);
+    if (tenantProofIds.length > 0) {
+      await tx.$executeRaw`UPDATE "EmailDeliveryProof" SET "evidence" = CASE WHEN "evidence" IS NULL THEN NULL ELSE ("evidence"::jsonb - ${[...NOMINATIVE_EVIDENCE_KEYS]}::text[]) END, "attachmentFileName" = NULL WHERE "societyId" = ${societyId} AND "id" = ANY(${tenantProofIds})`;
+    }
+
+    // Journal d'audit : nom du locataire et noms ou chemins de ses courriers remplacés, dans les
+    // seules entrées qui le concernent (sa fiche, ses baux, ses révisions, ses preuves, ses
+    // documents supprimés) ; aucune autre entrée n'est touchée.
+    const traceTerms = tenantTraceTerms({
+      isNaturalPerson,
+      names: [tenant.displayName, tenant.firstName && tenant.lastName ? `${tenant.firstName} ${tenant.lastName}` : null, tenant.firstName && tenant.lastName ? `${tenant.lastName} ${tenant.firstName}` : null],
+      paths: [...revisionLetterPaths, ...deletableDocuments.flatMap((d) => [d.storagePath, d.fileUrl])],
+    });
+    await rewriteTenantTracesInAuditLog(tx, {
+      societyId,
+      tenantId: tenant.id,
+      leaseIds: tenantLeases.map((l) => l.id),
+      revisionIds: tenantRevisionIds,
+      proofIds: tenantProofIds,
+      documentIds: deletableDocuments.map((d) => d.id),
+      terms: traceTerms,
+    });
 
     // Courriels de la personne dans le journal d'audit et les événements de remise.
     for (const email of uniqueEmails) {
