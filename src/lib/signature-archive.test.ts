@@ -101,7 +101,9 @@ describe("archiveSignedDocument (audit Codex A129)", () => {
 
     const result = await archiveSignedDocument("sig-1");
 
-    expect(result).toEqual({ status: "error", error: "DocuSign download error 500" });
+    expect(result).toMatchObject({ status: "error", error: "DocuSign download error 500" });
+    // Erreur du téléchargement chez DocuSign : transmise à la reprise (relecture R19).
+    expect(result.status === "error" && result.docuSignError).toBeInstanceOf(Error);
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
       where: { id: "sig-1", signedDocumentId: null },
       data: { signedDocumentError: "DocuSign download error 500", signedDocumentAttempts: { increment: 1 } },

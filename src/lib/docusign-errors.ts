@@ -63,13 +63,15 @@ export function isDefiniteEnvelopeRejection(error: unknown): boolean {
  *   relecture R14). Un 404 sans ce code (adresse d'API erronée, page d'erreur
  *   d'un intermédiaire) n'est pas « introuvable » ;
  * - `general` : panne ou refus qui ne dit rien de l'enveloppe — configuration
- *   absente, authentification refusée (401, 403), délai dépassé (408), trop
+ *   absente, authentification refusée (401), délai dépassé (408), trop
  *   de requêtes (429), erreur du serveur (5xx), coupure réseau, réponse
  *   illisible, toute erreur hors client DocuSign. Ne compte jamais comme un
  *   échec de l'enveloppe (une panne de plusieurs semaines n'abandonne pas les
  *   demandes) ;
- * - `envelope` : autre refus 4xx propre à l'enveloppe (compte dans le recul
- *   exponentiel des relectures, A558).
+ * - `envelope` : autre refus 4xx propre à l'enveloppe, dont le 403
+ *   (décision « 403 par enveloppe » : droits refusés sur cette enveloppe, pas
+ *   à toute l'application) — compte dans le recul exponentiel des relectures,
+ *   puis abandon signalé (A558) ; les autres demandes continuent.
  */
 export type EnvelopeReadErrorKind = "not_found" | "general" | "envelope";
 
@@ -110,7 +112,7 @@ export function classifyEnvelopeReadError(error: unknown): EnvelopeReadErrorKind
   if ((status === 400 || status === 404) && docuSignErrorCode(error) === ENVELOPE_NOT_FOUND_CODE) {
     return "not_found";
   }
-  if (status === 401 || status === 403 || status === 408 || status === 429 || status >= 500 || status < 400) {
+  if (status === 401 || status === 408 || status === 429 || status >= 500 || status < 400) {
     return "general";
   }
   return status === 404 ? "general" : "envelope";
@@ -161,25 +163,67 @@ export function isDocuSignUnavailableError(error: unknown): boolean {
 }
 
 /**
+ * Décision « Troisième libellé » : configuration DocuSign absente ou
+ * illisible (variables manquantes, clé privée illisible) — DocuSign n'a pas
+ * été contacté.
+ */
+export function isDocuSignConfigFailure(error: unknown): boolean {
+  return Boolean(error && typeof error === "object" && (error as { name?: unknown }).name === "DocuSignConfigError");
+}
+
+/**
  * Décision « Deux libellés » : DocuSign refuse l'accès de l'application
- * (configuration absente ou illisible, jeton refusé en 4xx, 401 ou 403 de
- * l'API) — par opposition à une panne où DocuSign ne répond pas. Le blocage
- * du renvoi est le même ; seul le texte change.
+ * (jeton refusé en 4xx, 401 de l'API) — par opposition à une panne où
+ * DocuSign ne répond pas. Le blocage du renvoi est le même ; seul le texte
+ * change. Ni une configuration absente ou illisible (DocuSign n'est pas
+ * contacté, décision « Troisième libellé »), ni un 403 (décision « 403 par
+ * enveloppe » : refus propre à l'enveloppe) n'en sont.
  */
 export function isDocuSignAccessRefused(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
   const { name, status } = error as { name?: unknown; status?: unknown };
-  if (name === "DocuSignConfigError") return true;
   if (name === "DocuSignAuthError") {
     return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
   }
-  return name === "DocuSignApiError" && (status === 401 || status === 403);
+  return name === "DocuSignApiError" && status === 401;
+}
+
+/**
+ * Relecture R19 : DocuSign n'a pas répondu du tout (délai dépassé, coupure
+ * réseau) ou refuse toute connexion (configuration, jeton) — par opposition
+ * à une réponse HTTP de l'API, qui peut ne concerner qu'une enveloppe. Dès la
+ * première erreur de ce genre, la reprise quotidienne cesse d'appeler DocuSign
+ * pour le reste du passage (le résultat serait le même, et chaque appel
+ * coûterait jusqu'au délai maximal).
+ */
+export function isDocuSignConnectionFailure(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { name } = error as { name?: unknown };
+  if (name === "DocuSignApiError") return false;
+  if (name === "DocuSignConfigError" || name === "DocuSignAuthError") return true;
+  return isDocuSignUnavailableError(error);
 }
 
 export const DOCUSIGN_UNAVAILABLE_LABEL = "DocuSign ne répond pas";
 export const DOCUSIGN_ACCESS_REFUSED_LABEL = "DocuSign refuse l'accès de l'application : contactez le support";
+export const DOCUSIGN_CONFIG_LABEL = "Configuration DocuSign absente ou illisible : contactez le support";
 
-/** Libellé visible d'une panne générale selon sa nature (décision « Deux libellés »). */
+/** Nature d'une panne générale, portée par les signalements (`nature`). */
+export type DocuSignFailureNature = "configuration" | "acces_refuse" | "sans_reponse";
+
+export function docuSignFailureNature(error: unknown): DocuSignFailureNature {
+  if (isDocuSignConfigFailure(error)) return "configuration";
+  if (isDocuSignAccessRefused(error)) return "acces_refuse";
+  return "sans_reponse";
+}
+
+/**
+ * Libellé visible d'une panne générale selon sa nature (décisions « Deux
+ * libellés » et « Troisième libellé »).
+ */
 export function docuSignOutageLabel(error: unknown): string {
-  return isDocuSignAccessRefused(error) ? DOCUSIGN_ACCESS_REFUSED_LABEL : DOCUSIGN_UNAVAILABLE_LABEL;
+  const nature = docuSignFailureNature(error);
+  if (nature === "configuration") return DOCUSIGN_CONFIG_LABEL;
+  if (nature === "acces_refuse") return DOCUSIGN_ACCESS_REFUSED_LABEL;
+  return DOCUSIGN_UNAVAILABLE_LABEL;
 }

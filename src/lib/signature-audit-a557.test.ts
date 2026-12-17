@@ -555,7 +555,9 @@ describe("classement des erreurs de lecture d'enveloppe", () => {
     expect(classifyEnvelopeReadError(api(404, '{"errorCode":"ENVELOPE_DOES_NOT_EXIST"}'))).toBe("not_found");
     expect(classifyEnvelopeReadError(api(400, '{"errorCode":"ENVELOPE_DOES_NOT_EXIST"}'))).toBe("not_found");
     expect(classifyEnvelopeReadError(api(404, "<html>"))).toBe("general");
-    for (const status of [401, 403, 408, 429, 500, 503]) {
+    // Décision « 403 par enveloppe » : refus propre à l'enveloppe.
+    expect(classifyEnvelopeReadError(api(403, '{"errorCode":"USER_LACKS_PERMISSIONS"}'))).toBe("envelope");
+    for (const status of [401, 408, 429, 500, 503]) {
       expect(classifyEnvelopeReadError(api(status, "ENVELOPE_DOES_NOT_EXIST"))).toBe("general");
     }
     expect(classifyEnvelopeReadError(new DocuSignAuthError("x", 401))).toBe("general");
@@ -955,11 +957,10 @@ describe("Décision « Deux libellés » et relecture R18", () => {
     expect(blockedReports()[0][2]).toMatchObject({ nature: "sans_reponse" });
   });
 
-  it("configuration illisible : le renvoi reste bloqué et le bouton disent que DocuSign refuse l'accès", async () => {
-    const { DocuSignConfigError } = await import("@/lib/docusign-errors");
+  it("jeton refusé (401) : le renvoi reste bloqué et le bouton disent que DocuSign refuse l'accès", async () => {
     store.rows.push(uncertain());
     provider.getEnvelopeStatus.mockImplementation(async () => {
-      throw new DocuSignConfigError("Clé privée DocuSign illisible");
+      throw new DocuSignApiError("DocuSign API GET -> 401: x", 401, '{"errorCode":"USER_AUTHENTICATION_FAILED"}');
     });
     const result = await send();
     expect(result.data?.alreadyPending).toBe(true);
@@ -968,6 +969,29 @@ describe("Décision « Deux libellés » et relecture R18", () => {
     const sync = await syncSignatureStatus("s", "r0");
     expect(sync.success).toBe(false);
     expect(sync.error).toMatch(ACCESS);
+    expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: "env-r0", statusCheckFailures: 0 });
+  });
+
+  it("configuration absente ou illisible (décision « Troisième libellé ») : libellé propre partout, même blocage", async () => {
+    const { DocuSignConfigError } = await import("@/lib/docusign-errors");
+    const CONFIG = /Configuration DocuSign absente ou illisible : contactez le support/;
+    store.rows.push(uncertain({ statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw new DocuSignConfigError("Clé privée DocuSign illisible");
+    });
+    const result = await send();
+    expect(result.data?.alreadyPending).toBe(true);
+    expect(result.data?.message).toMatch(CONFIG);
+    expect(result.data?.message).not.toMatch(/refuse l'accès|ne répond pas/);
+    expect(provider.createEnvelope).not.toHaveBeenCalled();
+    const sync = await syncSignatureStatus("s", "r0");
+    expect(sync.error).toMatch(CONFIG);
+    await retryPendingSignatureWork(now);
+    const message = blockedNotices()[0][0].message;
+    expect(message).toMatch(CONFIG);
+    expect(message).not.toMatch(/refuse l'accès|ne répond pas/);
+    expect(blockedReports()[0][2]).toMatchObject({ nature: "configuration" });
     expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: "env-r0" });
   });
 
@@ -992,5 +1016,114 @@ describe("Décision « Deux libellés » et relecture R18", () => {
     for (const code of ["ENOENT", "EACCES", "EISDIR", "EMFILE"]) {
       expect(isDocuSignUnavailableError(withCode(code))).toBe(false);
     }
+  });
+});
+
+describe("Décision « 403 par enveloppe » et relecture R19 (budget de la reprise)", () => {
+  const blockedNotices = () => vi.mocked(notifyRecipientsOnce).mock.calls.filter(([arg]) => arg.title === "Envoi en signature bloqué");
+  const row = (id: string, extra: Row = {}) => ({
+    id, societyId: "s", status: "FAILED", sendError: "x", documentName: "Bail.pdf", leaseId: "b", documentId: "b",
+    signerName: "Ancien", updatedAt: ago(30), createdAt: ago(31), envelopeId: `env-${id}`, statusCheckFailures: 0,
+    statusCheckNextAt: null, statusUnavailableSince: null, blockedNoticeSentAt: null, ...extra,
+  });
+  const timeout = () => Object.assign(new Error("The operation was aborted due to timeout"), { name: "TimeoutError" });
+
+  it("403 sur une enveloppe : nouvel essai espacé puis abandon signalé ; les autres envois continuent", async () => {
+    store.rows.push(row("a"), row("b", { leaseId: "autre", documentId: "autre" }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async (id: string) => {
+      if (id === "env-a") throw new DocuSignApiError("DocuSign API GET -> 403: x", 403, '{"errorCode":"USER_LACKS_PERMISSIONS"}');
+      return { envelopeId: id, status: "sent" };
+    });
+    const first = await retryPendingSignatureWork(now);
+    expect(first.statusErrors).toBe(1);
+    expect(first.statusUnavailable).toBe(0);
+    const a = () => store.rows.find((r) => r.id === "a")!;
+    expect(store.rows.find((r) => r.id === "b")).toMatchObject({ status: "SENT" });
+    expect(a()).toMatchObject({ status: "FAILED", statusCheckFailures: 1, statusUnavailableSince: null });
+    expect((a().statusCheckNextAt as Date).getTime()).toBeGreaterThan(now.getTime());
+
+    // Le renvoi de cette demande reste bloqué (son enveloppe existe), avec un message propre.
+    const resend = await send();
+    expect(resend.data?.alreadyPending).toBe(true);
+    expect(resend.data?.message).toMatch(/DocuSign refuse la lecture de son enveloppe/);
+    expect(resend.data?.message).not.toMatch(/refuse l'accès de l'application|ne répond pas/);
+
+    for (let day = 1; day < 120 && (a().statusCheckFailures as number) < SIGNATURE_STATUS_CHECK_MAX_FAILURES; day++) {
+      await retryPendingSignatureWork(ago(-day));
+    }
+    expect(a().statusCheckFailures).toBe(SIGNATURE_STATUS_CHECK_MAX_FAILURES);
+    const abandons = vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.verification.abandonnee");
+    expect(abandons).toHaveLength(1);
+    expect(blockedNotices()).toHaveLength(0);
+  });
+
+  it("première coupure (délai dépassé) : plus aucun appel à DocuSign dans le passage, envois incertains comptés en panne et avis au 3e jour", async () => {
+    for (const id of ["a", "b", "c"]) store.rows.push(row(id, { statusUnavailableSince: ago(4) }));
+    store.rows.push(row("lost", { status: "CREATING", envelopeId: null, sendError: null, createdAt: ago(1), statusUnavailableSince: ago(4) }));
+    store.rows.push(row("sent", { status: "SENT", updatedAt: ago(2) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw timeout();
+    });
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => {
+      throw timeout();
+    });
+    const summary = await retryPendingSignatureWork(now);
+    expect(provider.getEnvelopeStatus).toHaveBeenCalledTimes(1);
+    expect(provider.findEnvelopeIdByCustomField).not.toHaveBeenCalled();
+    expect(summary.statusUnavailable).toBe(4);
+    expect(summary.skipped).toBe(1);
+    expect(blockedNotices().map(([arg]) => arg.link).sort()).toEqual(
+      ["a", "b", "c", "lost"].map((id) => `/baux/b?signature=${id}&motif=bloque`).sort()
+    );
+    expect(blockedNotices()[0][0].message).toMatch(/DocuSign ne répond pas\./);
+  });
+
+  it("téléchargement d'un PDF signé hors délai : les envois incertains sont traités sans appel", async () => {
+    store.rows.push(row("done", { status: "COMPLETED", signedDocumentId: null, signedDocumentAttempts: 0 }));
+    store.rows.push(row("u", { statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.downloadSignedDocument.mockImplementation(async () => {
+      throw timeout();
+    });
+    const summary = await retryPendingSignatureWork(now);
+    expect(summary.archiveErrors).toBe(1);
+    expect(provider.getEnvelopeStatus).not.toHaveBeenCalled();
+    expect(summary.statusUnavailable).toBe(1);
+    expect(blockedNotices()).toHaveLength(1);
+  });
+
+  it("budget de temps : plus aucun appel après 200 s, les demandes restantes passent au passage suivant", async () => {
+    const { SIGNATURE_RETRY_BUDGET_MS } = await import("@/lib/signature-archive");
+    for (let i = 0; i < 10; i++) store.rows.push(row(`s${i}`, { status: "SENT", updatedAt: ago(2), leaseId: `l${i}`, documentId: `l${i}` }));
+    orderedFindMany();
+    let clock = 0;
+    provider.getEnvelopeStatus.mockImplementation(async (id: string) => {
+      clock += 45_000; // DocuSign lent mais qui répond.
+      return { envelopeId: id, status: "sent" };
+    });
+    const summary = await retryPendingSignatureWork(now, 20, { clock: () => clock });
+    const calls = provider.getEnvelopeStatus.mock.calls.length;
+    expect(calls).toBe(Math.ceil(SIGNATURE_RETRY_BUDGET_MS / 45_000));
+    expect(summary.skipped).toBe(10 - calls);
+  });
+
+  it("les archivages ne sont plus lancés après 30 s, pour laisser passer les envois incertains", async () => {
+    for (let i = 0; i < 5; i++) {
+      store.rows.push(row(`d${i}`, { status: "COMPLETED", signedDocumentId: null, signedDocumentAttempts: 0, leaseId: `l${i}`, documentId: `l${i}` }));
+    }
+    store.rows.push(row("u"));
+    orderedFindMany();
+    let clock = 0;
+    provider.downloadSignedDocument.mockImplementation(async () => {
+      clock += 25_000;
+      throw new Error("DocuSign download error 500");
+    });
+    provider.getEnvelopeStatus.mockImplementation(async (id: string) => ({ envelopeId: id, status: "sent" }));
+    const summary = await retryPendingSignatureWork(now, 20, { clock: () => clock });
+    expect(provider.downloadSignedDocument).toHaveBeenCalledTimes(2);
+    expect(summary.skipped).toBe(3);
+    expect(store.rows.find((r) => r.id === "u")).toMatchObject({ status: "SENT" });
   });
 });
