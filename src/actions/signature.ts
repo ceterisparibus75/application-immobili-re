@@ -42,6 +42,7 @@ import {
   docuSignFailureNature,
   docuSignOutageLabel,
   isDefiniteEnvelopeRejection,
+  isDocuSignSearchRefusal,
   isDocuSignUnavailableError,
 } from "@/lib/docusign-errors";
 import type { Prisma, SignatureDocumentType } from "@/generated/prisma/client";
@@ -823,6 +824,10 @@ function syncUnavailableMessage(error: unknown): string {
   return `${docuSignOutageLabel(error)}. Rien n'a changé : la demande reste bloquante.`;
 }
 
+/** Décision « Erreur ordinaire » : recherche d'un envoi sans enveloppe refusée. */
+const SYNC_SEARCH_REFUSED_MESSAGE =
+  "DocuSign refuse la recherche de cet envoi : rien n'a changé, la demande reste bloquante. Vérifiez dans DocuSign ou contactez le support.";
+
 const SYNC_REFUSED_MESSAGE =
   "DocuSign a refusé la lecture de cette enveloppe : rien n'a changé. Réessayez plus tard ; si le refus persiste, contactez le support.";
 
@@ -912,6 +917,7 @@ export async function syncSignatureStatus(
     // Recherche d'un envoi sans enveloppe en échec : même libellé que la
     // relecture (décision « Deux libellés »).
     if (isDocuSignUnavailableError(error)) return { success: false, error: syncUnavailableMessage(error) };
+    if (isDocuSignSearchRefusal(error)) return { success: false, error: SYNC_SEARCH_REFUSED_MESSAGE };
     return { success: false, error: "Erreur lors de la synchronisation" };
   }
 }
