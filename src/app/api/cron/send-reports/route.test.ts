@@ -25,6 +25,7 @@ vi.mock("@/lib/reports/consolidated", async (importOriginal) => {
     reportSchedulePeriodKey: actual.reportSchedulePeriodKey,
     reportPeriodLabel: actual.reportPeriodLabel,
     reportScheduleFileLabel: actual.reportScheduleFileLabel,
+    nextRunAfterSend: actual.nextRunAfterSend,
     REPORT_SCHEDULE_PROOF_ENTITY: actual.REPORT_SCHEDULE_PROOF_ENTITY,
   };
 });
@@ -41,6 +42,11 @@ const { sendDueDataroomReports } = vi.hoisted(() => ({ sendDueDataroomReports: v
 vi.mock("@/lib/dataroom-reports", () => ({ sendDueDataroomReports }));
 
 import { GET } from "./route";
+
+/** Relecture R17 : échéance suivante réelle (période qui suit l'échéance du 01/04/2026). */
+const { nextRunAfterSend: realNextRunAfterSend } =
+  await vi.importActual<typeof import("@/lib/reports/consolidated")>("@/lib/reports/consolidated");
+const nextAfterApril = () => realNextRunAfterSend("MENSUEL", new Date("2026-04-01T08:00:00.000Z"), new Date());
 
 /** Mises à jour qui avancent la planification (dernier envoi enregistré). */
 const lastSentUpdates = () =>
@@ -341,7 +347,7 @@ describe("GET /api/cron/send-reports", () => {
       await run();
       await run();
       expect(sendConsolidatedReportEmail).toHaveBeenCalledTimes(1);
-      expect(state.nextRunAt).toEqual(new Date("2026-05-26T08:00:00.000Z"));
+      expect(state.nextRunAt).toEqual(nextAfterApril());
     });
 
     it("deux passages simultanés : un seul envoi, le second est écarté", async () => {
@@ -363,7 +369,7 @@ describe("GET /api/cron/send-reports", () => {
       expect(sendConsolidatedReportEmail).toHaveBeenCalledTimes(1);
       expect(body).toMatchObject({ sent: 1, emailsSent: 0, emailsAlreadySent: 1 });
       expect(generateConsolidatedReport).toHaveBeenCalledTimes(1);
-      expect(state.nextRunAt).toEqual(new Date("2026-05-26T08:00:00.000Z"));
+      expect(state.nextRunAt).toEqual(nextAfterApril());
     });
 
     it("panne au milieu (réservation non levée) : reprise après l'échéance de réservation, sans renvoi", async () => {
@@ -419,7 +425,7 @@ describe("GET /api/cron/send-reports", () => {
       });
       const body = await run();
       expect(body).toMatchObject({ sent: 1, emailsSent: 0, emailsFailed: 0, emailsAlreadySent: 1 });
-      expect(state.nextRunAt).toEqual(new Date("2026-05-26T08:00:00.000Z"));
+      expect(state.nextRunAt).toEqual(nextAfterApril());
       expect(reportError).toHaveBeenCalledWith("cron/send-reports.uncertain-delivery", expect.any(Error), expect.objectContaining({ recipients: ["a@test.fr"] }));
       // Même échéance reprise : pas de renvoi.
       state.nextRunAt = new Date("2026-04-01T08:00:00.000Z");
@@ -469,7 +475,7 @@ describe("GET /api/cron/send-reports", () => {
       // Rien à retenter dans la période : l'échéance passe à la suivante (pas de boucle d'erreurs).
       expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith({
         where: { id: "sched-1", nextRunAt: expect.any(Date) },
-        data: { nextRunAt: new Date("2026-05-26T08:00:00.000Z") },
+        data: { nextRunAt: nextAfterApril() },
       });
     });
 
@@ -770,5 +776,61 @@ describe("GET /api/cron/send-reports", () => {
         expect.objectContaining({ missingSections: ["VACANCE_LOCATIVE"] })
       );
     });
+  });
+  describe("relecture R17 — « Les deux périodes » : le rattrapage n'efface pas la période en cours", () => {
+    type Proof = { entityId: string; recipientEmail: string; status: string };
+    let state: { id: string; isActive: boolean; nextRunAt: Date; lastSentAt: Date | null };
+    let proofs: Proof[];
+    let frequency: string;
+
+    beforeEach(async () => {
+      const actual = await vi.importActual<typeof import("@/lib/reports/consolidated")>("@/lib/reports/consolidated");
+      computeReportYear.mockImplementation(actual.computeReportYear);
+      computeNextRunAt.mockImplementation(actual.computeNextRunAt);
+      proofs = [];
+      prismaMock.reportSchedule.findMany.mockImplementation((async () =>
+        state.isActive && state.nextRunAt <= new Date()
+          ? [{ name: "Suivi", societyId: "soc-1", frequency, reportTypes: ["SUIVI_MENSUEL"], recipients: ["a@test.fr"], society: { name: "SCI" }, ...state }]
+          : []) as never);
+      prismaMock.reportSchedule.updateMany.mockImplementation((async ({ where, data }: {
+        where: { id: string; isActive?: boolean; nextRunAt?: Date };
+        data: Partial<typeof state>;
+      }) => {
+        if (where.isActive !== undefined && where.isActive !== state.isActive) return { count: 0 };
+        if (where.nextRunAt && where.nextRunAt.getTime() !== state.nextRunAt.getTime()) return { count: 0 };
+        Object.assign(state, data);
+        return { count: 1 };
+      }) as never);
+      prismaMock.emailDeliveryProof.findMany.mockImplementation((async ({ where }: { where: { entityId: string } }) =>
+        proofs.filter((p) => p.entityId === where.entityId)) as never);
+      sendConsolidatedReportEmail.mockImplementation(async (params: { to: string; proofContext: { entityId: string } }) => {
+        proofs.push({ entityId: params.proofContext.entityId, recipientEmail: params.to, status: "SENT" });
+        return { success: true };
+      });
+    });
+
+    const cases: Array<[string, string, string, string, number, number]> = [
+      // fréquence, échéance gardée à la réactivation du 31/12 à 15 h, période rattrapée, période en cours, exercices
+      ["MENSUEL", "2026-12-01T08:00:00Z", "M:2026-12", "M:2027-01", 2026, 2027],
+      ["TRIMESTRIEL", "2026-10-01T08:00:00Z", "T:2026-T4", "T:2027-T1", 2026, 2027],
+      ["SEMESTRIEL", "2026-07-01T08:00:00Z", "S:2026-S2", "S:2027-S1", 2026, 2027],
+      ["ANNUEL", "2026-01-01T08:00:00Z", "A:2026", "A:2027", 2025, 2026],
+    ];
+    for (const [freq, kept, caughtUp, current, yearCaughtUp, yearCurrent] of cases) {
+      it(`${freq} — réactivé le 31/12 à 15 h : ${caughtUp} part le 01/01, puis ${current} au passage suivant, chacune une seule fois`, async () => {
+        frequency = freq;
+        state = { id: "sched-1", isActive: true, nextRunAt: new Date(kept), lastSentAt: null };
+
+        for (const day of ["2027-01-01", "2027-01-02", "2027-01-03", "2027-01-04"]) {
+          vi.setSystemTime(new Date(`${day}T08:00:05Z`));
+          await run();
+        }
+
+        const periods = sendConsolidatedReportEmail.mock.calls.map(([p]) => (p as { proofContext: { entityId: string } }).proofContext.entityId);
+        expect(periods).toEqual([`sched-1:${caughtUp}`, `sched-1:${current}`]);
+        expect(generateConsolidatedReport.mock.calls.map((c) => c[2])).toEqual([yearCaughtUp, yearCurrent]);
+        expect(state.nextRunAt.getTime()).toBeGreaterThan(new Date("2027-01-04T08:00:05Z").getTime());
+      });
+    }
   });
 });

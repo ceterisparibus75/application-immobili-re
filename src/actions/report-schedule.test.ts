@@ -315,7 +315,7 @@ describe("report schedule actions", () => {
 
   describe("updateReportSchedule — réactivation : « Rattraper la période » (décision du 17/12/2026)", () => {
     const ID = "cm8m6m6m6000008l2a1bcdefg";
-    const at8 = (y: number, m: number) => new Date(y, m - 1, 1, 8, 0, 0, 0);
+    const at8 = (y: number, m: number) => new Date(Date.UTC(y, m - 1, 1, 8, 0, 0, 0));
     const paused = (frequency: string, nextRunAt: Date) =>
       prismaMock.reportSchedule.findFirst.mockResolvedValue({ frequency, isActive: false, nextRunAt } as never);
 
@@ -327,7 +327,7 @@ describe("report schedule actions", () => {
 
     it("pause le 30/11, réactivation le 01/12 à 9 h : l'échéance du 01/12 est gardée, le rapport de décembre part au passage suivant", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      vi.setSystemTime(new Date(2026, 11, 1, 9, 0));
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
       paused("MENSUEL", at8(2026, 12));
 
       const result = await toggleReportSchedule("society-1", ID, true);
@@ -343,7 +343,7 @@ describe("report schedule actions", () => {
 
     it("pause du 01/12/2025 réactivée le 17/12/2026 : les périodes antérieures sont sautées, décembre 2026 est rattrapé (jamais « Exercice 2025 »)", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      vi.setSystemTime(new Date(2026, 11, 17, 10, 0));
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 17, 10, 0)));
       paused("MENSUEL", at8(2025, 12));
 
       await toggleReportSchedule("society-1", ID, true);
@@ -356,7 +356,7 @@ describe("report schedule actions", () => {
 
     it("TRIMESTRIEL : échéance du 01/10 manquée, réactivation le 15/11 → gardée ; échéance du 01/07 → 01/10", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      vi.setSystemTime(new Date(2026, 10, 15, 10, 0));
+      vi.setSystemTime(new Date(Date.UTC(2026, 10, 15, 10, 0)));
       paused("TRIMESTRIEL", at8(2026, 10));
       await toggleReportSchedule("society-1", ID, true);
       expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith(
@@ -370,9 +370,41 @@ describe("report schedule actions", () => {
       );
     });
 
-    it("planification modifiée entre la lecture et l'écriture : rien n'est écrit, message clair", async () => {
+    it("relecture R17 — double clic : la planification est déjà active à la relecture, réactivation réussie", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      vi.setSystemTime(new Date(2026, 11, 1, 9, 0));
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
+      prismaMock.reportSchedule.findFirst
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: at8(2026, 12) } as never)
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: true, nextRunAt: at8(2026, 12) } as never);
+      prismaMock.reportSchedule.updateMany.mockResolvedValueOnce({ count: 0 } as never);
+
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledTimes(1);
+    });
+
+    it("relecture R17 — fin d'un envoi réservé entre la lecture et l'écriture : relecture et second essai sur la nouvelle échéance", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
+      const claim = new Date(Date.UTC(2026, 11, 1, 14, 0));
+      prismaMock.reportSchedule.findFirst
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: claim } as never)
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: at8(2027, 1) } as never);
+      prismaMock.reportSchedule.updateMany.mockResolvedValueOnce({ count: 0 } as never).mockResolvedValueOnce({ count: 1 } as never);
+
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith({
+        where: { id: ID, societyId: "society-1", isActive: false, nextRunAt: at8(2027, 1) },
+        data: { isActive: true },
+      });
+    });
+
+    it("planification modifiée entre la lecture et l'écriture, deux fois : rien n'est écrit, message clair", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
       paused("MENSUEL", at8(2026, 12));
       prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 0 } as never);
 
@@ -387,7 +419,7 @@ describe("report schedule actions", () => {
 
     it("planification déjà active et due : échéance conservée (pas de période sautée)", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
-      vi.setSystemTime(new Date(2026, 11, 17, 10, 0));
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 17, 10, 0)));
       prismaMock.reportSchedule.findFirst.mockResolvedValue({
         frequency: "MENSUEL",
         isActive: true,

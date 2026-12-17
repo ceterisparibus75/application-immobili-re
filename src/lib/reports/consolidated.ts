@@ -161,12 +161,32 @@ function monthsSincePeriodStart(frequency: string, month: number): number {
   }
 }
 
-/** Échéance de la période en cours : 1er jour de la période, 8 h (même convention que `computeNextRunAt`). */
+/**
+ * Échéance de la période en cours : 1er jour de la période, 8 h UTC (heure du passage de
+ * la tâche en production). Relecture R17 (17/12/2026) : période lue en heure de PARIS
+ * (`getParisDateParts`, comme `reportSchedulePeriodKey`) — le 30/11 à 23 h 30 UTC est déjà
+ * décembre à Paris ; avant, le calcul en heure du serveur rendait l'échéance du 01/11.
+ */
 export function currentPeriodRunAt(frequency: string, fromDate?: Date): Date {
-  const now = fromDate ?? new Date();
-  const start = addMonthsClamped(startOfMonth(now), -monthsSincePeriodStart(frequency, now.getMonth()));
-  start.setHours(8, 0, 0, 0);
-  return start;
+  const { year, month } = getParisDateParts(fromDate ?? new Date());
+  const startMonthIndex = month - 1 - monthsSincePeriodStart(frequency, month - 1);
+  return new Date(Date.UTC(year, startMonthIndex, 1, 8, 0, 0, 0));
+}
+
+/**
+ * Échéance suivante après le traitement de l'échéance `dueDate` (envoi, rapport vide,
+ * rejets seuls). Relecture R17, décision de l'utilisateur du 17/12/2026 « Les deux
+ * périodes » : la période qui suit celle de l'échéance traitée, mais jamais avant la
+ * période en cours (`currentPeriodRunAt(now)`). Un rattrapage envoyé à la période
+ * suivante (mensuel réactivé le 31/12 à 15 h : décembre envoyé le 01/01) laisse
+ * l'échéance de la période en cours DUE — janvier part au passage suivant au lieu d'être
+ * perdu ; aucune période n'est envoyée deux fois (clés de période et preuves d'envoi).
+ * Échéance très ancienne : les périodes intermédiaires sont sautées.
+ */
+export function nextRunAfterSend(frequency: string, dueDate: Date, now: Date = new Date()): Date {
+  const afterDue = computeNextRunAt(frequency, dueDate);
+  const current = currentPeriodRunAt(frequency, now);
+  return afterDue.getTime() >= current.getTime() ? afterDue : current;
 }
 
 /**

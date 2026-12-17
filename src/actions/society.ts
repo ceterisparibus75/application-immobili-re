@@ -357,7 +357,8 @@ export async function deleteSociety(id: string): Promise<ActionResult> {
     // planifications de rapports de la société sont désactivées dans la même transaction
     // (elles envoyaient encore le PDF à des tiers) ; la tâche send-reports écarte en plus
     // toute société inactive. Aucun écran ne réactive une société ; une planification
-    // remise en service repart de la prochaine échéance (`updateReportSchedule`).
+    // remise en service rattrape l'échéance manquée de la période en cours et saute les
+    // périodes antérieures (`updateReportSchedule`, `reactivationRunAt`).
     const deactivatedSchedules = await prisma.$transaction(async (tx) => {
       await tx.society.update({
         where: { id },
