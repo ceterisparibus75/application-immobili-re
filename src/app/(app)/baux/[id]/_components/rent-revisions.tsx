@@ -10,9 +10,12 @@ import { RevisionCard } from "@/components/revisions/revision-card";
 export function RentRevisions({
   revisions,
   societyId,
+  canEdit,
 }: {
   revisions: SocietyRevisionItem[];
   societyId: string;
+  /** Droit de modification de l'utilisateur (GESTIONNAIRE et plus). */
+  canEdit: boolean;
 }) {
   if (revisions.length === 0) {
     return <p className="text-sm text-muted-foreground">Aucune révision enregistrée</p>;
@@ -21,7 +24,7 @@ export function RentRevisions({
   return (
     <div className="divide-y">
       {revisions.map((rev) => (
-        <RevisionCard key={rev.id} revision={rev} societyId={societyId} />
+        <RevisionCard key={rev.id} revision={rev} societyId={societyId} canEdit={canEdit} />
       ))}
     </div>
   );

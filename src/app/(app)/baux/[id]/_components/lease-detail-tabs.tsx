@@ -230,6 +230,8 @@ export type LeaseDetailTabsProps = {
   societyId: string;
   lotId: string;
   isActive: boolean;
+  /** Droit de modification de l'utilisateur (GESTIONNAIRE et plus), indépendant de l'état du bail. */
+  canEdit: boolean;
   tenantId: string;
   primaryLotId: string;
   currentRentHT: number;
@@ -265,6 +267,7 @@ export function LeaseDetailTabs({
   societyId,
   lotId,
   isActive,
+  canEdit,
   tenantId,
   primaryLotId,
   currentRentHT,
@@ -452,6 +455,7 @@ export function LeaseDetailTabs({
           societyId={societyId}
           indexation={indexation}
           isActive={isActive}
+          canEdit={canEdit}
           revisions={loyer.revisions}
           upcomingRent={loyer.upcomingRent}
           clauses={loyer.indexationClauses ?? null}
@@ -524,6 +528,7 @@ export function LeaseDetailTabs({
             <RentRevisions
               revisions={loyer.revisions}
               societyId={societyId}
+              canEdit={canEdit}
             />
           </CardContent>
         </Card>

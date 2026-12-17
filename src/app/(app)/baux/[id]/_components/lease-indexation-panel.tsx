@@ -96,6 +96,7 @@ export function LeaseIndexationPanel({
   societyId,
   indexation,
   isActive,
+  canEdit = false,
   revisions = [],
   upcomingRent = null,
   clauses = null,
@@ -104,6 +105,8 @@ export function LeaseIndexationPanel({
   societyId: string;
   indexation: LeaseIndexationOverview | null;
   isActive: boolean;
+  /** Droit de modification de l'utilisateur (GESTIONNAIRE et plus). */
+  canEdit?: boolean;
   revisions?: SocietyRevisionItem[];
   upcomingRent?: UpcomingRent | null;
   clauses?: IndexationClauses | null;
@@ -302,6 +305,7 @@ export function LeaseIndexationPanel({
                   <RevisionActions
                     societyId={societyId}
                     canEdit={isActive}
+                    canWrite={canEdit}
                     revision={{
                       id: pending.id,
                       status: "PROPOSEE",

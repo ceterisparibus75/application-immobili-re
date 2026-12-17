@@ -44,6 +44,8 @@ import { LeaseTimelineBar } from "./_components/lease-timeline-bar";
 import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { getFullSession } from "@/lib/auth-session";
+import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import { isLeaseRevisable } from "@/lib/rent-revision-proposal";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
@@ -126,6 +128,13 @@ export default async function BailDetailPage({
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
+
+  // Droit de modification (GESTIONNAIRE et plus), indépendant de l'état du bail : « Classer le
+  // courrier » d'une révision reste possible sur un bail résilié (relecture R21).
+  const session = await getFullSession();
+  if (!session?.user?.id) redirect("/login");
+  const access = await requireSocietyAccess(session.user.id, societyId);
+  const canEditRevisions = hasMinRole(access.role, "GESTIONNAIRE");
 
   const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult, arrearsResult, exitSummary] = await Promise.all([
     getLeaseById(societyId, id),
@@ -250,6 +259,7 @@ export default async function BailDetailPage({
             societyId={societyId}
             lotId={lease.lot.id}
             isActive={isActive}
+            canEdit={canEditRevisions}
             tenantId={lease.tenant.id}
             primaryLotId={primaryLotId}
             currentRentHT={lease.currentRentHT}
