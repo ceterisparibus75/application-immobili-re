@@ -52,4 +52,27 @@ describe("GET /api/documents/search — dernière version analysée", () => {
     const [hit] = await search("800");
     expect(hit).toMatchObject({ id: "doc-1", aiSummary: "Loyer de 800 euros", analyzedVersionNumber: 1 });
   });
+
+  it("recherche sur serveur : filtre locataire, jokers échappés, saisie bornée, 50 résultats au plus", async () => {
+    prismaMock.document.findMany.mockResolvedValue([] as never);
+    await GET({ nextUrl: new URL("http://x/api/documents/search?q=" + encodeURIComponent("100%_x") + "&tenantId=t1") } as never);
+    const args = prismaMock.document.findMany.mock.calls[0][0] as { where: { tenantId?: string; OR: Array<Record<string, { contains?: string }>> }; take: number };
+    expect(args.where.tenantId).toBe("t1");
+    expect(args.where.OR.find((c) => "fullText" in c)!.fullText.contains).toBe("100\\%\\_x");
+    expect(args.take).toBe(150);
+
+    prismaMock.document.findMany.mockClear();
+    await GET({ nextUrl: new URL("http://x/api/documents/search?q=" + "a".repeat(500)) } as never);
+    const long = prismaMock.document.findMany.mock.calls[0][0] as { where: { tenantId?: string; OR: Array<Record<string, { contains?: string }>> } };
+    expect(long.where.tenantId).toBeUndefined();
+    expect(long.where.OR.find((c) => "fileName" in c)!.fileName.contains).toHaveLength(200);
+  });
+
+  it("le texte extrait est cherché tel que saisi (jokers compris) et limité à 50 documents", async () => {
+    const many = Array.from({ length: 60 }, (_, i) => doc({ id: `d${i}`, aiSummary: null, aiTags: [], fullText: "taux 100% fixe" }));
+    prismaMock.document.findMany.mockResolvedValue(many as never);
+    expect(await search("100%")).toHaveLength(50);
+    prismaMock.document.findMany.mockResolvedValue([doc({ aiSummary: null, aiTags: [], fullText: "taux 1000 fixe" })] as never);
+    expect(await search("100%")).toEqual([]);
+  });
 });

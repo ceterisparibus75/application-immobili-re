@@ -2,8 +2,10 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { latestDocumentAiReading } from "@/lib/document-current-version";
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 
-const LIMIT = 20;
+const LIMIT = 50;
+const MAX_QUERY_LENGTH = 200;
 
 /**
  * Recherche dans la GED. Un résultat = un document de la liste (jamais une
@@ -11,6 +13,12 @@ const LIMIT = 20;
  * cherchés et renvoyés sont ceux de la dernière version analysée
  * (`latestDocumentAiReading`, décision « Analyse automatique » du 16/12/2026) :
  * le résumé d'une version remplacée ne fait plus remonter le document.
+ *
+ * Recherche sur serveur (décision du 16/12/2026) : c'est par cette route que la
+ * GED cherche dans le texte extrait (`fullText`), qui ne part plus vers la page.
+ * Société active de la session, filtre `tenantId` facultatif (même périmètre que
+ * la page `/documents?tenantId=…`), saisie de 2 à 200 caractères, jokers d'ILIKE
+ * échappés (`escapeLikeWildcards`), 50 résultats au plus.
  */
 export async function GET(req: NextRequest) {
   const context = await requireActiveSocietyRouteContext();
@@ -18,15 +26,17 @@ export async function GET(req: NextRequest) {
 
   const { societyId } = context;
 
-  const q = req.nextUrl.searchParams.get("q")?.trim() ?? "";
+  const q = (req.nextUrl.searchParams.get("q")?.trim() ?? "").slice(0, MAX_QUERY_LENGTH);
   if (q.length < 2) return NextResponse.json({ documents: [] });
+  const tenantId = req.nextUrl.searchParams.get("tenantId")?.trim() || null;
 
-  const contains = { contains: q, mode: "insensitive" as const };
+  const contains = { contains: escapeLikeWildcards(q), mode: "insensitive" as const };
   const candidates = await prisma.document.findMany({
     where: {
       societyId,
       deletedAt: null,
       versionOf: null,
+      ...(tenantId ? { tenantId } : {}),
       OR: [
         { fileName: contains },
         { description: contains },

@@ -204,6 +204,16 @@ describe("revue R13 — reloadDocuments", () => {
     expect(args.where).toMatchObject({ societyId: SOCIETY_ID, tenantId: "t1", deletedAt: null, versionOf: null });
     expect(args.include.versions.where).toEqual({ deletedAt: null, societyId: SOCIETY_ID });
   });
+
+  it("recherche sur serveur : ni texte extrait ni métadonnées IA dans la liste", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    prismaMock.document.findMany.mockResolvedValue([] as never);
+    await getDocuments(SOCIETY_ID);
+    await reloadDocuments(SOCIETY_ID);
+    for (const call of prismaMock.document.findMany.mock.calls) {
+      expect((call[0] as { omit: Record<string, boolean> }).omit).toEqual({ fullText: true, aiMetadata: true });
+    }
+  });
 });
 
 // ─── getDocuments ─────────────────────────────────────────────────────────────
