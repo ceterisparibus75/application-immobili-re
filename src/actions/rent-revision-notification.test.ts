@@ -455,6 +455,8 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
     prismaMock.emailDeliveryProof.findMany.mockResolvedValue([
       { id: "pa", entityId: "rev-a", sentAt: new Date("2026-09-10T10:00:00Z"), status: "SENT", providerMessageId: "e1", attachmentStoragePath: null, evidence: { isDemand: true } },
       { id: "pb", entityId: "rev-b", sentAt: new Date("2026-09-10T10:00:00Z"), status: "SENT", providerMessageId: "e2", attachmentStoragePath: "leases/society-1/revisions/2026/b.pdf", evidence: { isDemand: true } },
+      // Issue incertaine restée sans confirmation (R14) : « à vérifier » après 24 h.
+      { id: "pu", entityId: "rev-b", sentAt: new Date("2026-09-11T10:00:00Z"), status: "SENDING", providerMessageId: null, attachmentStoragePath: null, evidence: { isDemand: true } },
     ] as never)
     prismaMock.user.findMany.mockResolvedValue([] as never)
     mockAuthSession(UserRole.LECTURE)
@@ -463,6 +465,9 @@ describe("R13 — envois simultanés, reprise et indicateur", () => {
     const byId = new Map(r.data!.map((x) => [x.id, x.notificationRecordPending]))
     expect(byId.get("rev-a")).toBe(true)
     expect(byId.get("rev-b")).toBe(false)
+    const uncertain = new Map(r.data!.map((x) => [x.id, x.notificationUncertain]))
+    expect(uncertain.get("rev-b")).toEqual({ since: new Date("2026-09-11T10:00:00Z"), toVerify: true })
+    expect(uncertain.get("rev-a")).toBeNull()
     // Décision « Courriel informatif » : alerte d'écart effet / demande sur la révision.
     const effect = new Map(r.data!.map((x) => [x.id, x.effectWithoutDemand]))
     expect(effect.get("rev-c")).toBe(true)

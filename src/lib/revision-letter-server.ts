@@ -5,7 +5,8 @@ import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import type { Prisma } from "@/generated/prisma/client";
-import { getEffectiveRevisionFrequency, resolveIndexationRegime } from "@/lib/rent-revision-proposal";
+import { getEffectiveRevisionFrequency, isEffectWithoutDemand, resolveIndexationRegime } from "@/lib/rent-revision-proposal";
+import { toParisDay } from "@/lib/paris-date";
 import { quarterLabel, resolveLetterEffectiveDate, type RevisionLetterData } from "@/lib/revision-letter";
 import { loadSocietyLogoDataUrl } from "@/lib/society-logo";
 
@@ -104,6 +105,14 @@ export function buildRevisionLetterData(
 ): RevisionLetterData {
   const lease = revision.lease;
   const regime = resolveIndexationRegime(lease);
+  const effectiveDate = resolveLetterEffectiveDate({
+    regime,
+    status: revision.status,
+    scheduledDate: revision.scheduledDate,
+    effectiveDate: revision.effectiveDate,
+    notifiedAt: revision.notifiedAt,
+    letterDate,
+  });
   const building = lease.lot?.building ?? null;
   const propertyAddressLines = building
     ? [building.addressLine1, building.addressLine2, `${building.postalCode} ${building.city}`.trim()].filter(
@@ -154,19 +163,26 @@ export function buildRevisionLetterData(
         },
     previousRentHT: revision.previousRentHT,
     newRentHT: revision.newRentHT,
-    effectiveDate: resolveLetterEffectiveDate({
-      regime,
-      status: revision.status,
-      scheduledDate: revision.scheduledDate,
-      effectiveDate: revision.effectiveDate,
-      notifiedAt: revision.notifiedAt,
-      letterDate,
-    }),
+    effectiveDate,
     scheduledDate: revision.scheduledDate,
     formula: revision.formula,
     lastFixationRentHT: lease.baseRentHT,
     isProposal: revision.status === "PROPOSEE",
     triennialInformation: regime === "REVISION_TRIENNALE" && !revision.notifiedAt && version !== "demande",
+    // Relecture R14 : habitation validée, effet passé sans demande → aucune date passée annoncée.
+    effectWithoutDemand:
+      regime === "LOI_1989" &&
+      isEffectWithoutDemand(
+        { regime, status: revision.status, effectiveDate: revision.effectiveDate, notifiedAt: revision.notifiedAt },
+        letterDate,
+      ),
+    // Relecture R14 : triennale, version « Demande » à la date d'effet ou après, sans demande
+    // enregistrée → effet = date de la demande (L. 145-38), jamais une date antérieure.
+    effectOnDemandDate:
+      regime === "REVISION_TRIENNALE" &&
+      !revision.notifiedAt &&
+      version === "demande" &&
+      toParisDay(effectiveDate).getTime() <= toParisDay(letterDate).getTime(),
   };
 }
 

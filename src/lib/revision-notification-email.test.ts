@@ -60,6 +60,16 @@ describe("buildRevisionNotificationEmail (M8)", () => {
     expect(html).toContain("à compter de la demande formée par lettre recommandée avec demande d'avis de réception ou par acte extrajudiciaire");
   });
 
+  it("effet imposé par le courrier (R14) : ni date passée ni régularisation", () => {
+    const { html } = buildRevisionNotificationEmail({
+      ...base, regime: "LOI_1989", indexType: "IRL", effectiveDate: "01/09/2026", effectiveDateValue: d(2026, 9, 1),
+      effectOverride: { row: "À compter de la demande", sentence: "La révision du loyer prend effet à compter de sa demande." },
+    });
+    expect(html).not.toContain("01/09/2026");
+    expect(html).not.toContain("applicable depuis");
+    expect(html).not.toContain("régularisation");
+  });
+
   it("échelle mobile > +25 % : mention L145-39", () => {
     const { html } = buildRevisionNotificationEmail({
       ...base,

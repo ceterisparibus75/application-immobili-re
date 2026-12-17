@@ -48,10 +48,13 @@ describe("revisionLegalBasis", () => {
     expect(revisionLegalBasis("ECHELLE_MOBILE", { indexType: "ILC", l145_39Alert: true }).join(" ")).toContain("L. 145-39");
   });
 
-  it("triennale : L145-37 et L145-38", () => {
+  it("triennale : L145-37 et L145-38, avec l'exception des facteurs locaux de commercialité (R14)", () => {
     const lines = revisionLegalBasis("REVISION_TRIENNALE", { indexType: "ILC", l145_39Alert: false }).join(" ");
     expect(lines).toContain("L. 145-37");
     expect(lines).toContain("L. 145-38");
+    expect(lines).toContain("facteurs locaux de commercialité");
+    expect(lines).toContain("plus de 10 %");
+    expect(lines).toContain("à compter de la date de la demande");
   });
 });
 
@@ -250,7 +253,47 @@ describe("buildRevisionLetterData", () => {
     const c = buildRevisionLetterContent(data);
     expect(c.title).toBe("Demande de révision triennale du loyer");
     expect(c.intro).toContain("nous vous notifions notre demande");
-    expect(c.rows.find((r) => r.label === "Date d'effet")!.value).toBe("08/12/2026");
+    // Échéance passée : l'effet est la date de la demande (réception ou acte), pas la date du courrier (R14).
+    expect(c.rows.find((r) => r.label === "Date d'effet")!.value).toContain("date de la demande");
+  });
+
+  // Relecture R14 (17/12/2026).
+  it("habitation validée, effet passé sans demande : ni « applicable depuis » ni régularisation annoncée", () => {
+    const validated = { ...record, status: "VALIDEE", effectiveDate: d(2026, 9, 1), scheduledDate: d(2026, 9, 1) } as unknown as RevisionLetterRecord;
+    const data = buildRevisionLetterData(validated, d(2026, 9, 10));
+    expect(data.effectWithoutDemand).toBe(true);
+    const c = buildRevisionLetterContent(data);
+    const all = [c.effectSentence, c.rows.find((r) => r.label === "Date d'effet")!.value].join(" ");
+    expect(all).not.toContain("applicable depuis");
+    expect(all).not.toContain("régularisation");
+    expect(all).not.toContain("01/09/2026");
+    expect(c.effectSentence).toContain("prend effet à compter de sa demande");
+  });
+
+  it("triennale « Demande » produite après la date d'effet : effet à la date de la demande, jamais antérieur", () => {
+    const validated = {
+      ...triennial, status: "VALIDEE", effectiveDate: d(2026, 9, 1), scheduledDate: d(2026, 9, 1),
+    } as unknown as RevisionLetterRecord;
+    const data = buildRevisionLetterData(validated, d(2026, 9, 10), "demande");
+    expect(data.effectOnDemandDate).toBe(true);
+    const c = buildRevisionLetterContent(data);
+    expect(c.title).toBe("Demande de révision triennale du loyer");
+    expect(c.rows.find((r) => r.label === "Date d'effet")!.value).toBe(
+      "À compter de la date de la demande (date de l'acte ou de la réception de la lettre recommandée)",
+    );
+    const all = [c.effectSentence, c.rows.find((r) => r.label === "Date d'effet")!.value].join(" ");
+    expect(all).not.toContain("01/09/2026");
+    expect(all).not.toContain("régularisation");
+  });
+
+  it("triennale « Demande » avant l'échéance : date d'effet chiffrée conservée", () => {
+    const data = buildRevisionLetterData(
+      { ...triennial, scheduledDate: d(2027, 1, 1), effectiveDate: d(2027, 1, 1) } as unknown as RevisionLetterRecord,
+      d(2026, 12, 8),
+      "demande",
+    );
+    expect(data.effectOnDemandDate).toBe(false);
+    expect(buildRevisionLetterContent(data).rows.find((r) => r.label === "Date d'effet")!.value).toBe("01/01/2027");
   });
 
   it("triennale dont la demande est enregistrée : version « Demande » datée", () => {

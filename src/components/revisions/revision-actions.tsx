@@ -41,6 +41,7 @@ import {
 import type { AcceptedRevisionSend } from "@/actions/rent-revision-mutations";
 import { getRevisionInvoiceImpact, type RevisionInvoiceImpact } from "@/actions/revision-invoice-impact";
 import { formatDate } from "@/lib/utils";
+import { PROOF_TO_VERIFY_MESSAGE } from "@/lib/email-delivery-proof-to-verify";
 import { RevisionInvoiceImpactDialog, changedImpactItems } from "./revision-invoice-impact-dialog";
 
 export type RevisionStatusValue = "PROPOSEE" | "VALIDEE" | "REJETEE" | "RENONCEE";
@@ -96,6 +97,8 @@ export type RevisionActionTarget = {
   notificationRecordPending?: boolean;
   /** Validée, effet passé sans demande enregistrée (habitation, triennale) : alerte, courriel informatif */
   effectWithoutDemand?: boolean;
+  /** Envoi à l'issue incertaine (preuve sans confirmation de la messagerie) */
+  notificationUncertain?: { since: Date | string; toVerify: boolean } | null;
   /** Date d'effet (messages de l'alerte) */
   effectiveDate?: Date | string;
   /** Régime effectif du bail */
@@ -306,6 +309,16 @@ export function RevisionActions({
             dû qu&apos;à compter de la demande. À régler à la main : si une demande a été faite au plus tard le{" "}
             {effectLabel}, enregistrez-la avec « Marquer notifiée » ; sinon, régularisez la révision et les appels de
             loyer concernés. Un courriel envoyé maintenant reste informatif.
+          </span>
+        </p>
+      )}
+      {revision.notificationUncertain && (
+        <p className="mb-2 flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-soft/50 p-2 text-xs text-warning">
+          <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+          <span>
+            {revision.notificationUncertain.toVerify
+              ? `Envoi du ${formatDate(revision.notificationUncertain.since)} à vérifier. ${PROOF_TO_VERIFY_MESSAGE}`
+              : `Envoi du ${formatDate(revision.notificationUncertain.since)} en attente de confirmation de la messagerie : ne le renvoyez pas sans avoir vérifié sa preuve d'envoi.`}
           </span>
         </p>
       )}

@@ -658,7 +658,7 @@ describe("markRevisionNotified", () => {
     expect(r.success).toBe(true)
     expect(prismaMock.rentRevision.update).toHaveBeenCalledWith({
       where: { id: VALID_CUID },
-      data: { notifiedAt: new Date("2024-07-05") },
+      data: { notifiedAt: new Date("2024-07-05"), notificationProofId: null },
     })
   })
 

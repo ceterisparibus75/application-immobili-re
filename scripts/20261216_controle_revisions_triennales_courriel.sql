@@ -8,6 +8,12 @@
 -- lettre recommandée ou de l'acte, saisie par « Marquer notifiée », ou date effacée) est
 -- faite à la main, après examen du dossier.
 --
+-- Révisions corrigées : depuis la relecture R14, « Marquer notifiée » remet
+-- `notificationProofId` à vide ; une révision corrigée à la main sort donc de la section 1.
+-- La section 3 repère les dates de demande venues d'un courriel dont la preuve n'a pas pu être
+-- rattachée (journal d'audit SEND_EMAIL à moins de 5 minutes de `notifiedAt`, sans saisie
+-- manuelle « mark_notified » postérieure).
+--
 -- LECTURE SEULE : uniquement des SELECT, aucune écriture, aucun verrou durable.
 -- Exécutable à tout moment dans Supabase › SQL Editor ; exécuter chaque section séparément.
 
@@ -46,3 +52,34 @@ WHERE rr."notifiedAt" IS NOT NULL
   AND (l."indexationRegime" = 'REVISION_TRIENNALE' OR p.evidence ->> 'regime' = 'REVISION_TRIENNALE')
 GROUP BY rr.status
 ORDER BY rr.status;
+
+-- ─── 3. Date de demande venue d'un courriel SANS preuve rattachée ─────────────────────
+SELECT
+  rr.id                  AS revision_id,
+  l."societyId"          AS societe_id,
+  rr."leaseId"           AS bail_id,
+  rr.status              AS statut_revision,
+  rr."notifiedAt"        AS date_demande_enregistree,
+  a."createdAt"          AS courriel_journalise_le,
+  a.details ->> 'regime' AS regime_a_l_envoi
+FROM "RentRevision" rr
+JOIN "Lease" l ON l.id = rr."leaseId"
+JOIN "AuditLog" a
+  ON a."entity" = 'RentRevision'
+ AND a."entityId" = rr.id
+ AND a."societyId" = l."societyId"
+ AND a.action = 'SEND_EMAIL'
+ AND a.details ->> 'type' = 'REVISION_NOTIFICATION'
+ AND abs(extract(epoch FROM (a."createdAt" - rr."notifiedAt"))) < 300
+WHERE rr."notifiedAt" IS NOT NULL
+  AND rr."notificationProofId" IS NULL
+  AND (l."indexationRegime" = 'REVISION_TRIENNALE' OR a.details ->> 'regime' = 'REVISION_TRIENNALE')
+  AND NOT EXISTS (
+    SELECT 1 FROM "AuditLog" m
+    WHERE m."entity" = 'RentRevision'
+      AND m."entityId" = rr.id
+      AND m."societyId" = l."societyId"
+      AND m.details ->> 'action' = 'mark_notified'
+      AND m."createdAt" > a."createdAt"
+  )
+ORDER BY l."societyId", rr."notifiedAt";
