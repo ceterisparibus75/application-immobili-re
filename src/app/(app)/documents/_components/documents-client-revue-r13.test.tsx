@@ -105,7 +105,8 @@ describe("Revue R13 — formulaire Éditer conservé entre onglets", () => {
     fireEvent.change(description(), { target: { value: "Nouvelle description" } });
     expect(screen.queryByText(/modifié pendant votre saisie/)).toBeNull();
     await click(button("Enregistrer"));
-    expect(vi.mocked(updateDocument).mock.calls[0][2]).toMatchObject({ category: "facture", description: "Nouvelle description" });
+    // Catégorie non touchée : non envoyée (mise à jour partielle, revue R15), donc jamais « bail ».
+    expect(vi.mocked(updateDocument).mock.calls[0][2]).toEqual({ description: "Nouvelle description", expected: { description: "Premier" } });
   });
 
   it("formulaire modifié puis document changé en dessous : avertissement, seuls les champs saisis sont envoyés", async () => {
@@ -122,9 +123,7 @@ describe("Revue R13 — formulaire Éditer conservé entre onglets", () => {
     expect(screen.getByText(/modifié pendant votre saisie/)).toBeTruthy();
     await click(button("Enregistrer"));
     expect(vi.mocked(updateDocument).mock.calls[0][1]).toBe("a");
-    expect(vi.mocked(updateDocument).mock.calls[0][2]).toMatchObject({
-      description: "Ma saisie", category: "facture", userTags: ["alpha", "urgent"], expiresAt: "2027-03-01",
-    });
+    expect(vi.mocked(updateDocument).mock.calls[0][2]).toEqual({ description: "Ma saisie", expected: { description: "Premier" } });
   });
 });
 

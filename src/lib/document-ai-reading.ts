@@ -11,13 +11,13 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { analyzeDocument } from "@/lib/document-ai";
 import { consumeAiQuota } from "@/lib/ai-quota";
-import { aiReadingDeferredData, aiReadingFailureData, aiReadingResetData } from "@/lib/document-ai-retry";
+import { aiReadingDeferredData, aiReadingFailureData, aiReadingResetData, DOCUMENT_AI_READABLE_WHERE } from "@/lib/document-ai-retry";
 
 export const DOCUMENT_AI_READING_FAILED = "Erreur lors de l analyse";
 
 export type DocumentAiReadingResult =
   | { ok: true; summary: string; tags: string[]; metadata: unknown }
-  | { ok: false; status: 400 | 404 | 429 | 500; error: string; code?: string };
+  | { ok: false; status: 400 | 404 | 409 | 429 | 500; error: string; code?: string };
 
 function getSupabase() {
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return null;
@@ -46,12 +46,22 @@ export async function recordDocumentAiReadingDeferred(documentId: string): Promi
  * Lit le document `documentId` (restreint à `societyId` si fourni : appel
  * utilisateur). Le quota IA mensuel de la société est consommé avant la lecture.
  */
-export async function runDocumentAiReading(documentId: string, societyId?: string): Promise<DocumentAiReadingResult> {
+export async function runDocumentAiReading(
+  documentId: string,
+  societyId?: string,
+  /** Appel interne (dépôt, tâche horaire) : un document déjà lu n'est pas relu (revue R15). */
+  options: { skipIfRead?: boolean } = {},
+): Promise<DocumentAiReadingResult> {
   const doc = await prisma.document.findFirst({
-    where: { id: documentId, ...(societyId ? { societyId } : {}) },
-    select: { id: true, societyId: true, storagePath: true, mimeType: true, category: true },
+    // Jamais de lecture payée pour un document supprimé, ni pour une version dont
+    // le document d'origine est supprimé (revue R15).
+    where: { id: documentId, ...(societyId ? { societyId } : {}), ...DOCUMENT_AI_READABLE_WHERE },
+    select: { id: true, societyId: true, storagePath: true, mimeType: true, category: true, aiStatus: true },
   });
   if (!doc) return { ok: false, status: 404, error: "Document introuvable" };
+  if (options.skipIfRead && doc.aiStatus === "done") {
+    return { ok: false, status: 409, error: "Document déjà lu", code: "ALREADY_READ" };
+  }
   if (!doc.storagePath) {
     await recordDocumentAiReadingFailure(doc.id);
     return { ok: false, status: 400, error: "Chemin fichier manquant" };

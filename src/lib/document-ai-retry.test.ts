@@ -25,6 +25,11 @@ describe("relance des lectures IA en erreur", () => {
     expect(query.take).toBe(20);
   });
 
+  it("revue R15 — ni version d'un document supprimé dans la reprise", () => {
+    const query = aiRetryCandidatesQuery();
+    expect(query.where.AND).toEqual([{ OR: [{ versionOf: null }, { parentDocument: { deletedAt: null } }] }]);
+  });
+
   it("A66 — la tâche reprend aussi les documents « pending » bloqués depuis plus de 30 minutes", () => {
     const now = new Date("2026-12-16T10:00:00Z");
     const cutoff = new Date("2026-12-16T09:30:00Z");

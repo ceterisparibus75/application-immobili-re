@@ -113,7 +113,38 @@ describe("lecture IA d'un document : compteur d'essais", () => {
     const result = await runDocumentAiReading("doc-1", "soc-2");
     expect(result).toMatchObject({ ok: false, status: 404 });
     expect(prismaMock.document.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "doc-1", societyId: "soc-2" } })
+      expect.objectContaining({ where: expect.objectContaining({ id: "doc-1", societyId: "soc-2" }) })
     );
+  });
+});
+
+describe("revue R15 — document supprimé, version orpheline, document déjà lu", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    consumeAiQuota.mockResolvedValue(null);
+  });
+
+  it("ne lit ni document supprimé ni version d'un document supprimé", async () => {
+    prismaMock.document.findFirst.mockResolvedValue(null);
+    const result = await runDocumentAiReading("doc-1", "soc-1");
+    expect(result).toMatchObject({ ok: false, status: 404 });
+    const where = (prismaMock.document.findFirst.mock.calls[0][0] as { where: Record<string, unknown> }).where;
+    expect(where).toMatchObject({
+      id: "doc-1",
+      societyId: "soc-1",
+      deletedAt: null,
+      OR: [{ versionOf: null }, { parentDocument: { deletedAt: null } }],
+    });
+    expect(consumeAiQuota).not.toHaveBeenCalled();
+  });
+
+  it("appel interne sur un document déjà lu : refus sans quota consommé", async () => {
+    prismaMock.document.findFirst.mockResolvedValue({
+      id: "doc-1", societyId: "soc-1", storagePath: "documents/soc-1/a.pdf", mimeType: "application/pdf", category: "bail", aiStatus: "done",
+    } as never);
+    const result = await runDocumentAiReading("doc-1", undefined, { skipIfRead: true });
+    expect(result).toMatchObject({ ok: false, status: 409, code: "ALREADY_READ" });
+    expect(consumeAiQuota).not.toHaveBeenCalled();
+    expect(prismaMock.document.update).not.toHaveBeenCalled();
   });
 });

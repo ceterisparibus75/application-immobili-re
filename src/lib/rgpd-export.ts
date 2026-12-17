@@ -57,7 +57,9 @@ export async function exportTenantData(
           payments: true,
         },
       },
-      documents: true,
+      // Texte extrait (jusqu'à 100 000 caractères) et métadonnées IA : non exportés,
+      // inutile de les lire (revue R15).
+      documents: { omit: { fullText: true, aiMetadata: true } },
     },
   });
 
