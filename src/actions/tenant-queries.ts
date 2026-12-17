@@ -9,6 +9,7 @@ import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { computeTenantBalances } from "@/lib/tenant-balances";
+import { signedBalance } from "@/lib/money-cents";
 import { loadBankTransactionShares, tenantShareOfTransaction, unallocatedAmount } from "@/lib/tenant-bank-share";
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
 import { fetchListPage } from "@/lib/list-query";
@@ -488,22 +489,20 @@ export async function getTenantAccountStatement(
   // Cet alignement évite qu'un Payment legacy filtré à l'affichage (echo d'un
   // virement) reste comptabilisé dans le solde (incident Chevalier — solde dû
   // affiché à -1 400 € alors que la colonne Solde tombait bien à 0 €).
-  let balance = enrichedAdjustments.reduce((sum, adj) => sum + adj.amount, 0);
+  // Règle unique des soldes (`signedBalance`, décision « Centimes partout ») :
+  // chaque montant arrondi au centime avant l'addition, comme computeTenantBalances.
+  const amounts: number[] = enrichedAdjustments.map((adj) => adj.amount);
   for (const inv of invoices) {
     if (inv.status === "ANNULEE" || inv.status === "BROUILLON") continue;
     if (inv.invoiceType === "QUITTANCE") continue;
     if (inv.invoiceType === "AVOIR") {
-      balance -= getCreditNoteAmount(inv.totalTTC);
+      amounts.push(-getCreditNoteAmount(inv.totalTTC));
     } else {
-      balance += inv.totalTTC;
+      amounts.push(inv.totalTTC);
     }
   }
-  for (const flow of bankFlows) {
-    balance -= flow.transactionAmount;
-  }
-  for (const p of manualPayments) {
-    balance -= p.amount;
-  }
+  for (const flow of bankFlows) amounts.push(-flow.transactionAmount);
+  for (const p of manualPayments) amounts.push(-p.amount);
 
   return {
     invoices,
@@ -511,7 +510,7 @@ export async function getTenantAccountStatement(
     bankOverpayments,
     bankFlows,
     manualPayments,
-    balance: Math.round(balance * 100) / 100,
+    balance: signedBalance(amounts),
   };
 }
 

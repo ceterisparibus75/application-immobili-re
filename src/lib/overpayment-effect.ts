@@ -34,7 +34,13 @@ export type { OverpaymentEffectStatus } from "@/lib/labels/overpayment-effect";
  *     il porte sur ce virement une reprise créditrice non rapprochée alors que
  *     le virement n'est pas entièrement affecté (le crédit revendique ce
  *     reste). Un virement entièrement affecté ne protège pas une ancienne
- *     reprise d'un locataire déjà payé : elle suit son motif ordinaire ;
+ *     reprise d'un locataire déjà payé, ni celle d'un tiers (cas R9 : le tiers
+ *     perd ce crédit) : elle suit son motif ordinaire ;
+ *   - exception (décision du 17/12/2026 « Motif à part », relecture R20 cas
+ *     R2) : si la seule raison est la reprise d'un tiers et que le locataire
+ *     de la ligne reçoit lui-même le reste avant et après la suppression,
+ *     la ligne est « RESTE_REVENDIQUE », supprimable après une confirmation
+ *     propre (seul son solde change, le tiers garde sa reprise) ;
  *   - le virement existe, et la suppression ne fait pas réapparaître un
  *     paiement manuel jusque-là écarté comme écho du virement.
  *
@@ -141,8 +147,10 @@ type TxState = {
   credited: number;
   contrib: Map<string, number>;
   flows: Set<string>;
-  /** Locataires qui reçoivent une part non affectée du virement (règle fine du 17/12/2026). */
-  unallocatedTo: Set<string>;
+  /** Locataires comptés qui reçoivent le reste non affecté (surplus implicite d'un seul bénéficiaire). */
+  implicitTo: Set<string>;
+  /** Locataires dont une reprise créditrice non rapprochée revendique le reste d'un virement non entièrement affecté. */
+  claimTo: Set<string>;
 };
 
 function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string>): TxState | null {
@@ -169,15 +177,16 @@ function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string
 
   // Part non affectée : surplus implicite d'un seul bénéficiaire compté, ou reprise
   // créditrice non rapprochée qui revendique le reste d'un virement non entièrement affecté.
-  const unallocatedTo = new Set<string>();
+  const implicitTo = new Set<string>();
+  const claimTo = new Set<string>();
   const remainder = unallocatedAmount(share);
   if (remainder > 0) {
     for (const tenantId of flows) {
-      if (toCents(contrib.get(tenantId) ?? 0) > toCents(share.byTenant.get(tenantId) ?? 0)) unallocatedTo.add(tenantId);
+      if (toCents(contrib.get(tenantId) ?? 0) > toCents(share.byTenant.get(tenantId) ?? 0)) implicitTo.add(tenantId);
     }
-    for (const a of txAdjs) if (!a.isReconciled && a.amount < 0) unallocatedTo.add(a.tenantId);
+    for (const a of txAdjs) if (!a.isReconciled && a.amount < 0) claimTo.add(a.tenantId);
   }
-  return { credited: credited / 100, contrib, flows, unallocatedTo };
+  return { credited: credited / 100, contrib, flows, implicitTo, claimTo };
 }
 
 function balanceCalculator(data: OverpaymentEffectData) {
@@ -295,19 +304,25 @@ export function evaluateOverpaymentLines(
     const tx = data.transactions.get(line.transactionId)!;
     const lost = after.credited < Math.min(tx.amount, before.credited) - EPS;
     // Crédit désigné (relecture R17, cas S1 et S8 ; règle fine du 17/12/2026) : un autre
-    // locataire reçoit une part non affectée du virement, avant ou après la suppression,
-    // ou sa part change (son solde changerait) : jamais de report silencieux.
-    let otherChanged = false;
-    for (const tenantId of new Set([...before.unallocatedTo, ...after.unallocatedTo])) {
-      if (tenantId !== line.tenantId) otherChanged = true;
-    }
+    // locataire reçoit le reste non affecté (surplus implicite), avant ou après la
+    // suppression, ou sa part change (son solde changerait) : jamais de report silencieux.
+    const others = (set: Set<string>) => [...set].some((tenantId) => tenantId !== line.tenantId);
+    let otherChanged = others(before.implicitTo) || others(after.implicitTo);
     for (const tenantId of new Set([...before.contrib.keys(), ...after.contrib.keys()])) {
       if (tenantId === line.tenantId) continue;
       if (toCents(after.contrib.get(tenantId) ?? 0) !== toCents(before.contrib.get(tenantId) ?? 0)) otherChanged = true;
     }
+    // Un autre locataire revendique le reste par sa propre reprise non rapprochée.
+    const otherClaims = others(before.claimTo) || others(after.claimTo);
+    // Le locataire de la ligne reçoit lui-même le reste, avant et après : la suppression
+    // ne tranche rien entre lui et l'autre locataire (décision du 17/12/2026 « Motif à
+    // part », relecture R20 cas R2) — supprimable après une confirmation propre.
+    const lineKeepsRemainder = before.implicitTo.has(line.tenantId) && after.implicitTo.has(line.tenantId);
 
     if (lost) refuse("CREDIT_REEL");
     else if (otherChanged) refuse("AUTRE_LOCATAIRE");
+    else if (otherClaims && (!lineKeepsRemainder || Math.abs(echo) > EPS)) refuse("AUTRE_LOCATAIRE");
+    else if (otherClaims) refuse("RESTE_REVENDIQUE");
     else if (Math.abs(echo) > EPS) refuse("PAIEMENT_LIE");
     else {
       const status = Math.abs(rawAfter - rawBefore) > EPS ? "DOUBLON" : "SANS_EFFET";

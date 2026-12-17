@@ -24,6 +24,7 @@ import {
   formatOverpaymentRefusals,
   OVERPAYMENT_CONFIRMABLE_STATUSES,
   OVERPAYMENT_CONFIRMATION_RISKS,
+  OVERPAYMENT_CONFIRMATION_EXPLANATIONS,
   OVERPAYMENT_CONFIRMATION_RISKS_GROUP,
   OVERPAYMENT_EFFECT_LABELS,
   type OverpaymentConfirmableStatus,
@@ -84,6 +85,7 @@ const PREVIEW_EXCLUDED = 5;
 const CONFIRMABLE_TITLES: Record<OverpaymentConfirmableStatus, [string, string]> = {
   VIREMENT_INTROUVABLE: ["Virement introuvable", "Virements introuvables"],
   PAIEMENT_LIE: ["Paiement manuel lié", "Paiements manuels liés"],
+  RESTE_REVENDIQUE: ["Reste revendiqué par un autre locataire", "Restes revendiqués par un autre locataire"],
 };
 
 const plural = (n: number, singular: string, pluralForm: string) => (n > 1 ? pluralForm : singular);
@@ -207,6 +209,7 @@ export function CleanupGroupCard({
       description: (
         <div className="space-y-2 text-sm">
           <p className="font-medium text-danger">Risque : {OVERPAYMENT_CONFIRMATION_RISKS[reason]}.</p>
+          {OVERPAYMENT_CONFIRMATION_EXPLANATIONS[reason] && <p>{OVERPAYMENT_CONFIRMATION_EXPLANATIONS[reason]}</p>}
           <p>
             {a.tenantName}, {a.formattedDueDate}, crédit retiré {formatCurrency(Math.abs(a.amount))} : solde{" "}
             {formatCurrency(a.balanceBefore)} → {formatCurrency(a.balanceAfter)}.
@@ -244,10 +247,13 @@ export function CleanupGroupCard({
     const excludedShown = preview.excluded.slice(0, PREVIEW_EXCLUDED);
     const nExcluded = preview.excluded.length;
     const ok = await confirm({
-      title: `Supprimer ${n} ${plural(n, "ligne", "lignes")} « ${CONFIRMABLE_TITLES[reason][1]} » de « ${societyName} » ?`,
+      title: `Supprimer ${n} ${plural(n, "ligne", "lignes")} « ${CONFIRMABLE_TITLES[reason][n > 1 ? 1 : 0]} » de « ${societyName} » ?`,
       description: (
         <div className="space-y-2 text-sm">
-          <p className="font-medium text-danger">Risque : {OVERPAYMENT_CONFIRMATION_RISKS_GROUP[reason]}.</p>
+          <p className="font-medium text-danger">
+            Risque : {n > 1 ? OVERPAYMENT_CONFIRMATION_RISKS_GROUP[reason] : OVERPAYMENT_CONFIRMATION_RISKS[reason]}.
+          </p>
+          {OVERPAYMENT_CONFIRMATION_EXPLANATIONS[reason] && <p>{OVERPAYMENT_CONFIRMATION_EXPLANATIONS[reason]}</p>}
           <p>
             Crédit total retiré : <span className="font-medium">{formatCurrency(preview.totalCredit)}</span>, sur{" "}
             {nTenants} {plural(nTenants, "locataire", "locataires")}. Solde de chaque locataire avant et après la

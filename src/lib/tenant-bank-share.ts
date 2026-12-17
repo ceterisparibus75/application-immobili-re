@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { toCents } from "@/lib/money-cents";
 
 /**
  * Part d'un virement bancaire revenant à chaque locataire (règle du 17/12/2026,
@@ -41,15 +42,9 @@ export type BankTransactionShare = {
   byTenant: Map<string, number>;
 };
 
-/**
- * Calcul en centimes entiers (relecture R19) : chaque montant est arrondi au
- * centime avant d'être additionné, si bien que le résultat ne dépend ni de
- * l'ordre des additions ni de l'imprécision du flottant. Pour des montants au
- * centime (cas normal), le résultat est identique à l'ancien arrondi final.
- */
-export function toCents(value: number): number {
-  return Math.round(value * 100);
-}
+// Calcul en centimes entiers (règle unique des soldes, `money-cents.ts`) : chaque
+// montant est arrondi au centime avant d'être additionné.
+export { toCents };
 
 export function computeBankTransactionShares(
   transactions: ShareTransaction[],
