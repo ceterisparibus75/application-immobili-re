@@ -1,0 +1,69 @@
+name: IndexNow
+
+# Signale à Bing et Yandex (via IndexNow) les URL du sitemap quand le
+# contenu public change sur main, après le déploiement Vercel.
+# La clé est publique par conception : elle est servie à la racine du site
+# dans /ebcd5a7c78464730554259ac1ec99c74.txt
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "src/app/blog/**"
+      - "src/app/aide/**"
+      - "src/app/pricing/**"
+      - "src/app/logiciel-*/**"
+      - "src/app/page.tsx"
+      - "src/app/sitemap.ts"
+      - "src/lib/llms-txt.ts"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: indexnow
+  cancel-in-progress: false
+
+jobs:
+  submit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Attendre le déploiement Vercel
+        run: sleep 180
+
+      - name: Soumettre les URL du sitemap à IndexNow
+        run: |
+          python3 - << 'PYEOF'
+          import json, re, sys, urllib.request, urllib.error
+
+          SITEMAP = "https://www.mygestia.immo/sitemap.xml"
+          KEY = "ebcd5a7c78464730554259ac1ec99c74"
+
+          with urllib.request.urlopen(SITEMAP, timeout=30) as r:
+              xml = r.read().decode("utf-8", "replace")
+          urls = re.findall(r"<loc>([^<]+)</loc>", xml)
+          if not urls:
+              print("Aucune URL dans le sitemap, abandon.")
+              sys.exit(1)
+          print(f"{len(urls)} URL à soumettre.")
+
+          payload = json.dumps({
+              "host": "www.mygestia.immo",
+              "key": KEY,
+              "keyLocation": f"https://www.mygestia.immo/{KEY}.txt",
+              "urlList": urls,
+          }).encode()
+          req = urllib.request.Request(
+              "https://api.indexnow.org/indexnow",
+              data=payload,
+              headers={"Content-Type": "application/json; charset=utf-8"},
+              method="POST",
+          )
+          try:
+              with urllib.request.urlopen(req, timeout=30) as r:
+                  print(f"IndexNow : HTTP {r.status}")
+          except urllib.error.HTTPError as e:
+              print(f"IndexNow : HTTP {e.code} {e.read().decode('utf-8', 'replace')}")
+              sys.exit(1)
+          PYEOF
