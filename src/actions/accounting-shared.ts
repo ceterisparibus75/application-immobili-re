@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
+import { formatCurrency } from "@/lib/utils";
 import { findNonCompliantEntries } from "@/lib/entry-integrity";
 import {
   depreciationLinesInFiscalYearWhere,
@@ -87,10 +88,13 @@ export type GrandLivreRow = {
 };
 
 export type FiscalYearCloseCheck = {
-  key: "drafts" | "outOfYear" | "balance" | "entries" | "reviews" | "lettering" | "letteringBalance" | "depreciation";
+  key: "drafts" | "outOfYear" | "balance" | "entries" | "reviews" | "lettering" | "letteringBalance" | "depreciation"
+    | "depreciationPosting";
   label: string;
   status: "PASS" | "BLOCKING" | "WARNING";
   detail: string;
+  /** Liens vers les éléments à traiter (fiches d'immobilisation…). */
+  links?: Array<{ href: string; label: string }>;
 };
 
 export type FiscalYearCloseChecklist = {
@@ -396,6 +400,23 @@ export async function buildFiscalYearCloseChecklist(
     (invertedPlanOrphans ?? 0) > 0 ? `${invertedPlanOrphans} dotation(s) marquée(s) comptabilisée(s) sans écriture` : null,
   ].filter(Boolean);
 
+  // Décision du 17/12/2026 « Bloquer la clôture » : dotations CALCULÉES de
+  // l'exercice (plans valides, actifs en service) non passées en écriture.
+  // Montant en centimes entiers, regroupé par immobilisation pour les liens.
+  const unpostedByAsset = new Map<string, { name: string; cents: number }>();
+  if (unpostedDepreciations > 0) {
+    const unpostedLines = (await db.fixedAssetDepreciationLine.findMany({
+      where: { status: "PLANNED", fixedAsset: postableAssetWhere, ...depreciationPeriodWhere },
+      select: { amount: true, fixedAsset: { select: { id: true, name: true } } },
+    })) ?? [];
+    for (const line of unpostedLines) {
+      const current = unpostedByAsset.get(line.fixedAsset.id) ?? { name: line.fixedAsset.name, cents: 0 };
+      current.cents += Math.round(line.amount * 100);
+      unpostedByAsset.set(line.fixedAsset.id, current);
+    }
+  }
+  const unpostedCents = [...unpostedByAsset.values()].reduce((sum, asset) => sum + asset.cents, 0);
+
   // Dotations de l'exercice non passées sur un actif sorti : la génération est
   // refusée, la régularisation se fait avec l'expert-comptable. Avertissement.
   // Une sortie enregistrée par le parcours de sortie (16/12/2026) n'en laisse
@@ -546,11 +567,32 @@ export async function buildFiscalYearCloseChecklist(
           ? ` ; ${invertedPlanAssets
               .slice(0, 10)
               .map((asset) => asset.name)
-              .join(", ")}${invertedPlanAssets.length > 10 ? "…" : ""} : ${invertedPlanParts.join(" et ")} — la date de mise en service précède la date d'acquisition, l'application ne génère ni dotation ni sortie pour ce plan. Plan à régulariser : ${SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE} Ces dotations ne bloquent pas la clôture`
+              .join(", ")}${invertedPlanAssets.length > 10 ? "…" : ""} : ${invertedPlanParts.join(" et ")} — plan invalide, la date de mise en service précède la date d'acquisition : la dotation n'est pas calculable et la clôture ne peut donc pas l'exiger ; l'application ne génère ni dotation ni sortie pour ce plan. Marche à suivre : ${SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE}`
           : "")
         + (regularizedDisposals > 0
           ? ` ; ${regularizedDisposals} sortie(s) d'immobilisation enregistrée(s) dans l'application : dotation jusqu'à la sortie comptabilisée`
           : ""),
+      links: invertedPlanDepreciations > 0
+        ? invertedPlanAssets.map((asset) => ({ href: `/comptabilite/immobilisations/${asset.id}`, label: asset.name }))
+        : undefined,
+    },
+    // Décision du 17/12/2026 « Bloquer la clôture » (point ajouté à part).
+    {
+      key: "depreciationPosting",
+      label: "Dotations de l'exercice passées en écriture",
+      status: unpostedDepreciations > 0 ? "BLOCKING" : "PASS",
+      detail: (unpostedDepreciations > 0
+        ? `${unpostedDepreciations} dotation(s) calculée(s) de l'exercice non passée(s) en écriture (${formatCurrency(unpostedCents / 100)}) : générez-les depuis le registre des immobilisations (bouton « Générer ») avant la clôture`
+        : "Toutes les dotations calculées de l'exercice sont passées en écriture")
+        + (invertedPlanAssets.length > 0
+          ? ` ; ${invertedPlanAssets.length} immobilisation(s) au plan invalide (mise en service antérieure à l'acquisition) signalée(s) à part : leur dotation n'est pas calculable, la clôture ne peut donc pas l'exiger (marche à suivre au point « Amortissements postés » et sur la fiche)`
+          : ""),
+      links: unpostedByAsset.size > 0
+        ? [...unpostedByAsset.entries()].map(([id, asset]) => ({
+            href: `/comptabilite/immobilisations/${id}`,
+            label: `${asset.name} (${formatCurrency(asset.cents / 100)})`,
+          }))
+        : undefined,
     },
   ];
 
