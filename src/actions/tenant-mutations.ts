@@ -764,6 +764,10 @@ export async function syncTenantsToContacts(
     // toute la synchronisation (relecture R19).
     let created = 0;
     const linkedMeanwhile: PendingContactOverwrite[] = [];
+    // Toutes les fiches relues après l'erreur d'unicité, qu'elles diffèrent ou
+    // non du nouveau locataire (relecture R21) ; seules celles qui diffèrent
+    // sont annoncées (`linkedMeanwhile`).
+    const relinked = new Set<string>();
     for (const item of toCreate) {
       try {
         await prisma.contact.create({
@@ -775,6 +779,7 @@ export async function syncTenantsToContacts(
         const linked = await prisma.contact.findUnique({ where: { tenantId: item.tenantId } });
         if (!linked) throw error;
         const changes = tenantSyncedFieldChanges(linked, item.data);
+        relinked.add(linked.id);
         if (changes.length > 0) linkedMeanwhile.push({ contactId: linked.id, name: linked.name, fields: changes });
       }
     }
@@ -792,10 +797,9 @@ export async function syncTenantsToContacts(
     let kept = 0;
     // Fiches relues après l'erreur d'unicité : la lecture initiale, antérieure
     // à la fusion, les range aussi sous l'ancien locataire (archivé depuis).
-    // Elles sont déjà annoncées avec les valeurs du nouveau locataire : écartées
-    // de la boucle, sans être comptées (ni remplacées, ni gardées, ni « plus
-    // liées ») — relecture R20.
-    const relinked = new Set(linkedMeanwhile.map((c) => c.contactId));
+    // Écartées de la boucle, sans être comptées (ni remplacées, ni gardées, ni
+    // « plus liées ») ; annoncées une seule fois, avec les valeurs du nouveau
+    // locataire, et seulement si elles en diffèrent (relectures R20 et R21).
     for (const item of divergent) {
       if (relinked.has(item.contact.id)) continue;
       const announced = replaceById.get(item.contact.id);
@@ -811,7 +815,9 @@ export async function syncTenantsToContacts(
           // cette fiche à T, créé sans fiche APRÈS la lecture, entre la lecture
           // et le verrou, la fiche est dite ici « plus liée à un locataire
           // actif » alors qu'elle l'est à T. Rien n'est écrit. Le cas ordinaire
-          // (T sans fiche AU MOMENT de la lecture) passe par `relinked` ci-dessus.
+          // (T sans fiche AU MOMENT de la lecture) : la fiche relue après
+          // l'erreur d'unicité est dans `relinked`, écartée ci-dessus, qu'elle
+          // diffère de T ou non.
           noLongerLinked.push({ contactId: item.contact.id, name: item.contact.name });
         }
       } else if (keepIds.has(item.contact.id)) {
