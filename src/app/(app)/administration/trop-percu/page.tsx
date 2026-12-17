@@ -29,11 +29,14 @@ export default async function TropPercuCleanupPage() {
             Nettoyage « Avoir — trop-perçu sur virement »
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            Reprises de solde créées à tort par l&apos;ancien rapprochement bancaire :
-            elles doublaient le crédit sur la fiche locataire (le virement
-            apparaissait déjà en intégralité en crédit). Depuis le correctif,
-            aucune nouvelle reprise de ce type n&apos;est créée — reste à purger
-            l&apos;historique pour que les soldes affichés redeviennent justes.
+            Reprises de solde créées par l&apos;ancien rapprochement bancaire.
+            Beaucoup doublent le crédit sur la fiche locataire (le surplus du
+            virement y figure déjà) ; d&apos;autres portent seules un crédit réel
+            (virement partagé entre plusieurs locataires, surplus désigné).
+            Chaque ligne indique le solde du locataire avant et après
+            suppression : seules les lignes qui ne font perdre aucun crédit
+            réel peuvent être supprimées, et le contrôle est refait au moment
+            de la suppression. Aucune nouvelle reprise de ce type n&apos;est créée.
           </p>
         </div>
       </div>
@@ -67,15 +70,16 @@ export default async function TropPercuCleanupPage() {
             <CardContent className="py-4 flex items-center justify-between gap-4">
               <div className="text-sm">
                 <span className="font-semibold">{totalRows}</span>{" "}
-                enregistrement{totalRows > 1 ? "s" : ""} fantôme{totalRows > 1 ? "s" : ""}{" "}
+                reprise{totalRows > 1 ? "s" : ""} à examiner{" "}
                 sur <span className="font-semibold">{groups.length}</span>{" "}
-                société{groups.length > 1 ? "s" : ""} — crédit total à retirer :{" "}
+                société{groups.length > 1 ? "s" : ""} — crédit total porté :{" "}
                 <span className="font-semibold">{formatCurrency(totalCredit)}</span>
                 {displayedRows < totalRows && (
                   <p className="mt-1 text-muted-foreground">
-                    {displayedRows} ligne{displayedRows > 1 ? "s" : ""} affichée{displayedRows > 1 ? "s" : ""} sur{" "}
-                    {totalRows} : seules les lignes affichées peuvent être supprimées ; les
-                    suivantes apparaîtront au rechargement de la page.
+                    {displayedRows} {displayedRows > 1 ? "lignes affichées" : "ligne affichée"} sur{" "}
+                    {totalRows} (5 000 au plus par passage) : seules les lignes affichées
+                    peuvent être supprimées ; les suivantes apparaîtront après
+                    suppression des lignes affichées.
                   </p>
                 )}
               </div>
@@ -88,8 +92,9 @@ export default async function TropPercuCleanupPage() {
               societyId={g.societyId}
               societyName={g.societyName}
               count={g.count}
-              totalCredited={g.totalCredited}
               totalCount={g.totalCount}
+              deletableCount={g.deletableCount}
+              deletableCredited={g.deletableCredited}
               adjustments={g.adjustments.map((a) => ({
                 id: a.id,
                 tenantId: a.tenantId,
@@ -99,6 +104,10 @@ export default async function TropPercuCleanupPage() {
                 formattedDueDate: formatDate(a.dueDate),
                 notes: a.notes,
                 reference: a.reference,
+                balanceBefore: a.balanceBefore,
+                balanceAfter: a.balanceAfter,
+                effect: a.effect,
+                deletable: a.deletable,
               }))}
             />
           ))}

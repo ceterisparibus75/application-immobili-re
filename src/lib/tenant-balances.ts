@@ -17,12 +17,43 @@ import { loadBankTransactionShares, tenantShareOfTransaction } from "@/lib/tenan
  * Calcule les soldes de plusieurs locataires en une seule requête optimisée.
  */
 export async function computeTenantBalances(societyId: string, tenantIds: string[]): Promise<Map<string, number>> {
-  if (tenantIds.length === 0) return new Map();
+  return (await computeTenantBalanceContext(societyId, tenantIds)).balances;
+}
+
+type BalanceClient = Pick<typeof prisma, "invoice" | "tenantBalanceAdjustment" | "bankReconciliation" | "bankTransaction">;
+
+/**
+ * Détail du calcul de `computeTenantBalances`, réutilisé pour mesurer l'effet
+ * d'une reprise sur un solde sans tout recalculer (nettoyage des trop-perçus,
+ * A592) :
+ *   - `flowByTenant` : virements comptés au crédit de chaque locataire ;
+ *   - `reconFlowByTenant` : ceux qui le sont par un rapprochement de paiement
+ *     (et non par une reprise rapprochée) ;
+ *   - `txById` : montant et référence de ces virements ;
+ *   - `virementPaymentsByTenantRef` : paiements « virement » non rapprochés,
+ *     sommés par référence (écartés comme échos quand un virement compté porte
+ *     la même référence).
+ * `client` : client Prisma de la transaction appelante (lecture sous verrou).
+ */
+export async function computeTenantBalanceContext(
+  societyId: string,
+  tenantIds: string[],
+  client: BalanceClient = prisma,
+): Promise<{
+  balances: Map<string, number>;
+  flowByTenant: Map<string, Set<string>>;
+  reconFlowByTenant: Map<string, Set<string>>;
+  txById: Map<string, { id: string; amount: number; reference: string | null }>;
+  virementPaymentsByTenantRef: Map<string, Map<string, number>>;
+}> {
+  if (tenantIds.length === 0) {
+    return { balances: new Map(), flowByTenant: new Map(), reconFlowByTenant: new Map(), txById: new Map(), virementPaymentsByTenantRef: new Map() };
+  }
 
   // Chargement batch — invoices (avec payments détaillés pour dédup echo) et
   // adjustments (avec info réconciliation).
-  const [allInvoices, adjustments] = await Promise.all([
-    prisma.invoice.findMany({
+  const [allInvoices, adjustmentsRaw] = await Promise.all([
+    client.invoice.findMany({
       where: {
         societyId,
         tenantId: { in: tenantIds },
@@ -40,7 +71,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
         },
       },
     }),
-    prisma.tenantBalanceAdjustment.findMany({
+    client.tenantBalanceAdjustment.findMany({
       where: { societyId, tenantId: { in: tenantIds } },
       select: {
         tenantId: true,
@@ -50,6 +81,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
       },
     }),
   ]);
+  const adjustments = adjustmentsRaw ?? [];
 
   const invoices = (allInvoices ?? []).filter((inv) => !isNeutralizedCreditNote(inv));
 
@@ -58,7 +90,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
   const invoiceIdToTenantId = new Map(invoices.map((i) => [i.id, i.tenantId]));
   const invoiceIds = invoices.map((i) => i.id);
   const reconciliations = invoiceIds.length > 0
-    ? (await prisma.bankReconciliation.findMany({
+    ? (await client.bankReconciliation.findMany({
         where: { payment: { invoiceId: { in: invoiceIds } } },
         select: {
           paymentId: true,
@@ -77,7 +109,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
   const missingTxIds = [...new Set(reconciledAdjustments.map((a) => a.reconciledBankTransactionId))]
     .filter((id) => !alreadyLoadedTxIds.has(id));
   const extraTx = missingTxIds.length > 0
-    ? (await prisma.bankTransaction.findMany({
+    ? (await client.bankTransaction.findMany({
         where: { id: { in: missingTxIds } },
         select: { id: true, amount: true, reference: true },
       })) ?? []
@@ -89,6 +121,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
   for (const t of extraTx) txById.set(t.id, { ...t, amount: Number(t.amount) });
 
   const flowByTenant = new Map<string, Set<string>>();
+  const reconFlowByTenant = new Map<string, Set<string>>();
   const reconciledPaymentIdsByTenant = new Map<string, Set<string>>();
   const addFlow = (tid: string, txId: string) => {
     if (!txById.has(txId)) return;
@@ -106,13 +139,18 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
     const tid = r.payment.invoiceId ? invoiceIdToTenantId.get(r.payment.invoiceId) : null;
     if (!tid) continue;
     addFlow(tid, r.transaction.id);
+    if (txById.has(r.transaction.id)) {
+      let set = reconFlowByTenant.get(tid);
+      if (!set) { set = new Set(); reconFlowByTenant.set(tid, set); }
+      set.add(r.transaction.id);
+    }
     addReconciledPayment(tid, r.paymentId);
   }
   for (const adj of reconciledAdjustments) addFlow(adj.tenantId, adj.reconciledBankTransactionId);
 
   // Part de chaque virement revenant au locataire (anomalie A02) : jamais le
   // montant total quand le virement est réparti entre plusieurs locataires.
-  const shares = await loadBankTransactionShares([...txById.values()]);
+  const shares = await loadBankTransactionShares([...txById.values()], client);
 
   // Calcul du solde par tenant.
   const balances = new Map<string, number>();
@@ -144,6 +182,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
   }
 
   // ManualPayments non-écho en crédit.
+  const virementPaymentsByTenantRef = new Map<string, Map<string, number>>();
   for (const inv of invoices) {
     const reconciledSet = reconciledPaymentIdsByTenant.get(inv.tenantId);
     const tenantFlowRefs = new Set(
@@ -154,6 +193,11 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
     for (const p of inv.payments ?? []) {
       if (reconciledSet?.has(p.id)) continue;
       const pRef = p.reference?.trim();
+      if (pRef && p.method?.toLowerCase().includes("virement")) {
+        let byRef = virementPaymentsByTenantRef.get(inv.tenantId);
+        if (!byRef) { byRef = new Map(); virementPaymentsByTenantRef.set(inv.tenantId, byRef); }
+        byRef.set(pRef, (byRef.get(pRef) ?? 0) + p.amount);
+      }
       if (
         pRef
         && p.method?.toLowerCase().includes("virement")
@@ -170,7 +214,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
     balances.set(id, Math.round(val * 100) / 100);
   }
 
-  return balances;
+  return { balances, flowByTenant, reconFlowByTenant, txById, virementPaymentsByTenantRef };
 }
 
 /**

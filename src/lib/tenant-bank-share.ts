@@ -90,14 +90,21 @@ export function tenantShareOfTransaction(share: BankTransactionShare, tenantId: 
   return round2(allocated + (soleBeneficiary ? unallocatedAmount(share) : 0));
 }
 
-/** Charge rapprochements et reprises de toutes les transactions données (tous locataires). */
-export async function loadBankTransactionShares(
-  transactions: ShareTransaction[],
-): Promise<Map<string, BankTransactionShare>> {
-  const ids = [...new Set(transactions.map((t) => t.id))];
-  if (ids.length === 0) return new Map();
+type ShareClient = Pick<typeof prisma, "bankReconciliation" | "tenantBalanceAdjustment">;
+
+/**
+ * Charge les données brutes des parts de virement (rapprochements et reprises
+ * rapprochées, tous locataires). Exposé pour recalculer une part sans une
+ * reprise donnée (nettoyage des trop-perçus, A592).
+ */
+export async function loadBankTransactionShareInputs(
+  transactionIds: string[],
+  client: ShareClient = prisma,
+): Promise<{ reconciliations: ShareReconciliation[]; adjustments: Array<ShareAdjustment & { id: string }> }> {
+  const ids = [...new Set(transactionIds)];
+  if (ids.length === 0) return { reconciliations: [], adjustments: [] };
   const [reconciliations, adjustments] = await Promise.all([
-    prisma.bankReconciliation.findMany({
+    client.bankReconciliation.findMany({
       where: { transactionId: { in: ids } },
       select: {
         transactionId: true,
@@ -105,20 +112,30 @@ export async function loadBankTransactionShares(
         payment: { select: { invoice: { select: { tenantId: true } } } },
       },
     }),
-    prisma.tenantBalanceAdjustment.findMany({
+    client.tenantBalanceAdjustment.findMany({
       where: { reconciledBankTransactionId: { in: ids }, isReconciled: true },
-      select: { reconciledBankTransactionId: true, tenantId: true, amount: true },
+      select: { id: true, reconciledBankTransactionId: true, tenantId: true, amount: true },
     }),
   ]);
-  return computeBankTransactionShares(
-    transactions,
-    (reconciliations ?? []).map((r) => ({
+  return {
+    reconciliations: (reconciliations ?? []).map((r) => ({
       transactionId: r.transactionId,
       amount: r.amount,
       tenantId: r.payment?.invoice?.tenantId,
     })),
-    (adjustments ?? [])
+    adjustments: (adjustments ?? [])
       .filter((a): a is typeof a & { reconciledBankTransactionId: string } => Boolean(a.reconciledBankTransactionId))
-      .map((a) => ({ transactionId: a.reconciledBankTransactionId, tenantId: a.tenantId, amount: Number(a.amount) })),
-  );
+      .map((a) => ({ id: a.id, transactionId: a.reconciledBankTransactionId, tenantId: a.tenantId, amount: Number(a.amount) })),
+  };
+}
+
+/** Charge rapprochements et reprises de toutes les transactions données (tous locataires). */
+export async function loadBankTransactionShares(
+  transactions: ShareTransaction[],
+  client: ShareClient = prisma,
+): Promise<Map<string, BankTransactionShare>> {
+  const ids = [...new Set(transactions.map((t) => t.id))];
+  if (ids.length === 0) return new Map();
+  const inputs = await loadBankTransactionShareInputs(ids, client);
+  return computeBankTransactionShares(transactions, inputs.reconciliations, inputs.adjustments);
 }
