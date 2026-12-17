@@ -25,6 +25,7 @@ import type { ContactInvitationStatus } from "@/lib/contact-invitation";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
 import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const ROLES = [
   { value: "LECTURE", label: "Lecture seule" },
@@ -47,6 +48,7 @@ export function InviteContactButton({
   /** État de l'invitation (A165-A166) : « à renvoyer » tant que la messagerie n'a pas accepté le courriel. */
   invitation?: ContactInvitationStatus | null;
 }) {
+  const confirmEndOfPeriod = useConfirm();
   const router = useRouter();
   const isResend = invitation?.state === "TO_SEND" || invitation?.state === "SENT";
   const [open, setOpen] = useState(false);
@@ -55,7 +57,7 @@ export function InviteContactButton({
 
   function handleInvite() {
     startTransition(async () => {
-      const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => inviteContactAsUser(societyId, contactId, role, { acceptEndOfPeriodWarning }));
+      const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => inviteContactAsUser(societyId, contactId, role, { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
       if (!result.success) {
         // Un échec d'envoi laisse le compte rattaché : l'état « à renvoyer » s'affiche.
         toast.error(result.error);

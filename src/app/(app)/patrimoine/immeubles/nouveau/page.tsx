@@ -28,7 +28,8 @@ import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
 import type { AiConfirmLine } from "@/components/ai-confirm-dialog";
 import type { BuildingType, LotType } from "@/generated/prisma/client";
-import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
+import { endOfPeriodConfirmationSeries } from "@/lib/end-of-period-confirm";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 type ExtractedLot = {
   number: string;
@@ -61,6 +62,7 @@ type DuplicateMatch = {
 };
 
 export default function NouvelImmeubleePage() {
+  const confirmEndOfPeriod = useConfirm();
   const router = useRouter();
   const { activeSociety } = useSociety();
   const [isLoading, setIsLoading] = useState(false);
@@ -249,12 +251,14 @@ export default function NouvelImmeubleePage() {
         PARKING: "PARKING", CAVE: "CAVE", TERRASSE: "TERRASSE", ENTREPOT: "ENTREPOT",
       };
       const lotErrors: string[] = [];
+      // Une seule confirmation de fin de période pour toute la série de lots (relecture R17).
+      const runLot = endOfPeriodConfirmationSeries(confirmEndOfPeriod);
       for (let i = 0; i < extractedLots.length; i++) {
         const lot = extractedLots[i];
         const lotType = (lotTypeMap[lot.lotType] ?? "LOCAL_COMMERCIAL") as LotType;
         const area = lot.area && lot.area > 0 ? lot.area : 1;
         const number = lot.number && lot.number.trim() ? lot.number.trim() : String(i + 1);
-        const lotResult = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createLot(activeSociety.id, {
+        const lotResult = await runLot((acceptEndOfPeriodWarning) => createLot(activeSociety.id, {
           buildingId,
           number,
           lotType,

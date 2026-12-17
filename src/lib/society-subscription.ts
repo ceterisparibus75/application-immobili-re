@@ -82,6 +82,24 @@ export async function lockOwnerBilling(
   }
 }
 
+/**
+ * Fiche d'abonnement d'une société prise `FOR NO KEY UPDATE` (rattachement, relecture
+ * R15 M1), sous le `lock_timeout` posé par `lockOwnerBilling` : une attente de plus de
+ * 5 s (webhook en cours sur cette fiche) donne `BillingChangeInProgressError` (message
+ * clair) au lieu de l'erreur brute 55P03 (relecture R17).
+ */
+export async function lockSocietySubscriptionRow(
+  tx: Pick<Prisma.TransactionClient, "$executeRaw">,
+  societyId: string
+): Promise<void> {
+  try {
+    await tx.$executeRaw`SELECT 1 FROM "Subscription" WHERE "societyId" = ${societyId} FOR NO KEY UPDATE`;
+  } catch (error) {
+    if (isLockTimeout(error)) throw new BillingChangeInProgressError();
+    throw error;
+  }
+}
+
 // ─── Réservation « changement d'abonnement en cours » ────────────────────────
 //
 // Un appel Stripe (changement de formule, ouverture d'un paiement) peut durer plusieurs

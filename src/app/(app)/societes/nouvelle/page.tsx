@@ -25,6 +25,7 @@ import Link from "next/link";
 import { checkNumberField, numberOrNull } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 interface SiretResult {
   siret: string;
@@ -39,6 +40,7 @@ interface SiretResult {
 }
 
 export default function NouvelleSocietePage() {
+  const confirmEndOfPeriod = useConfirm();
   const router = useRouter();
   const [isPhysique] = useState(
     () => typeof window !== "undefined" && new URLSearchParams(window.location.search).get("type") === "physique"
@@ -152,7 +154,7 @@ export default function NouvelleSocietePage() {
       fiscalRegime: (physForm.fiscalRegime as "MICRO_FONCIER" | "REEL_FONCIER" | "LMNP_MICRO_BIC" | "LMNP_REEL" | "LMP" | "MEUBLE_TOURISME") || undefined,
       proprietaireId: proprietaireIdParam || undefined,
     },
-      { acceptEndOfPeriodWarning }));
+      { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
     setIsLoading(false);
     if (result.success) {
       setPhysSuccess(true);
@@ -351,7 +353,7 @@ export default function NouvelleSocietePage() {
       signatoryName: data.signatoryName,
       proprietaireId: proprietaireIdParam || undefined,
     },
-      { acceptEndOfPeriodWarning }));
+      { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
 
     setIsLoading(false);
 

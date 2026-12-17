@@ -23,6 +23,8 @@ import {
 } from "lucide-react";
 import { useSociety } from "@/providers/society-provider";
 import { importFromPdf, type ImportResult } from "@/actions/import";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 import { AiConfirmDialog } from "@/components/ai-confirm-dialog";
 import { getBuildings } from "@/actions/building";
 import { getActiveTenants } from "@/actions/tenant-queries";
@@ -57,6 +59,7 @@ import {
 import { checkNumberFields, numberOr } from "@/lib/number-input";
 
 export default function ImportPage() {
+  const confirmEndOfPeriod = useConfirm();
   const router = useRouter();
   const { activeSociety } = useSociety();
   const societyId = activeSociety?.id;
@@ -292,7 +295,10 @@ export default function ImportPage() {
     });
 
     startTransition(async () => {
-      const res = await importFromPdf(societyId, input);
+      const res = await withEndOfPeriodConfirmation(
+        (acceptEndOfPeriodWarning) => importFromPdf(societyId, input, { acceptEndOfPeriodWarning }),
+        confirmEndOfPeriod,
+      );
       if (res.success && res.data) {
         // A209 : bail créé ; l'archivage du PDF est un second résultat, affiché à part.
         setArchive(file ? { status: "pending" } : { status: "none" });
