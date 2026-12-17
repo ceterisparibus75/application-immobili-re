@@ -16,6 +16,8 @@ import { findEnvelopeIdByCustomField, getEnvelopeStatus, parseDocuSignPrivateKey
 import {
   classifyEnvelopeReadError,
   DocuSignConfigError,
+  docuSignFailureNature,
+  docuSignOutageLabel,
   isDefiniteEnvelopeRejection,
   isDocuSignAccessRefused,
   isDocuSignUnavailableError,
@@ -98,7 +100,10 @@ describe("clé privée DocuSign (relecture R18)", () => {
       expect((error as Error).message).not.toContain(raw.slice(0, 40));
       expect(isDefiniteEnvelopeRejection(error)).toBe(true);
       expect(classifyEnvelopeReadError(error)).toBe("general");
-      expect(isDocuSignAccessRefused(error)).toBe(true);
+      // Décision « Troisième libellé » : DocuSign n'a pas été contacté.
+      expect(isDocuSignAccessRefused(error)).toBe(false);
+      expect(docuSignFailureNature(error)).toBe("configuration");
+      expect(docuSignOutageLabel(error)).toBe("Configuration DocuSign absente ou illisible : contactez le support");
     }
     expect(refusedFetch).not.toHaveBeenCalled();
   });

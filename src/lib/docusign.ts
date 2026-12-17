@@ -49,7 +49,7 @@ const INVALID_PRIVATE_KEY_MESSAGE =
  * est accepté par `SignJWT`. Formats acceptés : PEM complet (retours à la
  * ligne réels ou « \n » échappés), base64 seul du DER, ou base64 d'un PEM.
  * Toute clé illisible lève une `DocuSignConfigError` (refus certain à
- * l'envoi, panne générale « accès refusé » à la relecture) ; le message ne
+ * l'envoi, panne générale « configuration » à la relecture) ; le message ne
  * reprend jamais la clé.
  */
 export function parseDocuSignPrivateKey(raw: string, depth = 0): KeyObject {
@@ -72,10 +72,13 @@ export function parseDocuSignPrivateKey(raw: string, depth = 0): KeyObject {
 }
 
 /**
- * Délais maximaux des appels DocuSign (relecture R18) : une connexion qui ne
- * répond plus ne bloque ni la reprise quotidienne ni une action. Délai
- * dépassé = `TimeoutError`, panne générale (résultat indéterminé à l'envoi :
- * la réservation est conservée jusqu'à vérification).
+ * Délais maximaux de CHAQUE appel DocuSign (relecture R18) : un appel qui ne
+ * répond plus échoue au bout de ce délai. Délai dépassé = `TimeoutError`,
+ * panne générale (résultat indéterminé à l'envoi : la réservation est
+ * conservée jusqu'à vérification). Ces délais ne bornent pas à eux seuls une
+ * suite d'appels : la reprise quotidienne a son propre budget et s'arrête
+ * d'appeler DocuSign dès la première coupure (`retryPendingSignatureWork`,
+ * relecture R19).
  */
 export const DOCUSIGN_READ_TIMEOUT_MS = 20_000;
 export const DOCUSIGN_WRITE_TIMEOUT_MS = 120_000;

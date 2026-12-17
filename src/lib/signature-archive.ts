@@ -17,8 +17,9 @@ import {
 } from "@/lib/signature-transitions";
 import {
   classifyEnvelopeReadError,
+  docuSignFailureNature,
   docuSignOutageLabel,
-  isDocuSignAccessRefused,
+  isDocuSignConnectionFailure,
   isDocuSignUnavailableError,
   type EnvelopeReadErrorKind,
 } from "@/lib/docusign-errors";
@@ -45,7 +46,7 @@ export type ArchiveSignedDocumentResult =
   | { status: "archived"; documentId: string }
   | { status: "already"; documentId: string }
   | { status: "skipped"; reason: string }
-  | { status: "error"; error: string };
+  | { status: "error"; error: string; docuSignError?: unknown };
 
 /** Chemin déterministe : un nouvel essai remplace le même fichier (idempotent). */
 export function signedDocumentStoragePath(societyId: string, signatureRequestId: string, documentName: string): string {
@@ -82,8 +83,12 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
 
   const storagePath = signedDocumentStoragePath(request.societyId, request.id, request.documentName);
   let pdf: Buffer;
+  // Relecture R19 : seule une erreur du téléchargement chez DocuSign (pas du
+  // dépôt dans le stockage) peut arrêter les appels DocuSign de la reprise.
+  let downloaded = false;
   try {
     pdf = await downloadSignedDocument(request.envelopeId, "combined");
+    downloaded = true;
     await uploadSocietyStorageFile(storagePath, request.societyId, pdf, "application/pdf");
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
@@ -95,7 +100,7 @@ export async function archiveSignedDocument(signatureRequestId: string): Promise
         signedDocumentAttempts: { increment: 1 },
       },
     });
-    return { status: "error", error: message };
+    return { status: "error", error: message, ...(downloaded ? {} : { docuSignError: error }) };
   }
 
   const lease = request.leaseId
@@ -356,7 +361,7 @@ export type SignatureEnvelopeCheckRequest = {
  * Résultat d'une relecture d'enveloppe (décision du 16/12/2026) :
  * - `read` : statut lu et appliqué s'il fait avancer la demande (`changed`) ;
  * - `released` : enveloppe introuvable confirmée, demande passée FAILED ;
- * - `unavailable` : panne générale (401, 403, 408, 429, 5xx, réseau), rien
+ * - `unavailable` : panne générale (401, 408, 429, 5xx, réseau), rien
  *   n'est compté, la demande reste telle quelle (nouvel essai au passage
  *   suivant) ;
  * - `envelope_error` : autre refus propre à l'enveloppe, compté dans le recul
@@ -522,7 +527,7 @@ export function reportDocuSignOutage(
   lastDocuSignOutageReportAt = now.getTime();
   reportError("signature.docusign.indisponible", error, {
     ...context,
-    nature: isDocuSignAccessRefused(error) ? "acces_refuse" : "sans_reponse",
+    nature: docuSignFailureNature(error),
   });
   return true;
 }
@@ -576,17 +581,19 @@ async function notifyBlockedUncertainSend(
     data: { blockedNoticeSentAt: now },
   });
   if (claimed.count !== 1) return false;
-  const accessRefused = isDocuSignAccessRefused(error);
-  reportError(
-    "signature.envoi-incertain.bloque",
-    new Error(accessRefused ? "Envoi incertain bloqué : DocuSign refuse l'accès" : "Envoi incertain bloqué par une panne de DocuSign"),
-    {
-      signatureRequestId: request.id,
-      unavailableSince: since.toISOString(),
-      nature: accessRefused ? "acces_refuse" : "sans_reponse",
-    }
-  );
-  const advice = accessRefused ? "" : " Vérifiez l'enveloppe directement dans DocuSign ou contactez le support.";
+  const nature = docuSignFailureNature(error);
+  const reportText = {
+    configuration: "Envoi incertain bloqué : configuration DocuSign absente ou illisible",
+    acces_refuse: "Envoi incertain bloqué : DocuSign refuse l'accès",
+    sans_reponse: "Envoi incertain bloqué par une panne de DocuSign",
+  }[nature];
+  reportError("signature.envoi-incertain.bloque", new Error(reportText), {
+    signatureRequestId: request.id,
+    unavailableSince: since.toISOString(),
+    nature,
+  });
+  // Les libellés de refus et de configuration invitent déjà à contacter le support.
+  const advice = nature === "sans_reponse" ? " Vérifiez l'enveloppe directement dans DocuSign ou contactez le support." : "";
   await notifySignatureManagers(request, {
     title: "Envoi en signature bloqué",
     message: `L'envoi de « ${request.documentName} » à DocuSign n'a pas pu être vérifié depuis le ${since.toLocaleDateString("fr-FR")}. ${docuSignOutageLabel(error)}. Le document reste bloqué pour éviter un double envoi.${advice}`,
@@ -658,20 +665,7 @@ export async function checkSignatureEnvelope(
       // Bouton ou renvoi : la reprise quotidienne fait son propre signalement.
       reportDocuSignOutage(read.error, { signatureRequestId: request.id, source: "manuel" }, now);
     }
-    // Décision du 17/12/2026 : début de la panne noté une fois (premier échec
-    // général depuis la dernière réponse de DocuSign).
-    const since = request.statusUnavailableSince ?? now;
-    if (!request.statusUnavailableSince) {
-      await prisma.signatureRequest.updateMany({
-        where: { id: request.id, status: request.status, envelopeId: request.envelopeId, statusUnavailableSince: null },
-        data: options.countFailure ? { updatedAt: now, statusUnavailableSince: now } : { statusUnavailableSince: now },
-      });
-    } else if (options.countFailure) {
-      await prisma.signatureRequest.updateMany({
-        where: { id: request.id, status: request.status, envelopeId: request.envelopeId },
-        data: { updatedAt: now },
-      });
-    }
+    const since = await recordEnvelopeOutage(request, now, options);
     return { kind: "unavailable", error: read.error, since };
   }
   if (read.kind !== "read") {
@@ -706,6 +700,47 @@ export async function checkSignatureEnvelope(
   }
   return { kind: "read", next, changed };
 }
+
+/**
+ * Décision du 17/12/2026 : début de la panne générale noté une fois (premier
+ * échec général depuis la dernière réponse de DocuSign). Avec `countFailure`
+ * (reprise), la demande est datée pour laisser passer les suivantes. Partagé
+ * par la relecture et par la reprise arrêtée après une coupure (relecture
+ * R19). Retourne le début de la panne en cours.
+ */
+async function recordEnvelopeOutage(
+  request: SignatureEnvelopeCheckRequest,
+  now: Date,
+  options: { countFailure: boolean }
+): Promise<Date> {
+  const since = request.statusUnavailableSince ?? now;
+  if (!request.statusUnavailableSince) {
+    await prisma.signatureRequest.updateMany({
+      where: { id: request.id, status: request.status, envelopeId: request.envelopeId, statusUnavailableSince: null },
+      data: options.countFailure ? { updatedAt: now, statusUnavailableSince: now } : { statusUnavailableSince: now },
+    });
+  } else if (options.countFailure) {
+    await prisma.signatureRequest.updateMany({
+      where: { id: request.id, status: request.status, envelopeId: request.envelopeId },
+      data: { updatedAt: now },
+    });
+  }
+  return since;
+}
+
+/**
+ * Relecture R19 : budget de temps de la reprise quotidienne (tâche
+ * `lease-alerts`, durée maximale par défaut de la fonction : 300 s). Aucun
+ * nouvel appel à DocuSign n'est lancé après `SIGNATURE_RETRY_BUDGET_MS`
+ * (l'appel en cours tient dans ses délais : 20 s pour le jeton et chaque
+ * lecture) ; les archivages de PDF signés, qui passent en premier et peuvent
+ * durer 120 s chacun, ne sont plus lancés après
+ * `SIGNATURE_ARCHIVE_PHASE_BUDGET_MS`, pour laisser le temps aux envois
+ * incertains et à l'avis « Envoi en signature bloqué ». Les demandes non
+ * traitées passent au passage suivant (compteur `skipped`).
+ */
+export const SIGNATURE_RETRY_BUDGET_MS = 200_000;
+export const SIGNATURE_ARCHIVE_PHASE_BUDGET_MS = 30_000;
 
 /**
  * A558 : enregistre un échec de lecture propre à l'enveloppe (jamais une
@@ -770,7 +805,23 @@ const ENVELOPE_CHECK_SELECT = {
  *   l'enveloppe (A558) ; une panne générale ne compte pas ;
  * - enveloppe introuvable confirmée → demande débloquée (FAILED).
  */
-export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
+export async function retryPendingSignatureWork(
+  now = new Date(),
+  limit = 20,
+  options: { clock?: () => number } = {}
+) {
+  // Relecture R19 : budget de temps (horloge réelle, `now` pouvant être une
+  // date de référence) et arrêt des appels à DocuSign dès la première coupure
+  // (délai dépassé, réseau, configuration ou jeton refusés) : les envois
+  // incertains restants sont alors traités comme en panne, sans appel.
+  const clock = options.clock ?? Date.now;
+  const startedAt = clock();
+  const pass: { halted: { error: unknown } | null } = { halted: null };
+  const callAllowed = (budgetMs = SIGNATURE_RETRY_BUDGET_MS) =>
+    pass.halted === null && clock() - startedAt < budgetMs;
+  const noteFailure = (error: unknown) => {
+    if (pass.halted === null && isDocuSignConnectionFailure(error)) pass.halted = { error };
+  };
   const summary = {
     archived: 0,
     archiveErrors: 0,
@@ -784,6 +835,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     statusAbandoned: 0,
     released: 0,
     repaired: 0,
+    skipped: 0,
   };
 
   const toArchive = await prisma.signatureRequest.findMany({
@@ -798,9 +850,16 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     take: limit,
   });
   for (const { id } of toArchive) {
+    if (!callAllowed(SIGNATURE_ARCHIVE_PHASE_BUDGET_MS)) {
+      summary.skipped++;
+      continue;
+    }
     const result = await archiveSignedDocument(id);
     if (result.status === "archived") summary.archived++;
-    if (result.status === "error") summary.archiveErrors++;
+    if (result.status === "error") {
+      summary.archiveErrors++;
+      if (result.docuSignError !== undefined) noteFailure(result.docuSignError);
+    }
   }
 
   const outage: { first: { error: unknown } | null } = { first: null };
@@ -813,6 +872,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     if (check.kind === "unavailable") {
       summary.statusUnavailable++;
       outage.first ??= { error: check.error };
+      noteFailure(check.error);
       console.error("[retryPendingSignatureWork] DocuSign indisponible", request.id, check.error);
       if (await notifyBlockedUncertainSend(request, check.since, now, check.error)) summary.blockedNotified++;
       return;
@@ -851,7 +911,21 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     for (const request of Array.isArray(attachedUnsent) ? attachedUnsent : []) {
       if (!request.envelopeId) continue;
       try {
-        await checkAndCount({ ...request, envelopeId: request.envelopeId }, () => {
+        const attached = { ...request, envelopeId: request.envelopeId };
+        if (!callAllowed()) {
+          if (pass.halted) {
+            // Coupure constatée plus tôt dans le passage : même effet qu'une
+            // panne générale pour cette demande, sans appel.
+            summary.statusUnavailable++;
+            outage.first ??= { error: pass.halted.error };
+            const since = await recordEnvelopeOutage(attached, now, { countFailure: true });
+            if (await notifyBlockedUncertainSend(attached, since, now, pass.halted.error)) summary.blockedNotified++;
+          } else {
+            summary.skipped++;
+          }
+          continue;
+        }
+        await checkAndCount(attached, () => {
           summary.repaired++;
         });
       } catch (error) {
@@ -896,6 +970,21 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
     ...(Array.isArray(recentFailed) ? recentFailed : []),
   ];
   for (const request of unattached) {
+    if (!callAllowed()) {
+      if (pass.halted && request.status === "CREATING") {
+        summary.statusUnavailable++;
+        outage.first ??= { error: pass.halted.error };
+        try {
+          await touchUnattachedAttempt(request, now);
+          if (await recordUnattachedOutage(request, now, pass.halted.error)) summary.blockedNotified++;
+        } catch (recordError) {
+          console.error("[retryPendingSignatureWork] panne non enregistrée", request.id, recordError);
+        }
+      } else {
+        summary.skipped++;
+      }
+      continue;
+    }
     try {
       const envelopeId = await reconcileUnattachedSignatureRequest(request);
       if (envelopeId) {
@@ -914,6 +1003,7 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
         reportError("signature.reprise.rattachement", error, { signatureRequestId: request.id });
         continue;
       }
+      noteFailure(error);
       // Relecture R15 : envoi incertain sans enveloppe (CREATING) et panne
       // générale de DocuSign → même règle que l'envoi incertain doté d'une
       // enveloppe (décision du 17/12/2026).
@@ -951,6 +1041,10 @@ export async function retryPendingSignatureWork(now = new Date(), limit = 20) {
   });
   for (const request of Array.isArray(stalePending) ? stalePending : []) {
     if (!request.envelopeId) continue;
+    if (!callAllowed()) {
+      summary.skipped++;
+      continue;
+    }
     try {
       await checkAndCount({ ...request, envelopeId: request.envelopeId }, () => {
         summary.statusChecked++;

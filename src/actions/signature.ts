@@ -39,9 +39,9 @@ import {
   reconcileUnattachedSignatureRequest,
 } from "@/lib/signature-archive";
 import {
-  DOCUSIGN_ACCESS_REFUSED_LABEL,
+  docuSignFailureNature,
+  docuSignOutageLabel,
   isDefiniteEnvelopeRejection,
-  isDocuSignAccessRefused,
   isDocuSignUnavailableError,
 } from "@/lib/docusign-errors";
 import type { Prisma, SignatureDocumentType } from "@/generated/prisma/client";
@@ -107,6 +107,14 @@ type SignatureReservation =
 const DOCUMENT_DELETED_MESSAGE =
   "Ce document a été placé dans la corbeille : il ne peut pas être envoyé à la signature. Aucune enveloppe n'a été créée.";
 
+/**
+ * Échec de la relecture d'un envoi incertain juste avant la réservation :
+ * refus de lire l'enveloppe (« 403 par enveloppe »), ou panne générale qui
+ * n'est pas une absence de réponse (accès refusé, configuration absente ou
+ * illisible), avec son libellé visible.
+ */
+type PriorReadFailure = { kind: "envelope" } | { kind: "refused"; label: string } | null;
+
 function existingSignatureMessage(
   existing: {
     signerName: string;
@@ -114,13 +122,18 @@ function existingSignatureMessage(
     status: string;
     envelopeId: string | null;
   },
-  accessRefused = false
+  readFailure: PriorReadFailure = null
 ): string {
   const date = existing.createdAt.toLocaleDateString("fr-FR");
   if ((existing.status === "CREATING" || existing.status === "FAILED") && existing.envelopeId) {
-    // Décision « Deux libellés » : refus d'accès ou panne, même blocage.
-    if (accessRefused) {
-      return `L'envoi précédent de ce document (pour ${existing.signerName}, le ${date}) n'a pas pu être vérifié : ${DOCUSIGN_ACCESS_REFUSED_LABEL}. Aucune nouvelle enveloppe n'a été créée ; le document reste bloqué pour éviter un double envoi.`;
+    // Décision « 403 par enveloppe » : DocuSign a répondu, mais refuse la
+    // lecture de cette enveloppe ; elle existe, le renvoi reste bloqué.
+    if (readFailure?.kind === "envelope") {
+      return `L'envoi précédent de ce document (pour ${existing.signerName}, le ${date}) n'a pas pu être vérifié : DocuSign refuse la lecture de son enveloppe. Aucune nouvelle enveloppe n'a été créée ; le document reste bloqué pour éviter un double envoi. Vérifiez l'enveloppe directement dans DocuSign ou contactez le support.`;
+    }
+    // Décisions « Deux libellés » et « Troisième libellé » : même blocage.
+    if (readFailure?.kind === "refused") {
+      return `L'envoi précédent de ce document (pour ${existing.signerName}, le ${date}) n'a pas pu être vérifié : ${readFailure.label}. Aucune nouvelle enveloppe n'a été créée ; le document reste bloqué pour éviter un double envoi.`;
     }
     return `L'envoi précédent de ce document (pour ${existing.signerName}, le ${date}) n'a pas pu être vérifié : DocuSign ne répond pas pour le moment. Aucune nouvelle enveloppe n'a été créée ; la vérification sera refaite automatiquement chaque jour (ou par « Vérifier auprès de DocuSign » sur le bail), puis le document pourra être renvoyé si nécessaire.`;
   }
@@ -168,7 +181,7 @@ function currentLeaseFilePath(
  */
 async function reserveSignatureRequest(
   data: Omit<Prisma.SignatureRequestUncheckedCreateInput, "status" | "envelopeId" | "tenantId">,
-  options: { expectedLeaseFilePath?: string | null; accessRefused?: boolean } = {}
+  options: { expectedLeaseFilePath?: string | null; readFailure?: PriorReadFailure } = {}
 ): Promise<SignatureReservation> {
   const keys = [...new Set([data.leaseId, data.documentId].filter((k): k is string => Boolean(k)))];
 
@@ -196,7 +209,7 @@ async function reserveSignatureRequest(
         return {
           kind: "existing",
           id: existing.id,
-          message: existingSignatureMessage(existing, options.accessRefused),
+          message: existingSignatureMessage(existing, options.readFailure ?? null),
           unconfirmed: existing.status === "CREATING" && !existing.envelopeId ? { createdAt: existing.createdAt } : null,
         };
       }
@@ -271,11 +284,10 @@ const SEND_UNCONFIRMED_MESSAGE =
 const PRIOR_SEND_CHECK_FAILED_MESSAGE =
   "Impossible de vérifier auprès de DocuSign qu'un envoi précédent de ce document n'a pas abouti : aucune enveloppe n'a été créée. Réessayez dans quelques minutes.";
 
-const PRIOR_SEND_ACCESS_REFUSED_MESSAGE = `Impossible de vérifier qu'un envoi précédent de ce document n'a pas abouti : ${DOCUSIGN_ACCESS_REFUSED_LABEL}. Aucune enveloppe n'a été créée.`;
-
-/** Décision « Deux libellés » : message d'échec de la vérification préalable. */
+/** Décisions « Deux libellés » et « Troisième libellé » : échec de la vérification préalable. */
 function priorSendCheckFailedMessage(error: unknown): string {
-  return isDocuSignAccessRefused(error) ? PRIOR_SEND_ACCESS_REFUSED_MESSAGE : PRIOR_SEND_CHECK_FAILED_MESSAGE;
+  if (docuSignFailureNature(error) === "sans_reponse") return PRIOR_SEND_CHECK_FAILED_MESSAGE;
+  return `Impossible de vérifier qu'un envoi précédent de ce document n'a pas abouti : ${docuSignOutageLabel(error)}. Aucune enveloppe n'a été créée.`;
 }
 
 const UNCONFIRMED_DOCUMENT_MESSAGE =
@@ -327,12 +339,15 @@ async function handleEnvelopeSendError(signatureRequestId: string, error: unknow
  * existe malgré tout (échecs antérieurs à cette correction, ou recherche
  * précédente trop précoce) : la réservation voit alors la demande en cours.
  * Lève une exception si DocuSign ne répond pas (l'appelant refuse l'envoi).
- * `accessRefused` : une relecture a échoué parce que DocuSign refuse l'accès
- * de l'application (décision « Deux libellés », message de la réservation).
+ * `readFailure` : une relecture a échoué parce que DocuSign refuse l'accès de
+ * l'application ou que sa configuration est absente ou illisible (`refused`,
+ * décisions « Deux libellés » et « Troisième libellé »), ou parce qu'il
+ * refuse la lecture de l'enveloppe (`envelope`, décision « 403 par
+ * enveloppe ») — message de la réservation.
  */
-async function reconcilePriorFailedRequests(societyId: string, keys: string[]): Promise<{ accessRefused: boolean }> {
-  let accessRefused = false;
-  if (keys.length === 0) return { accessRefused };
+async function reconcilePriorFailedRequests(societyId: string, keys: string[]): Promise<{ readFailure: PriorReadFailure }> {
+  let readFailure: PriorReadFailure = null;
+  if (keys.length === 0) return { readFailure };
   // A557, décision du 16/12/2026 (« Interroger DocuSign ») : demandes dotées
   // d'une enveloppe mais restées CREATING / FAILED, lues chez DocuSign et
   // portées à leur vrai statut. DocuSign indisponible : rien ne change, la
@@ -362,7 +377,10 @@ async function reconcilePriorFailedRequests(societyId: string, keys: string[]): 
     if (check.kind === "read" && check.changed && check.next === "COMPLETED") {
       await archiveSignedDocument(request.id);
     }
-    if (check.kind === "unavailable" && isDocuSignAccessRefused(check.error)) accessRefused = true;
+    if (check.kind === "unavailable" && docuSignFailureNature(check.error) !== "sans_reponse") {
+      readFailure = { kind: "refused", label: docuSignOutageLabel(check.error) };
+    }
+    if (check.kind === "envelope_error" && readFailure === null) readFailure = { kind: "envelope" };
   }
   const failed = await prisma.signatureRequest.findMany({
     where: {
@@ -379,7 +397,7 @@ async function reconcilePriorFailedRequests(societyId: string, keys: string[]): 
   for (const request of Array.isArray(failed) ? failed : []) {
     await reconcileUnattachedSignatureRequest(request);
   }
-  return { accessRefused };
+  return { readFailure };
 }
 
 // ── Creer une demande de signature ────────────────────────────────
@@ -419,7 +437,7 @@ export async function createSignatureRequest(
     const clientUserId = embedded ? randomUUID() : undefined;
 
     // 0. Envoi précédent perdu ? (A432)
-    let prior: { accessRefused: boolean };
+    let prior: { readFailure: PriorReadFailure };
     try {
       prior = await reconcilePriorFailedRequests(societyId, documentId ? [documentId] : []);
     } catch (error) {
@@ -439,7 +457,7 @@ export async function createSignatureRequest(
         signerClientId: clientUserId,
         subject,
         message,
-      }, { accessRefused: prior.accessRefused });
+      }, { readFailure: prior.readFailure });
     let reservation = await reserve();
     if (reservation.kind === "deleted") return { success: false, error: DOCUMENT_DELETED_MESSAGE };
     if (reservation.kind === "existing" && reservation.unconfirmed) {
@@ -590,7 +608,7 @@ export async function createSignatureRequestFromUrl(
 
     // Envoi précédent perdu ? (A432) — avant le téléchargement.
     const keys = [...new Set([input.leaseId, input.documentId].filter((k): k is string => Boolean(k)))];
-    let prior: { accessRefused: boolean };
+    let prior: { readFailure: PriorReadFailure };
     try {
       prior = await reconcilePriorFailedRequests(societyId, keys);
     } catch (error) {
@@ -619,8 +637,8 @@ export async function createSignatureRequestFromUrl(
         message: input.message,
       },
       leaseCurrentPath
-        ? { expectedLeaseFilePath: leaseCurrentPath, accessRefused: prior.accessRefused }
-        : { accessRefused: prior.accessRefused }
+        ? { expectedLeaseFilePath: leaseCurrentPath, readFailure: prior.readFailure }
+        : { readFailure: prior.readFailure }
     );
     if (reservation.kind === "existing") {
       return { success: true, data: { id: reservation.id, alreadyPending: true, message: reservation.message } };
@@ -799,7 +817,11 @@ export async function cancelSignatureRequest(
 const SYNC_UNAVAILABLE_MESSAGE =
   "DocuSign ne répond pas pour le moment : rien n'a changé, la demande reste bloquante et sera vérifiée de nouveau automatiquement. Réessayez plus tard.";
 
-const SYNC_ACCESS_REFUSED_MESSAGE = `${DOCUSIGN_ACCESS_REFUSED_LABEL}. Rien n'a changé : la demande reste bloquante.`;
+/** Décisions « Deux libellés » et « Troisième libellé » : réponse du bouton en panne générale. */
+function syncUnavailableMessage(error: unknown): string {
+  if (docuSignFailureNature(error) === "sans_reponse") return SYNC_UNAVAILABLE_MESSAGE;
+  return `${docuSignOutageLabel(error)}. Rien n'a changé : la demande reste bloquante.`;
+}
 
 const SYNC_REFUSED_MESSAGE =
   "DocuSign a refusé la lecture de cette enveloppe : rien n'a changé. Réessayez plus tard ; si le refus persiste, contactez le support.";
@@ -861,7 +883,7 @@ export async function syncSignatureStatus(
       console.error("[syncSignatureStatus] DocuSign indisponible", check.error);
       return {
         success: false,
-        error: isDocuSignAccessRefused(check.error) ? SYNC_ACCESS_REFUSED_MESSAGE : SYNC_UNAVAILABLE_MESSAGE,
+        error: syncUnavailableMessage(check.error),
       };
     }
     if (check.kind === "envelope_error") {
@@ -889,8 +911,7 @@ export async function syncSignatureStatus(
     console.error("[syncSignatureStatus]", error);
     // Recherche d'un envoi sans enveloppe en échec : même libellé que la
     // relecture (décision « Deux libellés »).
-    if (isDocuSignAccessRefused(error)) return { success: false, error: SYNC_ACCESS_REFUSED_MESSAGE };
-    if (isDocuSignUnavailableError(error)) return { success: false, error: SYNC_UNAVAILABLE_MESSAGE };
+    if (isDocuSignUnavailableError(error)) return { success: false, error: syncUnavailableMessage(error) };
     return { success: false, error: "Erreur lors de la synchronisation" };
   }
 }
