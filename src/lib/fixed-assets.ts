@@ -197,12 +197,27 @@ export function isServiceStartBeforeAcquisition(input: { acquisitionDate: Date; 
   return utcDayValue(input.serviceStartDate) < utcDayValue(input.acquisitionDate);
 }
 
+/**
+ * Explication commune des messages de chronologie (décision du 16/12/2026
+ * « Message explicatif ») : ce que sont les deux dates, ce qu'il faut faire,
+ * et un exemple. Le refus strict reste en place.
+ */
+export const SERVICE_START_BEFORE_ACQUISITION_EXPLANATION =
+  "La date de mise en service est la date de réception ou de transfert du bien (procès-verbal de réception) ; " +
+  "la date d'acquisition, souvent préremplie depuis la facture, peut lui être postérieure. " +
+  "Pour enregistrer le plan, corrigez l'une des deux dates. Exemple : des travaux réceptionnés le 15/11 et facturés le 10/12 " +
+  "donnent une acquisition préremplie au 10/12, après la mise en service du 15/11 : indiquez la date d'acquisition réelle " +
+  "(le 15/11 si le bien vous a été transféré à la réception), ou reportez la mise en service au 10/12.";
+
 export const SERVICE_START_BEFORE_ACQUISITION_MESSAGE =
-  "La date de mise en service ne peut pas précéder la date d'acquisition : aucune dotation ne porte sur une période antérieure à l'acquisition.";
+  "La date de mise en service ne peut pas précéder la date d'acquisition : aucune dotation ne porte sur une période antérieure à l'acquisition. " +
+  SERVICE_START_BEFORE_ACQUISITION_EXPLANATION;
 
 /** Message des plans déjà enregistrés avec une mise en service antérieure à l'acquisition (A554). */
 export const SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE =
-  "La date de mise en service de cette immobilisation précède la date d'acquisition : son plan ferait porter des dotations sur une période antérieure à l'acquisition. Aucune dotation ni sortie n'est générée par l'application pour ce plan : régularisez-le avec l'expert-comptable.";
+  "La date de mise en service de cette immobilisation précède la date d'acquisition : son plan ferait porter des dotations sur une période antérieure à l'acquisition, aucune dotation ni sortie n'est donc générée par l'application. " +
+  SERVICE_START_BEFORE_ACQUISITION_EXPLANATION +
+  " Les dates d'une immobilisation déjà enregistrée ne se modifient pas dans l'application : faites la correction avec l'expert-comptable.";
 
 /**
  * Dotation annuelle indicative du formulaire (audit A555, 16/12/2026) :
