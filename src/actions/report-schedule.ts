@@ -214,6 +214,11 @@ export async function updateReportSchedule(
           select: { frequency: true, isActive: true, nextRunAt: true },
         });
       const current = await readSchedule();
+      if (current && current.isActive && Object.entries(data).every(([key, value]) => key === "isActive" || value === undefined)) {
+        // Relecture R19 : second clic arrivé après la fin du premier — déjà active, seule
+        // la réactivation était demandée : rien n'est écrit, rien n'est journalisé.
+        return { success: true };
+      }
       if (current && !current.isActive) {
         // Écriture conditionnelle sur l'état lu : une modification concurrente n'est pas
         // écrasée. Relecture R17 : en cas d'échec, relecture et un second essai — double

@@ -428,12 +428,48 @@ describe("report schedule actions", () => {
         nextRunAt: at8(2026, 12),
       } as never);
 
-      await toggleReportSchedule("society-1", ID, true);
+      const result = await toggleReportSchedule("society-1", ID, true);
 
+      // Relecture R19 : déjà active, seule la réactivation demandée — échéance conservée,
+      // rien n'est réécrit ni journalisé.
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
+      expect(prismaMock.reportSchedule.updateMany).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("relecture R19 — second clic arrivé après la fin du premier : une seule entrée de journal", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
+      prismaMock.reportSchedule.findFirst
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: at8(2026, 12) } as never)
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: true, nextRunAt: at8(2026, 12) } as never);
+      prismaMock.reportSchedule.updateMany.mockResolvedValueOnce({ count: 1 } as never);
+
+      expect(await toggleReportSchedule("society-1", ID, true)).toEqual({ success: true });
+      expect(await toggleReportSchedule("society-1", ID, true)).toEqual({ success: true });
+
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledTimes(1);
+      expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
+      expect(createAuditLog).toHaveBeenCalledTimes(1);
+    });
+
+    it("relecture R19 — planification déjà active, réactivation avec un autre champ : modification écrite et journalisée", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.reportSchedule.findFirst.mockResolvedValue({
+        frequency: "MENSUEL",
+        isActive: true,
+        nextRunAt: at8(2026, 12),
+      } as never);
+
+      const result = await updateReportSchedule("society-1", { id: ID, isActive: true, name: "Nouveau nom" });
+
+      expect(result).toEqual({ success: true });
       expect(prismaMock.reportSchedule.update).toHaveBeenCalledWith({
         where: { id: ID, societyId: "society-1" },
-        data: { isActive: true },
+        data: { isActive: true, name: "Nouveau nom" },
       });
+      expect(createAuditLog).toHaveBeenCalledTimes(1);
     });
   });
 

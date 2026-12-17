@@ -2,6 +2,7 @@
 
 import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { prisma } from "@/lib/prisma";
+import { TECHNICAL_AUDIT_ENTITIES } from "@/lib/audit";
 import { ForbiddenError, requireSuperAdmin } from "@/lib/permissions";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import type { ActionResult } from "@/actions/society";
@@ -138,6 +139,9 @@ async function buildAdminSupervision() {
       },
     }),
     prisma.auditLog.findMany({
+      // Relecture R19 : notes techniques (réservations des rapports programmés, synthèses
+      // quotidiennes…) hors de l'activité récente, comme dans le journal des sociétés.
+      where: { entity: { notIn: [...TECHNICAL_AUDIT_ENTITIES] } },
       orderBy: { createdAt: "desc" },
       take: 12,
       include: {
