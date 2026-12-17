@@ -384,7 +384,8 @@ export function RevisionActions({
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
             Courrier à classer dans les documents : le courrier envoyé est rattaché à la révision (lien « Courrier envoyé »)
-            mais n&apos;a pas pu être classé dans les documents du bail et du locataire. Utilisez « Classer le courrier ».
+            mais n&apos;est pas classé dans les documents du bail et du locataire (classement en échec, ou document mis à la
+            corbeille).{canEdit ? " Utilisez « Classer le courrier »." : ""}
           </span>
         </p>
       )}
@@ -431,7 +432,7 @@ export function RevisionActions({
             </Button>
           </>
         )}
-        {revision.letterToFile && (
+        {revision.letterToFile && canEdit && (
           <Button variant="outline" size="sm" className={btn} onClick={handleFileLetter} disabled={busy !== null}>
             {busy === "file" ? spinner : <FileText className="mr-1 h-3.5 w-3.5" />}
             Classer le courrier

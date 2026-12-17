@@ -128,6 +128,34 @@ describe("anonymizeTenant", () => {
     expect(prismaMock.rgpdStorageDeletion.deleteMany).toHaveBeenCalled();
   });
 
+  it("courrier de révision envoyé au locataire : PDF effacé, lien de la révision et de la preuve vidés (empreintes gardées)", async () => {
+    mockTenant();
+    const letter = "leases/soc-1/revisions/2027/1798000000000_u_revision.pdf";
+    prismaMock.rentRevision.findMany.mockResolvedValue([
+      { id: "rev-1", notificationFileUrl: letter },
+      { id: "rev-2", notificationFileUrl: "leases/autre-societe/revisions/2027/x.pdf" },
+    ] as never);
+
+    await anonymizeTenant("soc-1", "t-1");
+
+    expect(prismaMock.rentRevision.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({ where: expect.objectContaining({ lease: { societyId: "soc-1", tenantId: "t-1" } }) })
+    );
+    expect(prismaMock.rentRevision.updateMany).toHaveBeenCalledWith({
+      where: { id: { in: ["rev-1"] } },
+      data: { notificationFileUrl: null },
+    });
+    expect(prismaMock.emailDeliveryProof.updateMany).toHaveBeenCalledWith({
+      where: { societyId: "soc-1", attachmentStoragePath: { in: [letter] } },
+      data: { attachmentStoragePath: null },
+    });
+    const proofUpdates = prismaMock.emailDeliveryProof.updateMany.mock.calls.map((c) => c[0]!.data as Record<string, unknown>);
+    expect(proofUpdates.every((d) => !("attachmentSha256" in d))).toBe(true);
+    const paths = (prismaMock.rgpdStorageDeletion.createMany.mock.calls[0][0]!.data as Array<{ storagePath: string }>).map((r) => r.storagePath);
+    expect(paths).toContain(letter);
+    expect(paths).not.toContain("leases/autre-societe/revisions/2027/x.pdf");
+  });
+
   it("A252 — un échec du stockage laisse les fichiers dans la file et le signale (filesPending)", async () => {
     mockTenant();
     remove.mockResolvedValue({ data: null, error: { message: "Service indisponible" } });

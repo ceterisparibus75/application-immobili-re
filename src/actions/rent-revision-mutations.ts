@@ -1897,7 +1897,8 @@ async function fileLetterOfRevision(input: {
   const { societyId, revision, path } = input;
   if (!path.startsWith(revisionLetterStoragePrefix(societyId))) return { created: false };
   try {
-    const existing = await prisma.document.findFirst({ where: { societyId, storagePath: path }, select: { id: true } });
+    // Un document à la corbeille ne compte pas (relecture R20).
+    const existing = await prisma.document.findFirst({ where: { societyId, storagePath: path, deletedAt: null }, select: { id: true } });
     if (existing) return { created: false };
     const content = input.content ?? (await downloadRevisionLetterFile(societyId, path));
     if (!content) {
