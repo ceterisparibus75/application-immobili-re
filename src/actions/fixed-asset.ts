@@ -5,11 +5,14 @@ import type { ActionResult } from "@/actions/society";
 import { createAuditLog } from "@/lib/audit";
 import {
   ClosedFiscalYearError,
+  lockSocietyFiscalYearsForWrite,
   NoOpenFiscalYearError,
   requireOpenFiscalYearIdForDate,
 } from "@/lib/accounting-period";
 import {
   buildLinearDepreciationSchedule,
+  closedFiscalYearCreationMessage,
+  closedFiscalYearsOfSchedule,
   depreciationEntryDate,
   isServiceStartBeforeAcquisition,
   SERVICE_START_BEFORE_ACQUISITION_PLAN_MESSAGE,
@@ -49,6 +52,14 @@ class SupplierInvoiceAllocationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "SupplierInvoiceAllocationError";
+  }
+}
+
+/** Création refusée : une dotation du plan tomberait dans un exercice clos (décision du 17/12/2026). */
+class FixedAssetClosedFiscalYearError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "FixedAssetClosedFiscalYearError";
   }
 }
 
@@ -191,6 +202,24 @@ export async function createFixedAsset(
     // voit la première. Le verrou consultatif ne gêne ni la clôture ni la
     // suppression de l'écriture (aucun verrou de ligne sur JournalEntry).
     const asset = await prisma.$transaction(async (tx) => {
+      // Décision du 17/12/2026 « Refuser la création » : aucune dotation du
+      // plan ne doit tomber dans un exercice clos (elle ne serait jamais
+      // passée, et la clôture ne la réclamerait plus). Verrou PARTAGÉ des
+      // exercices de la société pris EN PREMIER (ordre comptable : exercices,
+      // puis écritures, puis lignes ; jamais Society) : une clôture en cours
+      // (FOR UPDATE) fait attendre la création, qui relit ensuite l'état des
+      // exercices et refuse ; une création en cours fait attendre la clôture,
+      // qui voit alors ses dotations (point bloquant).
+      await lockSocietyFiscalYearsForWrite(tx, societyId);
+      const fiscalYears = (await tx.fiscalYear.findMany({
+        where: { societyId },
+        select: { year: true, startDate: true, endDate: true, isClosed: true },
+      })) ?? [];
+      const closedYears = closedFiscalYearsOfSchedule(schedule, fiscalYears);
+      if (closedYears.length > 0) {
+        throw new FixedAssetClosedFiscalYearError(closedFiscalYearCreationMessage(closedYears));
+      }
+
       let acquisitionJournalEntryId: string | null = data.acquisitionJournalEntryId ?? null;
       let invoice: {
         amountHT: number | null;
@@ -339,6 +368,7 @@ export async function createFixedAsset(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof SupplierInvoiceAllocationError) return { success: false, error: error.message };
+    if (error instanceof FixedAssetClosedFiscalYearError) return { success: false, error: error.message };
     // Clé étrangère rompue (relecture A364) : facture, immeuble, écriture
     // d'achat ou compte supprimé entre la lecture et la création ; le message
     // nomme l'élément disparu.

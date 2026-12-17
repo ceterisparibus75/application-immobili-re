@@ -130,8 +130,9 @@ export default async function FixedAssetPage({ params }: { params: Promise<{ id:
             <p>{SERVICE_START_AND_ACQUISITION_DATES_DEFINITION}</p>
             <p>{SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE}</p>
             <p>
-              Les dotations de ce plan qui ne sont pas encore comptabilisées ne seront pas générées ; elles ne bloquent pas
-              la clôture, qui les signale comme « à régulariser ».
+              Plan invalide : la dotation n&apos;est pas calculable et la clôture ne peut donc pas l&apos;exiger. Les
+              dotations de ce plan qui ne sont pas encore comptabilisées ne seront pas générées ; la liste de clôture
+              signale cette immobilisation à part, avec la marche à suivre ci-dessus.
             </p>
           </CardContent>
         </Card>
