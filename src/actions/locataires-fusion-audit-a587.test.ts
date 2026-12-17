@@ -709,5 +709,36 @@ describe("relecture R20 — fiche relue après l'erreur d'unicité : comptée nu
     expect(result.data).toMatchObject({ created: 0, replaced: 0, kept: 0, noLongerLinked: [] });
     expectAnnouncedOnceWithNewHolder(result.data);
   });
+
+  it("fiche relue déjà égale au nouveau locataire : comptée nulle part et non annoncée (relecture R21)", async () => {
+    const data = db();
+    data.contact = data.contact.filter((c) => c.id !== CONTACT_B);
+    data.contact[0].email = null; // divergence annoncée sur la fiche de « a »
+    p.contact.create.mockImplementationOnce((async () => {
+      // La fusion a → b rattache la fiche à « b », déjà aux valeurs de « b ».
+      Object.assign(data.contact[0], { tenantId: "b", name: "Jean Test bis", email: "b@exemple.fr" });
+      Object.assign(data.tenant[0], { deletedAt: new Date(), isActive: false });
+      throw Object.assign(new Error("Unique constraint failed on the fields: (`tenantId`)"), { code: "P2002" });
+    }) as never);
+    for (const confirmation of [
+      { replace: [ANNOUNCED], keep: [], deactivate: [] },
+      { replace: [], keep: [CONTACT_A], deactivate: [] },
+    ]) {
+      data.contact[0].email = null;
+      Object.assign(data.contact[0], { tenantId: "a", name: "Jean Test" });
+      Object.assign(data.tenant[0], { deletedAt: null, isActive: true });
+      if (confirmation.keep.length > 0) {
+        p.contact.create.mockImplementationOnce((async () => {
+          Object.assign(data.contact[0], { tenantId: "b", name: "Jean Test bis", email: "b@exemple.fr" });
+          Object.assign(data.tenant[0], { deletedAt: new Date(), isActive: false });
+          throw Object.assign(new Error("Unique constraint failed on the fields: (`tenantId`)"), { code: "P2002" });
+        }) as never);
+      }
+      const result = await syncTenantsToContacts("s", { confirmation });
+      expect(result.success).toBe(true);
+      expect(result.data).toMatchObject({ created: 0, replaced: 0, kept: 0, noLongerLinked: [], pendingOverwrites: [] });
+      expect(data.contact[0]).toMatchObject({ tenantId: "b", email: "b@exemple.fr" });
+    }
+  });
 });
 
