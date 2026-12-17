@@ -354,11 +354,22 @@ describe("R17 — rattachement à un exercice existant", () => {
     expect(where.fiscalYearId).toBeNull();
   });
 
-  it("interblocage PostgreSQL (40P01) : message « recommencez », pas l'erreur générique", async () => {
+  it.each([
+    [
+      "requête brute (P2010, code dans meta.driverAdapterError.cause)",
+      Object.assign(new Error("Raw query failed."), {
+        code: "P2010",
+        meta: { driverAdapterError: { name: "DriverAdapterError", cause: { kind: "postgres", code: "40P01" } } },
+      }),
+    ],
+    [
+      "requête du client (DriverAdapterError, code dans cause)",
+      Object.assign(new Error("Erreur de l'adaptateur"), { name: "DriverAdapterError", cause: { kind: "postgres", code: "40P01" } }),
+    ],
+  ])("interblocage PostgreSQL (40P01), forme Prisma 7 %s : message « recommencez »", async (_label, deadlock) => {
+    // Messages sans « 40P01 » ni « deadlock » : seul le code structuré est lu.
     db.fiscalYear.findFirst.mockResolvedValue(FY_2026 as never);
-    db.$transaction.mockRejectedValue(
-      Object.assign(new Error("Raw query failed. Code: `40P01`. Message: `deadlock detected`"), { code: "P2010", meta: { code: "40P01" } })
-    );
+    db.$transaction.mockRejectedValue(deadlock);
 
     const attach = await attachOrphansToFiscalYear(SOCIETY_ID, FY_2026.id);
     const create = await createCoveringFiscalYearAndAttach(SOCIETY_ID, {
