@@ -60,6 +60,29 @@ describe("generateConsolidatedReport (A71)", () => {
     }
   });
 
+  it("décision du 17/12/2026 — rapport vide seulement si toutes les sections sont vides et aucune n'a échoué", async () => {
+    const pdf = await onePagePdf();
+    const empty = new Set<string>();
+    const failing = new Set<string>();
+    generateReport.mockImplementation(async ({ type }: { type: string }) => {
+      if (failing.has(type)) throw new Error("panne");
+      return { buffer: pdf, filename: "x.pdf", contentType: "application/pdf", isEmpty: empty.has(type) };
+    });
+
+    empty.add("SUIVI_MENSUEL").add("BALANCE_AGEE");
+    const allEmpty = await generateConsolidatedReport("soc-1", ["SUIVI_MENSUEL", "BALANCE_AGEE"], 2026);
+    expect(allEmpty).toMatchObject({ isEmpty: true, emptyTypes: ["SUIVI_MENSUEL", "BALANCE_AGEE"] });
+
+    // Un patrimoine sans mouvement : la situation locative porte des informations.
+    const withSituation = await generateConsolidatedReport("soc-1", ["SUIVI_MENSUEL", "SITUATION_LOCATIVE"], 2026);
+    expect(withSituation).toMatchObject({ isEmpty: false, emptyTypes: ["SUIVI_MENSUEL"] });
+
+    // Une section en échec pourrait porter des informations : le rapport n'est pas vide.
+    failing.add("VACANCE_LOCATIVE");
+    const withFailure = await generateConsolidatedReport("soc-1", ["SUIVI_MENSUEL", "VACANCE_LOCATIVE"], 2026);
+    expect(withFailure.isEmpty).toBe(false);
+  });
+
   it("lève si toutes les sections échouent (aucun envoi)", async () => {
     generateReport.mockImplementation(() => Promise.reject(new Error("indisponible")));
     await expect(generateConsolidatedReport("soc-1", ["SITUATION_LOCATIVE", "ETAT_IMPAYES"], 2026)).rejects.toThrow(

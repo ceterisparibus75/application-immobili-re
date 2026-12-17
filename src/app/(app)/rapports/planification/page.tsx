@@ -75,6 +75,7 @@ interface Schedule {
   createdBy: { name: string | null; email: string };
   createdAt: Date;
   knownRejections?: string[];
+  lastNothingToReportAt?: Date | null;
 }
 
 // ── Composant principal ──────────────────────────────────────────
@@ -257,6 +258,14 @@ export default function PlanificationPage() {
                   {schedule.lastSentAt && (
                     <span>Dernier envoi : {formatDate(schedule.lastSentAt)}</span>
                   )}
+                  {schedule.lastNothingToReportAt &&
+                    (!schedule.lastSentAt ||
+                      new Date(schedule.lastNothingToReportAt) > new Date(schedule.lastSentAt)) && (
+                      <span>
+                        Dernier passage : rien à signaler le {formatDate(schedule.lastNothingToReportAt)} (rapport vide, non
+                        envoyé)
+                      </span>
+                    )}
                 </div>
                 {(schedule.knownRejections?.length ?? 0) > 0 && (
                   <div className="flex items-start gap-1.5 text-xs text-destructive">

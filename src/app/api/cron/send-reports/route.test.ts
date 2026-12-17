@@ -115,7 +115,7 @@ describe("GET /api/cron/send-reports", () => {
     );
     const body = await response.json();
     expect(response.status).toBe(200);
-    expect(body).toEqual({ success: true, outcome: "success", total: 1, sent: 1, errors: 0, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 1, emailsFailed: 0, emailsAlreadySent: 0, emailsRejected: 0, incompleteReports: 0, sectionsFailed: 0, societyInactive: 0, datarooms: DATAROOMS });
+    expect(body).toEqual({ success: true, outcome: "success", total: 1, sent: 1, errors: 0, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 1, emailsFailed: 0, emailsAlreadySent: 0, emailsRejected: 0, incompleteReports: 0, sectionsFailed: 0, societyInactive: 0, nothingToReport: 0, datarooms: DATAROOMS });
     // A563 : exercice tiré de l'échéance lue, pas de la date du passage.
     expect(computeReportYear).toHaveBeenCalledWith("MONTHLY", new Date("2026-04-01T08:00:00.000Z"));
     expect(generateConsolidatedReport).toHaveBeenCalledWith("soc-1", ["suivi-mensuel"], 2026, { periodLabel: "2026-04" });
@@ -151,7 +151,7 @@ describe("GET /api/cron/send-reports", () => {
       }) as never
     );
     const body = await response.json();
-    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 0, emailsFailed: 0, emailsAlreadySent: 0, emailsRejected: 0, incompleteReports: 0, sectionsFailed: 0, societyInactive: 0, datarooms: DATAROOMS });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 0, emailsFailed: 0, emailsAlreadySent: 0, emailsRejected: 0, incompleteReports: 0, sectionsFailed: 0, societyInactive: 0, nothingToReport: 0, datarooms: DATAROOMS });
     expect(lastSentUpdates()).toHaveLength(0);
     expect(reportError).toHaveBeenCalledWith("cron/send-reports.schedule-failed", expect.any(Error), expect.any(Object));
   });
@@ -179,7 +179,7 @@ describe("GET /api/cron/send-reports", () => {
 
     const body = await run();
 
-    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 0, emailsFailed: 2, emailsAlreadySent: 0, emailsRejected: 0, incompleteReports: 0, sectionsFailed: 0, societyInactive: 0, datarooms: DATAROOMS });
+    expect(body).toEqual({ success: false, outcome: "failure", total: 1, sent: 0, errors: 1, skipped: 0, partial: 0, changedDuringSend: 0, emailsSent: 0, emailsFailed: 2, emailsAlreadySent: 0, emailsRejected: 0, incompleteReports: 0, sectionsFailed: 0, societyInactive: 0, nothingToReport: 0, datarooms: DATAROOMS });
     expect(lastSentUpdates()).toHaveLength(0);
     expect(reportError).toHaveBeenCalledTimes(2);
   });
@@ -615,6 +615,55 @@ describe("GET /api/cron/send-reports", () => {
       } finally {
         base.frequency = "MENSUEL";
       }
+    });
+
+    it("décision du 17/12/2026 — rapport vide : non envoyé, échéance suivante, « rien à signaler » noté", async () => {
+      recipients = ["a@test.fr", "b@test.fr"];
+      vi.setSystemTime(new Date("2026-12-01T08:00:00.000Z"));
+      generateConsolidatedReport.mockResolvedValue({
+        filename: "rapport.pdf",
+        buffer: Buffer.from("pdf"),
+        includedTypes: ["SUIVI_MENSUEL"],
+        failedTypes: [],
+        emptyTypes: ["SUIVI_MENSUEL"],
+        isEmpty: true,
+      });
+      const response = await GET(
+        new Request("http://localhost/api/cron/send-reports", { headers: { Authorization: "Bearer cron-secret" } }) as never
+      );
+      const body = await response.json();
+      expect(sendConsolidatedReportEmail).not.toHaveBeenCalled();
+      expect(state.lastSentAt).toBeNull();
+      expect([state.nextRunAt.getFullYear(), state.nextRunAt.getMonth(), state.nextRunAt.getDate()]).toEqual([2027, 0, 1]);
+      expect(prismaMock.auditLog.create).toHaveBeenCalledWith({
+        data: expect.objectContaining({
+          societyId: "soc-1",
+          action: "UPDATE",
+          entity: "ReportSchedule",
+          entityId: "sched-1",
+          details: { event: "RIEN_A_SIGNALER", periodKey: "M:2026-12", emptySections: ["SUIVI_MENSUEL"] },
+        }),
+      });
+      expect(response.status).toBe(200);
+      expect(body).toMatchObject({ outcome: "success", sent: 0, errors: 0, nothingToReport: 1, emailsSent: 0 });
+    });
+
+    it("décision du 17/12/2026 — reprise d'une échéance déjà envoyée à un destinataire : le rapport part aux restants même vide", async () => {
+      recipients = ["a@test.fr", "b@test.fr"];
+      proofs = [{ recipientEmail: "a@test.fr", status: "SENT" }];
+      vi.setSystemTime(new Date("2026-12-02T08:00:00.000Z"));
+      generateConsolidatedReport.mockResolvedValue({
+        filename: "rapport.pdf",
+        buffer: Buffer.from("pdf"),
+        includedTypes: ["SUIVI_MENSUEL"],
+        failedTypes: [],
+        emptyTypes: ["SUIVI_MENSUEL"],
+        isEmpty: true,
+      });
+      const body = await run();
+      expect(sendConsolidatedReportEmail).toHaveBeenCalledTimes(1);
+      expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "b@test.fr" }));
+      expect(body).toMatchObject({ sent: 1, nothingToReport: 0 });
     });
 
     it("A564 — une société inactive est écartée dès la sélection", async () => {

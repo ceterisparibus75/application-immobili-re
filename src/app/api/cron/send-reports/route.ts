@@ -12,7 +12,8 @@ import {
   REPORT_SCHEDULE_PROOF_ENTITY,
 } from "@/lib/reports/consolidated";
 import { classifyRecipientProofs, normalizeRecipient } from "@/lib/report-delivery-proofs";
-import { SCHEDULE_CLAIM_MS } from "@/lib/reports/schedule-sending";
+import { REPORT_NOTHING_TO_REPORT_EVENT, SCHEDULE_CLAIM_MS } from "@/lib/reports/schedule-sending";
+import { createAuditLog } from "@/lib/audit";
 import { sendConsolidatedReportEmail } from "@/lib/email";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
@@ -111,6 +112,8 @@ export async function GET(req: NextRequest) {
     let sectionsFailed = 0;
     // A564 : planifications arrêtées parce que la société a été supprimée.
     let societyInactive = 0;
+    // Décision du 17/12/2026 : rapports vides non envoyés (« rien à signaler »).
+    let nothingToReport = 0;
 
     for (const schedule of dueSchedules) {
       // 1. A362 : réserver l'échéance AVANT tout envoi (mise à jour conditionnelle sur
@@ -151,6 +154,7 @@ export async function GET(req: NextRequest) {
         let sentNow = 0;
         let missingSections: string[] = [];
         let societyGone = false;
+        let emptyReport: string[] | null = null;
         emailsAlreadySent += delivered;
         // A444 : un rejet connu (BOUNCED) n'est ni renvoyé ni compté comme envoyé.
         emailsRejected += known.rejected.length;
@@ -169,13 +173,19 @@ export async function GET(req: NextRequest) {
           });
           missingSections = result.failedTypes;
 
+          // Décision du 17/12/2026 : rapport vide → non envoyé. Seulement si personne ne
+          // l'a encore reçu pour cette échéance (une reprise complète l'envoi déjà commencé).
+          if (result.isEmpty && delivered === 0) {
+            emptyReport = result.emptyTypes;
+          }
+
           // 5. Envoyer à chaque destinataire restant. A71 : le courriel ne liste que les sections
           // réellement présentes dans le PDF et signale celles qui ont échoué.
           const reportLabels = result.includedTypes.map(getReportLabel);
           const failedReportLabels = result.failedTypes.map(getReportLabel);
           const frequencyLabel = getFrequencyLabel(schedule.frequency);
 
-          for (const recipient of known.pending) {
+          for (const recipient of emptyReport ? [] : known.pending) {
             // A564 : société supprimée pendant le passage → aucun envoi de plus.
             if (!(await isSocietyActiveForReports(schedule.societyId))) {
               societyGone = true;
@@ -252,6 +262,28 @@ export async function GET(req: NextRequest) {
             new Error("Société supprimée : rapports programmés arrêtés et planification désactivée"),
             { ...context, periodKey, sentBeforeStop: sentNow }
           );
+          continue;
+        }
+
+        // Décision du 17/12/2026 : rapport vide — rien n'est envoyé, la planification passe
+        // à l'échéance suivante SANS dernier envoi, l'historique note « rien à signaler ».
+        if (emptyReport) {
+          const moved = await prisma.reportSchedule.updateMany({
+            where: { id: schedule.id, nextRunAt: claimUntil, isActive: true },
+            data: { nextRunAt: computeNextRunAt(schedule.frequency, now) },
+          });
+          if (moved.count === 0) {
+            // Mise en pause ou modifiée pendant la génération : son choix est gardé.
+            changedDuringSend++;
+          }
+          nothingToReport++;
+          await createAuditLog({
+            societyId: schedule.societyId,
+            action: "UPDATE",
+            entity: "ReportSchedule",
+            entityId: schedule.id,
+            details: { event: REPORT_NOTHING_TO_REPORT_EVENT, periodKey, emptySections: emptyReport },
+          });
           continue;
         }
 
@@ -336,9 +368,10 @@ export async function GET(req: NextRequest) {
         incompleteReports,
         sectionsFailed,
         societyInactive,
+        nothingToReport,
         datarooms,
       },
-      { succeeded: sent + roomCounts.succeeded, failed: errors + partial + roomCounts.failed }
+      { succeeded: sent + nothingToReport + roomCounts.succeeded, failed: errors + partial + roomCounts.failed }
     );
   } catch (error) {
     console.error("[send-reports] Erreur globale:", error);

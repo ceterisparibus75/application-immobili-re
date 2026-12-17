@@ -13,6 +13,7 @@ import {
 } from "@/validations/report";
 import { computeNextRunAt } from "@/lib/reports/consolidated";
 import { classifyRecipientProofs, REPORT_SCHEDULE_PROOF_ENTITY } from "@/lib/report-delivery-proofs";
+import { REPORT_NOTHING_TO_REPORT_EVENT } from "@/lib/reports/schedule-sending";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -35,6 +36,8 @@ export async function getReportSchedules(
   createdAt: Date;
   /** A444 : adresses rejetées par le serveur du destinataire lors de la dernière période envoyée. */
   knownRejections: string[];
+  /** Décision du 17/12/2026 : dernier passage « rien à signaler » (rapport vide non envoyé). */
+  lastNothingToReportAt: Date | null;
 }> }>> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -44,11 +47,21 @@ export async function getReportSchedules(
       include: { createdBy: { select: { name: true, email: true } } },
       orderBy: { createdAt: "desc" },
     });
-    const rejections = await knownRejectionsBySchedule(societyId, schedules.map((s) => s.id));
+    const ids = schedules.map((s) => s.id);
+    const [rejections, nothingToReport] = await Promise.all([
+      knownRejectionsBySchedule(societyId, ids),
+      lastNothingToReportBySchedule(societyId, ids),
+    ]);
 
     return {
       success: true,
-      data: { schedules: schedules.map((s) => ({ ...s, knownRejections: rejections.get(s.id) ?? [] })) },
+      data: {
+        schedules: schedules.map((s) => ({
+          ...s,
+          knownRejections: rejections.get(s.id) ?? [],
+          lastNothingToReportAt: nothingToReport.get(s.id) ?? null,
+        })),
+      },
     };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
@@ -94,6 +107,33 @@ async function knownRejectionsBySchedule(societyId: string, scheduleIds: string[
     }
   } catch (error) {
     console.error("[getReportSchedules] rejets connus", error);
+  }
+  return result;
+}
+
+/**
+ * Dernier passage « rien à signaler » de chaque planification (décision du 17/12/2026 :
+ * rapport vide non envoyé, noté dans le journal d'audit). Information d'affichage : une
+ * panne de lecture n'empêche pas la liste.
+ */
+async function lastNothingToReportBySchedule(societyId: string, scheduleIds: string[]): Promise<Map<string, Date>> {
+  const result = new Map<string, Date>();
+  if (scheduleIds.length === 0) return result;
+  try {
+    const logs = await prisma.auditLog.findMany({
+      where: {
+        societyId,
+        entity: "ReportSchedule",
+        entityId: { in: scheduleIds },
+        details: { path: ["event"], equals: REPORT_NOTHING_TO_REPORT_EVENT },
+      },
+      orderBy: { createdAt: "desc" },
+      distinct: ["entityId"],
+      select: { entityId: true, createdAt: true },
+    });
+    for (const log of logs ?? []) result.set(log.entityId, log.createdAt);
+  } catch (error) {
+    console.error("[getReportSchedules] rien à signaler", error);
   }
   return result;
 }
