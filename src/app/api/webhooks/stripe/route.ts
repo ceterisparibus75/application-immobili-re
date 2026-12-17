@@ -23,7 +23,6 @@ import {
 } from "@/lib/subscription-coverage";
 import type { PlanId } from "@/lib/stripe";
 import { reportError } from "@/lib/non-blocking-log";
-import { createAuditLog } from "@/lib/audit";
 import { billingOwnerKey, releaseBillingChangesAwaitingWebhook } from "@/lib/society-subscription";
 
 /** Événements traités ci-dessous, qui peuvent changer l'abonnement d'une société. */
@@ -367,8 +366,9 @@ function livePlanOf(scope: OwnerScope | null, societyId: string): PlanId | null 
 /**
  * Anomalies du modèle « un abonnement par propriétaire » arrivées par Stripe (portail
  * de facturation, tableau de bord Stripe) : l'état Stripe est TOUJOURS appliqué (il fait
- * foi pour la facturation), puis l'anomalie est signalée (Sentry via `reportError` et
- * journal d'audit de la société), sans jamais faire échouer le webhook (relecture R12,
+ * foi pour la facturation), puis l'anomalie est signalée au support seul (Sentry via
+ * `reportError`, identifiants compris ; décision « Support seul » du 17/12/2026, rien dans
+ * le journal d'audit de la société), sans jamais faire échouer le webhook (relecture R12,
  * point 3) :
  * - un second abonnement en cours apparaît pour le même propriétaire ;
  * - un changement de formule fait perdre la couverture à des sociétés alors qu'un
@@ -420,6 +420,9 @@ async function alertOwnerBillingAnomalies(
       anomalies.push(`changement de formule hors quota : ${losing.length} société(s) ne sont plus couvertes (${losing.map((l) => l.societyId).join(", ")})`);
     }
     if (anomalies.length === 0) return;
+    // Décision « Support seul » du 17/12/2026 : signalement au support (Sentry, avec les
+    // identifiants) uniquement — rien dans le journal d'audit visible des administrateurs
+    // de la société (texte interne, identifiants d'autres sociétés du propriétaire).
     const message = `Abonnement Stripe hors règle « un abonnement par propriétaire » : ${anomalies.join(" ; ")}. État Stripe appliqué ; à régulariser avec le client.`;
     reportError("[stripe-webhook] anomalie d'abonnement", new Error(message), {
       eventId: event.id,
@@ -429,13 +432,6 @@ async function alertOwnerBillingAnomalies(
       stripeSubscriptionId,
       planId: after.planId,
       quota: after.quota,
-    });
-    await createAuditLog({
-      societyId,
-      action: "UPDATE",
-      entity: "Subscription",
-      entityId: stripeSubscriptionId,
-      details: { anomalie: message, ownerId: scope.ownerId, evenement: event.type },
     });
   } catch (error) {
     console.error("[stripe-webhook] contrôle des anomalies d'abonnement", error);

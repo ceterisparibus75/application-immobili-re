@@ -750,7 +750,7 @@ describe("état final de la coexistence (relecture R15)", () => {
     expect(await lotEndOfPeriodWarning("A")).toBeNull();
   });
 
-  it("R17-1 : rattachement couvert au-delà des plafonds de la formule finale (Pro, 80 lots, 9 utilisateurs) : accord requis", async () => {
+  it("R19 décision « Refuser » : rattachement au-delà des plafonds de la formule finale (Pro, 80 lots, 9 utilisateurs) : refusé", async () => {
     societies = [
       { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
       { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
@@ -759,13 +759,38 @@ describe("état final de la coexistence (relecture R15)", () => {
     lots = { X: 80 };
     members = { X: 9 };
     const impact = await computeClaimImpact("u1", "X");
-    expect(impact).toMatchObject({ allowed: true, covered: true, requiresAcceptance: true });
-    expect(impact.message).toContain("« SCI X » compte 80 lots (limite : 50) et 9 utilisateurs (limite : 5)");
-    expect(impact.message).toMatch(/après le \d{2}\/\d{2}\/\d{4}, votre formule Pro s'appliquera/);
-    // Dans les plafonds : aucun avertissement.
+    expect(impact).toMatchObject({ allowed: false });
+    expect(impact.requiresAcceptance).toBeUndefined();
+    expect(impact.message).toMatch(/^« SCI X » compte 80 lots \(limite : 50\) et 9 utilisateurs \(limite : 5\), au-delà des plafonds de votre formule Pro, qui s'appliquera seule après le \d{2}\/\d{2}\/\d{4}\. Passez à une formule supérieure avant de la rattacher\.$/);
+    // Dans les plafonds : couverte, sans avertissement.
     lots = { X: 40 };
     members = { X: 3 };
     expect(await computeClaimImpact("u1", "X")).toEqual({ allowed: true, covered: true });
+  });
+
+  it("R19 décision « Refuser » hors coexistence : Pro, société sans abonnement de 60 lots : refusé", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    lots = { X: 60 };
+    const impact = await computeClaimImpact("u1", "X");
+    expect(impact.allowed).toBe(false);
+    expect(impact.message).toBe("« SCI X » compte 60 lots (limite : 50), au-delà des plafonds de votre formule Pro. Passez à une formule supérieure avant de la rattacher.");
+  });
+
+  it("R19 : avertissements typés (readOnly, coveredUntil) pour l'accord renvoyé par l'écran", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+      { id: "C", name: "SCI C", ownerId: "u1", createdAt: day(3) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end(), currentPeriodEnd: end() })];
+    expect((await computeClaimImpact("u1", "X")).warning).toBe("coveredUntil");
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    expect((await computeClaimImpact("u1", "X")).warning).toBe("readOnly");
   });
 
   it("R17-2 : seul abonnement en résiliation programmée : texte exact (aucune coexistence, fin pour toutes les sociétés)", async () => {

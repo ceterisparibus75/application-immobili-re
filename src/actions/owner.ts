@@ -6,7 +6,7 @@ import {
 } from "@/lib/action-auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
-import { computeClaimImpact, type ClaimImpact } from "@/lib/plan-limits";
+import { computeClaimImpact, type ClaimImpact, type ClaimWarning } from "@/lib/plan-limits";
 import { assertNoBillingChangeInProgress, BillingChangeInProgressError, lockOwnerBilling, lockSocietySubscriptionRow } from "@/lib/society-subscription";
 import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
@@ -499,12 +499,13 @@ export async function previewClaimSociety(societyId: string): Promise<ActionResu
  * Rattache une société sans propriétaire à l'utilisateur. Décision « Toujours en dernier »
  * (16/12/2026) : date de rattachement enregistrée (`ownerAttachedAt`), la société passe
  * après les autres dans l'ordre de couverture. Si elle ne sera pas couverte, le serveur
- * exige `options.acceptReadOnly` (avertissement accepté à l'écran).
+ * exige `options.acceptedWarning` égal à l'avertissement recalculé sous verrou
+ * (`ClaimImpact.warning`, relecture R19 : l'accord ne vaut que pour ce qui a été accepté).
  */
 export async function claimSociety(
   societyId: string,
   proprietaireId?: string,
-  options?: { acceptReadOnly?: boolean }
+  options?: { acceptedWarning?: ClaimWarning }
 ): Promise<ActionResult<void>> {
   const context = await getOptionalAuthenticatedActionContext();
   if (!context) return { success: false, error: "Non authentifie" };
@@ -551,10 +552,15 @@ export async function claimSociety(
       // Avertissement non accepté (lecture seule, ou couverture limitée à la fin de période ;
       // ex. : une création dans un autre onglet a pris la dernière place depuis l'aperçu) :
       // rien n'est rattaché sans l'accord de l'utilisateur.
-      if (impact.requiresAcceptance && !options?.acceptReadOnly) {
+      // L'accord ne vaut que pour l'avertissement accepté (relecture R19, I-1) : si la
+      // situation a changé sous le verrou (ex. : « couverte jusqu'au … » accepté, mais
+      // une création dans un autre onglet la fait passer en lecture seule), l'accord est
+      // redemandé.
+      if (impact.requiresAcceptance && options?.acceptedWarning !== impact.warning) {
+        const changed = options?.acceptedWarning ? "La situation a changé depuis votre accord : " : "";
         return impact.covered
-          ? `${impact.message} Confirmez le rattachement pour continuer.`
-          : `${impact.message} Confirmez le rattachement en lecture seule pour continuer.`;
+          ? `${changed}${impact.message} Confirmez le rattachement pour continuer.`
+          : `${changed}${impact.message} Confirmez le rattachement en lecture seule pour continuer.`;
       }
       const updated = await tx.society.updateMany({
         where: { id: societyId, ownerId: null },

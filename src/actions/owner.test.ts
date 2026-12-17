@@ -1383,14 +1383,14 @@ describe("claimSociety — quota de la formule du propriétaire", () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
     prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI Nouvelle" } as never);
-    vi.mocked(computeClaimImpact).mockResolvedValue({ allowed: true, covered: false, requiresAcceptance: true, message: "« SCI Nouvelle » sera rattachée en lecture seule" });
+    vi.mocked(computeClaimImpact).mockResolvedValue({ allowed: true, covered: false, requiresAcceptance: true, warning: "readOnly", message: "« SCI Nouvelle » sera rattachée en lecture seule" });
 
     const refused = await claimSociety("society-new");
     expect(refused.success).toBe(false);
     expect(refused.error).toContain("Confirmez le rattachement en lecture seule");
     expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
 
-    const accepted = await claimSociety("society-new", undefined, { acceptReadOnly: true });
+    const accepted = await claimSociety("society-new", undefined, { acceptedWarning: "readOnly" });
     expect(accepted).toEqual({ success: true });
     expect(prismaMock.society.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ ownerId: "user-1", ownerAttachedAt: expect.any(Date) }),
@@ -1405,6 +1405,7 @@ describe("claimSociety — quota de la formule du propriétaire", () => {
       allowed: true,
       covered: true,
       requiresAcceptance: true,
+      warning: "coveredUntil",
       message: "« SCI X » sera couverte jusqu'au 10/01/2027, puis en lecture seule",
     });
 
@@ -1414,7 +1415,25 @@ describe("claimSociety — quota de la formule du propriétaire", () => {
     const sql = prismaMock.$executeRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join("?"));
     expect(sql.some((q) => q.includes('FROM "Subscription"') && q.includes("FOR NO KEY UPDATE"))).toBe(true);
 
-    expect(await claimSociety("society-x", undefined, { acceptReadOnly: true })).toEqual({ success: true });
+    expect(await claimSociety("society-x", undefined, { acceptedWarning: "coveredUntil" })).toEqual({ success: true });
+  });
+
+  it("accord périmé (relecture R19, scénario D) : « couverte jusqu'au … » accepté, lecture seule sous verrou : accord redemandé, rien n'est rattaché", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI X" } as never);
+    // Sous le verrou, une création dans un autre onglet a pris la dernière place.
+    vi.mocked(computeClaimImpact).mockResolvedValue({
+      allowed: true,
+      covered: false,
+      requiresAcceptance: true,
+      warning: "readOnly",
+      message: "Votre formule Pro couvre 3 sociétés, toutes déjà utilisées : « SCI X » sera rattachée en lecture seule",
+    });
+    const result = await claimSociety("society-x", undefined, { acceptedWarning: "coveredUntil" });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/^La situation a changé depuis votre accord : .*lecture seule.*Confirmez le rattachement en lecture seule pour continuer\.$/);
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
   });
 
   it("fiche d'abonnement verrouillée plus de 5 s (55P03, relecture R17) : message clair, pas l'erreur Prisma brute", async () => {

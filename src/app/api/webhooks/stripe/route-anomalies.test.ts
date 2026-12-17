@@ -1,7 +1,7 @@
 /**
  * Relecture R12, point 3 : un changement fait dans le portail Stripe (rétrogradation hors
- * quota, second abonnement) est TOUJOURS appliqué, puis signalé (Sentry et journal
- * d'audit), sans faire échouer le webhook.
+ * quota, second abonnement) est TOUJOURS appliqué, puis signalé au support (Sentry seul,
+ * décision « Support seul » du 17/12/2026), sans faire échouer le webhook.
  */
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
@@ -69,7 +69,9 @@ describe("webhook Stripe — anomalies du modèle « un abonnement par propriét
     expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({ data: expect.objectContaining({ planId: "STARTER", status: "ACTIVE" }) }));
     expect(mocks.reportError).toHaveBeenCalledTimes(1);
     expect(String(mocks.reportError.mock.calls[0][1])).toContain("changement de formule hors quota : 2 société(s)");
-    expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ societyId: "A", entity: "Subscription", action: "UPDATE" }));
+    // Décision « Support seul » (17/12/2026) : rien dans le journal d'audit du client.
+    expect(mocks.createAuditLog).not.toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ anomalie: expect.anything() }) }));
+    expect(mocks.reportError.mock.calls[0][2]).toEqual(expect.objectContaining({ societyId: "A", ownerId: expect.anything() }));
   });
 
   it("résiliation annulée d'une société rattachée alors qu'un autre abonnement est en cours : appliquée sans coupure, alerte émise (17/12/2026)", async () => {
@@ -85,7 +87,7 @@ describe("webhook Stripe — anomalies du modèle « un abonnement par propriét
     expect(mocks.reportError).toHaveBeenCalledTimes(1);
     expect(String(mocks.reportError.mock.calls[0][1])).toContain("résiliation annulée");
     expect(String(mocks.reportError.mock.calls[0][1])).not.toContain("second abonnement en cours");
-    expect(mocks.createAuditLog).toHaveBeenCalledWith(expect.objectContaining({ societyId: "A", entity: "Subscription" }));
+    expect(mocks.createAuditLog).not.toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ anomalie: expect.anything() }) }));
   });
 
   it("résiliation programmée (cancel_at_period_end seul) : fin de période enregistrée comme date de fin, aucune alerte", async () => {

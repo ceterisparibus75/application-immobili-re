@@ -48,8 +48,10 @@ export function ClaimSocietyDialog({ societies }: { societies: ClaimableSociety[
         setLoadingId(null);
         return;
       }
-      const acceptReadOnly = Boolean(preview.data.requiresAcceptance ?? preview.data.message);
-      if (acceptReadOnly) {
+      // L'écran transmet l'avertissement accepté : le serveur redemande l'accord si la
+      // situation a changé depuis l'aperçu (relecture R19, I-1).
+      const acceptedWarning = preview.data.requiresAcceptance ? preview.data.warning : undefined;
+      if (preview.data.requiresAcceptance) {
         const ok = await confirm({
           // Couverte seulement jusqu'à la fin de la période de coexistence (relecture R15).
           title: preview.data.covered ? "Rattacher la société ?" : "Rattacher en lecture seule ?",
@@ -61,7 +63,7 @@ export function ClaimSocietyDialog({ societies }: { societies: ClaimableSociety[
           return;
         }
       }
-      const result = await claimSociety(societyId, undefined, { acceptReadOnly });
+      const result = await claimSociety(societyId, undefined, { acceptedWarning });
       if (result.success) {
         setClaimedIds((prev) => new Set([...prev, societyId]));
         toast.success("Société rattachée à votre compte propriétaire");
