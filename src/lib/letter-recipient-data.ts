@@ -150,6 +150,9 @@ function fillFromLease(data: AutoFillData, lease: LeaseForLetter) {
   // A542 : une sortie programmée ne remplace pas ce terme ; elle a son propre champ.
   const termEnd = term.currentTermEnd ?? lease.endDate;
   data.leaseEnd = termEnd ? formatDate(termEnd) : "";
+  // Sous-location : date reconduite estimée (décision du 17/12/2026), signalée au formulaire.
+  data.leaseType = lease.leaseType ?? undefined;
+  data.leaseEndEstimated = lease.leaseType === "SOUS_LOCATION" && term.regime === "RECONDUCTION";
   data.leaseExit = term.scheduledExit ? formatDate(term.scheduledExit) : "";
   data.rentAmount = formatCurrency(lease.currentRentHT);
   data.chargesAmount = formatCurrency(lease.chargeProvisions.reduce((sum, cp) => sum + cp.monthlyAmount, 0));

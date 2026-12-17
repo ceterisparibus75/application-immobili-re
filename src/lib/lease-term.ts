@@ -38,7 +38,7 @@
 import { addMonthsClamped } from "@/lib/date-months";
 import { unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
 import { isScheduledExit } from "@/lib/lease-exit-date";
-import { SUBLEASE_ESTIMATE_NOTE } from "@/lib/lease-furnished";
+import { SUBLEASE_ESTIMATE_NOTE, SUBLEASE_PRINCIPAL_LEASE_NOTE } from "@/lib/lease-furnished";
 
 export type LeaseTermRegime =
   | "EN_COURS" // terme contractuel non atteint
@@ -193,7 +193,7 @@ function computeTermStatus(lease: LeaseTermInput, now: Date): Omit<LeaseTermStat
         shortLabel: "Reconduction estimée",
         detail: `Terme initial du ${fmt(endDate)} dépassé sans congé : terme estimé au ${fmt(termEnd)} (reconduction de ${years}${
           renewals > 1 ? `, ${renewals} fois` : ""
-        }) — ${SUBLEASE_ESTIMATE_NOTE}.`,
+        }) — ${SUBLEASE_ESTIMATE_NOTE} ; ${SUBLEASE_PRINCIPAL_LEASE_NOTE}.`,
       };
     }
     return {

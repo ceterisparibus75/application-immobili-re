@@ -22,6 +22,8 @@ import {
 } from "@/validations/lease-exit";
 import {
   computeDepositRefundDueDate,
+  hasDepositRefundDeadline,
+  SUBLEASE_DEPOSIT_REFUND_TEXT,
   computeDepositSettlement,
   computeNotice,
   EXIT_EVENT_TITLE,
@@ -296,7 +298,8 @@ export async function recordLeaseExit(
   finalInvoiceId: string | null;
   /** Une facture par titulaire de la dernière période (A275). */
   finalInvoiceIds: string[];
-  depositRefundDueDate: string;
+  /** Null pour une sous-location (aucun délai légal de restitution, art. 8). */
+  depositRefundDueDate: string | null;
   scheduled: boolean;
   warnings: string[];
 }>> {
@@ -322,7 +325,9 @@ export async function recordLeaseExit(
 
     const scheduled = isScheduledExit(exitDate);
     const warnings: string[] = [];
-    const depositRefundDueDate = computeDepositRefundDueDate(exitDate, data.inventoryConforms);
+    // Sous-location (décision du 17/12/2026, « Plus d'échéance ») : aucune date limite de restitution.
+    const refundDeadline = hasDepositRefundDeadline(lease.leaseType);
+    const depositRefundDueDate = refundDeadline ? computeDepositRefundDueDate(exitDate, data.inventoryConforms) : null;
     const today = toUtcDay(new Date(`${toParisDayKey(new Date())}T00:00:00.000Z`));
 
     // Dernière échéance : moteur habituel, bail borné à la date de sortie,
@@ -465,10 +470,19 @@ export async function recordLeaseExit(
             scheduled
               ? `Sortie programmée (remise des clés) le ${fmt(exitDate)} : le bail reste actif jusqu'à cette date.`
               : `Sortie effective (remise des clés) le ${fmt(exitDate)}.`,
-            data.inventoryConforms
-              ? "État des lieux de sortie conforme à l'état des lieux d'entrée : restitution du dépôt sous un mois."
-              : "État des lieux de sortie non conforme : restitution du dépôt sous deux mois.",
-            `Restitution du dépôt de garantie due au plus tard le ${fmt(depositRefundDueDate)} (art. 22 de la loi du 6 juillet 1989).`,
+            ...(depositRefundDueDate
+              ? [
+                  data.inventoryConforms
+                    ? "État des lieux de sortie conforme à l'état des lieux d'entrée : restitution du dépôt sous un mois."
+                    : "État des lieux de sortie non conforme : restitution du dépôt sous deux mois.",
+                  `Restitution du dépôt de garantie due au plus tard le ${fmt(depositRefundDueDate)} (art. 22 de la loi du 6 juillet 1989).`,
+                ]
+              : [
+                  data.inventoryConforms
+                    ? "État des lieux de sortie conforme à l'état des lieux d'entrée."
+                    : "État des lieux de sortie non conforme.",
+                  SUBLEASE_DEPOSIT_REFUND_TEXT,
+                ]),
           ].join("\n"),
           eventDate: exitDate,
           dueDate: depositRefundDueDate,
@@ -519,7 +533,7 @@ export async function recordLeaseExit(
         action: scheduled ? "LEASE_EXIT_SCHEDULED" : "LEASE_EXIT",
         exitDate: exitDate.toISOString(),
         inventoryConforms: data.inventoryConforms,
-        depositRefundDueDate: depositRefundDueDate.toISOString(),
+        depositRefundDueDate: depositRefundDueDate?.toISOString() ?? null,
         finalInvoiceIds: created,
         draftsUpdated: draftsToUpdate.map((plan) => plan.draft?.id),
         draftsDeleted: draftsToDelete.map((inv) => inv.id),
@@ -543,7 +557,7 @@ export async function recordLeaseExit(
       data: {
         finalInvoiceId: created[0] ?? null,
         finalInvoiceIds: created,
-        depositRefundDueDate: depositRefundDueDate.toISOString(),
+        depositRefundDueDate: depositRefundDueDate?.toISOString() ?? null,
         scheduled,
         warnings,
       },
@@ -820,9 +834,12 @@ export type LeaseExitSummary = {
   scheduledExit: boolean;
   monthlyRentHT: number;
   notice: { id: string; title: string; eventDate: Date; dueDate: Date | null; description: string | null } | null;
+  /** Null pour une sous-location (aucun délai légal de restitution, art. 8). */
   depositRefundDueDate: Date | null;
   depositOverdue: boolean;
   latePenalty: { monthsLate: number; amount: number };
+  /** Sous-location : majoration déjà versée avant le 17/12/2026, réglée (dans `statement.latePenalty`). */
+  acquiredLatePenalty: number;
   movements: Array<{ id: string; type: string; amount: number; reason: string | null; createdAt: Date }>;
   draftInvoices: Array<{ id: string; totalTTC: number; periodStart: Date | null; periodEnd: Date | null }>;
   tenantBalance: number;
@@ -887,9 +904,11 @@ async function loadExitSummary(societyId: string, leaseId: string, now: Date): P
     notice: notice
       ? { id: notice.id, title: notice.title, eventDate: notice.eventDate, dueDate: notice.dueDate, description: notice.description }
       : null,
-    depositRefundDueDate,
+    // Échéance historique conservée pour le calcul ; jamais affichée pour une sous-location.
+    depositRefundDueDate: hasDepositRefundDeadline(lease.leaseType) ? depositRefundDueDate : null,
     depositOverdue: settlement.overdue,
     latePenalty,
+    acquiredLatePenalty: settlement.acquiredLatePenalty,
     movements,
     draftInvoices,
     tenantBalance,

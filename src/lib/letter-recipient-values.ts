@@ -1,4 +1,5 @@
 import { BUILTIN_TEMPLATES, type LetterVariable } from "@/lib/letter-templates";
+import { SUBLEASE_ESTIMATE_NOTE, SUBLEASE_PRINCIPAL_LEASE_NOTE } from "@/lib/lease-furnished";
 
 /**
  * Champs d'un courrier issus du destinataire (A187, audit Codex du 16/12/2026).
@@ -24,6 +25,36 @@ export interface AutoFillData {
   rentAmount?: string;
   chargesAmount?: string;
   destinationBien?: string;
+  /** Type du bail du destinataire (avertissements propres à la sous-location). */
+  leaseType?: string;
+  /** Sous-location : date de fin du bail estimée après reconduction (relecture R17). */
+  leaseEndEstimated?: boolean;
+}
+
+/** Courriers types fondés sur l'art. 15 de la loi du 6 juillet 1989 (congé du bailleur). */
+const ARTICLE_15_NOTICE_TEMPLATES: ReadonlySet<string> = new Set(["conge_bailleur_vente", "conge_bailleur_reprise"]);
+
+/**
+ * Avertissements à afficher avant la génération d'un courrier pour ce destinataire
+ * (relecture R17, 17/12/2026) — sous-location : date de fin estimée, fin du bail
+ * principal ignorée, courriers de congé de l'art. 15 inadaptés (art. 8).
+ */
+export function letterLeaseWarnings(templateId: string, data: Pick<AutoFillData, "leaseType" | "leaseEndEstimated" | "leaseEnd">): string[] {
+  if (data.leaseType !== "SOUS_LOCATION") return [];
+  const warnings: string[] = [];
+  if (ARTICLE_15_NOTICE_TEMPLATES.has(templateId)) {
+    warnings.push(
+      "Courrier de congé fondé sur l'art. 15 de la loi du 6 juillet 1989 : il ne convient pas à une sous-location (art. 8) ; reprenez les délais et motifs prévus au contrat de sous-location.",
+    );
+  }
+  if (data.leaseEnd) {
+    warnings.push(
+      data.leaseEndEstimated
+        ? `Date de fin du bail (${data.leaseEnd}) : ${SUBLEASE_ESTIMATE_NOTE} ; ${SUBLEASE_PRINCIPAL_LEASE_NOTE}.`
+        : `Date de fin du bail (${data.leaseEnd}) : ${SUBLEASE_PRINCIPAL_LEASE_NOTE}.`,
+    );
+  }
+  return warnings;
 }
 
 export type LetterAutoFill = NonNullable<LetterVariable["autoFill"]>;

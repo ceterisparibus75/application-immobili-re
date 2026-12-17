@@ -29,6 +29,7 @@ function summary(status: string): LeaseExitSummary {
     depositRefundDueDate: null,
     depositOverdue: false,
     latePenalty: { monthsLate: 0, amount: 0 },
+    acquiredLatePenalty: 0,
     movements: [],
     draftInvoices: [],
     tenantBalance: 0,

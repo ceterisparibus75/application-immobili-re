@@ -18,6 +18,8 @@ import {
 import {
   canReduceNotice,
   computeDepositRefundDueDate,
+  hasDepositRefundDeadline,
+  SUBLEASE_DEPOSIT_REFUND_TEXT,
   computeNotice,
   LEASE_EXIT_HASH,
   REDUCED_NOTICE_REASONS,
@@ -465,10 +467,15 @@ export function LeaseExitPanel({
                           )}
                         </>
                       )}
-                      <p>
-                        Restitution du dépôt au plus tard le <strong>{fmtDate(exitPreview.depositDue)}</strong> (
-                        {inventoryConforms ? "1 mois" : "2 mois"}, art. 22)
-                      </p>
+                      {hasDepositRefundDeadline(leaseType) ? (
+                        <p>
+                          Restitution du dépôt au plus tard le <strong>{fmtDate(exitPreview.depositDue)}</strong> (
+                          {inventoryConforms ? "1 mois" : "2 mois"}, art. 22)
+                        </p>
+                      ) : (
+                        // Sous-location (art. 8) : aucun délai légal de restitution.
+                        <p>{SUBLEASE_DEPOSIT_REFUND_TEXT}</p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -513,7 +520,11 @@ export function LeaseExitPanel({
               <div className={`rounded-md border p-2 ${summary.depositOverdue ? "border-destructive/40 bg-destructive/5" : ""}`}>
                 <p className="text-muted-foreground">Restitution du dépôt</p>
                 <p className="text-sm font-medium">
-                  {summary.depositRefundDueDate ? `avant le ${fmtDate(summary.depositRefundDueDate)}` : "—"}
+                  {summary.depositRefundDueDate
+                    ? `avant le ${fmtDate(summary.depositRefundDueDate)}`
+                    : hasDepositRefundDeadline(leaseType)
+                      ? "—"
+                      : "selon le contrat de sous-location"}
                 </p>
               </div>
             </div>
@@ -658,7 +669,9 @@ export function LeaseExitPanel({
               </div>
               {s.latePenalty > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Majoration de retard (art. 22)</span>
+                  <span className="text-muted-foreground">
+                    {summary.acquiredLatePenalty > 0 ? "Majoration de retard déjà versée" : "Majoration de retard (art. 22)"}
+                  </span>
                   <span className="tabular-nums">+ {eur(s.latePenalty)}</span>
                 </div>
               )}

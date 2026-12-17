@@ -69,3 +69,10 @@ export function showFurnishedMissingBanner(
  */
 export const SUBLEASE_ESTIMATE_NOTE =
   "estimation, à vérifier selon le contrat de sous-location (l'art. 8 de la loi de 1989 écarte les art. 10 et 25-7)";
+
+/**
+ * Sous-location : la cessation du contrat principal prive le sous-locataire de tout
+ * titre d'occupation (art. 8) ; le terme estimé n'en tient pas compte (relecture R17).
+ */
+export const SUBLEASE_PRINCIPAL_LEASE_NOTE =
+  "la fin du bail principal, qui met fin à la sous-location (art. 8 de la loi de 1989), n'est pas prise en compte";

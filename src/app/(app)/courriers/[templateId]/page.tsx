@@ -31,6 +31,7 @@ import {
   clearRecipientValues,
   getRecipientFields,
   isRecipientAutoFill,
+  letterLeaseWarnings,
 } from "@/lib/letter-recipient-values";
 import { formatDateFr } from "@/lib/paris-date";
 
@@ -81,6 +82,8 @@ export default function GenerateLetterPage() {
   const [tenants, setTenants] = useState<{ id: string; name: string; leaseId?: string }[]>([]);
   // Champs requis du destinataire restés vides faute de donnée dans sa fiche (A187).
   const [missingRecipientFields, setMissingRecipientFields] = useState<string[]>([]);
+  // Sous-location : date de fin estimée, courrier de congé inadapté (relecture R17).
+  const [leaseWarnings, setLeaseWarnings] = useState<string[]>([]);
   // Dernière demande de pré-remplissage : une réponse tardive d'un autre destinataire est ignorée.
   const autoFillRequest = useRef(0);
   const [selectedTenantId, setSelectedTenantId] = useState("");
@@ -179,6 +182,7 @@ export default function GenerateLetterPage() {
         const data = result.data;
         const today = formatDateFr(new Date());
         setMissingRecipientFields(buildRecipientValues({}, template.variables, data, { today }).missing);
+        setLeaseWarnings(letterLeaseWarnings(template.id, data));
         setValues((current) => buildRecipientValues(current, template.variables, data, { today }).values);
       } else {
         setError(result.error ?? "Erreur lors du pré-remplissage");
@@ -195,6 +199,7 @@ export default function GenerateLetterPage() {
     autoFillRequest.current++;
     setAutoFilling(false);
     setMissingRecipientFields([]);
+    setLeaseWarnings([]);
     if (template) setValues((current) => clearRecipientValues(current, template.variables));
   }, [template]);
 
@@ -517,6 +522,16 @@ export default function GenerateLetterPage() {
                   <p className="text-xs text-muted-foreground mt-2 flex items-center gap-1">
                     <Loader2 className="h-3 w-3 animate-spin" /> Chargement des données...
                   </p>
+                )}
+                {selectedTenantId && !autoFilling && leaseWarnings.length > 0 && (
+                  <div role="alert" className="text-xs text-warning mt-2 space-y-1">
+                    {leaseWarnings.map((w) => (
+                      <p key={w} className="flex items-start gap-1">
+                        <AlertCircle className="h-3 w-3 mt-0.5 flex-shrink-0" />
+                        <span>{w}</span>
+                      </p>
+                    ))}
+                  </div>
                 )}
                 {selectedTenantId && !autoFilling && missingRecipientFields.length > 0 && (
                   <p role="alert" className="text-xs text-destructive mt-2 flex items-start gap-1">
