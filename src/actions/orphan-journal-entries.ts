@@ -79,14 +79,24 @@ const CONCURRENT_OPERATION_MESSAGE =
 /**
  * Interblocage (40P01) ou conflit d'écriture signalé par PostgreSQL : la
  * transaction a été annulée en entier, l'utilisateur peut recommencer
- * (relecture R17). Prisma le remonte en P2034, ou en P2010 avec le code
- * PostgreSQL dans `meta`, selon la requête.
+ * (relecture R17). Formes relevées avec Prisma 7 et `@prisma/adapter-pg`
+ * (relecture R18) :
+ * - requête brute (`$queryRaw`) : `P2010`, code PostgreSQL dans
+ *   `meta.driverAdapterError.cause.code` ;
+ * - requête du client (`updateMany`…) : `DriverAdapterError`, code dans
+ *   `cause.code` ;
+ * - `P2034` (conflit d'écriture ou interblocage) selon le moteur.
+ * Le message (« 40P01 », « deadlock detected ») sert de secours.
  */
 function isConcurrentOperationError(error: unknown): boolean {
   if (!(error instanceof Error)) return false;
-  const known = error as Error & { code?: unknown; meta?: { code?: unknown } | null; cause?: unknown };
+  const known = error as Error & {
+    code?: unknown;
+    meta?: { driverAdapterError?: { cause?: { code?: unknown } | null } | null } | null;
+    cause?: unknown;
+  };
   if (known.code === "P2034" || known.code === "40P01") return true;
-  if (known.meta?.code === "40P01") return true;
+  if (known.meta?.driverAdapterError?.cause?.code === "40P01") return true;
   const cause = known.cause as { code?: unknown } | undefined;
   if (cause?.code === "40P01") return true;
   return /40P01|deadlock detected/i.test(error.message);
