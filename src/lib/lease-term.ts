@@ -38,6 +38,7 @@
 import { addMonthsClamped } from "@/lib/date-months";
 import { unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
 import { isScheduledExit } from "@/lib/lease-exit-date";
+import { SUBLEASE_ESTIMATE_NOTE } from "@/lib/lease-furnished";
 
 export type LeaseTermRegime =
   | "EN_COURS" // terme contractuel non atteint
@@ -95,7 +96,8 @@ const RENEWAL_MONTHS_BY_TYPE: Record<string, RenewalRule> = {
   ANAH: (_d, natural) => unfurnishedLeaseTermMonths(natural),
   MIXTE: (_d, natural) => unfurnishedLeaseTermMonths(natural),
   GLISSANT: (_d, natural) => unfurnishedLeaseTermMonths(natural),
-  // Colocation et sous-location : case « Logement meublé » du bail (décision du 16/12/2026).
+  // Colocation et sous-location : case « Logement meublé » du bail (décision du 16/12/2026) ;
+  // pour une sous-location, terme présenté comme une estimation (décision du 17/12/2026).
   COLOCATION: furnishedOrUnfurnished,
   SOUS_LOCATION: furnishedOrUnfurnished,
   MEUBLE: () => 12,
@@ -180,6 +182,20 @@ function computeTermStatus(lease: LeaseTermInput, now: Date): Omit<LeaseTermStat
       renewals += 1;
     }
     const years = period % 12 === 0 ? `${period / 12} an${period > 12 ? "s" : ""}` : `${period} mois`;
+    // Sous-location : terme reconduit présenté comme une estimation (décision du
+    // 17/12/2026, « Estimation signalée ») — l'art. 8 écarte les art. 10 et 25-7.
+    if (lease.leaseType === "SOUS_LOCATION") {
+      return {
+        regime: "RECONDUCTION",
+        isRunning: true,
+        currentTermEnd: termEnd,
+        renewals,
+        shortLabel: "Reconduction estimée",
+        detail: `Terme initial du ${fmt(endDate)} dépassé sans congé : terme estimé au ${fmt(termEnd)} (reconduction de ${years}${
+          renewals > 1 ? `, ${renewals} fois` : ""
+        }) — ${SUBLEASE_ESTIMATE_NOTE}.`,
+      };
+    }
     return {
       regime: "RECONDUCTION",
       isRunning: true,

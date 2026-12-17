@@ -178,7 +178,7 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
   {
     id: "conge_bailleur_vente",
     name: "Congé du bailleur pour vente",
-    description: "Notification au locataire du congé pour vente du bien (6 mois avant échéance).",
+    description: "Notification au locataire du congé pour vente du bien (6 mois avant échéance). Ne convient pas à une sous-location : la loi du 6 juillet 1989 ne s'applique pas au contrat de sous-location, hors son art. 8 ; reprenez les délais et motifs prévus au contrat.",
     category: "bail",
     subject: "Congé pour vente",
     variables: [
@@ -206,7 +206,7 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
   {
     id: "conge_bailleur_reprise",
     name: "Congé du bailleur pour reprise",
-    description: "Notification au locataire du congé pour habiter le bien ou y loger un proche.",
+    description: "Notification au locataire du congé pour habiter le bien ou y loger un proche (6 mois avant échéance). Ne convient pas à une sous-location : la loi du 6 juillet 1989 ne s'applique pas au contrat de sous-location, hors son art. 8 ; reprenez les délais et motifs prévus au contrat.",
     category: "bail",
     subject: "Congé pour reprise personnelle",
     variables: [

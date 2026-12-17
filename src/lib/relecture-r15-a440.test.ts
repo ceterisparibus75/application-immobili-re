@@ -90,9 +90,10 @@ describe("sous-location : délais prévus au contrat (art. 8, décision du 17/12
       expect(alert.landlordNoticeMonths).toBe(6);
       expect(alert.tenantNoticeMonths).toBe(6);
       expect(alert.landlordDeadline).toEqual(utc("2027-01-01"));
-      expect(alert.basis).toBe(SUBLEASE_NOTICE_BASIS);
+      // Relecture R16 : base précédée de « délai de prudence » (message complet : relecture-r16-a440.test.ts).
+      expect(alert.basis).toBe(`délai de prudence ; ${SUBLEASE_NOTICE_BASIS}`);
       expect(formatLeaseRenewalAlert(alert, { tenantName: "Jean Dupont", lotLabel: "lot A1" }, utc("2026-12-01")).message)
-        .toContain("Base : délais prévus au contrat de sous-location (art. 8 de la loi du 6 juillet 1989).");
+        .toContain("Base : délai de prudence ; délais prévus au contrat de sous-location (art. 8 de la loi du 6 juillet 1989).");
     }
   });
 });
