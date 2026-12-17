@@ -93,18 +93,18 @@ Reponds avec ce JSON (et rien d autre) :
 {
   "periodStart": "YYYY-MM-DD ou null",
   "periodEnd": "YYYY-MM-DD ou null",
-  "grossRent": 1200.00,
-  "chargesAmount": null,
-  "feeAmountHT": 120.00,
-  "feeAmountTTC": 144.00,
-  "netTransfer": 1056.00,
+  "grossRent": 1234.56,
+  "chargesAmount": 12.34,
+  "feeAmountHT": 123.45,
+  "feeAmountTTC": 148.14,
+  "netTransfer": 1098.76,
   "agencyName": "nom ou null",
   "alerts": ["description de chaque anomalie detectee"],
   "confidence": 0.95
 }
 
 Pour confidence : score entre 0 et 1 indiquant la fiabilite de l extraction.
-Les montants sont des nombres JSON sans guillemets ni symbole (exemple : 1056.00), les valeurs ci-dessus ne sont qu un exemple de format.
+Les montants sont des nombres JSON sans guillemets ni symbole (exemple : 1234.56) ; les valeurs ci-dessus sont fictives, elles montrent seulement le format : ne les recopie jamais, chaque montant vient du document.
 Si une information n est pas trouvee ou illisible, mets null (dates comme montants) : n ecris jamais 0 pour un montant absent, 0 signifie que le document indique explicitement zero.
 Les alertes doivent etre en francais et precises (montant attendu vs montant trouve).`;
 

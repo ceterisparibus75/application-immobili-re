@@ -35,7 +35,8 @@ export const completeManagementReportSchema = z
     chargesAmount: z.coerce.number().min(0, "Les charges doivent être positives").optional().nullable(),
     feeAmountHT: z.coerce.number().min(0, "Les honoraires HT doivent être positifs").optional(),
     feeAmountTTC: z.coerce.number().min(0, "Les honoraires TTC doivent être positifs").optional(),
-    netTransfer: z.coerce.number().min(0, "Le virement net doit être positif").optional(),
+    // Virement net négatif admis : somme due à l'agence (honoraires supérieurs au loyer encaissé).
+    netTransfer: z.coerce.number().optional(),
   })
   .strict();
 

@@ -471,6 +471,7 @@ export async function createCustomerPaymentJournalEntry(
     where: { id: paymentId, invoice: { societyId } },
     select: {
       id: true,
+      collectedByAgency: true,
       amount: true,
       paidAt: true,
       method: true,
@@ -491,6 +492,9 @@ export async function createCustomerPaymentJournalEntry(
     },
   });
   if (!payment) return null;
+  // Part retenue par une agence (compte rendu de gestion) : aucune somme
+  // n'arrive en banque, pas d'écriture 512 (`agency-payment.ts`).
+  if (payment.collectedByAgency) return null;
 
   // Le retour SEPA conserve le règlement et inverse les deux mouvements bancaires.
   const reversal = payment.amount < 0 && payment.reference?.startsWith("GC-REV:");
