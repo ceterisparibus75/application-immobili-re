@@ -62,4 +62,27 @@ BEGIN
 END
 $$;
 
+-- Réglages de l'application, clé-valeur (relecture adverse R20) : table
+-- "AppSetting". Première valeur : "sublease_late_penalty_cutover", jour de mise
+-- en ligne de la règle « pas de majoration de retard pour une sous-location »
+-- (art. 8 de la loi du 6 juillet 1989). Elle n'est PAS posée ici (le script
+-- passe avant le déploiement, parfois des heures plus tôt) : l'application
+-- l'insère une seule fois, à sa première exécution en production
+-- (INSERT … ON CONFLICT DO NOTHING), et ne la réécrit jamais.
+-- Table nouvelle, créée seulement si elle manque ; RLS activée comme les autres
+-- tables (aucun accès par l'API Supabase).
+DO $$
+BEGIN
+  IF to_regclass('public."AppSetting"') IS NULL THEN
+    EXECUTE 'CREATE TABLE "AppSetting" (
+        "key" TEXT NOT NULL,
+        "value" TEXT NOT NULL,
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "AppSetting_pkey" PRIMARY KEY ("key")
+    )';
+    EXECUTE 'ALTER TABLE "AppSetting" ENABLE ROW LEVEL SECURITY';
+  END IF;
+END
+$$;
+
 RESET lock_timeout;

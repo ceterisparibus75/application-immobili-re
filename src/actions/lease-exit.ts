@@ -1,5 +1,6 @@
 "use server";
 
+import { getSubleaseLatePenaltyCutover } from "@/lib/sublease-penalty-cutover";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -699,6 +700,7 @@ async function reconcileDepositState(
     tenantBalance: params.tenantBalance,
     draftInvoicesTTC: drafts.reduce((s, i) => s + i.totalTTC, 0),
     now: params.now,
+    subleaseLatePenaltyCutover: lease.leaseType === "SOUS_LOCATION" ? await getSubleaseLatePenaltyCutover() : null,
   });
 
   const { refunds } = settlement;
@@ -838,7 +840,7 @@ export type LeaseExitSummary = {
   depositRefundDueDate: Date | null;
   depositOverdue: boolean;
   latePenalty: { monthsLate: number; amount: number };
-  /** Sous-location : majoration déjà versée avant le 17/12/2026, réglée (dans `statement.latePenalty`). */
+  /** Sous-location : majoration comprise dans une restitution datée au plus tard le jour de la mise en ligne de la nouvelle règle, réglée (dans `statement.latePenalty`). */
   acquiredLatePenalty: number;
   movements: Array<{ id: string; type: string; amount: number; reason: string | null; createdAt: Date }>;
   draftInvoices: Array<{ id: string; totalTTC: number; periodStart: Date | null; periodEnd: Date | null }>;
@@ -890,6 +892,7 @@ async function loadExitSummary(societyId: string, leaseId: string, now: Date): P
     tenantBalance,
     draftInvoicesTTC: draftInvoices.reduce((s, i) => s + i.totalTTC, 0),
     now,
+    subleaseLatePenaltyCutover: lease.leaseType === "SOUS_LOCATION" ? await getSubleaseLatePenaltyCutover() : null,
   });
   const { latePenalty, statement } = settlement;
 
