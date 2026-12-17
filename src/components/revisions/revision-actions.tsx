@@ -54,6 +54,15 @@ export const REGIME_SHORT_LABELS: Record<string, string> = {
   CONTRACTUEL: "Contractuel",
 };
 
+
+/** Fin de la reprise sans doublon d'un envoi incertain, à l'heure de Paris (relecture R17). */
+function retryUntilLabel(retryUntil: Date | string | undefined): string {
+  if (!retryUntil) return "dans les 23 heures qui suivent cet envoi";
+  const at = new Date(retryUntil);
+  const time = at.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", timeZone: "Europe/Paris" });
+  return `jusqu'au ${formatDate(at)} à ${time}`;
+}
+
 export function RevisionStatusBadge({ status }: { status: RevisionStatusValue }) {
   switch (status) {
     case "PROPOSEE":
@@ -104,7 +113,12 @@ export type RevisionActionTarget = {
   /** Dernier envoi accepté par la messagerie : « Renvoyer » (décision A du 17/12/2026) */
   lastAcceptedSendAt?: Date | string | null;
   /** Envoi à l'issue incertaine (preuve sans confirmation de la messagerie) */
-  notificationUncertain?: { since: Date | string; toVerify: boolean } | null;
+  notificationUncertain?: {
+    since: Date | string;
+    toVerify: boolean;
+    retryUntil?: Date | string;
+    retryWindowPassed?: boolean;
+  } | null;
   /** Date d'effet (messages de l'alerte) */
   effectiveDate?: Date | string;
   /** Régime effectif du bail */
@@ -354,9 +368,11 @@ export function RevisionActions({
         <p className="mb-2 flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-soft/50 p-2 text-xs text-warning">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
           <span>
-            {revision.notificationUncertain.toVerify
-              ? `Envoi du ${formatDate(revision.notificationUncertain.since)} à vérifier. ${PROOF_TO_VERIFY_MESSAGE} Plus de 23 heures après cet envoi, « Renvoyer » adresse un nouvel envoi.`
-              : `Envoi du ${formatDate(revision.notificationUncertain.since)} en attente de confirmation de la messagerie : le courriel a pu partir. Vérifiez sa preuve d'envoi ; pour l'adresser, utilisez « Renvoyer » : dans les 23 heures qui suivent cet envoi, le renvoi reprend le même envoi et la messagerie écarte le doublon si le premier est parti ; la demande reste datée du jour de l'envoi d'origine.`}
+            {revision.notificationUncertain.retryWindowPassed
+              ? `Envoi du ${formatDate(revision.notificationUncertain.since)} à vérifier : aucune confirmation de la messagerie, le courriel a pu partir ou non. La reprise sans doublon n'est plus possible : « Renvoyer » adresse désormais un NOUVEL envoi, que le locataire recevra en double si le premier est parti. Vérifiez d'abord sa preuve d'envoi ou auprès du locataire.`
+              : revision.notificationUncertain.toVerify
+                ? `Envoi du ${formatDate(revision.notificationUncertain.since)} à vérifier. ${PROOF_TO_VERIFY_MESSAGE}`
+                : `Envoi du ${formatDate(revision.notificationUncertain.since)} en attente de confirmation de la messagerie : le courriel a pu partir. Vérifiez sa preuve d'envoi ; pour l'adresser, utilisez « Renvoyer » : ${retryUntilLabel(revision.notificationUncertain.retryUntil)}, le renvoi reprend le même envoi et la messagerie écarte le doublon si le premier est parti ; la demande reste datée du jour de l'envoi d'origine. Au-delà, « Renvoyer » adressera un nouvel envoi.`}
           </span>
         </p>
       )}
@@ -525,7 +541,11 @@ export function RevisionActions({
                   ne répond pas à temps, l&apos;issue est incertaine : vérifiez la preuve d&apos;envoi, puis utilisez
                   « Renvoyer » — dans les 23 heures, le renvoi reprend le même envoi (même contenu) et la messagerie
                   écarte le doublon si le premier est parti ; au-delà, c&apos;est un nouvel envoi.
-                  {uncertainSend ? ` Envoi incertain du ${formatDate(uncertainSend.since)} : il sera repris tel quel s'il date de moins de 23 heures, et la demande restera datée de ce jour-là.` : ""}
+                  {uncertainSend
+                    ? uncertainSend.retryWindowPassed
+                      ? ` Envoi incertain du ${formatDate(uncertainSend.since)} : le délai de reprise sans doublon est dépassé, ce renvoi sera un NOUVEL envoi (doublon possible si le premier est parti).`
+                      : ` Envoi incertain du ${formatDate(uncertainSend.since)} : il sera repris tel quel ${retryUntilLabel(uncertainSend.retryUntil)}, et la demande restera datée de ce jour-là.`
+                    : ""}
                   {revision.notifiedAt
                     ? ` La date de notification initiale (${formatDate(revision.notifiedAt)}) est conservée.`
                     : isPending && revision.regime === "LOI_1989"

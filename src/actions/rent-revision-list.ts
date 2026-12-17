@@ -15,6 +15,7 @@ import { isProofToVerify } from "@/lib/email-delivery-proof-to-verify";
 import { getLeaseListIndexationStatus, type LeaseIndexationListStatus } from "@/lib/revision-list-status";
 import {
   REVISION_SEND_RESERVATION_SUBJECT,
+  REVISION_UNCERTAIN_RETRY_WINDOW_MS,
   lastAcceptedRevisionSendAt,
   RECORD_CANDIDATE_STATUSES,
   computeRevisionRecordGap,
@@ -86,7 +87,12 @@ export type SocietyRevisionItem = {
    * Dernier envoi à l'issue incertaine (preuve « en cours d'envoi » sans identifiant du
    * prestataire) : `toVerify` passé 24 h sans confirmation (relecture R14), sinon en attente.
    */
-  notificationUncertain: { since: Date; toVerify: boolean } | null;
+  /**
+   * Envoi à l'issue incertaine le plus récent. `retryUntil` : fin de la reprise sans doublon
+   * (`REVISION_UNCERTAIN_RETRY_WINDOW_MS`, 23 h) ; passé ce délai (`retryWindowPassed`),
+   * « Renvoyer » fait un nouvel envoi et l'envoi est présenté « à vérifier » (relecture R17).
+   */
+  notificationUncertain: { since: Date; toVerify: boolean; retryUntil: Date; retryWindowPassed: boolean } | null;
   /** Dernier envoi accepté par la messagerie : bouton « Renvoyer » (décision A du 17/12/2026). */
   lastAcceptedSendAt: Date | null;
   validatedAt: Date | null;
@@ -201,9 +207,15 @@ export async function getSocietyRevisions(
       const pending = proofs
         .filter((p) => p.status === "SENDING" && !p.providerMessageId)
         .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())[0];
-      return pending
-        ? { since: pending.sentAt, toVerify: isProofToVerify({ status: pending.status, createdAt: pending.sentAt }, at) }
-        : null;
+      if (!pending) return null;
+      const retryUntil = new Date(pending.sentAt.getTime() + REVISION_UNCERTAIN_RETRY_WINDOW_MS);
+      const retryWindowPassed = at.getTime() >= retryUntil.getTime();
+      return {
+        since: pending.sentAt,
+        toVerify: retryWindowPassed || isProofToVerify({ status: pending.status, createdAt: pending.sentAt }, at),
+        retryUntil,
+        retryWindowPassed,
+      };
     };
 
     const userIds = [
