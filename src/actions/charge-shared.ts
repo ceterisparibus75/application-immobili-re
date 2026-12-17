@@ -654,6 +654,50 @@ export async function fetchCalledProvisionsByLease(
 }
 
 /**
+ * Provisions appelées par bail ET par titulaire (décision de l'utilisateur du
+ * 17/12/2026, « provisions réelles ») : même lecture que
+ * `fetchCalledProvisionsByLease`, chaque appel ou avoir étant rattaché au
+ * titulaire à qui il a été adressé (`Invoice.tenantId`), ou, s'il n'est pas
+ * un titulaire de la période, au titulaire en vigueur au début de la période
+ * facturée (`holderOf`). `total` = même montant que `fetchCalledProvisionsByLease`.
+ */
+export async function fetchCalledProvisionsByHolder(
+  societyId: string,
+  leases: Array<{
+    id: string;
+    provisionLabels: string[];
+    occupancy: { start: Date; end: Date };
+    holderOf: (invoice: { tenantId: string; periodStart: Date | null }) => string;
+  }>,
+  periodStart: Date,
+  periodEnd: Date
+): Promise<Map<string, { total: number; byTenant: Map<string, number> }>> {
+  const result = new Map<string, { total: number; byTenant: Map<string, number> }>();
+  if (leases.length === 0) return result;
+  const invoices = await prisma.invoice.findMany({
+    where: calledProvisionInvoicesWhere(societyId, leases.map((l) => l.id), periodStart, periodEnd),
+    select: { leaseId: true, tenantId: true, periodStart: true, periodEnd: true, lines: { select: { label: true, totalHT: true } } },
+  });
+  for (const lease of leases) {
+    const own = (invoices ?? []).filter((inv) => inv.leaseId === lease.id);
+    const groups = new Map<string, typeof own>();
+    for (const inv of own) {
+      const tenantId = lease.holderOf({ tenantId: inv.tenantId, periodStart: inv.periodStart });
+      groups.set(tenantId, [...(groups.get(tenantId) ?? []), inv]);
+    }
+    const byTenant = new Map<string, number>();
+    for (const [tenantId, list] of groups) {
+      byTenant.set(tenantId, sumCalledProvisions(list, lease.provisionLabels, lease.occupancy.start, lease.occupancy.end));
+    }
+    result.set(lease.id, {
+      total: sumCalledProvisions(own, lease.provisionLabels, lease.occupancy.start, lease.occupancy.end),
+      byTenant,
+    });
+  }
+  return result;
+}
+
+/**
  * Somme HT des provisions appelées sur la période (factures validées, avoirs
  * d'annulation inclus en négatif). Une facture dont la période déborde de
  * l'exercice n'est retenue qu'au prorata des jours communs.

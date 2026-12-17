@@ -40,7 +40,7 @@ beforeEach(() => {
   prismaMock.coproLot.findFirst.mockImplementation(((a: WhereArg) =>
     Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID })) as never);
   prismaMock.coproBudget.findFirst.mockImplementation(((a: WhereArg) =>
-    Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID })) as never);
+    Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID, status: "DRAFT" })) as never);
   prismaMock.coproAssembly.findFirst.mockImplementation(((a: WhereArg) =>
     Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID })) as never);
   prismaMock.coproResolution.findFirst.mockImplementation(((a: WhereArg) =>
@@ -222,7 +222,7 @@ describe("approveBudget", () => {
     expect(r.success).toBe(false);
   });
 
-  it("approuve le budget avec le statut APPROVED, seulement depuis un brouillon ou un budget soumis (A586)", async () => {
+  it("approuve le budget avec le statut APPROVED, écriture conditionnée au statut lu et décision historisée", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
     prismaMock.coproBudget.updateMany.mockResolvedValue({ count: 1 } as never);
 
@@ -230,22 +230,35 @@ describe("approveBudget", () => {
     expect(r.success).toBe(true);
     expect(prismaMock.coproBudget.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: BUDGET_ID, status: { in: ["DRAFT", "SUBMITTED"] } },
+        where: { id: BUDGET_ID, status: "DRAFT" },
         data: expect.objectContaining({ status: "APPROVED", approvedByAssemblyId: ASSEMBLY_ID }),
       })
     );
+    expect(prismaMock.coproBudgetDecision.create).toHaveBeenCalledWith({
+      data: expect.objectContaining({ budgetId: BUDGET_ID, decision: "APPROVED", assemblyId: ASSEMBLY_ID, decidedById: "user-1" }),
+    });
   });
 
-  it("A586 — budget déjà approuvé : refus explicite, rien n'est réécrit", async () => {
+  it("A586 — budget déjà approuvé : refus explicite, rien n'est réécrit ni historisé", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
-    prismaMock.coproBudget.updateMany.mockResolvedValue({ count: 0 } as never);
-    prismaMock.coproBudget.findFirst
-      .mockResolvedValueOnce({ id: BUDGET_ID, coproprieteId: COPRO_ID } as never)
-      .mockResolvedValueOnce({ status: "APPROVED" } as never);
+    prismaMock.coproBudget.findFirst.mockResolvedValue({ id: BUDGET_ID, coproprieteId: COPRO_ID, status: "APPROVED" } as never);
 
     const r = await approveBudget(SOCIETY_ID, BUDGET_ID, ASSEMBLY_ID);
     expect(r).toEqual({ success: false, error: "Ce budget est déjà approuvé : la décision initiale (assemblée et date) est conservée" });
-    expect(prismaMock.coproBudget.update).not.toHaveBeenCalled();
+    expect(prismaMock.coproBudget.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.coproBudgetDecision.create).not.toHaveBeenCalled();
+  });
+
+  it("A586 — approbation concurrente : l'écriture conditionnelle échoue, aucune décision enregistrée", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.coproBudget.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.coproBudget.findFirst
+      .mockResolvedValueOnce({ id: BUDGET_ID, coproprieteId: COPRO_ID, status: "DRAFT" } as never)
+      .mockResolvedValueOnce({ status: "APPROVED" } as never);
+
+    const r = await approveBudget(SOCIETY_ID, BUDGET_ID, ASSEMBLY_ID);
+    expect(r.error).toMatch(/déjà approuvé/);
+    expect(prismaMock.coproBudgetDecision.create).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur générique si la BDD échoue dans approveBudget", async () => {

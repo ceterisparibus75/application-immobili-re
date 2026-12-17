@@ -303,3 +303,54 @@ describe("Décision « immeuble de lancement » (17/12/2026)", () => {
     expect((await budget()).actualCharges).toBe(0);
   });
 });
+
+describe("Décision « provisions réelles » (17/12/2026) — bail partagé", () => {
+  const monthCall = (tenantId: string, month: number, amount: number) => ({
+    leaseId: "L", tenantId,
+    periodStart: parisMidnight(2026, month, 1),
+    periodEnd: parisMidnight(2026, month, new Date(Date.UTC(2026, month, 0)).getUTCDate()),
+    lines: [{ label: "Provision sur charges", totalHT: amount }],
+  });
+  beforeEach(() => {
+    lease.tenantHistories = [
+      { tenantId: "old", startDate: new Date("2025-01-01"), endDate: new Date("2026-07-01"), tenant: person("Paul", "Ancien") },
+      { tenantId: "new", startDate: new Date("2026-07-01"), endDate: null, tenant: person("Jeanne", "Nouvelle") },
+    ];
+    const calls = [
+      ...[1, 2, 3, 4, 5, 6].map((m) => monthCall("old", m, 150)),
+      ...[7, 8, 9, 10, 11, 12].map((m) => monthCall("new", m, 50)),
+    ];
+    db.invoice.findMany.mockResolvedValue(calls as never);
+  });
+
+  it("sans décompte : provisions réellement appelées à chacun (900 € et 300 €), pas le prorata des jours", async () => {
+    const rows = await detail();
+    expect(rows).toMatchObject([
+      { tenantName: "Paul Ancien", totalProvisions: 900 },
+      { tenantName: "Jeanne Nouvelle", totalProvisions: 300 },
+    ]);
+  });
+
+  it("décompte provisoire : charges au prorata des jours, provisions réelles, solde = charges − provisions par titulaire", async () => {
+    regs = [{ leaseId: "L", fiscalYear: 2026, isFinalized: false, totalCharges: 3650, totalProvisions: 1200, balance: 2450 }];
+    const rows = await detail();
+    expect(rows).toMatchObject([
+      { totalChargesAllocated: 1810, totalProvisions: 900, balance: 910 },
+      { totalChargesAllocated: 1840, totalProvisions: 300, balance: 1540 },
+    ]);
+  });
+
+  it("décompte finalisé : total des provisions du décompte réparti selon les appels réels ; la facture de régularisation reste aux jours", async () => {
+    regs = [{ leaseId: "L", fiscalYear: 2026, isFinalized: true, totalCharges: 3650, totalProvisions: 1200, balance: 2450 }];
+    const rows = await detail();
+    expect(rows).toMatchObject([
+      { totalChargesAllocated: 1810, totalProvisions: 900, balance: 910 },
+      { totalChargesAllocated: 1840, totalProvisions: 300, balance: 1540 },
+    ]);
+    expect(rows.reduce((s, r) => s + r.balance, 0)).toBe(2450);
+    // La facturation de la régularisation n'est pas modifiée : solde réparti aux jours (181 / 184).
+    const { regularizationHolderShares } = await import("@/lib/regularization-holders");
+    const shares = regularizationHolderShares({ balance: 2450, periodStart: start, periodEnd: end, lease });
+    expect(shares.map((h) => h.amount)).toEqual([1214.93, 1235.07]);
+  });
+});
