@@ -20,10 +20,18 @@ beforeEach(() => {
   // atomique « UPDATE "Society" … RETURNING "nextLeaseNumber" » renvoie par
   // défaut le numéro 1 d'une société sans préfixe ni nom (→ BAIL-AAAA-0001).
   // Toute autre requête brute garde le comportement par défaut (undefined).
-  prismaMock.$queryRaw.mockImplementation(((query: unknown) => {
+  prismaMock.$queryRaw.mockImplementation(((query: unknown, ...rest: unknown[]) => {
     const sql = (query as { sql?: unknown } | null)?.sql
     if (typeof sql === "string" && sql.includes('UPDATE "Society"') && sql.includes('"nextLeaseNumber"')) {
       return Promise.resolve([{ value: 1, leasePrefix: null, name: null }])
+    }
+    // Appel de loyer sous verrou du bail (src/lib/tenant-locks.ts,
+    // createRentCallUnderLeaseLock) : par défaut, titulaire inchangé.
+    // Requête balisée (tableau de chaînes + valeurs) ou objet Prisma.sql.
+    const tagged = Array.isArray(query) ? (query as string[]).join("?") : sql
+    if (typeof tagged === "string" && tagged.includes('FROM "Lease"') && tagged.includes('"tenantId" =') && tagged.includes("FOR SHARE")) {
+      const values = Array.isArray(query) ? rest : ((query as { values?: unknown[] }).values ?? [])
+      return Promise.resolve([{ id: values[0] }])
     }
     return Promise.resolve(undefined)
   }) as never)

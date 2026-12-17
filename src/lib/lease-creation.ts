@@ -41,6 +41,7 @@ import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availabi
 import { createAuditLog } from "@/lib/audit";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { allocateLeaseNumber } from "@/lib/lease-numbering";
+import { shareLockTenant } from "@/lib/tenant-locks";
 import type {
   BuildingType,
   LotType,
@@ -402,6 +403,11 @@ export async function createLeaseInTransaction(
     tenantId = tenant.id;
     createdTenant = true;
   } else {
+    // Verrou partagé du locataire, après celui des lots (revue R17, M1) : une
+    // fusion en cours (locataire FOR NO KEY UPDATE) est attendue, puis la
+    // relecture ci-dessous refuse une fiche archivée par la fusion. La fusion
+    // ne verrouille jamais de lot : aucun cycle.
+    await shareLockTenant(tx, request.tenant.existingId);
     const tenant = await tx.tenant.findFirst({
       where: { id: request.tenant.existingId, societyId, isActive: true, deletedAt: null },
       select: { id: true },

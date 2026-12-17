@@ -10,7 +10,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { activeTenantIds, lockTenants } from "@/lib/tenant-locks";
+import { activeTenantIds, lockTenants, TENANT_LOCK_TX_OPTIONS } from "@/lib/tenant-locks";
 
 /**
  * Mandataires du locataire (comptables, gérants, assistants…) qui peuvent :
@@ -144,7 +144,7 @@ export async function addTenantMandataire(
         },
       });
       return { created } as const;
-    });
+    }, TENANT_LOCK_TX_OPTIONS); // peut attendre la fin d'une fusion (revue R17, M8)
     if ("error" in outcome) return { success: false, error: outcome.error };
     const { created } = outcome;
 

@@ -73,15 +73,16 @@ export default function ModifierContactPage() {
     const formData = new FormData(e.currentTarget);
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
 
-    // Fiche liée à un locataire (A590) : nom, société, courriel et téléphones
-    // viennent du locataire, ils ne sont pas envoyés (absents = inchangés).
+    // Fiche liée à un locataire (A590, revue R17 M4) : type, nom, société,
+    // courriel et téléphones viennent du locataire, ils ne sont pas envoyés
+    // (absents = inchangés).
     const fromTenant = Boolean(contact.tenantId);
     const result = await updateContact(activeSociety.id, {
       id: contact.id,
-      contactType: data.contactType as "PRESTATAIRE" | "NOTAIRE" | "EXPERT" | "SYNDIC" | "AGENCE" | "LOCATAIRE" | "AUTRE",
       ...(fromTenant
         ? {}
         : {
+            contactType: data.contactType as "PRESTATAIRE" | "NOTAIRE" | "EXPERT" | "SYNDIC" | "AGENCE" | "LOCATAIRE" | "AUTRE",
             name: data.name,
             company: data.company || null,
             email: data.email || null,
@@ -137,8 +138,8 @@ export default function ModifierContactPage() {
 
       {fromTenant && (
         <div role="note" className="rounded-md border bg-muted/40 p-3 text-sm text-muted-foreground">
-          Ce contact est la fiche d&apos;annuaire d&apos;un locataire : le nom, la société, le courriel et les
-          téléphones sont repris de la fiche du locataire et ne se modifient que là (la synchronisation les
+          Ce contact est la fiche d&apos;annuaire d&apos;un locataire : le type, le nom, le courriel, les
+          téléphones et le champ « Société » (représentant légal d&apos;une personne morale) sont repris de la fiche du locataire et ne se modifient que là (la synchronisation les
           rétablirait).{" "}
           <Link href={`/locataires/${contact.tenantId}/modifier`} className="font-medium text-foreground underline">
             Modifier la fiche du locataire
@@ -161,6 +162,8 @@ export default function ModifierContactPage() {
                   options={TYPE_OPTIONS}
                   defaultValue={contact.contactType}
                   required
+                  disabled={fromTenant}
+                  title={tenantHint}
                 />
               </div>
               <div className="space-y-2">

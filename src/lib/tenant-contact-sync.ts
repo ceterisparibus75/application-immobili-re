@@ -2,19 +2,25 @@
  * Fiche d'annuaire liée à un locataire (audit A590, 17/12/2026).
  *
  * Le locataire est la source des champs ci-dessous : `createTenant`,
- * `updateTenant` et « Sync locataires » (`syncTenantsToContacts`) les
+ * `updateTenant` et « Synchroniser les locataires » (`syncTenantsToContacts`) les
  * recopient sur la fiche liée (`Contact.tenantId`). Ils ne se modifient donc
  * que sur la fiche du locataire ; `updateContact` refuse de les changer sur la
  * fiche liée, et la synchronisation annonce puis fait confirmer tout
  * remplacement d'une valeur différente (divergences antérieures au correctif).
+ * Le type de contact (« Locataire ») en fait partie (revue R17, M4). Le champ
+ * « Société » de la fiche reçoit, pour une personne morale, le nom du
+ * représentant légal (la raison sociale est le nom de la fiche) ; il est vide
+ * pour une personne physique. Mêmes valeurs à la conversion d'une candidature
+ * (`candidate.ts`) et à la modification des coordonnées depuis le portail.
  */
 
-export const TENANT_SYNCED_CONTACT_FIELDS = ["name", "company", "email", "phone", "mobile"] as const;
+export const TENANT_SYNCED_CONTACT_FIELDS = ["contactType", "name", "company", "email", "phone", "mobile"] as const;
 export type TenantSyncedContactField = (typeof TENANT_SYNCED_CONTACT_FIELDS)[number];
 
 export const TENANT_SYNCED_CONTACT_LABELS: Record<TenantSyncedContactField, string> = {
+  contactType: "type de contact",
   name: "nom",
-  company: "société",
+  company: "société (représentant légal)",
   email: "courriel",
   phone: "téléphone",
   mobile: "mobile",
@@ -31,12 +37,16 @@ export type TenantContactSource = {
   mobile?: string | null;
 };
 
-export type TenantSyncedContactData = Record<TenantSyncedContactField, string | null> & { name: string };
+export type TenantSyncedContactData = Record<Exclude<TenantSyncedContactField, "contactType">, string | null> & {
+  contactType: "LOCATAIRE";
+  name: string;
+};
 
 /** Valeurs de la fiche d'annuaire tirées du locataire. */
 export function contactDataFromTenant(tenant: TenantContactSource): TenantSyncedContactData {
   const isCompany = tenant.entityType === "PERSONNE_MORALE";
   return {
+    contactType: "LOCATAIRE",
     name: isCompany
       ? (tenant.companyName ?? "—")
       : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—",
@@ -46,6 +56,16 @@ export function contactDataFromTenant(tenant: TenantContactSource): TenantSynced
     mobile: tenant.mobile ?? null,
   };
 }
+
+const CONTACT_TYPE_LABELS: Record<string, string> = {
+  LOCATAIRE: "Locataire",
+  PRESTATAIRE: "Prestataire",
+  NOTAIRE: "Notaire",
+  EXPERT: "Expert",
+  SYNDIC: "Syndic",
+  AGENCE: "Agence",
+  AUTRE: "Autre",
+};
 
 /** Valeur comparable : vide, espaces seuls et null sont équivalents. */
 function comparable(value: unknown): string | null {
@@ -75,15 +95,18 @@ export function tenantSyncedFieldChanges(
     const before = comparable(current[field]);
     const after = comparable(next[field]);
     if (before !== after) {
-      changes.push({ field, label: TENANT_SYNCED_CONTACT_LABELS[field], current: before, next: after });
+      const shown = (value: string | null) =>
+        field === "contactType" && value !== null ? (CONTACT_TYPE_LABELS[value] ?? value) : value;
+      changes.push({ field, label: TENANT_SYNCED_CONTACT_LABELS[field], current: shown(before), next: shown(after) });
     }
   }
   return changes;
 }
 
 const LABELS_WITH_ARTICLE: Record<TenantSyncedContactField, string> = {
+  contactType: "le type de contact",
   name: "le nom",
-  company: "la société",
+  company: "le champ « Société » (représentant légal d'une personne morale)",
   email: "le courriel",
   phone: "le téléphone",
   mobile: "le mobile",

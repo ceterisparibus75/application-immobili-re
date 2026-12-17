@@ -25,17 +25,17 @@ function renderButton() {
       <SyncTenantsButton societyId="s" />
     </ConfirmDialogProvider>
   );
-  fireEvent.click(screen.getByRole("button", { name: /Sync locataires/ }));
+  fireEvent.click(screen.getByRole("button", { name: /Synchroniser les locataires/ }));
 }
 
-describe("« Sync locataires » — remplacements annoncés (audit A590)", () => {
+describe("« Synchroniser les locataires » — remplacements et retraits annoncés (audit A590, revue R17)", () => {
   beforeEach(() => {
     sync.mockReset();
     vi.clearAllMocks();
   });
 
   it("annonce le courriel qui serait rétabli et n'écrit rien si l'utilisateur annule", async () => {
-    sync.mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites: PENDING } });
+    sync.mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites: PENDING, pendingDeactivations: 0 } });
     renderButton();
     const dialog = await screen.findByRole("alertdialog", { name: "Remplacer les valeurs d'une fiche d'annuaire ?" });
     expect(dialog).toHaveTextContent("Jean Test");
@@ -48,8 +48,8 @@ describe("« Sync locataires » — remplacements annoncés (audit A590)", () =>
 
   it("relance avec confirmation explicite après « Remplacer et synchroniser »", async () => {
     sync
-      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites: PENDING } })
-      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 1, deactivated: 1, pendingOverwrites: [] } });
+      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites: PENDING, pendingDeactivations: 0 } })
+      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 1, deactivated: 1, pendingOverwrites: [], pendingDeactivations: 0 } });
     renderButton();
     fireEvent.click(await screen.findByRole("button", { name: "Remplacer et synchroniser" }));
     await waitFor(() => expect(sync).toHaveBeenLastCalledWith("s", { confirmOverwrites: true }));
@@ -58,8 +58,22 @@ describe("« Sync locataires » — remplacements annoncés (audit A590)", () =>
     );
   });
 
+  it("annonce le nombre de fiches retirées de l'annuaire avant de les retirer (revue R17, M6)", async () => {
+    sync
+      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 3 } })
+      .mockResolvedValueOnce({ success: true, data: { created: 0, updated: 0, deactivated: 3, pendingOverwrites: [], pendingDeactivations: 0 } });
+    renderButton();
+    const dialog = await screen.findByRole("alertdialog", { name: "Retirer de l'annuaire les fiches de locataires archivés ?" });
+    expect(dialog).toHaveTextContent("3 fiches de locataires archivés ou fusionnés seront retirées de l'annuaire");
+    fireEvent.click(screen.getByRole("button", { name: "Synchroniser" }));
+    await waitFor(() => expect(sync).toHaveBeenLastCalledWith("s", { confirmOverwrites: true }));
+    await waitFor(() =>
+      expect(toast.success).toHaveBeenCalledWith("0 contacts créés, 3 retirés de l'annuaire (locataires archivés)")
+    );
+  });
+
   it("sans remplacement, aucune boîte de confirmation", async () => {
-    sync.mockResolvedValueOnce({ success: true, data: { created: 2, updated: 0, deactivated: 0, pendingOverwrites: [] } });
+    sync.mockResolvedValueOnce({ success: true, data: { created: 2, updated: 0, deactivated: 0, pendingOverwrites: [], pendingDeactivations: 0 } });
     renderButton();
     await waitFor(() => expect(toast.success).toHaveBeenCalledWith("2 contacts créés"));
     expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();

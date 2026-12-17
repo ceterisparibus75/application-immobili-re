@@ -22,6 +22,7 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
+import { contactDataFromTenant } from "@/lib/tenant-contact-sync";
 
 function candidateRiskIndicator(score?: number | null): "VERT" | "ORANGE" | "ROUGE" {
   if (score === null || score === undefined) return "VERT";
@@ -344,16 +345,24 @@ export async function convertCandidateToTenant(
           select: { id: true },
         });
 
+        // Fiche d'annuaire = valeurs du locataire (règle unique
+        // contactDataFromTenant, revue R17 I3) : le locataire est une personne
+        // physique, la société déclarée dans la candidature va dans les notes
+        // (elle divergeait du locataire et bloquait la synchronisation).
         await tx.contact.create({
           data: {
             societyId,
             tenantId: createdTenant.id,
-            contactType: "LOCATAIRE",
-            name: fullName,
-            company: candidate.company,
-            email,
-            phone: candidate.phone,
-            notes: "Créé depuis une candidature",
+            ...contactDataFromTenant({
+              entityType: "PERSONNE_PHYSIQUE",
+              firstName: candidate.firstName,
+              lastName: candidate.lastName,
+              email,
+              phone: candidate.phone,
+            }),
+            notes: candidate.company?.trim()
+              ? `Créé depuis une candidature (société indiquée : ${candidate.company.trim()})`
+              : "Créé depuis une candidature",
           },
         });
 
