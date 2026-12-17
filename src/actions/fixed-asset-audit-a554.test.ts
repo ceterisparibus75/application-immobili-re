@@ -171,6 +171,71 @@ describe("relecture R13 — plan déjà enregistré à chronologie inversée", (
   });
 });
 
+describe("décision du 16/12/2026 « Message explicatif » — mise en service antérieure à l'acquisition", () => {
+  // Le message explique la mise en service (réception ou transfert, procès-verbal),
+  // l'acquisition préremplie depuis la facture, dit quoi faire et donne l'exemple.
+  function expectExplanatory(message: string | undefined) {
+    expect(message).toContain("date de réception ou de transfert du bien");
+    expect(message).toContain("procès-verbal de réception");
+    expect(message).toContain("préremplie depuis la facture");
+    expect(message).toContain("corrigez l'une des deux dates");
+    expect(message).toContain("réceptionnés le 15/11 et facturés le 10/12");
+  }
+
+  it("création refusée avec le message explicatif", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    const result = await createFixedAsset(SOCIETY_ID, input);
+    expect(result.success).toBe(false);
+    expectExplanatory(result.error);
+  });
+
+  it("génération refusée avec le message explicatif", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const [line] = buildLinearDepreciationSchedule(input);
+    prismaMock.fixedAsset.findFirst.mockResolvedValue({
+      id: ASSET_ID,
+      societyId: SOCIETY_ID,
+      name: "Rénovation toiture",
+      status: "ACTIVE",
+      acquisitionDate: input.acquisitionDate,
+      serviceStartDate: input.serviceStartDate,
+      depreciationLines: [{ ...line, id: "d1", status: "PLANNED", journalEntryId: null }],
+    } as never);
+    const result = await postFixedAssetDepreciation(SOCIETY_ID, { fixedAssetId: ASSET_ID, fiscalYear: 2026 });
+    expect(result.success).toBe(false);
+    expectExplanatory(result.error);
+  });
+
+  it("formulaire : message explicatif sous le champ et date d'acquisition préremplie depuis la facture signalée", () => {
+    const invoice = {
+      id: "inv",
+      supplierName: "Couvreur",
+      invoiceNumber: "F-12",
+      invoiceDate: new Date("2026-12-10"),
+      amountHT: 12000,
+      amountTTC: 14400,
+      description: "Toiture",
+      buildingId: null,
+      accountingAccountId: null,
+      journalEntryId: null,
+      accountingAccount: null,
+    };
+    render(React.createElement(FixedAssetForm, { societyId: SOCIETY_ID, buildings: [], accounts: [], supplierInvoice: invoice }));
+    expect(screen.getByText("Préremplie depuis la facture : à vérifier")).toBeTruthy();
+    fireEvent.change(document.getElementById("serviceStartDate")!, { target: { value: "2026-11-15" } });
+    expectExplanatory(screen.getByRole("alert").textContent ?? undefined);
+    // Date corrigée par l'utilisateur : l'indication disparaît.
+    fireEvent.change(document.getElementById("acquisitionDate")!, { target: { value: "2026-11-15" } });
+    expect(screen.queryByText("Préremplie depuis la facture : à vérifier")).toBeNull();
+  });
+
+  it("sans facture, aucune indication de préremplissage", () => {
+    render(React.createElement(FixedAssetForm, { societyId: SOCIETY_ID, buildings: [], accounts: [], supplierInvoice: null }));
+    expect(screen.queryByText("Préremplie depuis la facture : à vérifier")).toBeNull();
+  });
+});
+
 describe("A555 — estimation annuelle avec valeur résiduelle", () => {
   it("12 000 € − 3 000 € sur 120 mois : 900 € par an, comme le plan", () => {
     render(React.createElement(FixedAssetForm, { societyId: SOCIETY_ID, buildings: [], accounts: [], supplierInvoice: null }));
