@@ -37,9 +37,15 @@ export const SIGNATURE_STATUS_CHECK_MAX_FAILURES = 6;
  * Remise à zéro du suivi des échecs de lecture (A558) : après toute lecture
  * réussie chez DocuSign et à chaque transition appliquée (webhook compris,
  * relecture R13) — une demande devenue DELIVERED ou COMPLETED ne reste pas
- * exclue de la relecture quotidienne par un ancien compteur.
+ * exclue de la relecture quotidienne par un ancien compteur. Efface aussi le
+ * début de panne générale (`statusUnavailableSince`).
  */
-export const SIGNATURE_STATUS_CHECK_RESET = { statusCheckFailures: 0, statusCheckNextAt: null } as const;
+export const SIGNATURE_STATUS_CHECK_RESET = {
+  statusCheckFailures: 0,
+  statusCheckNextAt: null,
+  // DocuSign a répondu : la panne générale éventuelle est terminée (décision du 17/12/2026).
+  statusUnavailableSince: null,
+} as const;
 
 /** Nom du champ personnalisé DocuSign qui porte l'identifiant de la demande locale. */
 export const SIGNATURE_CORRELATION_FIELD = "mygestiaSignatureRequestId";

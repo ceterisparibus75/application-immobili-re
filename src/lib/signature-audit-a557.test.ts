@@ -636,3 +636,83 @@ describe("Relecture R14", () => {
     }
   });
 });
+
+describe("Décision du 17/12/2026 : envoi incertain bloqué par une panne générale, avis après 3 jours", () => {
+  const outage = () => new DocuSignApiError("DocuSign API GET -> 503: x", 503);
+  const uncertain = (extra: Row = {}) => ({
+    id: "r0", societyId: "s", status: "FAILED", sendError: "x", documentName: "Bail.pdf", leaseId: "b", documentId: "b",
+    updatedAt: ago(30), createdAt: ago(31), envelopeId: "env-r0", statusCheckFailures: 0, statusCheckNextAt: null,
+    statusUnavailableSince: null, ...extra,
+  });
+  /** notifyRecipientsOnce réaliste : une seule création par lien. */
+  function dedupedNotifications() {
+    const seen = new Set<string>();
+    vi.mocked(notifyRecipientsOnce).mockImplementation(async (input) => {
+      if (seen.has(input.link)) return 0;
+      seen.add(input.link);
+      return 1;
+    });
+  }
+  const blockedNotices = () => vi.mocked(notifyRecipientsOnce).mock.calls.filter(([arg]) => arg.title === "Envoi en signature bloqué");
+  const blockedReports = () => vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.envoi-incertain.bloque");
+
+  it("aucun déblocage pendant la panne ; un seul avis et un seul signalement passé 3 jours", async () => {
+    store.rows.push(uncertain());
+    orderedFindMany();
+    dedupedNotifications();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw outage();
+    });
+
+    await retryPendingSignatureWork(now);
+    expect((store.rows[0].statusUnavailableSince as Date).getTime()).toBe(now.getTime());
+    await retryPendingSignatureWork(ago(-1));
+    await retryPendingSignatureWork(ago(-2));
+    expect(blockedNotices()).toHaveLength(0);
+
+    const day3 = await retryPendingSignatureWork(ago(-3));
+    expect(day3.blockedNotified).toBe(1);
+    expect(blockedNotices()).toHaveLength(1);
+    const notice = blockedNotices()[0][0];
+    expect(notice.link).toBe("/baux/b?signature=r0&motif=bloque");
+    expect(notice.message).toMatch(/Vérifiez l'enveloppe directement dans DocuSign ou contactez le support/);
+    expect(blockedReports()).toHaveLength(1);
+
+    for (let day = 4; day < 30; day++) await retryPendingSignatureWork(ago(-day));
+    expect(blockedReports()).toHaveLength(1);
+    expect(vi.mocked(notifyRecipientsOnce).mock.results.filter((r) => r.type === "return").length).toBeGreaterThan(1);
+    // Toujours bloquant : ni déblocage, ni compteur d'échecs.
+    expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: "env-r0", statusCheckFailures: 0 });
+    const resend = await send();
+    expect(resend.data?.alreadyPending).toBe(true);
+    expect(provider.createEnvelope).not.toHaveBeenCalled();
+  });
+
+  it("la panne repart de zéro dès que DocuSign répond", async () => {
+    store.rows.push(uncertain({ statusUnavailableSince: ago(2) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => ({ status: "sent" }));
+    await retryPendingSignatureWork(now);
+    expect(store.rows[0]).toMatchObject({ status: "SENT", statusUnavailableSince: null });
+  });
+
+  it("le bouton note aussi le début de la panne, sans avis immédiat", async () => {
+    store.rows.push(uncertain());
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw outage();
+    });
+    expect((await syncSignatureStatus("s", "r0")).success).toBe(false);
+    expect(store.rows[0].statusUnavailableSince).toBeInstanceOf(Date);
+    expect(blockedNotices()).toHaveLength(0);
+  });
+
+  it("une demande envoyée (SENT) en panne ne reçoit pas cet avis (elle ne bloque pas un envoi incertain)", async () => {
+    store.rows.push(uncertain({ status: "SENT", statusUnavailableSince: ago(10) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw outage();
+    });
+    await retryPendingSignatureWork(now);
+    expect(blockedNotices()).toHaveLength(0);
+  });
+});
