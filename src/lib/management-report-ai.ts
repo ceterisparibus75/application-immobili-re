@@ -92,18 +92,18 @@ Reponds avec ce JSON (et rien d autre) :
 {
   "periodStart": "YYYY-MM-DD ou null",
   "periodEnd": "YYYY-MM-DD ou null",
-  "grossRent": 0,
-  "chargesAmount": 0,
-  "feeAmountHT": 0,
-  "feeAmountTTC": 0,
-  "netTransfer": 0,
+  "grossRent": "nombre ou null",
+  "chargesAmount": "nombre ou null",
+  "feeAmountHT": "nombre ou null",
+  "feeAmountTTC": "nombre ou null",
+  "netTransfer": "nombre ou null",
   "agencyName": "nom ou null",
   "alerts": ["description de chaque anomalie detectee"],
   "confidence": 0.95
 }
 
 Pour confidence : score entre 0 et 1 indiquant la fiabilite de l extraction.
-Si une information n est pas trouvee, mets null pour les champs texte et 0 pour les nombres.
+Si une information n est pas trouvee ou illisible, mets null (dates comme montants) : n ecris jamais 0 pour un montant absent, 0 signifie que le document indique explicitement zero.
 Les alertes doivent etre en francais et precises (montant attendu vs montant trouve).`;
 
   const start = Date.now();

@@ -20,3 +20,23 @@ export const updateManagementReportSchema = createManagementReportSchema
 
 export type CreateManagementReportInput = z.infer<typeof createManagementReportSchema>;
 export type UpdateManagementReportInput = z.infer<typeof updateManagementReportSchema>;
+
+/**
+ * Saisie des champs d'un compte rendu importé avant sa confirmation (A575) :
+ * chaque champ fourni remplace la valeur lue par l'IA et devient « saisi ».
+ * Dates au format AAAA-MM-JJ.
+ */
+const reportDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date attendue au format AAAA-MM-JJ");
+export const completeManagementReportSchema = z
+  .object({
+    periodStart: reportDate.optional(),
+    periodEnd: reportDate.optional(),
+    grossRent: z.coerce.number().min(0, "Le loyer brut doit être positif").optional(),
+    chargesAmount: z.coerce.number().min(0, "Les charges doivent être positives").optional().nullable(),
+    feeAmountHT: z.coerce.number().min(0, "Les honoraires HT doivent être positifs").optional(),
+    feeAmountTTC: z.coerce.number().min(0, "Les honoraires TTC doivent être positifs").optional(),
+    netTransfer: z.coerce.number().min(0, "Le virement net doit être positif").optional(),
+  })
+  .strict();
+
+export type CompleteManagementReportInput = z.infer<typeof completeManagementReportSchema>;
