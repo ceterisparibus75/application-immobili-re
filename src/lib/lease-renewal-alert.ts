@@ -13,6 +13,9 @@
  *   du code rural) — 18 mois retenus pour les deux parties ;
  * - bail dérogatoire : pas de préavis légal, mais un bail commercial se forme si
  *   le locataire reste en place plus d'un mois après le terme (L145-5) — 6 mois ;
+ * - sous-location : la loi du 6 juillet 1989 ne s'applique pas au contrat, hors son
+ *   art. 8 (décision du 17/12/2026, « Selon le contrat ») — 6 mois, meublée ou vide,
+ *   base « délais prévus au contrat de sous-location (art. 8…) » ;
  * - autres baux sans préavis légal (contrat) : 6 mois ;
  * - location saisonnière : pas d'alerte (durée < 90 jours, fin inhérente).
  *
@@ -31,7 +34,7 @@
  * pas d'alerte. Fonctions pures ; `now` injectable.
  */
 
-import { addMonthsUtc, getNoticeRule } from "@/lib/lease-exit";
+import { addMonthsUtc, getNoticeRule, LONGEST_NOTICE_RULE_MONTHS, SUBLEASE_NOTICE_BASIS } from "@/lib/lease-exit";
 import { toUtcDay } from "@/lib/lease-exit-prorata";
 import { getLeaseTermStatus, type LeaseTermInput } from "@/lib/lease-term";
 import { IS_FURNISHED_LABEL, IS_FURNISHED_MISSING_WARNING, isFurnishedFillHref, isFurnishedMissing } from "@/lib/lease-furnished";
@@ -41,14 +44,6 @@ export const RENEWAL_ALERT_MARGIN_MONTHS = 1;
 
 /** Rappel avant la date limite du congé du bailleur, en jours. */
 export const RENEWAL_REMINDER_DAYS = 15;
-
-/**
- * Plus longue fenêtre d'alerte possible, en mois avant le terme (bail rural :
- * 18 mois + marge). La première alerte d'une échéance se dédoublonne depuis cette
- * date : un changement de régime qui raccourcit la fenêtre (colocation déclarée
- * meublée) ne renvoie pas l'alerte d'une même échéance.
- */
-const LONGEST_ALERT_WINDOW_MONTHS = 18 + RENEWAL_ALERT_MARGIN_MONTHS;
 
 /** Délai par défaut (mois) quand la loi ne fixe pas de préavis. */
 const DEFAULT_NOTICE_MONTHS = 6;
@@ -61,7 +56,24 @@ const NOTICE_OVERRIDES: Record<string, { landlord: number; tenant: number; basis
     tenant: 6,
     basis: "délai de prudence ; art. L145-5 du code de commerce (bail commercial formé un mois après le terme)",
   },
+  // Sous-location (décision du 17/12/2026, « Selon le contrat ») : la loi du 6 juillet
+  // 1989 ne s'applique pas, hors son art. 8 ; délai de prudence de 6 mois, meublée ou vide.
+  SOUS_LOCATION: { landlord: DEFAULT_NOTICE_MONTHS, tenant: DEFAULT_NOTICE_MONTHS, basis: SUBLEASE_NOTICE_BASIS },
 };
+
+/**
+ * Plus longue fenêtre d'alerte possible, en mois avant le terme : plus grand délai
+ * connu (délais imposés ci-dessus, délai par défaut, délais légaux de `getNoticeRule`)
+ * + marge. La première alerte d'une échéance se dédoublonne depuis cette date : un
+ * changement de régime qui raccourcit la fenêtre (colocation déclarée meublée) ne
+ * renvoie pas l'alerte d'une même échéance.
+ */
+const LONGEST_ALERT_WINDOW_MONTHS =
+  Math.max(
+    DEFAULT_NOTICE_MONTHS,
+    LONGEST_NOTICE_RULE_MONTHS,
+    ...Object.values(NOTICE_OVERRIDES).flatMap((o) => [o.landlord, o.tenant]),
+  ) + RENEWAL_ALERT_MARGIN_MONTHS;
 
 const NO_ALERT_TYPES: ReadonlySet<string> = new Set(["SAISONNIER"]);
 
@@ -109,8 +121,8 @@ function noticeMonths(
 ): { landlord: number | null; tenant: number | null; basis: string } {
   const override = NOTICE_OVERRIDES[leaseType];
   if (override) return override;
-  // Colocation ou sous-location meublée : art. 25-8 (relecture R15) ; case non
-  // renseignée : ancienne règle (logement vide), signalée par `furnishedMissing`.
+  // Colocation meublée : art. 25-8 (relecture R15) ; case non renseignée : ancienne
+  // règle (logement vide), signalée par `furnishedMissing`.
   const landlord = getNoticeRule(leaseType, "BAILLEUR", false, isFurnished);
   const tenant = getNoticeRule(leaseType, "LOCATAIRE", false, isFurnished);
   // Préavis « 0 » = pas de préavis légal (contrat) : délai de prudence.

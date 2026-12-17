@@ -70,7 +70,7 @@ interface LeaseExitPanelProps {
   societyId: string;
   leaseId: string;
   leaseType: string;
-  /** Colocation, sous-location : case « Logement meublé » (null = non renseignée), art. 25-8 si cochée. */
+  /** Case « Logement meublé » (null = non renseignée) : colocation meublée → art. 25-8 ; sans effet sur une sous-location (contrat, art. 8). */
   isFurnished: boolean | null;
   leaseStartDate: string;
   /** Fin de la période en cours (après reconduction) ; null = durée indéterminée. */
@@ -328,6 +328,14 @@ export function LeaseExitPanel({
                     <div className="rounded-md border bg-muted/30 p-3 text-sm space-y-1">
                       {noticePreview.rule.months === null ? (
                         <p className="text-destructive">{noticePreview.rule.note}</p>
+                      ) : noticePreview.rule.contractual ? (
+                        // Sous-location (art. 8) : préavis selon le contrat, aucune date calculée.
+                        <>
+                          <p>
+                            Préavis : <strong>{noticePreview.rule.basis}</strong>
+                          </p>
+                          {noticePreview.rule.note && <p className="text-xs text-muted-foreground">{noticePreview.rule.note}</p>}
+                        </>
                       ) : (
                         <>
                           <p>

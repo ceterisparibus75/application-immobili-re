@@ -98,7 +98,7 @@ export async function recordLeaseNotice(
       reducedNotice: data.reducedNotice,
       leaseStartDate: lease.startDate,
       currentTermEnd: term.currentTermEnd,
-      // Colocation ou sous-location meublée : art. 25-8 (relecture R15).
+      // Colocation meublée : art. 25-8 (relecture R15) ; sous-location : contrat (art. 8).
       isFurnished: lease.isFurnished,
     });
     if (notice.rule.months === null) {
@@ -110,7 +110,10 @@ export async function recordLeaseNotice(
       data.reducedNotice && data.reducedReason ? ` — préavis réduit : ${REDUCED_NOTICE_REASONS[data.reducedReason]}` : "";
     const description = [
       `Congé donné par ${by}, reçu le ${fmt(new Date(data.noticeDate))}.`,
-      `Préavis de ${notice.rule.months} mois (${notice.rule.basis})${reducedLabel}.`,
+      // Sous-location (art. 8) : aucun délai légal, préavis selon le contrat.
+      notice.rule.contractual
+        ? `Préavis : ${notice.rule.basis}.`
+        : `Préavis de ${notice.rule.months} mois (${notice.rule.basis})${reducedLabel}.`,
       notice.exitDate ? `Sortie prévue le ${fmt(notice.exitDate)}.` : null,
       ...notice.warnings,
       data.comment || null,

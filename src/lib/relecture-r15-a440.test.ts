@@ -1,23 +1,25 @@
 // Relecture adverse R15 (17/12/2026).
-// 1. Colocation ou sous-location meublée : congé du bailleur, préavis du locataire et
-//    base légale du meublé (art. 25-8 de la loi n° 89-462 du 6 juillet 1989, titre Ier
-//    bis, champ défini à l'art. 25-3) et non ceux du logement vide (art. 15 I). Case
-//    non renseignée : ancienne règle (logement vide) + avertissement (décision du
-//    16/12/2026).
+// 1. Colocation meublée : congé du bailleur, préavis du locataire et base légale du
+//    meublé (art. 25-8 de la loi n° 89-462 du 6 juillet 1989, titre Ier bis, champ
+//    défini à l'art. 25-3) et non ceux du logement vide (art. 15 I). Case non
+//    renseignée : ancienne règle (logement vide) + avertissement (décision du
+//    16/12/2026). Sous-location : « Selon le contrat » (décision du 17/12/2026,
+//    art. 8 : les autres dispositions de la loi ne s'appliquent pas au contrat de
+//    sous-location), meublée ou vide.
 // 2. Bandeau « terme à vérifier » de la fiche du bail : fonction pure
 //    `showFurnishedMissingBanner`.
 // La nouvelle alerte quand l'échéance change (décision du 17/12/2026) est testée dans
 // src/app/api/cron/lease-alerts/route.test.ts et src/lib/notifications-internal.test.ts.
 import { describe, expect, it } from "vitest";
-import { canReduceNotice, computeNotice, getNoticeRule } from "./lease-exit";
+import { canReduceNotice, computeNotice, getNoticeRule, SUBLEASE_NOTICE_BASIS } from "./lease-exit";
 import { getLeaseRenewalAlert, formatLeaseRenewalAlert } from "./lease-renewal-alert";
 import { IS_FURNISHED_MISSING_WARNING, showFurnishedMissingBanner } from "./lease-furnished";
 import { getLeaseTermStatus, type LeaseTermInput } from "./lease-term";
 
 const utc = (s: string) => new Date(`${s}T00:00:00.000Z`);
 
-describe("préavis d'une colocation ou sous-location meublée (art. 25-8)", () => {
-  for (const leaseType of ["COLOCATION", "SOUS_LOCATION"]) {
+describe("préavis d'une colocation meublée (art. 25-8)", () => {
+  for (const leaseType of ["COLOCATION"]) {
     it(`${leaseType} meublée : bailleur 3 mois, locataire 1 mois, sans préavis réduit de l'art. 15`, () => {
       const landlord = getNoticeRule(leaseType, "BAILLEUR", false, true);
       const tenant = getNoticeRule(leaseType, "LOCATAIRE", false, true);
@@ -44,9 +46,54 @@ describe("préavis d'une colocation ou sous-location meublée (art. 25-8)", () =
     });
   }
 
-  it("le type MEUBLE n'est pas affecté par la case (réservée à la colocation et à la sous-location)", () => {
+  it("le type MEUBLE n'est pas affecté par la case (demandée pour la colocation et la sous-location)", () => {
     expect(getNoticeRule("MEUBLE", "BAILLEUR", false, null).months).toBe(3);
     expect(getNoticeRule("HABITATION", "BAILLEUR", false, true).months).toBe(6);
+  });
+});
+
+describe("sous-location : délais prévus au contrat (art. 8, décision du 17/12/2026)", () => {
+  const common = { leaseType: "SOUS_LOCATION", leaseStartDate: utc("2026-01-01"), currentTermEnd: utc("2027-01-01") };
+
+  it("aucun délai légal, ni préavis réduit ni congé motivé, quelle que soit la case « meublé »", () => {
+    expect(SUBLEASE_NOTICE_BASIS).toBe("délais prévus au contrat de sous-location (art. 8 de la loi du 6 juillet 1989)");
+    for (const isFurnished of [true, false, null]) {
+      for (const party of ["BAILLEUR", "LOCATAIRE"] as const) {
+        const rule = getNoticeRule("SOUS_LOCATION", party, true, isFurnished);
+        expect(rule.contractual).toBe(true);
+        expect(rule.months).toBe(0);
+        expect(rule.basis).toBe(SUBLEASE_NOTICE_BASIS);
+        expect(rule.forTerm).toBe(false);
+        expect(rule.note).not.toMatch(/motiv|réduit/i);
+      }
+      expect(canReduceNotice("SOUS_LOCATION", "LOCATAIRE", isFurnished)).toBe(false);
+    }
+  });
+
+  it("congé : ni préavis ni date de sortie calculés, pas d'avertissement « terme à vérifier » sur le préavis", () => {
+    for (const isFurnished of [true, false, null]) {
+      const r = computeNotice({ ...common, givenBy: "LOCATAIRE", noticeDate: utc("2026-03-10"), isFurnished, reducedNotice: true });
+      expect(r.noticeEndDate).toBeNull();
+      expect(r.exitDate).toBeNull();
+      expect(r.warnings).toEqual([]);
+    }
+  });
+
+  it("alerte d'échéance de prudence : 6 mois, base « délais prévus au contrat de sous-location (art. 8…) », meublée ou vide", () => {
+    for (const isFurnished of [true, false]) {
+      const lease: LeaseTermInput = {
+        leaseType: "SOUS_LOCATION", status: "EN_COURS", startDate: utc("2026-01-01"), endDate: utc("2027-07-01"),
+        durationMonths: 18, exitDate: null, naturalPersonLessor: true, isFurnished,
+      };
+      expect(getLeaseRenewalAlert(lease, utc("2026-11-30"))).toBeNull();
+      const alert = getLeaseRenewalAlert(lease, utc("2026-12-01"))!;
+      expect(alert.landlordNoticeMonths).toBe(6);
+      expect(alert.tenantNoticeMonths).toBe(6);
+      expect(alert.landlordDeadline).toEqual(utc("2027-01-01"));
+      expect(alert.basis).toBe(SUBLEASE_NOTICE_BASIS);
+      expect(formatLeaseRenewalAlert(alert, { tenantName: "Jean Dupont", lotLabel: "lot A1" }, utc("2026-12-01")).message)
+        .toContain("Base : délais prévus au contrat de sous-location (art. 8 de la loi du 6 juillet 1989).");
+    }
   });
 });
 
