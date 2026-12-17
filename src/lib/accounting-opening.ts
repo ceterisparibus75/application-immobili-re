@@ -140,6 +140,11 @@ function describeBalance(cents: number): string {
   return `${EUROS.format(Math.abs(cents) / 100)} € ${cents > 0 ? "débiteur" : "créditeur"}`;
 }
 
+/** Compte de classe 8 ou 9 (code numéroté) : comptes spéciaux, jamais repris aux à-nouveaux. */
+export function isSpecialClassAccount(code: string): boolean {
+  return /^[89]/.test(code.trim());
+}
+
 /** Liste « code intitulé (solde) » des comptes sans règle de report, 20 au plus puis le nombre restant. */
 export function listAccountsWithoutOpeningRule(accounts: ReadonlyArray<OpeningAccountBalance>): string {
   const list = accounts
@@ -157,7 +162,14 @@ export function formatAccountsWithoutOpeningRule(accounts: ReadonlyArray<Opening
     hasAuxiliary
       ? "Rattachez chaque compte auxiliaire à un compte collectif (Comptabilité › Plan comptable › « Compte collectif »), puis relancez la génération."
       : null,
-    hasNumbered ? `Un compte de classe 8 ou 9 doit être soldé dans l'exercice ${sourceYear}.` : null,
+    hasNumbered
+      ? `Un compte de classe 8 ou 9 n'est pas repris aux à-nouveaux : la clôture exige désormais qu'il soit soldé ` +
+        `(décision du 17/12/2026). L'exercice ${sourceYear} étant clos, il ne peut plus recevoir d'écriture et ` +
+        `l'application ne permet pas de le rouvrir : saisissez vous-même l'écriture d'à-nouveaux dans l'exercice ` +
+        `suivant (Comptabilité › Nouvelle écriture, journal « À nouveaux », ou import d'écritures), en reprenant les ` +
+        `comptes de bilan, en accord avec votre expert-comptable ; les états annuels signaleront l'écart sur les ` +
+        `comptes de classe 8 ou 9.`
+      : null,
   ].filter(Boolean);
   return (
     `À-nouveaux non générés : ${accounts.length} compte(s) non soldé(s) à la clôture de l'exercice ${sourceYear} ` +

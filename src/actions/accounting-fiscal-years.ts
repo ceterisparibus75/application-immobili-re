@@ -42,6 +42,11 @@ import {
 
 // ─── Exercices fiscaux ────────────────────────────────────────────────────────
 
+/** Écriture déjà présente dans le journal des à-nouveaux de l'exercice cible (refus de génération). */
+export type ExistingOpeningEntry = { id: string; piece: string | null; label: string; date: string; href: string };
+
+const EXISTING_OPENING_ENTRIES_SHOWN = 10;
+
 export async function getFiscalYears(societyId: string): Promise<ActionResult<FiscalYearRow[]>> {
   try {
     await requireSocietyActionContext(societyId);
@@ -299,7 +304,7 @@ export async function getFiscalYearCloseChecklist(
 export async function generateOpeningEntries(
   societyId: string,
   sourceFiscalYearId: string
-): Promise<ActionResult<{ id: string; alreadyExists: boolean }>> {
+): Promise<ActionResult<{ id: string; alreadyExists: boolean }> & { existingOpeningEntries?: ExistingOpeningEntry[] }> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
@@ -362,18 +367,37 @@ export async function generateOpeningEntries(
       // sans exercice rattaché). L'import d'écritures prend l'exercice FOR
       // SHARE : il attend ce verrou FOR UPDATE, la recherche ne manque donc
       // pas une pièce en cours d'import.
-      const foreign =
-        (await tx.journalEntry.findFirst({
+      // Décision du 17/12/2026, « Refuser la génération » : toutes les
+      // écritures trouvées sont listées (nombre, dates, libellés, lien).
+      const foreignSelect = { id: true, piece: true, label: true, entryDate: true } as const;
+      const [attached, undated] = await Promise.all([
+        tx.journalEntry.findMany({
           where: { societyId, journalType: "AN", fiscalYearId: target.id },
-          select: { piece: true, label: true, entryDate: true },
-          orderBy: { entryDate: "asc" },
-        })) ??
-        (await tx.journalEntry.findFirst({
-          where: { societyId, journalType: "AN", entryDate: fiscalYearDateRange(target) },
-          select: { piece: true, label: true, entryDate: true },
-          orderBy: { entryDate: "asc" },
-        }));
-      if (foreign) return { foreign };
+          select: foreignSelect,
+          orderBy: [{ entryDate: "asc" }, { id: "asc" }],
+          take: EXISTING_OPENING_ENTRIES_SHOWN + 1,
+        }),
+        tx.journalEntry.findMany({
+          where: { societyId, journalType: "AN", fiscalYearId: null, entryDate: fiscalYearDateRange(target) },
+          select: foreignSelect,
+          orderBy: [{ entryDate: "asc" }, { id: "asc" }],
+          take: EXISTING_OPENING_ENTRIES_SHOWN + 1,
+        }),
+      ]);
+      const foreignEntries = [...(attached ?? []), ...(undated ?? [])].sort(
+        (x, y) => x.entryDate.getTime() - y.entryDate.getTime() || x.id.localeCompare(y.id)
+      );
+      if (foreignEntries.length > 0) {
+        const total =
+          (await tx.journalEntry.count({
+            where: {
+              societyId,
+              journalType: "AN",
+              OR: [{ fiscalYearId: target.id }, { fiscalYearId: null, entryDate: fiscalYearDateRange(target) }],
+            },
+          })) ?? foreignEntries.length;
+        return { foreign: { total: Math.max(total, foreignEntries.length), entries: foreignEntries.slice(0, EXISTING_OPENING_ENTRIES_SHOWN) } };
+      }
 
       const lines = await tx.journalEntryLine.findMany({
         where: {
@@ -466,15 +490,26 @@ export async function generateOpeningEntries(
       return { success: false, error: `L'exercice ${target.year} est clôturé : ses à-nouveaux ne peuvent plus être générés.` };
     }
     if ("foreign" in generated && generated.foreign) {
-      const foreign = generated.foreign;
-      const piece = foreign.piece ?? foreign.label;
+      const { total, entries } = generated.foreign;
+      const existingOpeningEntries: ExistingOpeningEntry[] = entries.map((entry) => ({
+        id: entry.id,
+        piece: entry.piece,
+        label: entry.label,
+        date: formatAccountingDate(entry.entryDate),
+        href: `/comptabilite/ecritures/${entry.id}/modifier`,
+      }));
+      const list = existingOpeningEntries
+        .map((entry) => `${entry.date} « ${entry.piece ? `${entry.piece} — ` : ""}${entry.label} »`)
+        .join(" ; ");
+      const more = total > entries.length ? ` ; et ${total - entries.length} autre(s)` : "";
       return {
         success: false,
         error:
-          `Le journal des à-nouveaux de l'exercice ${target.year} contient déjà l'écriture « ${piece} » du ` +
-          `${formatAccountingDate(foreign.entryDate)} (importée ou saisie) : ` +
-          `les à-nouveaux ne sont pas générés, pour ne pas doubler les soldes d'ouverture. Vérifiez-la dans le journal AN ; ` +
-          `supprimez-la si elle est incomplète, puis relancez la génération.`,
+          `Le journal des à-nouveaux de l'exercice ${target.year} contient déjà ${total} écriture(s), saisie(s) ou importée(s) : ` +
+          `${list}${more}. Les à-nouveaux ne sont pas générés, pour ne pas reprendre les soldes deux fois. ` +
+          `Pour les régénérer, supprimez ces écritures (bouton « Supprimer » de chaque écriture, brouillons seulement), puis relancez la génération ; ` +
+          `pour garder la reprise existante, ne faites rien : les états annuels comparent ces écritures aux soldes de clôture ${target.year - 1}.`,
+        existingOpeningEntries,
       };
     }
     if (!("id" in generated) || typeof generated.id !== "string") {

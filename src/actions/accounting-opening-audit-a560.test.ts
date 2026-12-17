@@ -9,7 +9,8 @@ import { mockAuthSession } from "@/test/helpers";
 import { generateOpeningEntries } from "@/actions/accounting-fiscal-years";
 import { getAnnualStatements } from "@/actions/annual-statements";
 import { bulkImportAccounts, bulkImportJournalEntries } from "@/actions/accounting-import";
-import { buildFiscalYearCloseChecklist } from "@/actions/accounting-shared";
+import { buildFiscalYearCloseChecklist, ensureAccountingAccount } from "@/actions/accounting-shared";
+import { upsertAccountingAccount } from "@/actions/bank-reconciliation-shared";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
@@ -35,6 +36,7 @@ const line = (code: string, amount: number): Line => ({ accountId: code, debit: 
 function matches(entry: Entry, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === "societyId") return true;
+    if (value === null) return (entry as Record<string, unknown>)[key] == null;
     if (key === "entryDate" && value && typeof value === "object" && "gte" in value) {
       const range = value as { gte: Date; lt: Date };
       return entry.entryDate >= range.gte && entry.entryDate < range.lt;
@@ -72,6 +74,9 @@ beforeEach(() => {
   }) as never);
   db.journalEntry.findFirst.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
     entries.find((entry) => matches(entry, where)) ?? null) as never);
+  db.journalEntry.findMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
+    entries.filter((entry) => matches(entry, where))) as never);
+  db.journalEntry.count.mockResolvedValue(undefined as never);
   db.journalEntry.create.mockImplementation((async ({ data }: { data: Omit<Entry, "id"> }) => {
     const row = { ...data, id: `e${entries.length}` };
     entries.push(row);
@@ -195,6 +200,34 @@ describe("Relecture A560 — auxiliaires sans collectif de classe stockée « 6 
 
     expect(check?.status).toBe("WARNING");
     expect(check?.detail).toContain("LOC001 Locataire (850,00 € débiteur)");
+    expect(checklist?.checks.find((c) => c.key === "specialAccounts")?.status).toBe("PASS");
+  });
+
+  it("liste de clôture : comptes de classe 8 ou 9 non soldés → clôture BLOQUÉE (décision du 17/12/2026)", async () => {
+    accounts.push(
+      { id: "512000", code: "512000", label: "Banque", type: "5" },
+      { id: "101000", code: "101000", label: "Capital", type: "1" },
+      { id: "801000", code: "801000", label: "Engagements donnés", type: "8" }
+    );
+    source = [line("512000", 500), line("101000", -1500), line("801000", 1000)];
+    db.journalEntry.count.mockResolvedValue(0);
+    db.journalEntry.findMany.mockResolvedValue([]);
+    db.accountReview.findMany.mockResolvedValue([]);
+    db.accountReview.count.mockResolvedValue(0);
+    db.journalEntryLine.count.mockResolvedValue(0);
+    db.fixedAssetDepreciationLine.count.mockResolvedValue(0);
+    db.journalEntryLine.findMany.mockImplementation((async ({ select }: { select: { account?: unknown } }) =>
+      source.map((l) => ({ ...l, journalEntryId: "e", ...(select.account ? { account: accounts.find((a) => a.id === l.accountId) } : {}) }))) as never);
+
+    const checklist = await buildFiscalYearCloseChecklist(SOCIETY, "2025");
+    const special = checklist?.checks.find((c) => c.key === "specialAccounts");
+
+    expect(special?.status).toBe("BLOCKING");
+    // Séparateur de milliers : espace fine insécable (Intl fr-FR).
+    expect(special?.detail).toMatch(/801000 Engagements donnés \(1\s000,00 € débiteur\)/);
+    expect(special?.detail).toContain("soldez-les avant la clôture");
+    expect(checklist?.checks.find((c) => c.key === "openingRule")?.status).toBe("PASS");
+    expect(checklist?.canClose).toBe(false);
   });
 
   it("exercice source relu sous verrou : rouvert entre-temps → refus, aucune écriture", async () => {
@@ -243,6 +276,17 @@ describe("A561 — classe du fichier contraire au numéro", () => {
   });
 });
 
+describe("Décision du 17/12/2026 — aucun chemin de création ne stocke une classe contraire au numéro", () => {
+  it("ensureAccountingAccount et upsertAccountingAccount imposent le premier chiffre du numéro", async () => {
+    await ensureAccountingAccount(SOCIETY, "706100", "Loyers", "4");
+    await upsertAccountingAccount(db as never, SOCIETY, { code: "611000", label: "Sous-traitance", type: "61" });
+    expect(accounts.map((a) => [a.code, a.type])).toEqual([
+      ["706100", "7"],
+      ["611000", "6"],
+    ]);
+  });
+});
+
 describe("A562 — à-nouveaux déjà importés sans référence interne", () => {
   it("génération refusée, la pièce importée est citée, les soldes ne sont pas doublés", async () => {
     await plan({ "512000": "5", "101000": "1" });
@@ -261,7 +305,12 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
     const op = await generateOpeningEntries(SOCIETY, "2025");
 
     expect(op.success).toBe(false);
-    expect(op.error).toContain("« AN-2026 » du 01/01/2026");
+    expect(op.error).toContain("contient déjà 1 écriture(s), saisie(s) ou importée(s) : 01/01/2026 « AN-2026 — À-nouveaux 2026 »");
+    expect(op.error).toContain("supprimez ces écritures");
+    expect(op.error).toContain("pour garder la reprise existante, ne faites rien");
+    expect((op as { existingOpeningEntries?: Array<{ href: string }> }).existingOpeningEntries?.[0].href).toMatch(
+      /^\/comptabilite\/ecritures\/e0\/modifier$/
+    );
     expect(entries).toHaveLength(1);
     const après = await report("2026");
     expect([après.actif, après.reprise.status]).toEqual([7500, "CONFORME"]);
@@ -282,8 +331,47 @@ describe("A562 — à-nouveaux déjà importés sans référence interne", () =>
     const op = await generateOpeningEntries(SOCIETY, "2025");
 
     expect(op.success).toBe(false);
-    expect(op.error).toContain("« REPRISE »");
+    expect(op.error).toContain("01/01/2026 « REPRISE — Reprise »");
     expect(entries).toHaveLength(1);
+  });
+
+  it("plusieurs écritures AN (saisie et import) : nombre, dates, libellés et liens listés", async () => {
+    await plan({ "512000": "5", "101000": "1" });
+    source = [line("512000", 7500), line("101000", -7500)];
+    for (const [id, piece, label, date] of [["imp", "AN01", "Reprise banque", "2026-01-01"], ["man", null, "Reprise capital", "2026-01-02"]] as const) {
+      entries.push({
+        id, journalType: "AN", fiscalYearId: "2026", ...(piece ? { piece } : {}), entryDate: new Date(date), label,
+        lines: { create: [line("512000", 1), line("101000", -1)] },
+      });
+    }
+
+    const op = await generateOpeningEntries(SOCIETY, "2025");
+
+    expect(op.success).toBe(false);
+    expect(op.error).toContain("contient déjà 2 écriture(s)");
+    expect(op.error).toContain("01/01/2026 « AN01 — Reprise banque » ; 02/01/2026 « Reprise capital »");
+    expect((op as { existingOpeningEntries?: Array<{ id: string; href: string }> }).existingOpeningEntries).toEqual([
+      expect.objectContaining({ id: "imp", href: "/comptabilite/ecritures/imp/modifier" }),
+      expect.objectContaining({ id: "man", href: "/comptabilite/ecritures/man/modifier" }),
+    ]);
+    expect(entries).toHaveLength(2);
+  });
+
+  it("génération concurrente : la seconde retrouve l'écriture de la première (référence interne vue avant le refus)", async () => {
+    await plan({ "512000": "5", "101000": "1" });
+    source = [line("512000", 7500), line("101000", -7500)];
+    let chain: Promise<unknown> = Promise.resolve();
+    db.$transaction.mockImplementation(((fn: (tx: typeof db) => Promise<unknown>) => {
+      const run = chain.then(() => fn(db));
+      chain = run.catch(() => undefined);
+      return run;
+    }) as never);
+
+    const [a, b] = await Promise.all([generateOpeningEntries(SOCIETY, "2025"), generateOpeningEntries(SOCIETY, "2025")]);
+
+    expect(entries).toHaveLength(1);
+    expect([a.data?.alreadyExists, b.data?.alreadyExists].sort()).toEqual([false, true]);
+    expect(b.error).toBeUndefined();
   });
 
   it("contrôle de reprise : des à-nouveaux doublés sont signalés malgré l'équilibre", async () => {

@@ -50,10 +50,11 @@ describe("règles de report des à-nouveaux (audit A560 / A561)", () => {
     expect(message).not.toContain("classe 8 ou 9");
   });
 
-  it("classes 8 et 9 : bloquantes (cas à trancher), message adapté", () => {
+  it("classes 8 et 9 : refusées à la génération, issue pour un exercice déjà clos (décision du 17/12/2026)", () => {
     const plan = buildOpeningPlan([account("801000", 100000), account("809000", -100000)]);
     const message = formatAccountsWithoutOpeningRule(plan.withoutRule, 2025);
-    expect(message).toContain("Un compte de classe 8 ou 9 doit être soldé dans l'exercice 2025.");
+    expect(message).toContain("la clôture exige désormais qu'il soit soldé");
+    expect(message).toContain("journal « À nouveaux »");
     expect(message).not.toContain("Compte collectif");
   });
 

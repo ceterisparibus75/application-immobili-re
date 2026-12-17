@@ -18,6 +18,7 @@ import {
   type AccountingAccountFallback,
 } from "@/lib/accounting-category-mapping";
 import { getCategoryLabel } from "@/lib/cashflow-categories";
+import { storedAccountType } from "@/lib/accounting-collective";
 
 // ============================================================
 // TYPES
@@ -340,7 +341,8 @@ export async function upsertAccountingAccount(
       societyId,
       code: fallback.code,
       label: fallback.label,
-      type: fallback.type,
+      // Classe = premier chiffre du numéro (décision du 17/12/2026).
+      type: storedAccountType(fallback.code, fallback.type).type,
     },
   });
 }
