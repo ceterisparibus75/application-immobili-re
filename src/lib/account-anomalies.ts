@@ -11,8 +11,9 @@
  *   - UNLETTERED_LINES : lignes mouvementées non lettrées sur un compte de
  *     tiers (classe 4).
  *   - BALANCE_MISMATCH : écriture de l'exercice touchant le compte dont les
- *     débits et les crédits diffèrent au centime (règle unique
- *     `checkEntryIntegrity`). Le solde d'un compte n'est jamais une anomalie
+ *     débits et les crédits diffèrent au centime (même règle que
+ *     `checkEntryIntegrity` : somme des montants arrondis au centime, calculée
+ *     en SQL une fois par exercice, `findUnbalancedEntriesByAccount`). Le solde d'un compte n'est jamais une anomalie
  *     en soi : une OD 512000 / 101000 de 1 000 € laisse deux soldes opposés
  *     sur une écriture équilibrée (A581, audit du 17/12/2026 — avant, chaque
  *     compte de bilan non soldé levait une alerte critique).
@@ -25,8 +26,8 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
-import { checkEntryIntegrity } from "@/lib/entry-integrity";
 
 export type AccountAnomalyType =
   | "UNLETTERED_LINES"
@@ -48,16 +49,82 @@ function roundCents(value: number): number {
   return Math.round(value * 100) / 100;
 }
 
+/** Écriture déséquilibrée (débits ≠ crédits au centime). */
+export type UnbalancedEntry = {
+  id: string;
+  piece: string | null;
+  entryDate: Date;
+  /** Débits − crédits, en centimes. */
+  gapCents: number;
+};
+
+/** Écritures déséquilibrées de l'exercice, par compte touché. */
+export type UnbalancedEntriesByAccount = Map<string, UnbalancedEntry[]>;
+
+/**
+ * Écritures déséquilibrées d'un exercice (relecture R17, point M1), calculées
+ * UNE fois en SQL puis réparties par compte touché : avant, chaque compte
+ * chargeait toutes les lignes de toutes ses écritures (une écriture
+ * d'à-nouveaux de n lignes coûtait n² lignes sur la révision complète).
+ * Centimes : chaque montant arrondi au centime puis sommé, comme `toCents`
+ * dans `checkEntryIntegrity` — `FLOOR(x * 100 + 0.5)` en double précision
+ * reproduit `Math.round(x * 100)` (ni `ROUND(numeric)` ni `ROUND(float8)`,
+ * qui arrondissent autrement les demi-centimes). `accountId` : un seul compte.
+ */
+export async function findUnbalancedEntriesByAccount(
+  societyId: string,
+  fiscalYear: { startDate: Date; endDate: Date },
+  accountId?: string
+): Promise<UnbalancedEntriesByAccount> {
+  const range = fiscalYearDateRange(fiscalYear);
+  const accountFilter = accountId ? Prisma.sql`AND x."accountId" = ${accountId}` : Prisma.empty;
+  const rows = (await prisma.$queryRaw<
+    Array<{ accountId: string; id: string; piece: string | null; entryDate: Date; gapCents: number }>
+  >`
+    WITH unbalanced AS (
+      SELECT je."id", je."piece", je."entryDate",
+        SUM(FLOOR(l."debit" * 100 + 0.5)) - SUM(FLOOR(l."credit" * 100 + 0.5)) AS "gap"
+      FROM "JournalEntry" je
+      JOIN "JournalEntryLine" l ON l."journalEntryId" = je."id"
+      WHERE je."societyId" = ${societyId}
+        AND je."entryDate" >= ${range.gte} AND je."entryDate" < ${range.lt}
+      GROUP BY je."id"
+      HAVING SUM(FLOOR(l."debit" * 100 + 0.5)) <> SUM(FLOOR(l."credit" * 100 + 0.5))
+    )
+    SELECT DISTINCT x."accountId", u."id", u."piece", u."entryDate", u."gap"::float8 AS "gapCents"
+    FROM unbalanced u
+    JOIN "JournalEntryLine" x ON x."journalEntryId" = u."id"
+    WHERE TRUE ${accountFilter}
+    ORDER BY u."entryDate", u."id"`) ?? [];
+  const byAccount: UnbalancedEntriesByAccount = new Map();
+  for (const row of rows) {
+    const list = byAccount.get(row.accountId) ?? [];
+    list.push({
+      id: row.id,
+      piece: row.piece,
+      entryDate: new Date(row.entryDate),
+      gapCents: Number(row.gapCents),
+    });
+    byAccount.set(row.accountId, list);
+  }
+  return byAccount;
+}
+
 /**
  * Détection pour un compte précis. Toutes les requêtes sont lancées en
  * parallèle. Le volume max par compte reste faible (balance, counts, group
  * by piece scoppés à l'exercice) — on vise < 500 ms même sur un compte très
  * mouvementé.
+ *
+ * `unbalancedByAccount` : écritures déséquilibrées de l'exercice déjà
+ * calculées (`findUnbalancedEntriesByAccount`) par l'appelant qui révise
+ * plusieurs comptes ; à défaut, calculées pour ce seul compte.
  */
 export async function detectAccountAnomalies(
   societyId: string,
   accountId: string,
-  fiscalYearId: string
+  fiscalYearId: string,
+  unbalancedByAccount?: UnbalancedEntriesByAccount
 ): Promise<AccountAnomaly[]> {
   const [account, fiscalYear] = await Promise.all([
     prisma.accountingAccount.findFirst({
@@ -76,7 +143,7 @@ export async function detectAccountAnomalies(
   const dateFilter = fiscalYearDateRange(fiscalYear);
   const isClass4 = account.code.startsWith("4");
 
-  const [aggregates, unletteredCount, negativeCount, accountEntriesResult] =
+  const [aggregates, unletteredCount, negativeCount, pieceEntriesResult, unbalancedForAccount] =
     await Promise.all([
       prisma.journalEntryLine.aggregate({
         where: {
@@ -105,22 +172,27 @@ export async function detectAccountAnomalies(
           OR: [{ debit: { lt: 0 } }, { credit: { lt: 0 } }],
         },
       }),
-      // DUPLICATE_PIECES et BALANCE_MISMATCH : écritures de l'exercice
-      // touchant le compte, avec toutes leurs lignes (montants seulement),
-      // regroupées en JS.
+      // DUPLICATE_PIECES : on récupère les pièces des écritures touchant le
+      // compte, puis on regroupe en JS. Reste rapide (une pièce par écriture,
+      // pas par ligne).
       prisma.journalEntry.findMany({
         where: {
           societyId,
           entryDate: dateFilter,
+          piece: { not: null },
           lines: { some: { accountId: account.id } },
         },
-        select: { id: true, piece: true, entryDate: true, lines: { select: { debit: true, credit: true } } },
-        orderBy: [{ entryDate: "asc" }, { id: "asc" }],
+        select: { piece: true },
       }),
+      unbalancedByAccount
+        ? Promise.resolve(unbalancedByAccount.get(account.id) ?? [])
+        : findUnbalancedEntriesByAccount(societyId, fiscalYear, account.id).then(
+            (byAccount) => byAccount.get(account.id) ?? []
+          ),
     ]);
 
   const anomalies: AccountAnomaly[] = [];
-  const accountEntries = accountEntriesResult ?? [];
+  const pieceEntries = pieceEntriesResult ?? [];
   const totalDebit = roundCents(aggregates._sum.debit ?? 0);
   const totalCredit = roundCents(aggregates._sum.credit ?? 0);
   const balance = roundCents(totalDebit - totalCredit);
@@ -135,12 +207,10 @@ export async function detectAccountAnomalies(
   }
 
   // BALANCE_MISMATCH : équilibre contrôlé écriture par écriture (A581).
-  const unbalanced = accountEntries
-    .map((entry) => ({ entry, report: checkEntryIntegrity(entry.lines ?? []) }))
-    .filter(({ entry, report }) => (entry.lines?.length ?? 0) > 0 && report.debitCents !== report.creditCents);
+  const unbalanced = unbalancedForAccount ?? [];
   if (unbalanced.length > 0) {
-    const preview = unbalanced.slice(0, 5).map(({ entry, report }) => {
-      const gap = ((report.debitCents - report.creditCents) / 100).toFixed(2);
+    const preview = unbalanced.slice(0, 5).map((entry) => {
+      const gap = (entry.gapCents / 100).toFixed(2);
       return `${entry.piece ?? "sans pièce"} du ${formatAccountingDate(entry.entryDate)} (écart ${gap} €)`;
     });
     const more = unbalanced.length > preview.length ? `, +${unbalanced.length - preview.length} autre(s)` : "";
@@ -163,9 +233,9 @@ export async function detectAccountAnomalies(
 
   // DUPLICATE_PIECES : regroupement JS, remonte au plus 5 pièces dans le
   // message pour rester lisible.
-  if (accountEntries.length > 0) {
+  if (pieceEntries.length > 0) {
     const counts = new Map<string, number>();
-    for (const entry of accountEntries) {
+    for (const entry of pieceEntries) {
       if (!entry.piece) continue;
       counts.set(entry.piece, (counts.get(entry.piece) ?? 0) + 1);
     }

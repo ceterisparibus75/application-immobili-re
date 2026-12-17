@@ -3,7 +3,7 @@
  * lettrage) : chaque scénario de l'audit est rejoué et inversé — le défaut ne
  * doit plus se produire. À lancer sous TZ=UTC (production) ET TZ=Europe/Paris.
  */
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
@@ -11,9 +11,11 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefi
 import { prismaMock as db } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import {
+  attachOrphansToFiscalYear,
   createCoveringFiscalYearAndAttach,
   listOrphanJournalEntries,
 } from "@/actions/orphan-journal-entries";
+import { getAccountsAnomalyCounts } from "@/actions/account-review";
 import { getLetteringSuggestions } from "@/actions/lettering";
 import { detectAccountAnomalies } from "@/lib/account-anomalies";
 import {
@@ -32,6 +34,14 @@ const FY = {
   endDate: new Date("2026-12-31"),
   isClosed: false,
 };
+
+/** Texte des fragments `Prisma.sql` passés en valeurs d'une requête brute. */
+function fragmentsOf(call: unknown[]): string {
+  return call
+    .slice(1)
+    .map((value) => String((value as { sql?: unknown } | null)?.sql ?? ""))
+    .join(" ");
+}
 
 function sqlOf(query: unknown): string {
   return Array.isArray(query) ? (query as string[]).join("?") : String((query as { sql?: string })?.sql ?? "");
@@ -225,8 +235,8 @@ describe("A578 — exercice couvrant calculé en jours de Paris", () => {
     // Verrous : société (FOR NO KEY UPDATE, jamais FOR UPDATE), puis écritures
     // triées (un seul FOR UPDATE).
     const sqls = db.$queryRaw.mock.calls.map((call) => sqlOf(call[0]));
-    expect(sqls[0]).toMatch(/FROM "Society".*FOR NO KEY UPDATE/s);
-    expect(sqls[1]).toMatch(/FROM "JournalEntry".*ORDER BY "id".*FOR UPDATE/s);
+    expect(sqls[0]).toMatch(/FROM "Society"[\s\S]*FOR NO KEY UPDATE/);
+    expect(sqls[1]).toMatch(/FROM "JournalEntry"[\s\S]*ORDER BY "id"[\s\S]*FOR UPDATE/);
   });
 
   it("calcul des bornes indépendant du fuseau du serveur", () => {
@@ -247,9 +257,9 @@ describe("A579 — l'aperçu des orphelines et le rattachement portent sur le m�
     const first = new Date("2025-01-01T10:00:00Z");
     const last = new Date("2026-07-01T10:00:00Z");
     db.userSociety.findMany.mockResolvedValue([{ societyId: SOCIETY_ID }] as never);
-    db.journalEntry.groupBy.mockResolvedValue([
+    (db.journalEntry.groupBy as unknown as Mock).mockResolvedValue([
       { societyId: SOCIETY_ID, _count: { _all: 2001 }, _min: { entryDate: first }, _max: { entryDate: last } },
-    ] as never);
+    ]);
     db.society.findMany.mockResolvedValue([{ id: SOCIETY_ID, name: "SCI" }] as never);
     const rows = Array.from({ length: 2001 }, (_, i) => ({
       id: String(i).padStart(5, "0"),
@@ -259,16 +269,21 @@ describe("A579 — l'aperçu des orphelines et le rattachement portent sur le m�
       piece: null,
       label: "x",
     }));
-    db.journalEntry.findMany.mockImplementation((async ({ take }: { take: number }) => rows.slice(0, take)) as never);
+    // Détail : une seule requête, plafonnée par société (ROW_NUMBER).
+    db.$queryRaw.mockImplementation((async () => rows.slice(0, 500)) as never);
 
     const list = await listOrphanJournalEntries();
+
+    expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(sqlOf(db.$queryRaw.mock.calls[0][0])).toMatch(/ROW_NUMBER\(\) OVER \(PARTITION BY "societyId"/);
+    expect(db.journalEntry.findMany).not.toHaveBeenCalled();
 
     expect(list.success).toBe(true);
     const group = list.data![0];
     expect(group.count).toBe(2001);
     expect(group.minDate).toEqual(first);
     expect(group.maxDate).toEqual(last);
-    expect(group.entries.length).toBeLessThan(2001);
+    expect(group.entries).toHaveLength(500);
     expect(group.coveringYear).toBe(2025);
     expect(toAccountingDateKey(group.coveringEndDate)).toBe("2026-12-31");
   });
@@ -286,8 +301,13 @@ describe("A579 — l'aperçu des orphelines et le rattachement portent sur le m�
     expect(db.journalEntry.updateMany).not.toHaveBeenCalled();
   });
 
-  it("périmètre absent ou invalide : refus", async () => {
-    setupLockedOrphans([{ id: "je1", entryDate: new Date("2025-01-01T10:00:00Z") }]);
+  it("périmètre absent ou invalide : refus, aucun exercice créé", async () => {
+    const date = new Date("2025-01-01T10:00:00Z");
+    setupLockedOrphans([{ id: "je1", entryDate: date }]);
+    // Agrégat lu par l'ancien code : sans contrôle du périmètre, il créait
+    // l'exercice et rattachait l'orpheline (ce test échoue sur ce code).
+    db.journalEntry.aggregate.mockResolvedValue({ _min: { entryDate: date }, _max: { entryDate: date }, _count: 1 } as never);
+    db.journalEntry.updateMany.mockResolvedValue({ count: 1 } as never);
 
     const result = await createCoveringFiscalYearAndAttach(SOCIETY_ID, {
       count: 1,
@@ -296,7 +316,61 @@ describe("A579 — l'aperçu des orphelines et le rattachement portent sur le m�
     });
 
     expect(result.success).toBe(false);
+    expect(result.error).toMatch(/Périmètre des écritures orphelines manquant ou invalide/);
     expect(db.fiscalYear.create).not.toHaveBeenCalled();
+    expect(db.journalEntry.updateMany).not.toHaveBeenCalled();
+  });
+});
+
+// ---------------------------------------------------------------------------
+// Relecture R17 (I1) — « Rattacher à un exercice existant » suit le même ordre
+// de verrous que la création ; un interblocage est traduit en « recommencez ».
+// ---------------------------------------------------------------------------
+describe("R17 — rattachement à un exercice existant", () => {
+  const FY_2026 = { id: "fy26", year: 2026, isClosed: false, startDate: new Date("2026-01-01"), endDate: new Date("2026-12-31") };
+
+  it("verrous : société, exercice (FOR SHARE), puis orphelines triées ; mise à jour limitée à ces id", async () => {
+    db.fiscalYear.findFirst.mockResolvedValue(FY_2026 as never);
+    db.$queryRaw.mockImplementation((async (query: unknown) => {
+      const sql = sqlOf(query);
+      if (sql.includes('FROM "FiscalYear"')) return [{ isClosed: false }];
+      if (sql.includes('FROM "JournalEntry"')) return [{ id: "a" }, { id: "b" }];
+      return [];
+    }) as never);
+    db.journalEntry.updateMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) => ({
+      count: where.id.in.length,
+    })) as never);
+
+    const result = await attachOrphansToFiscalYear(SOCIETY_ID, FY_2026.id);
+
+    expect(result).toEqual({ success: true, data: { updated: 2 } });
+    const sqls = db.$queryRaw.mock.calls.map((call) => sqlOf(call[0]));
+    expect(sqls).toHaveLength(3);
+    expect(sqls[0]).toMatch(/FROM "Society"[\s\S]*FOR NO KEY UPDATE/);
+    expect(sqls[1]).toMatch(/FROM "FiscalYear"[\s\S]*FOR SHARE/);
+    expect(sqls[2]).toMatch(/FROM "JournalEntry"[\s\S]*ORDER BY "id"[\s\S]*FOR UPDATE/);
+    const where = db.journalEntry.updateMany.mock.calls[0][0]!.where as { id: { in: string[] }; fiscalYearId: null };
+    expect(where.id.in).toEqual(["a", "b"]);
+    expect(where.fiscalYearId).toBeNull();
+  });
+
+  it("interblocage PostgreSQL (40P01) : message « recommencez », pas l'erreur générique", async () => {
+    db.fiscalYear.findFirst.mockResolvedValue(FY_2026 as never);
+    db.$transaction.mockRejectedValue(
+      Object.assign(new Error("Raw query failed. Code: `40P01`. Message: `deadlock detected`"), { code: "P2010", meta: { code: "40P01" } })
+    );
+
+    const attach = await attachOrphansToFiscalYear(SOCIETY_ID, FY_2026.id);
+    const create = await createCoveringFiscalYearAndAttach(SOCIETY_ID, {
+      count: 1,
+      minDate: "2026-03-01T10:00:00.000Z",
+      maxDate: "2026-03-01T10:00:00.000Z",
+    });
+
+    for (const result of [attach, create]) {
+      expect(result.success).toBe(false);
+      expect(result.error).toMatch(/Recommencez/);
+    }
   });
 });
 
@@ -328,7 +402,9 @@ describe("A580 — suggestion de lettrage et référence commune", () => {
     expect(r.data?.suggestions[0].reason).toMatch(/Référence commune/);
   });
 
-  it("sans référence commune : le débit le plus ancien reste servi en premier", async () => {
+  // Test de NON-RÉGRESSION (passe aussi sur le code d'avant A580) : sans
+  // référence commune, le départage chronologique est inchangé.
+  it("sans référence commune : le débit le plus ancien reste servi en premier (non-régression)", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     db.journalEntryLine.findMany
       .mockResolvedValueOnce([row("d1", "FAC100", "2026-01-01", 800), row("d2", "FAC200", "2026-02-01", 800)] as never)
@@ -348,9 +424,9 @@ describe("A581 — révision d'une OD équilibrée", () => {
   it("OD 512000 / 101000 de 1 000 € : aucune alerte BALANCE_MISMATCH sur l'un ou l'autre compte", async () => {
     db.fiscalYear.findFirst.mockResolvedValue(FY as never);
     db.journalEntryLine.count.mockResolvedValue(0);
-    db.journalEntry.findMany.mockResolvedValue([
-      { id: "od", piece: "OD1", entryDate: new Date("2026-03-01"), lines: [{ debit: 1000, credit: 0 }, { debit: 0, credit: 1000 }] },
-    ] as never);
+    db.journalEntry.findMany.mockResolvedValue([{ piece: "OD1" }] as never);
+    // L'OD est équilibrée : la requête des écritures déséquilibrées ne la renvoie pas.
+    db.$queryRaw.mockResolvedValue([] as never);
     for (const [code, debit, credit] of [["512000", 1000, 0], ["101000", 0, 1000]] as const) {
       db.accountingAccount.findFirst.mockResolvedValue({ id: code, code, label: code, sensNormal: null } as never);
       db.journalEntryLine.aggregate.mockResolvedValue({ _sum: { debit, credit } } as never);
@@ -366,14 +442,45 @@ describe("A581 — révision d'une OD équilibrée", () => {
     db.journalEntryLine.count.mockResolvedValue(0);
     db.accountingAccount.findFirst.mockResolvedValue({ id: "a", code: "512000", label: "Banque", sensNormal: null } as never);
     db.journalEntryLine.aggregate.mockResolvedValue({ _sum: { debit: 1000, credit: 0 } } as never);
-    db.journalEntry.findMany.mockResolvedValue([
-      { id: "od", piece: "OD7", entryDate: new Date("2026-03-01"), lines: [{ debit: 1000, credit: 0 }, { debit: 0, credit: 990 }] },
+    db.journalEntry.findMany.mockResolvedValue([{ piece: "OD7" }] as never);
+    db.$queryRaw.mockResolvedValue([
+      { accountId: "a", id: "od", piece: "OD7", entryDate: new Date("2026-03-01T10:00:00Z"), gapCents: 1000 },
     ] as never);
 
     const alerts = await detectAccountAnomalies(SOCIETY_ID, "a", FY.id);
 
     const mismatch = alerts.find((alert) => alert.type === "BALANCE_MISMATCH");
     expect(mismatch?.severity).toBe("CRITICAL");
-    expect(mismatch?.message).toMatch(/OD7/);
+    expect(mismatch?.message).toMatch(/OD7 du 01\/03\/2026 \(écart 10\.00 €\)/);
+    const sql = sqlOf(db.$queryRaw.mock.calls[0][0]);
+    expect(sql).toMatch(/GROUP BY je\."id"[\s\S]*HAVING/);
+    expect(fragmentsOf(db.$queryRaw.mock.calls[0])).toMatch(/x\."accountId" =/);
+  });
+
+  it("révision de plusieurs comptes : écritures déséquilibrées calculées une seule fois pour l'exercice", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const ids = ["clh3x2z4k0010qh8g7z1y2v3a", "clh3x2z4k0011qh8g7z1y2v3b", "clh3x2z4k0012qh8g7z1y2v3c"];
+    db.fiscalYear.findFirst.mockResolvedValue(FY as never);
+    db.accountingAccount.findFirst.mockImplementation((async ({ where }: { where: { id: string } }) => ({
+      id: where.id,
+      code: "512000",
+      label: "Banque",
+      sensNormal: null,
+    })) as never);
+    db.journalEntryLine.aggregate.mockResolvedValue({ _sum: { debit: 0, credit: 0 } } as never);
+    db.journalEntryLine.count.mockResolvedValue(0);
+    db.journalEntry.findMany.mockResolvedValue([] as never);
+    db.$queryRaw.mockResolvedValue([
+      { accountId: ids[1], id: "od", piece: "OD7", entryDate: new Date("2026-03-01T10:00:00Z"), gapCents: 1000 },
+    ] as never);
+
+    const result = await getAccountsAnomalyCounts(SOCIETY_ID, {
+      fiscalYearId: "clh3x2z4k0001qh8g7z1y2v3u",
+      accountIds: ids,
+    });
+
+    expect(result).toEqual({ success: true, data: { counts: { [ids[1]]: 1 } } });
+    expect(db.$queryRaw).toHaveBeenCalledTimes(1);
+    expect(fragmentsOf(db.$queryRaw.mock.calls[0])).not.toMatch(/x\."accountId" =/);
   });
 });
