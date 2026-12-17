@@ -47,8 +47,10 @@ const REVALIDATE_PATH = "/comptabilite/immobilisations";
  * exercices, qu'une clôture en cours tient en exclusif : cette attente n'est
  * PAS bornée à 30 s, Prisma ne rend la main qu'à la fin de la requête
  * bloquée, c'est-à-dire à la fin de la clôture (une minute au plus, délai de
- * la transaction de clôture). Si les 30 s sont alors dépassées (P2028),
- * message clair, rien n'est créé.
+ * la transaction de clôture). La génération des à-nouveaux et la révision
+ * d'un compte, qui prennent aussi l'exercice en exclusif (délai Prisma par
+ * défaut, 5 s), la font attendre plus brièvement. Si les 30 s sont alors
+ * dépassées (P2028), message clair, rien n'est créé.
  */
 const CREATE_FIXED_ASSET_TRANSACTION_OPTIONS = { maxWait: 15_000, timeout: 30_000 } as const;
 const CREATE_FIXED_ASSET_TIMEOUT_MESSAGE =
@@ -383,12 +385,13 @@ export async function createFixedAsset(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof SupplierInvoiceAllocationError) return { success: false, error: error.message };
     if (error instanceof FixedAssetClosedFiscalYearError) return { success: false, error: error.message };
-    // Clé étrangère rompue (relecture A364) : facture, immeuble, écriture
-    // d'achat ou compte supprimé entre la lecture et la création ; le message
-    // nomme l'élément disparu.
+    // Délai de la transaction dépassé (relecture R17).
     if ((error as { code?: unknown } | null)?.code === "P2028") {
       return { success: false, error: CREATE_FIXED_ASSET_TIMEOUT_MESSAGE };
     }
+    // Clé étrangère rompue (relecture A364) : facture, immeuble, écriture
+    // d'achat ou compte supprimé entre la lecture et la création ; le message
+    // nomme l'élément disparu.
     if ((error as { code?: unknown } | null)?.code === "P2003") {
       return { success: false, error: fixedAssetForeignKeyMessage(error) };
     }
