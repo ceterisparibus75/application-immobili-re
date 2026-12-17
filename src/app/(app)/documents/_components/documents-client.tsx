@@ -58,7 +58,6 @@ type DocumentItem = {
   storagePath: string | null;
   aiSummary: string | null;
   aiTags: string[];
-  aiMetadata: unknown;
   aiStatus: string | null;
   /** Lectures IA échouées d'affilée (src/lib/document-ai-retry.ts). */
   aiRetryCount?: number;
@@ -72,7 +71,7 @@ type DocumentItem = {
   versionOf: string | null;
   versionNumber: number;
   versions: DocumentVersion[];
-  fullText?: string | null;
+  // fullText et aiMetadata ne sont plus envoyés à la page (recherche sur serveur, 16/12/2026).
   aiCategory?: string | null;
   building: { id: string; name: string; city: string } | null;
   lot: { id: string; number: string; building: { name: string } | null } | null;
@@ -1211,6 +1210,34 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
   const [tagFilter, setTagFilter] = useState("");
   const [bulkRecatOpen, setBulkRecatOpen] = useState(false);
   const [bulkDataroomOpen, setBulkDataroomOpen] = useState(false);
+  // Recherche dans le contenu (texte extrait) : sur le serveur, après 300 ms sans
+  // frappe ; une réponse dépassée par une nouvelle saisie est ignorée.
+  const [contentResult, setContentResult] = useState<{ q: string; ids: Set<string> | null; error: string | null } | null>(null);
+  const contentQuery = search.trim();
+  const contentActive = contentQuery.length >= 2;
+  const contentDone = contentActive && contentResult?.q === contentQuery;
+  const contentLoading = contentActive && !contentDone;
+  const contentIds = contentDone ? contentResult!.ids : null;
+  const contentError = contentDone ? contentResult!.error : null;
+  useEffect(() => {
+    if (!contentActive) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        const params = new URLSearchParams({ q: contentQuery });
+        if (tenantId) params.set("tenantId", tenantId);
+        const res = await fetch(`/api/documents/search?${params.toString()}`, { signal: controller.signal });
+        const body = await res.json().catch(() => null) as { documents?: { id: string }[]; error?: string } | null;
+        if (controller.signal.aborted) return;
+        if (!res.ok || !Array.isArray(body?.documents)) throw new Error(body?.error ?? `erreur ${res.status}`);
+        setContentResult({ q: contentQuery, ids: new Set(body.documents.map(d => d.id)), error: null });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setContentResult({ q: contentQuery, ids: null, error: error instanceof Error ? error.message : "erreur inconnue" });
+      }
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [contentActive, contentQuery, tenantId]);
   const [bulkDeleteReport, setBulkDeleteReport] = useState<{ deleted: number; refused: { fileName: string; reason: string }[] } | null>(null);
   const { widths: colWidths, startResize } = useColResize();
   const editDirty = useRef(false);
@@ -1296,7 +1323,8 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
         const inName = d.fileName.toLowerCase().includes(q);
         const inDesc = d.description?.toLowerCase().includes(q) ?? false;
         const inTags = (d.userTags ?? []).some(t => t.includes(q));
-        const inFull = d.fullText?.toLowerCase().includes(q) ?? false;
+        // Texte extrait : résultat de la recherche sur serveur.
+        const inFull = contentIds?.has(d.id) ?? false;
         // Résumé IA de la dernière version analysée (jamais celui d'une version remplacée).
         const inAi = latestDocumentAiReading(d)?.aiSummary?.toLowerCase().includes(q) ?? false;
         if (!inName && !inDesc && !inTags && !inFull && !inAi) return false;
@@ -1312,7 +1340,7 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
       return sortDir === "asc" ? v : -v;
     });
     return filtered;
-  }, [documents, building, category, themeFilter, search, sortKey, sortDir, expirationFilter, tagFilter]);
+  }, [documents, building, category, themeFilter, search, sortKey, sortDir, expirationFilter, tagFilter, contentIds]);
   /**
    * Suppression groupée (A550) : le résultat de chaque suppression est lu ; le
    * bilan annonce supprimés et refusés (avec la raison) et seuls les refusés
@@ -1390,7 +1418,12 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
           <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <Input value={search} onChange={e => setSearch(e.target.value)}
-              placeholder="Rechercher dans les documents…" className="pl-8 h-8 text-sm" />
+              placeholder="Rechercher dans les documents…" className="pl-8 pr-8 h-8 text-sm" />
+            {contentLoading && (
+              <span role="status" aria-label="Recherche dans le contenu des documents en cours" className="absolute right-2.5 top-2.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+              </span>
+            )}
           </div>
           <NativeSelect options={[{ value: "all", label: "Toutes catégories" }, ...CATEGORIES_OPTIONS]}
             value={category} onChange={e => setCategory(e.target.value)} className="w-44 h-8 text-sm" />
@@ -1414,6 +1447,11 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
           </div>
         )}
 
+        {contentError && (
+          <p role="alert" className="px-4 py-2 border-b text-xs text-destructive bg-destructive/10">
+            La recherche dans le contenu des documents n&apos;a pas abouti ({contentError}). Les résultats affichés portent seulement sur le nom, la description, les étiquettes et le résumé IA.
+          </p>
+        )}
         {bulkDeleteReport && (
           <div role="alert" className="flex items-start gap-2 px-4 py-2 bg-destructive/10 border-b text-sm text-destructive">
             <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />

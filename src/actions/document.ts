@@ -60,6 +60,10 @@ export async function reloadDocuments(
 
 async function findSocietyDocuments(societyId: string, filters?: DocumentListFilters) {
   return prisma.document.findMany({
+    // Recherche sur serveur (décision du 16/12/2026) : le texte extrait (jusqu'à
+    // 100 000 caractères par document) et les métadonnées IA ne partent plus vers
+    // la page ; la recherche dans le contenu passe par GET /api/documents/search.
+    omit: { fullText: true, aiMetadata: true },
     where: {
       societyId,
       deletedAt: null,
