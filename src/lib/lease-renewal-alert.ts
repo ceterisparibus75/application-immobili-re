@@ -67,9 +67,10 @@ const NOTICE_OVERRIDES: Record<string, { landlord: number; tenant: number; basis
     landlord: 6,
     tenant: 6,
     // Art. L145-5 (Légifrance, LEGIARTI000029108698) : nouveau bail statutaire si, au plus
-    // tard un mois après l'échéance, le preneur « reste et est laissé en possession ».
+    // tard un mois après l'échéance, le preneur « reste et est laissé en possession » ;
+    // c'est l'absence d'opposition du bailleur qui compte, pas une reprise des lieux.
     basis:
-      "délai de prudence ; art. L145-5 du code de commerce (nouveau bail soumis au statut des baux commerciaux si le locataire reste et est laissé en possession au-delà d'un mois après le terme)",
+      "délai de prudence ; art. L145-5 du code de commerce (nouveau bail soumis au statut des baux commerciaux si le locataire reste et est laissé en possession, sans opposition du bailleur, au-delà d'un mois après le terme)",
     prudence: { advice: null, reminderTitle: "Rappel : échéance du bail dérogatoire à examiner" },
   },
   // Sous-location (décision du 17/12/2026, « Selon le contrat ») : la loi du 6 juillet
@@ -167,9 +168,20 @@ function noticeMonths(
   return { landlord: landlord.months, tenant: tenant.months, basis };
 }
 
+/** Durée totale maximale des baux dérogatoires successifs (art. L145-5 du code de commerce). */
+const DEROGATORY_MAX_MONTHS = 36;
+
+/** Bail dérogatoire : effet du maintien en possession (art. L145-5, LEGIARTI000029108698). */
+export const DEROGATORY_OUTCOME =
+  "Si le locataire reste et est laissé en possession, sans opposition de votre part, au-delà d'un mois après le terme, un nouveau bail soumis au statut des baux commerciaux se forme (art. L145-5 du code de commerce) : pour l'éviter, manifestez votre opposition à son maintien dans les lieux, de préférence avant le terme et au plus tard dans le mois qui suit.";
+
+/** Bail dérogatoire de moins de trois ans : un nouveau bail dérogatoire reste possible dans la limite de trois ans au total. */
+export const DEROGATORY_SHORT_LEASE_RESERVE =
+  "Ce bail durant moins de trois ans, un nouveau bail dérogatoire peut aussi être conclu, à condition que la durée totale des baux successifs ne dépasse pas trois ans (art. L145-5 du code de commerce).";
+
 function outcomeAtTerm(lease: LeaseTermInput, termEnd: Date): string {
   if (lease.leaseType === "DEROGATOIRE") {
-    return "Si le locataire reste et est laissé en possession au-delà d'un mois après le terme, un nouveau bail soumis au statut des baux commerciaux se forme (art. L145-5 du code de commerce) : pour l'éviter, manifestez votre volonté de reprendre les lieux avant l'expiration de ce délai.";
+    return DEROGATORY_OUTCOME + (lease.durationMonths != null && lease.durationMonths < DEROGATORY_MAX_MONTHS ? ` ${DEROGATORY_SHORT_LEASE_RESERVE}` : "");
   }
   // Sous-location : la reconduction légale (art. 10, 25-7) ne s'applique pas au contrat (art. 8).
   if (lease.leaseType === "SOUS_LOCATION") return "À défaut de congé, le sort du bail au terme dépend du contrat de sous-location.";
