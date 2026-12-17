@@ -90,8 +90,13 @@ export function CRGHistory({ rows }: { rows: CRGHistoryRow[] }) {
               missing.has("periodStart") || missing.has("periodEnd")
                 ? UNKNOWN
                 : `${fmt(row.report.periodStart)} - ${fmt(row.report.periodEnd)}`;
-            const amount = (field: "grossRent" | "feeAmountTTC" | "netTransfer") =>
-              missing.has(field) ? UNKNOWN : formatCurrency(row.report[field]);
+            const amount = (field: "grossRent" | "feeAmountTTC" | "netTransfer") => {
+              if (missing.has(field)) return UNKNOWN;
+              const value = row.report[field];
+              // Virement négatif : somme due à l'agence (décision du 17/12/2026).
+              if (field === "netTransfer" && value < 0) return `Dû à l'agence : ${formatCurrency(-value)}`;
+              return formatCurrency(value);
+            };
             return (
               <TableRow key={row.id}>
                 <TableCell className="font-medium">{periodLabel}</TableCell>
@@ -100,7 +105,9 @@ export function CRGHistory({ rows }: { rows: CRGHistoryRow[] }) {
                 <TableCell className="text-right font-medium">{amount("netTransfer")}</TableCell>
                 <TableCell>
                   {row.isReconciled ? (
-                    <Badge variant="success">Rapproché</Badge>
+                    <Badge variant="success">
+                      {row.report.netTransfer > 0 ? "Rapproché" : "Rapproché sans règlement"}
+                    </Badge>
                   ) : (
                     <Badge variant="outline">En attente</Badge>
                   )}

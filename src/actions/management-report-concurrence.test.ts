@@ -179,7 +179,7 @@ describe("A574 — titulaire et lot de la période", () => {
         { effectiveDate: new Date("2025-03-01"), createdAt: new Date("2025-02-20"), otherChanges: { newPrimaryLot: "lot2", previousPrimaryLot: LOT_ID } },
       ],
     });
-    db.lot.findFirst.mockResolvedValue({ id: LOT_ID, number: "A101" } as never);
+    db.lot.findMany.mockResolvedValue([{ id: LOT_ID, number: "A101" }] as never);
 
     const result = await confirm();
     expect(result.success, result.error).toBe(true);
@@ -189,20 +189,38 @@ describe("A574 — titulaire et lot de la période", () => {
     expect(data.lines.create[0].label).not.toContain("B202");
   });
 
-  it("refuse une période partagée entre deux titulaires (ventilation à faire)", async () => {
-    report.periodStart = new Date("2025-02-01");
-    report.periodEnd = new Date("2025-03-31");
+  it("période à cheval sur deux titulaires : une facture par titulaire au prorata des jours (décision du 17/12/2026)", async () => {
+    // M. A jusqu'au 15/01, Mme B dès le 16/01 : 15/31 et 16/31.
     report.lease = makeLease({
+      tenantId: "madameB",
       tenantHistories: [
-        { tenantId: "ancien", startDate: new Date("2024-01-01"), endDate: new Date("2025-03-01") },
-        { tenantId: TENANT_ID, startDate: new Date("2025-03-01"), endDate: null },
+        { tenantId: "monsieurA", startDate: new Date("2024-01-01"), endDate: new Date("2025-01-16") },
+        { tenantId: "madameB", startDate: new Date("2025-01-16"), endDate: null },
       ],
     });
     const result = await confirm();
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/plusieurs titulaires/);
-    expect(db.invoice.create).not.toHaveBeenCalled();
-    expect(report.isReconciled).toBe(false);
+    expect(result.success, result.error).toBe(true);
+    expect(result.data?.invoiceIds).toHaveLength(2);
+    expect(result.data?.paymentIds).toHaveLength(2);
+
+    const invoices = db.invoice.create.mock.calls.map((c: any) => c[0].data);
+    const payments = db.payment.create.mock.calls.map((c: any) => c[0].data);
+    expect(invoices.map((x: any) => x.tenantId)).toEqual(["monsieurA", "madameB"]);
+    expect(invoices[0].periodStart).toEqual(new Date("2025-01-01"));
+    expect(invoices[0].periodEnd).toEqual(new Date("2025-01-15"));
+    expect(invoices[1].periodStart).toEqual(new Date("2025-01-16"));
+    expect(invoices[1].periodEnd).toEqual(new Date("2025-01-31"));
+    expect(invoices.map((x: any) => x.totalHT)).toEqual([580.65, 619.35]);
+    expect(invoices.map((x: any) => x.managementFeeTTC)).toEqual([69.68, 74.32]);
+    expect(payments.map((x: any) => x.amount)).toEqual([510.97, 545.03]);
+    // Sommes exactes au centime.
+    const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+    expect(sum(invoices.map((x: any) => x.totalHT))).toBe(1200);
+    expect(sum(invoices.map((x: any) => x.managementFeeHT))).toBe(120);
+    expect(sum(invoices.map((x: any) => x.managementFeeTTC))).toBe(144);
+    expect(sum(payments.map((x: any) => x.amount))).toBe(1056);
+    expect(invoices[0].lines.create[0].label).toContain("15/31 jours");
+    expect(report.reconciledPaymentId).toBe(result.data?.paymentIds[0]);
   });
 });
 
@@ -220,17 +238,18 @@ describe("Relecture R17", () => {
     expect(db.invoice.create).not.toHaveBeenCalled();
   });
 
-  it("détecte un aller-retour du lot principal A → B → A dans la période", async () => {
+  it("détecte un aller-retour du lot principal A → B → A dans la période (libellé des lots successifs)", async () => {
     report.lease = makeLease({
       amendments: [
         { effectiveDate: new Date("2025-01-10"), createdAt: new Date("2025-01-05"), otherChanges: { newPrimaryLot: "lotB", previousPrimaryLot: LOT_ID } },
         { effectiveDate: new Date("2025-01-20"), createdAt: new Date("2025-01-15"), otherChanges: { newPrimaryLot: LOT_ID, previousPrimaryLot: "lotB" } },
       ],
     });
+    db.lot.findMany.mockResolvedValue([{ id: "lotB", number: "B202" }] as never);
     const result = await confirm();
-    expect(result.success).toBe(false);
-    expect(result.error).toMatch(/lot principal du bail a changé/);
-    expect(db.invoice.create).not.toHaveBeenCalled();
+    expect(result.success, result.error).toBe(true);
+    const data: any = db.invoice.create.mock.calls[0][0].data;
+    expect(data.lines.create[0].label).toMatch(/^Loyer A101 puis B202 puis A101 - /);
   });
 });
 
@@ -286,12 +305,25 @@ describe("A575 — extraction incomplète", () => {
     expect(db.payment.create.mock.calls[0][0].data.amount).toBe(1056);
   });
 
-  it("un virement nul n'est jamais enregistré comme règlement d'une facture payée", async () => {
+  it("virement nul : facture payée sans règlement (décision du 17/12/2026)", async () => {
     report.netTransfer = 0;
     const c = await confirm();
-    expect(c.success).toBe(false);
-    expect(c.error).toMatch(/virement net est nul/i);
+    expect(c.success, c.error).toBe(true);
+    expect(c.data?.paymentId).toBeNull();
     expect(db.payment.create).not.toHaveBeenCalled();
+    const inv: any = db.invoice.create.mock.calls[0][0].data;
+    expect(inv).toMatchObject({ status: "PAYE", totalTTC: 1200, expectedNetAmount: 0 });
+    expect(report.isReconciled).toBe(true);
+    expect(report.reconciledPaymentId).toBeNull();
+  });
+
+  it("virement négatif : somme due à l'agence, facture payée sans règlement", async () => {
+    report.netTransfer = -50;
+    report.feeAmountTTC = 1250;
+    const c = await confirm();
+    expect(c.success, c.error).toBe(true);
+    expect(db.payment.create).not.toHaveBeenCalled();
+    expect((db.invoice.create.mock.calls[0][0].data as any).expectedNetAmount).toBe(-50);
   });
 
   it("la saisie est refusée sur un compte rendu déjà rapproché", async () => {

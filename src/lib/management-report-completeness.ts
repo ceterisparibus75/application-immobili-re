@@ -113,9 +113,8 @@ export type ConfirmationSource = CompletenessSource & {
 };
 
 /**
- * Motif qui interdit la confirmation (facture payée + règlement), ou null.
- * Un virement nul ou négatif n'est jamais converti en règlement : la facture
- * serait marquée payée sans aucun encaissement.
+ * Motif qui interdit la confirmation, ou null : champ inconnu ou dates
+ * inversées. Un virement nul ou négatif ne bloque pas (`noTransferNotice`).
  */
 export function managementReportBlockingReason(report: ConfirmationSource): string | null {
   const missing = missingManagementReportFields(report);
@@ -127,8 +126,20 @@ export function managementReportBlockingReason(report: ConfirmationSource): stri
   if (new Date(report.periodEnd).getTime() < new Date(report.periodStart).getTime()) {
     return "La fin de période précède son début : corrigez les dates du compte rendu.";
   }
-  if (!(report.netTransfer > 0)) {
-    return "Le virement net est nul ou négatif : aucune facture payée ne peut être créée sans encaissement. Vérifiez le montant viré par l'agence.";
-  }
   return null;
+}
+
+/**
+ * Annonce d'un virement net nul ou négatif (décision du 17/12/2026,
+ * « Confirmer sans règlement ») : la facture est marquée payée, sans règlement
+ * bancaire pour le propriétaire ; un net négatif est une somme due à l'agence.
+ * Renvoie null pour un virement positif.
+ */
+export function noTransferNotice(netTransfer: number): string | null {
+  if (netTransfer > 0) return null;
+  const base =
+    "La facture du locataire sera marquée payée (l'agence a encaissé le loyer), sans règlement pour le propriétaire.";
+  if (netTransfer === 0) return `Aucun virement de l'agence. ${base}`;
+  const due = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(-netTransfer);
+  return `Somme due à l'agence : ${due}. ${base}`;
 }

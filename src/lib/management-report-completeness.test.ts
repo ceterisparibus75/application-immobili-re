@@ -2,6 +2,7 @@ import { describe, it, expect } from "vitest";
 import {
   managementReportBlockingReason,
   missingManagementReportFields,
+  noTransferNotice,
   parseReportAmount,
   parseReportDate,
   withManualFields,
@@ -88,9 +89,14 @@ describe("managementReportBlockingReason", () => {
       /Loyer brut/
     );
   });
-  it("refuse des dates inversées et un virement nul ou négatif", () => {
+  it("refuse des dates inversées, pas un virement nul ou négatif", () => {
     expect(managementReportBlockingReason({ ...base, periodEnd: new Date("2024-12-31") })).toMatch(/précède/);
-    expect(managementReportBlockingReason({ ...base, netTransfer: 0 })).toMatch(/nul ou négatif/);
-    expect(managementReportBlockingReason({ ...base, netTransfer: -5 })).toMatch(/nul ou négatif/);
+    expect(managementReportBlockingReason({ ...base, netTransfer: 0 })).toBeNull();
+    expect(managementReportBlockingReason({ ...base, netTransfer: -5 })).toBeNull();
+  });
+  it("annonce un virement nul ou une somme due à l'agence", () => {
+    expect(noTransferNotice(10)).toBeNull();
+    expect(noTransferNotice(0)).toMatch(/^Aucun virement de l'agence\. .*sans règlement/);
+    expect(noTransferNotice(-50)).toMatch(/^Somme due à l'agence : 50,00\s€/);
   });
 });

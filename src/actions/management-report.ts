@@ -27,7 +27,8 @@ import { consumeAiQuota } from "@/lib/ai-quota";
 import { getNextInvoiceNumber } from "@/actions/invoice-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
-import { holdersForPeriod, primaryLotIdAt, tenantHistoriesSelect } from "@/lib/lease-state-at";
+import { primaryLotIdAt, tenantHistoriesSelect } from "@/lib/lease-state-at";
+import { splitManagementReport, type ReportShare } from "@/lib/management-report-split";
 import { getParisDateParts } from "@/lib/paris-date";
 import {
   MANAGEMENT_REPORT_REQUIRED_FIELDS,
@@ -54,6 +55,159 @@ function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) =>
     d.toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
   return `${fmt(start)} - ${fmt(end)}`;
+}
+
+
+type ReportLeaseForLots = {
+  lot: { id: string; number: string };
+  amendments?: Array<{ effectiveDate: Date; createdAt: Date | null; otherChanges: unknown }> | null;
+};
+
+/**
+ * Numéro du lot principal sur la période (A574) : lot au début de la période
+ * puis à chaque date d'effet d'un avenant de lot dans la période. Plusieurs
+ * lots (changement ou aller-retour A → B → A) : « A101 puis B202 » ; les
+ * montants ne dépendent pas du lot, seul le libellé change.
+ */
+async function lotLabelForPeriod(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  lease: ReportLeaseForLots,
+  periodStart: Date,
+  periodEnd: Date,
+): Promise<string> {
+  const currentLot = lease.lot;
+  const amendments = lease.amendments ?? [];
+  const sequence: string[] = [primaryLotIdAt(currentLot.id, amendments, periodStart)];
+  const dates = amendments
+    .map((a) => a.effectiveDate)
+    .filter((d) => d.getTime() > periodStart.getTime() && d.getTime() <= periodEnd.getTime())
+    .sort((a, b) => a.getTime() - b.getTime());
+  for (const date of dates) {
+    const lotId = primaryLotIdAt(currentLot.id, amendments, date);
+    if (lotId !== sequence[sequence.length - 1]) sequence.push(lotId);
+  }
+  const others = [...new Set(sequence.filter((id) => id !== currentLot.id))];
+  const numbers = new Map<string, string>([[currentLot.id, currentLot.number]]);
+  if (others.length > 0) {
+    const lots = await tx.lot.findMany({
+      where: { id: { in: others }, building: { societyId } },
+      select: { id: true, number: true },
+    });
+    for (const lot of lots) numbers.set(lot.id, lot.number);
+  }
+  return sequence
+    .map((id) => {
+      const number = numbers.get(id);
+      if (!number) throw new ManagementReportRefusal("Lot du bail sur la période introuvable");
+      return number;
+    })
+    .join(" puis ");
+}
+
+function round2(amount: number): number {
+  return Math.round(amount * 100) / 100;
+}
+
+/**
+ * Facture d'une part du compte rendu (toute la période, ou la part d'un
+ * titulaire) : statut PAYE (l'agence a encaissé le loyer), règlement du
+ * virement net s'il est positif. Virement nul ou négatif (décision du
+ * 17/12/2026, « Confirmer sans règlement ») : aucun règlement ;
+ * `expectedNetAmount` porte le net (≤ 0), donc reste dû bailleur nul ; un net
+ * négatif est une somme due à l'agence.
+ */
+async function createReportInvoice(
+  tx: Prisma.TransactionClient,
+  input: {
+    societyId: string;
+    leaseId: string;
+    share: ReportShare;
+    split: boolean;
+    lotNumber: string;
+    periodLabel: string;
+    vatRate: number;
+  },
+): Promise<{ invoiceId: string; paymentId: string | null }> {
+  const { societyId, leaseId, share, split, lotNumber, periodLabel, vatRate } = input;
+  const dayFmt = (d: Date) => d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
+  const partLabel = split
+    ? ` (part du ${dayFmt(share.start)} au ${dayFmt(share.end)}, ${share.days}/${share.totalDays} jours)`
+    : "";
+
+  const lines: {
+    label: string;
+    quantity: number;
+    unitPrice: number;
+    vatRate: number;
+    totalHT: number;
+    totalVAT: number;
+    totalTTC: number;
+  }[] = [];
+  const rentHT = share.grossRent;
+  const rentVAT = rentHT * (vatRate / 100);
+  lines.push({
+    label: `Loyer ${lotNumber} - ${periodLabel}${partLabel}`,
+    quantity: 1,
+    unitPrice: rentHT,
+    vatRate,
+    totalHT: rentHT,
+    totalVAT: rentVAT,
+    totalTTC: rentHT + rentVAT,
+  });
+  if (share.chargesAmount && share.chargesAmount > 0) {
+    const chargesHT = share.chargesAmount;
+    const chargesVAT = chargesHT * (vatRate / 100);
+    lines.push({
+      label: `Charges ${lotNumber} - ${periodLabel}${partLabel}`,
+      quantity: 1,
+      unitPrice: chargesHT,
+      vatRate,
+      totalHT: chargesHT,
+      totalVAT: chargesVAT,
+      totalTTC: chargesHT + chargesVAT,
+    });
+  }
+  // Arrondi au centime par ligne, totaux = somme des lignes (règle unique A287).
+  const rounded = roundInvoiceLines(lines);
+  const { totalHT, totalVAT, totalTTC } = rounded.totals;
+
+  const invoiceNumber = await getNextInvoiceNumber(societyId, tx);
+  const invoice = await tx.invoice.create({
+    data: {
+      societyId,
+      leaseId,
+      tenantId: share.tenantId,
+      invoiceNumber,
+      invoiceType: "APPEL_LOYER",
+      status: "PAYE",
+      issueDate: new Date(),
+      dueDate: new Date(),
+      periodStart: share.start,
+      periodEnd: share.end,
+      totalHT,
+      totalVAT,
+      totalTTC,
+      isThirdPartyManaged: true,
+      managementFeeHT: share.feeAmountHT,
+      managementFeeVAT: round2(share.feeAmountTTC - share.feeAmountHT),
+      managementFeeTTC: share.feeAmountTTC,
+      expectedNetAmount: share.netTransfer,
+      lines: { create: rounded.lines },
+    },
+  });
+
+  if (!(share.netTransfer > 0)) return { invoiceId: invoice.id, paymentId: null };
+  const payment = await tx.payment.create({
+    data: {
+      invoiceId: invoice.id,
+      amount: share.netTransfer,
+      paidAt: new Date(),
+      method: "Virement agence",
+      reference: `CRG ${periodLabel}`,
+    },
+  });
+  return { invoiceId: invoice.id, paymentId: payment.id };
 }
 
 // ---------------------------------------------------------------------------
@@ -283,7 +437,7 @@ export async function uploadAndAnalyzeReport(
 export async function confirmManagementReport(
   societyId: string,
   reportId: string
-): Promise<ActionResult<{ invoiceId: string; paymentId: string }>> {
+): Promise<ActionResult<{ invoiceId: string; paymentId: string | null; invoiceIds: string[]; paymentIds: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -349,143 +503,39 @@ export async function confirmManagementReport(
       const blocking = managementReportBlockingReason(report);
       if (blocking) throw new ManagementReportRefusal(blocking);
 
-      // 5. Titulaire et lot de la période du compte rendu, jamais ceux
-      //    d'aujourd'hui (A574, `lease-state-at.ts`).
-      const holders = holdersForPeriod(report.lease, report.periodStart, report.periodEnd);
-      if (holders.length > 1) {
-        const change = holders[1]!.start.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
-        throw new ManagementReportRefusal(
-          `La période du compte rendu couvre plusieurs titulaires du bail (changement au ${change}) : ` +
-            "sa confirmation n'est pas encore possible dans l'application. Vous pouvez le supprimer depuis l'historique."
-        );
-      }
-      const tenantId = holders[0]?.tenantId ?? report.lease.tenantId;
-      const currentLot = report.lease.lot;
-      const lotAmendments = report.lease.amendments ?? [];
-      // Lot principal au début de la période et à chaque date d'effet d'un
-      // avenant dans la période : un aller-retour A → B → A est détecté.
-      const lotIdStart = primaryLotIdAt(currentLot.id, lotAmendments, report.periodStart);
-      const startTime = report.periodStart.getTime();
-      const endTime = report.periodEnd.getTime();
-      const lotIdsInPeriod = new Set<string>([lotIdStart]);
-      for (const amendment of lotAmendments) {
-        const t = amendment.effectiveDate.getTime();
-        if (t > startTime && t <= endTime) {
-          lotIdsInPeriod.add(primaryLotIdAt(currentLot.id, lotAmendments, amendment.effectiveDate));
-        }
-      }
-      if (lotIdsInPeriod.size > 1) {
-        throw new ManagementReportRefusal(
-          "Le lot principal du bail a changé pendant la période du compte rendu : " +
-            "sa confirmation n'est pas encore possible dans l'application. Vous pouvez le supprimer depuis l'historique."
-        );
-      }
-      let lotNumber = currentLot.number;
-      if (lotIdStart !== currentLot.id) {
-        const lotAtPeriod = await tx.lot.findFirst({
-          where: { id: lotIdStart, building: { societyId } },
-          select: { number: true },
-        });
-        if (!lotAtPeriod) throw new ManagementReportRefusal("Lot du bail sur la période introuvable");
-        lotNumber = lotAtPeriod.number;
-      }
+      // 5. Titulaires et lot de la période du compte rendu, jamais ceux
+      //    d'aujourd'hui (A574, `lease-state-at.ts`). Plusieurs titulaires :
+      //    une facture par titulaire au prorata des jours (décision du
+      //    17/12/2026, `management-report-split.ts`).
+      const shares = splitManagementReport(report.lease, report.periodStart, report.periodEnd, report);
+      const lotNumber = await lotLabelForPeriod(tx, societyId, report.lease, report.periodStart, report.periodEnd);
 
       const periodLabel = formatPeriodLabel(report.periodStart, report.periodEnd);
       const vatRate = report.lease.vatRate ?? 20;
-      // TVA des honoraires de gestion (TTC - HT)
-      const managementFeeVAT = report.feeAmountTTC - report.feeAmountHT;
-
-      const invoiceNumber = await getNextInvoiceNumber(societyId, tx);
-
-      // Build invoice lines
-      const lines: {
-        label: string;
-        quantity: number;
-        unitPrice: number;
-        vatRate: number;
-        totalHT: number;
-        totalVAT: number;
-        totalTTC: number;
-      }[] = [];
-
-      // Rent line
-      const rentHT = report.grossRent;
-      const rentVAT = rentHT * (vatRate / 100);
-      const rentTTC = rentHT + rentVAT;
-      lines.push({
-        label: `Loyer ${lotNumber} - ${periodLabel}`,
-        quantity: 1,
-        unitPrice: rentHT,
-        vatRate,
-        totalHT: rentHT,
-        totalVAT: rentVAT,
-        totalTTC: rentTTC,
-      });
-
-      // Charges line (if applicable)
-      if (report.chargesAmount && report.chargesAmount > 0) {
-        const chargesHT = report.chargesAmount;
-        const chargesVAT = chargesHT * (vatRate / 100);
-        const chargesTTC = chargesHT + chargesVAT;
-        lines.push({
-          label: `Charges ${lotNumber} - ${periodLabel}`,
-          quantity: 1,
-          unitPrice: chargesHT,
-          vatRate,
-          totalHT: chargesHT,
-          totalVAT: chargesVAT,
-          totalTTC: chargesTTC,
-        });
-      }
-
-      // Arrondi au centime par ligne, totaux = somme des lignes (règle unique A287).
-      const roundedLines = roundInvoiceLines(lines);
-      lines.splice(0, lines.length, ...roundedLines.lines);
-      const { totalHT, totalVAT, totalTTC } = roundedLines.totals;
-
-      // Create the invoice
-      const invoice = await tx.invoice.create({
-        data: {
+      const invoiceIds: string[] = [];
+      const paymentIds: string[] = [];
+      for (const share of shares) {
+        const { invoiceId, paymentId } = await createReportInvoice(tx, {
           societyId,
           leaseId,
-          tenantId,
-          invoiceNumber,
-          invoiceType: "APPEL_LOYER",
-          status: "PAYE",
-          issueDate: new Date(),
-          dueDate: new Date(),
-          periodStart: report.periodStart,
-          periodEnd: report.periodEnd,
-          totalHT,
-          totalVAT,
-          totalTTC,
-          isThirdPartyManaged: true,
-          managementFeeHT: report.feeAmountHT,
-          managementFeeVAT,
-          managementFeeTTC: report.feeAmountTTC,
-          expectedNetAmount: report.netTransfer,
-          lines: { create: lines },
-        },
-      });
+          share,
+          split: shares.length > 1,
+          lotNumber,
+          periodLabel,
+          vatRate,
+        });
+        invoiceIds.push(invoiceId);
+        if (paymentId) paymentIds.push(paymentId);
+      }
 
-      // Create the payment (net amount transferred by agency)
-      const payment = await tx.payment.create({
-        data: {
-          invoiceId: invoice.id,
-          amount: report.netTransfer,
-          paidAt: new Date(),
-          method: "Virement agence",
-          reference: `CRG ${periodLabel}`,
-        },
-      });
-
-      // 6. Référence du règlement sur le compte rendu (déjà réservé).
+      // 6. Référence du règlement sur le compte rendu (déjà réservé) ; aucune
+      //    référence quand le virement net est nul ou négatif (sans règlement).
       await tx.managementReport.update({
         where: { id: reportId },
-        data: { reconciledPaymentId: payment.id },
+        data: { reconciledPaymentId: paymentIds[0] ?? null },
       });
 
-      return { invoiceId: invoice.id, paymentId: payment.id, netTransfer: report.netTransfer };
+      return { invoiceIds, paymentIds, netTransfer: report.netTransfer, parts: shares.length };
     });
 
     // 6. Audit log
@@ -497,27 +547,102 @@ export async function confirmManagementReport(
       entityId: reportId,
       details: {
         action: "confirm",
-        invoiceId: result.invoiceId,
-        paymentId: result.paymentId,
+        invoiceIds: result.invoiceIds,
+        paymentIds: result.paymentIds,
         netTransfer: result.netTransfer,
+        parts: result.parts,
+        sansReglement: result.paymentIds.length === 0,
       },
     });
 
-    // Webhooks (API publique) : facture émise directement réglée par l'agence.
-    await emitInvoiceEvents(societyId, "invoice.created", [result.invoiceId]);
-    await emitPaymentOutcome(societyId, { paymentIds: [result.paymentId], paidInvoiceIds: [result.invoiceId] });
+    // Webhooks (API publique) : factures émises directement réglées par l'agence.
+    await emitInvoiceEvents(societyId, "invoice.created", result.invoiceIds);
+    await emitPaymentOutcome(societyId, { paymentIds: result.paymentIds, paidInvoiceIds: result.invoiceIds });
 
     revalidatePath(`/baux/${leaseId}`);
     revalidatePath("/facturation");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: { invoiceId: result.invoiceId, paymentId: result.paymentId } };
+    return {
+      success: true,
+      data: {
+        invoiceId: result.invoiceIds[0]!,
+        paymentId: result.paymentIds[0] ?? null,
+        invoiceIds: result.invoiceIds,
+        paymentIds: result.paymentIds,
+      },
+    };
   } catch (error) {
     if (error instanceof ManagementReportRefusal) return { success: false, error: error.message };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[confirmManagementReport]", error);
     return { success: false, error: "Erreur lors de la confirmation du compte rendu de gestion" };
+  }
+}
+
+// ---------------------------------------------------------------------------
+// 4 ter. getManagementReportSplit — répartition annoncée avant confirmation
+// ---------------------------------------------------------------------------
+
+export type ManagementReportSplitPart = {
+  tenantName: string;
+  start: string;
+  end: string;
+  days: number;
+  totalDays: number;
+  grossRent: number;
+  feeAmountTTC: number;
+  netTransfer: number;
+};
+
+/**
+ * Parts par titulaire que la confirmation créerait (même calcul,
+ * `splitManagementReport`) : une seule part si la période n'a qu'un titulaire.
+ */
+export async function getManagementReportSplit(
+  societyId: string,
+  reportId: string
+): Promise<ActionResult<{ parts: ManagementReportSplitPart[] }>> {
+  try {
+    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const report = await prisma.managementReport.findFirst({
+      where: { id: reportId, societyId },
+      include: { lease: { select: { tenantId: true, tenantHistories: tenantHistoriesSelect } } },
+    });
+    if (!report) return { success: false, error: GONE };
+    const shares = splitManagementReport(report.lease, report.periodStart, report.periodEnd, report);
+    const tenants = await prisma.tenant.findMany({
+      where: { id: { in: [...new Set(shares.map((s) => s.tenantId))] }, societyId },
+      select: { id: true, entityType: true, companyName: true, firstName: true, lastName: true },
+    });
+    const nameOf = (id: string) => {
+      const t = tenants.find((x) => x.id === id);
+      if (!t) return "Titulaire";
+      return t.entityType === "PERSONNE_MORALE"
+        ? (t.companyName ?? "Titulaire")
+        : `${t.firstName ?? ""} ${t.lastName ?? ""}`.trim() || "Titulaire";
+    };
+    return {
+      success: true,
+      data: {
+        parts: shares.map((s) => ({
+          tenantName: nameOf(s.tenantId),
+          start: s.start.toISOString(),
+          end: s.end.toISOString(),
+          days: s.days,
+          totalDays: s.totalDays,
+          grossRent: s.grossRent,
+          feeAmountTTC: s.feeAmountTTC,
+          netTransfer: s.netTransfer,
+        })),
+      },
+    };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifie" };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[getManagementReportSplit]", error);
+    return { success: false, error: "Erreur lors du calcul de la répartition du compte rendu" };
   }
 }
 

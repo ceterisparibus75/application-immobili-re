@@ -448,7 +448,7 @@ describe("confirmManagementReport", () => {
   it("confirme le relevé et crée facture + paiement avec succès", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.managementReport.findFirst.mockResolvedValue(makeReportWithLease() as never);
-    prismaMock.$transaction.mockResolvedValue({ invoiceId: INVOICE_ID, paymentId: PAYMENT_ID } as never);
+    prismaMock.$transaction.mockResolvedValue({ invoiceIds: [INVOICE_ID], paymentIds: [PAYMENT_ID], netTransfer: 1056, parts: 1 } as never);
 
     const result = await confirmManagementReport(SOCIETY_ID, REPORT_ID);
     expect(result.success).toBe(true);
