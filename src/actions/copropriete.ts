@@ -150,7 +150,7 @@ async function findCoproBudgetInSociety(budgetId: string, societyId: string) {
 async function findAssemblyInSociety(assemblyId: string, societyId: string) {
   return prisma.coproAssembly.findFirst({
     where: { id: assemblyId, copropriete: { societyId } },
-    select: { id: true, coproprieteId: true, date: true },
+    select: { id: true, coproprieteId: true, date: true, status: true },
   });
 }
 
@@ -304,6 +304,10 @@ export async function createCoproBudget(
  *    la trace du rejet reste. Un budget approuvé ne l'est qu'une fois : sa
  *    décision (assemblée et date) n'est jamais remplacée ;
  *  - rejet : brouillon ou soumis → rejeté.
+ * Assemblée indiquée pour une approbation ou un rejet (décision de
+ * l'utilisateur du 17/12/2026, « assemblée déjà tenue ») : elle doit avoir
+ * été tenue — clôturée, ou date passée — et ne pas être annulée ; une
+ * assemblée à venir est refusée.
  * Écriture conditionnée au statut lu (une seule ligne, atomique) et décision
  * enregistrée dans la même transaction : deux demandes simultanées ne
  * produisent qu'une décision.
@@ -352,6 +356,20 @@ async function recordBudgetDecision(
       }
     }
 
+    // Une assemblée ne décide qu'une fois tenue (approbation initiale comprise).
+    if (assembly) {
+      if (assembly.status === "CANCELLED") {
+        return { success: false, error: "L'assemblée générale est annulée : elle ne peut pas décider du budget" };
+      }
+      const held = assembly.status === "COMPLETED" || assembly.date.getTime() <= Date.now();
+      if (!held) {
+        return {
+          success: false,
+          error: `L'assemblée générale du ${assembly.date.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })} n'a pas encore été tenue : la décision ne peut être enregistrée qu'après la séance`,
+        };
+      }
+    }
+
     const allowed: readonly string[] = BUDGET_TRANSITIONS[decision];
     if (!allowed.includes(budget.status)) {
       return { success: false, error: refusedTransitionMessage(decision, budget.status) };
@@ -395,8 +413,14 @@ async function recordBudgetDecision(
       return true;
     });
     if (!recorded) {
+      // Course perdue : une autre décision vient d'être enregistrée.
       const current = await prisma.coproBudget.findFirst({ where: { id: budget.id }, select: { status: true } });
-      return { success: false, error: refusedTransitionMessage(decision, current?.status) };
+      return {
+        success: false,
+        error: current?.status === decision
+          ? refusedTransitionMessage(decision, current.status)
+          : "Le budget a été modifié entre-temps : rechargez la page",
+      };
     }
 
     await createAuditLog({

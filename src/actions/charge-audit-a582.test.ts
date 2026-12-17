@@ -100,8 +100,9 @@ describe("A586 — approbation d'un budget de copropriété", () => {
     db.coproBudget.findFirst.mockResolvedValue(b);
     // Écriture inconditionnelle (`update`) et conditionnelle (`updateMany` avec filtre de statut).
     db.coproBudget.update.mockImplementation((async ({ data }: { data: object }) => Object.assign(b, data)) as never);
-    db.coproBudget.updateMany.mockImplementation((async ({ where, data }: { where: { status?: { in: string[] } }; data: object }) => {
-      if (where.status?.in && !where.status.in.includes(b.status)) return { count: 0 };
+    db.coproBudget.updateMany.mockImplementation((async ({ where, data }: { where: { status: string }; data: object }) => {
+      // Écriture conditionnée au statut lu, comme PostgreSQL.
+      if (where.status !== b.status) return { count: 0 };
       Object.assign(b, data);
       return { count: 1 };
     }) as never);
@@ -118,6 +119,9 @@ describe("A586 — approbation d'un budget de copropriété", () => {
     expect(second.error).toMatch(/déjà approuvé/);
     expect(b.approvedByAssemblyId).toBe("AG1");
     expect(b.approvedAt.toISOString().slice(0, 10)).toBe("2026-03-01");
+    // La première écriture était bien conditionnée au statut lu (brouillon).
+    expect(db.coproBudget.updateMany).toHaveBeenCalledTimes(1);
+    expect(db.coproBudget.updateMany.mock.calls[0]![0]).toMatchObject({ where: { id: "budget", status: "DRAFT" } });
   });
 });
 
@@ -352,5 +356,69 @@ describe("Décision « provisions réelles » (17/12/2026) — bail partagé", (
     const { regularizationHolderShares } = await import("@/lib/regularization-holders");
     const shares = regularizationHolderShares({ balance: 2450, periodStart: start, periodEnd: end, lease });
     expect(shares.map((h) => h.amount)).toEqual([1214.93, 1235.07]);
+  });
+});
+
+describe("Décision « deux colonnes » (17/12/2026) — provisions réglées", () => {
+  const call = (tenantId: string, month: number, amount: number, paid: number[]) => ({
+    id: `inv-${tenantId}-${month}`, leaseId: "L", tenantId, invoiceType: "LOYER", creditNoteForId: null,
+    periodStart: parisMidnight(2026, month, 1),
+    periodEnd: parisMidnight(2026, month, new Date(Date.UTC(2026, month, 0)).getUTCDate()),
+    // Appel de 600 € TTC dont 100 € de provision : un règlement est imputé à tout l'appel.
+    lines: [{ label: "Loyer", totalHT: 600 - amount }, { label: "Provision sur charges", totalHT: amount }],
+    totalTTC: 600, isThirdPartyManaged: false, expectedNetAmount: null,
+    payments: paid.map((a) => ({ amount: a })), creditNotes: [],
+  });
+
+  it("règlement partiel et appel impayé : provisions réglées au prorata de l'appel réglé ; le solde reste sur les provisions appelées", async () => {
+    lease.tenantHistories = [];
+    db.invoice.findMany.mockResolvedValue([
+      call("new", 1, 100, [600]), // réglé en entier → 100 €
+      call("new", 2, 100, [200, 100]), // réglé pour moitié → 50 €
+      call("new", 3, 100, []), // impayé → 0 €
+    ] as never);
+    regs = [{ leaseId: "L", fiscalYear: 2026, isFinalized: false, totalCharges: 500, totalProvisions: 300, balance: 200 }];
+    const rows = await detail();
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ totalProvisions: 300, paidProvisions: 150, balance: 200 });
+  });
+
+  it("bail partagé : provisions réglées rattachées au titulaire à qui l'appel a été adressé", async () => {
+    lease.tenantHistories = [
+      { tenantId: "old", startDate: new Date("2025-01-01"), endDate: new Date("2026-07-01"), tenant: person("Paul", "Ancien") },
+      { tenantId: "new", startDate: new Date("2026-07-01"), endDate: null, tenant: person("Jeanne", "Nouvelle") },
+    ];
+    db.invoice.findMany.mockResolvedValue([call("old", 3, 100, [300]), call("new", 9, 100, [])] as never);
+    const rows = await detail();
+    expect(rows).toMatchObject([
+      { tenantName: "Paul Ancien", totalProvisions: 100, paidProvisions: 50 },
+      { tenantName: "Jeanne Nouvelle", totalProvisions: 100, paidProvisions: 0 },
+    ]);
+  });
+
+  it("appels sans montant ni règlement chargés : provisions réglées à 0, jamais NaN", async () => {
+    db.invoice.findMany.mockResolvedValue([{ leaseId: "L", tenantId: "new", periodStart: parisMidnight(2026, 1, 1), periodEnd: parisMidnight(2026, 1, 31), lines: [{ label: "Provision sur charges", totalHT: 100 }] }] as never);
+    const rows = await detail();
+    expect(rows[0]!.paidProvisions).toBe(0);
+  });
+});
+
+describe("Centime des titulaires (relecture R20)", () => {
+  it("appels décalés du 15 au 14 : répartition du total arrondi (100,65) selon les sommes non arrondies (67,742 et 32,903)", async () => {
+    lease.tenantHistories = [
+      { tenantId: "old", startDate: new Date("2025-01-01"), endDate: new Date("2026-07-01"), tenant: person("Paul", "Ancien") },
+      { tenantId: "new", startDate: new Date("2026-07-01"), endDate: null, tenant: person("Jeanne", "Nouvelle") },
+    ];
+    const call = (tenantId: string, ps: Date, pe: Date, amount: number) => ({ leaseId: "L", tenantId, periodStart: ps, periodEnd: pe, lines: [{ label: "Provision sur charges", totalHT: amount }] });
+    const calls = [
+      call("old", parisMidnight(2025, 12, 15), parisMidnight(2026, 1, 14), 150),
+      call("new", parisMidnight(2026, 12, 15), parisMidnight(2027, 1, 14), 60),
+    ];
+    db.invoice.findMany.mockResolvedValue(calls as never);
+    const total = sumCalledProvisions(calls as never, ["Provision sur charges"], start, end);
+    expect(total).toBe(100.65);
+    const rows = await detail();
+    expect(rows.map((r) => r.totalProvisions)).toEqual([67.75, 32.9]);
+    expect(Math.round(rows.reduce((s, r) => s + r.totalProvisions, 0) * 100) / 100).toBe(total);
   });
 });

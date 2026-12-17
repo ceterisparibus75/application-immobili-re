@@ -4,6 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { holdersForPeriod, lotAmendmentsSelect, lotSegmentsForPeriod } from "@/lib/lease-state-at";
 import { addParisDays, toParisDay } from "@/lib/paris-date";
 import { computePeriodOccupancy, leaseOccupancyEnd, leaseOccupancyStart } from "@/lib/rent-period";
+import {
+  CREDIT_NOTE_NOT_EMITTED_STATUSES,
+  invoiceNetDue,
+  invoiceOutstanding,
+  type OutstandingInvoice,
+} from "@/lib/invoice-outstanding";
 import { ALLOCATION_KEY_TOLERANCE, allocationKeyTotal, distributeCents, lotsMissingFromKey, normalizedKeyShare } from "@/lib/charge-allocation";
 
 export const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -654,12 +660,51 @@ export async function fetchCalledProvisionsByLease(
 }
 
 /**
- * Provisions appelées par bail ET par titulaire (décision de l'utilisateur du
- * 17/12/2026, « provisions réelles ») : même lecture que
- * `fetchCalledProvisionsByLease`, chaque appel ou avoir étant rattaché au
- * titulaire à qui il a été adressé (`Invoice.tenantId`), ou, s'il n'est pas
- * un titulaire de la période, au titulaire en vigueur au début de la période
- * facturée (`holderOf`). `total` = même montant que `fetchCalledProvisionsByLease`.
+ * Répartit `total` (au centime) proportionnellement à `weights` ; poids tous
+ * nuls → proportionnellement à `fallback` (jours). Le dernier reçoit le reste :
+ * la somme des parts égale toujours `total`.
+ */
+export function allocateCents(total: number, weights: number[], fallback: number[]): number[] {
+  const base = weights.some((w) => w > 0) ? weights : fallback;
+  const sum = base.reduce((s, w) => s + w, 0);
+  if (base.length === 0) return [];
+  if (sum <= 0) return base.map((_, i) => (i === base.length - 1 ? roundMoney(total) : 0));
+  let allocated = 0;
+  return base.map((w, i) => {
+    const value = i === base.length - 1 ? roundMoney(total - allocated) : roundMoney((total * w) / sum);
+    allocated = roundMoney(allocated + value);
+    return value;
+  });
+}
+
+/**
+ * Part réglée (0..1) d'un appel de loyer, selon le lettrage existant des
+ * paiements (décision de l'utilisateur du 17/12/2026, « deux colonnes ») :
+ * montant recouvré (exigible net des avoirs émis − reste dû, règle unique
+ * `invoiceNetDue` / `invoiceOutstanding`, base locataire) rapporté à
+ * l'exigible net. Un paiement est affecté à l'appel qu'il règle et, s'il est
+ * partiel, réparti au prorata des lignes de l'appel (loyer et provisions).
+ * Exigible nul (appel entièrement crédité) → 0.
+ */
+export function invoicePaidRatio(invoice: OutstandingInvoice): number {
+  const netDue = invoiceNetDue(invoice, { basis: "locataire" });
+  // Montant absent ou nul (données partielles) : rien n'est compté comme réglé.
+  if (!Number.isFinite(netDue) || netDue <= 0) return 0;
+  const ratio = (netDue - invoiceOutstanding(invoice, { basis: "locataire" })) / netDue;
+  return Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+}
+
+/**
+ * Provisions appelées et réglées par bail ET par titulaire (décisions de
+ * l'utilisateur du 17/12/2026, « provisions réelles » et « deux colonnes ») :
+ * même lecture que `fetchCalledProvisionsByLease`, chaque appel ou avoir étant
+ * rattaché au titulaire à qui il a été adressé (`Invoice.tenantId`), ou, s'il
+ * n'est pas un titulaire de la période, au titulaire en vigueur au début de la
+ * période facturée (`holderOf`). Sommes NON arrondies par titulaire (`rawByTenant`,
+ * `paidRawByTenant`) : l'appelant répartit les totaux arrondis selon elles
+ * (`allocateCents`), pour que la somme des titulaires égale le total.
+ * Provisions réglées : part de chaque appel réglée (`invoicePaidRatio`) ; un
+ * avoir reprend la part réglée de l'appel qu'il annule.
  */
 export async function fetchCalledProvisionsByHolder(
   societyId: string,
@@ -671,30 +716,70 @@ export async function fetchCalledProvisionsByHolder(
   }>,
   periodStart: Date,
   periodEnd: Date
-): Promise<Map<string, { total: number; byTenant: Map<string, number> }>> {
-  const result = new Map<string, { total: number; byTenant: Map<string, number> }>();
+): Promise<Map<string, { total: number; rawByTenant: Map<string, number>; paidTotal: number; paidRawByTenant: Map<string, number> }>> {
+  const result = new Map<string, { total: number; rawByTenant: Map<string, number>; paidTotal: number; paidRawByTenant: Map<string, number> }>();
   if (leases.length === 0) return result;
   const invoices = await prisma.invoice.findMany({
     where: calledProvisionInvoicesWhere(societyId, leases.map((l) => l.id), periodStart, periodEnd),
-    select: { leaseId: true, tenantId: true, periodStart: true, periodEnd: true, lines: { select: { label: true, totalHT: true } } },
+    select: {
+      id: true,
+      leaseId: true,
+      tenantId: true,
+      invoiceType: true,
+      creditNoteForId: true,
+      periodStart: true,
+      periodEnd: true,
+      lines: { select: { label: true, totalHT: true } },
+      totalTTC: true,
+      isThirdPartyManaged: true,
+      expectedNetAmount: true,
+      payments: { select: { amount: true } },
+      creditNotes: {
+        where: { invoiceType: "AVOIR", status: { notIn: [...CREDIT_NOTE_NOT_EMITTED_STATUSES] } },
+        select: { totalTTC: true, status: true, invoiceType: true },
+      },
+    },
   });
+  const paidRatioById = new Map((invoices ?? []).filter((inv) => inv.invoiceType !== "AVOIR").map((inv) => [inv.id, invoicePaidRatio(inv)]));
   for (const lease of leases) {
     const own = (invoices ?? []).filter((inv) => inv.leaseId === lease.id);
-    const groups = new Map<string, typeof own>();
+    const rawByTenant = new Map<string, number>();
+    const paidRawByTenant = new Map<string, number>();
+    let total = 0;
+    let paidTotal = 0;
     for (const inv of own) {
+      const amount = calledProvisionOfInvoice(inv, lease.provisionLabels, lease.occupancy.start, lease.occupancy.end);
+      if (amount === 0) continue;
+      const ratio = inv.invoiceType === "AVOIR"
+        ? (inv.creditNoteForId ? (paidRatioById.get(inv.creditNoteForId) ?? 0) : 0)
+        : (paidRatioById.get(inv.id) ?? 0);
       const tenantId = lease.holderOf({ tenantId: inv.tenantId, periodStart: inv.periodStart });
-      groups.set(tenantId, [...(groups.get(tenantId) ?? []), inv]);
+      rawByTenant.set(tenantId, (rawByTenant.get(tenantId) ?? 0) + amount);
+      paidRawByTenant.set(tenantId, (paidRawByTenant.get(tenantId) ?? 0) + amount * ratio);
+      total += amount;
+      paidTotal += amount * ratio;
     }
-    const byTenant = new Map<string, number>();
-    for (const [tenantId, list] of groups) {
-      byTenant.set(tenantId, sumCalledProvisions(list, lease.provisionLabels, lease.occupancy.start, lease.occupancy.end));
-    }
-    result.set(lease.id, {
-      total: sumCalledProvisions(own, lease.provisionLabels, lease.occupancy.start, lease.occupancy.end),
-      byTenant,
-    });
+    result.set(lease.id, { total: roundMoney(total), rawByTenant, paidTotal: roundMoney(paidTotal), paidRawByTenant });
   }
   return result;
+}
+
+/** Provisions HT d'un appel ou avoir comptées sur la période (non arrondies). */
+export function calledProvisionOfInvoice(
+  invoice: CalledInvoiceLike,
+  provisionLabels: string[],
+  periodStart: Date,
+  periodEnd: Date
+): number {
+  if (!invoice.periodStart || !invoice.periodEnd) return 0;
+  const invoiceDays = inclusiveDays(invoice.periodStart, invoice.periodEnd);
+  if (invoiceDays === 0) return 0;
+  const ratio = overlapDays(invoice.periodStart, invoice.periodEnd, periodStart, periodEnd) / invoiceDays;
+  if (ratio <= 0) return 0;
+  const provisions = invoice.lines
+    .filter((line) => isProvisionLine(line.label, provisionLabels))
+    .reduce((s, line) => s + line.totalHT, 0);
+  return provisions * ratio;
 }
 
 /**
@@ -709,17 +794,7 @@ export function sumCalledProvisions(
   periodEnd: Date
 ): number {
   let total = 0;
-  for (const invoice of invoices) {
-    if (!invoice.periodStart || !invoice.periodEnd) continue;
-    const invoiceDays = inclusiveDays(invoice.periodStart, invoice.periodEnd);
-    if (invoiceDays === 0) continue;
-    const ratio = overlapDays(invoice.periodStart, invoice.periodEnd, periodStart, periodEnd) / invoiceDays;
-    if (ratio <= 0) continue;
-    const provisions = invoice.lines
-      .filter((line) => isProvisionLine(line.label, provisionLabels))
-      .reduce((s, line) => s + line.totalHT, 0);
-    total += provisions * ratio;
-  }
+  for (const invoice of invoices) total += calledProvisionOfInvoice(invoice, provisionLabels, periodStart, periodEnd);
   return roundMoney(total);
 }
 

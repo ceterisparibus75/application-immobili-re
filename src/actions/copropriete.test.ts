@@ -15,6 +15,7 @@ import {
   deleteCoproLot,
   createCoproBudget,
   approveBudget,
+  rejectBudget,
   createAssembly,
   updateAssembly,
   createResolution,
@@ -42,7 +43,7 @@ beforeEach(() => {
   prismaMock.coproBudget.findFirst.mockImplementation(((a: WhereArg) =>
     Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID, status: "DRAFT" })) as never);
   prismaMock.coproAssembly.findFirst.mockImplementation(((a: WhereArg) =>
-    Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID })) as never);
+    Promise.resolve({ id: a.where.id, coproprieteId: COPRO_ID, date: new Date("2026-03-01T10:00:00Z"), status: "COMPLETED" })) as never);
   prismaMock.coproResolution.findFirst.mockImplementation(((a: WhereArg) =>
     Promise.resolve({
       id: a.where.id,
@@ -259,6 +260,17 @@ describe("approveBudget", () => {
     const r = await approveBudget(SOCIETY_ID, BUDGET_ID, ASSEMBLY_ID);
     expect(r.error).toMatch(/déjà approuvé/);
     expect(prismaMock.coproBudgetDecision.create).not.toHaveBeenCalled();
+  });
+
+  it("course perdue contre une autre décision : « Le budget a été modifié entre-temps »", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.coproBudget.updateMany.mockResolvedValue({ count: 0 } as never);
+    prismaMock.coproBudget.findFirst
+      .mockResolvedValueOnce({ id: BUDGET_ID, coproprieteId: COPRO_ID, status: "DRAFT" } as never)
+      .mockResolvedValueOnce({ status: "SUBMITTED" } as never);
+
+    const r = await rejectBudget(SOCIETY_ID, BUDGET_ID, ASSEMBLY_ID);
+    expect(r).toEqual({ success: false, error: "Le budget a été modifié entre-temps : rechargez la page" });
   });
 
   it("retourne une erreur générique si la BDD échoue dans approveBudget", async () => {

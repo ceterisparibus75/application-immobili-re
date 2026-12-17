@@ -7,6 +7,7 @@ import { ForbiddenError } from "@/lib/permissions";
 import { calendarYearDateRange, parisMidnight } from "@/lib/accounting-dates";
 import {
   chargeScopeLeaseWhere,
+  allocateCents,
   fetchCalledProvisionsByHolder,
   leaseOccupancyInPeriod,
   regularizationChargesForBuilding,
@@ -25,11 +26,17 @@ export type TenantChargeRow = {
   lotNumber: string;
   /** Provisions appelées (décompte finalisé, sinon lignes des appels émis). */
   totalProvisions: number;
+  /**
+   * Provisions réglées : part payée des appels (lettrage des paiements,
+   * paiement partiel au prorata des lignes de l'appel). Information seule :
+   * le solde est calculé sur les provisions appelées.
+   */
+  paidProvisions: number;
   totalChargesAllocated: number;
   balance: number;
   hasRegularization: boolean;
   regularizationIsFinalized: boolean;
-  /** Bail partagé dans l'exercice : part de ce titulaire, au prorata de ses jours. */
+  /** Bail partagé dans l'exercice : charges au prorata des jours, provisions appelées à son nom. */
   sharedLease: boolean;
   /** Le titulaire de la période n'est plus le titulaire actuel du bail. */
   formerHolder: boolean;
@@ -57,27 +64,17 @@ export type TenantChargeRow = {
  *    d'occupation du bail (A142) ; charges du décompte provisoire s'il existe,
  *    solde recalculé sur ces provisions ;
  *  - titulaires de l'exercice (A582) : ceux de l'historique du bail sur la
- *    période, et non le titulaire actuel. Bail partagé : une ligne par
- *    titulaire, montants au prorata de ses jours, solde réparti comme à la
- *    facturation de la régularisation (`regularizationHolderShares`).
+ *    période, et non le titulaire actuel ;
+ *  - bail partagé (décisions de l'utilisateur du 17/12/2026) : une ligne par
+ *    titulaire ; charges au prorata de ses jours ; provisions APPELÉES à son
+ *    nom (appel rattaché au titulaire à qui il a été adressé) ; solde =
+ *    charges − provisions appelées, qui ne suit donc pas la facture de
+ *    régularisation (solde réparti aux jours) ;
+ *  - provisions RÉGLÉES, à titre d'information (« deux colonnes ») : part
+ *    réglée de chaque appel selon le lettrage des paiements
+ *    (`invoicePaidRatio`), jamais utilisée dans le solde.
  * Bornes en jours civils Europe/Paris (`calendarYearDateRange`).
  */
-/**
- * Répartit `total` (au centime) proportionnellement à `weights` ; poids tous
- * nuls → proportionnellement à `fallback` (jours). Le dernier reçoit le reste.
- */
-function allocateLike(total: number, weights: number[], fallback: number[]): number[] {
-  const base = weights.some((w) => w > 0) ? weights : fallback;
-  const sum = base.reduce((s, w) => s + w, 0);
-  if (sum <= 0) return base.map((_, i) => (i === base.length - 1 ? total : 0));
-  let allocated = 0;
-  return base.map((w, i) => {
-    const value = i === base.length - 1 ? roundMoney(total - allocated) : roundMoney((total * w) / sum);
-    allocated = roundMoney(allocated + value);
-    return value;
-  });
-}
-
 export async function getTenantChargeDetail(
   societyId: string,
   buildingId: string,
@@ -166,12 +163,13 @@ export async function getTenantChargeDetail(
       return { lease, occupancy, reg, holderLease, holders };
     });
 
-    // Provisions réellement appelées, au total et par titulaire (appel
-    // rattaché au titulaire à qui il a été adressé).
+    // Provisions appelées et réglées, au total et par titulaire (appel
+    // rattaché au titulaire à qui il a été adressé). Lues aussi pour un
+    // décompte finalisé : répartition entre titulaires et provisions réglées.
     const called = await fetchCalledProvisionsByHolder(
       societyId,
       prepared
-        .filter(({ occupancy, reg, holders }) => occupancy !== null && (!reg?.isFinalized || new Set(holders.map((h) => h.tenantId)).size > 1))
+        .filter(({ occupancy }) => occupancy !== null)
         .map(({ lease, occupancy, holderLease, holders }) => {
           const holderIds = new Set(holders.map((h) => h.tenantId));
           return {
@@ -196,15 +194,15 @@ export async function getTenantChargeDetail(
       let parts: Array<{ tenantId: string; days: number; provisions: number; charges: number; balance: number }>;
       const shared = new Set(holders.map((h) => h.tenantId)).size > 1;
       if (shared) {
-        // Bail partagé (décision du 17/12/2026, « provisions réelles ») :
-        // charges au prorata des jours, provisions réellement appelées à
-        // chaque titulaire sur sa période. Décompte finalisé : son total de
-        // provisions, réparti selon les appels réels de chacun. Le solde par
-        // titulaire (charges − provisions) ne suit donc plus la facture de
-        // régularisation, qui répartit le solde aux jours.
+        // Bail partagé : charges au prorata des jours ; provisions appelées à
+        // chaque titulaire. Le total (décompte finalisé, sinon appels émis) est
+        // réparti selon les sommes NON arrondies de chacun (`allocateCents`) :
+        // la somme des titulaires égale le total au centime près.
         const charges = split(reg ? roundMoney(reg.totalCharges) : 0);
-        const real = charges.map((c) => calledOf?.byTenant.get(c.tenantId) ?? 0);
-        const provisions = reg?.isFinalized ? allocateLike(roundMoney(reg.totalProvisions), real, charges.map((c) => c.days)) : real.map(roundMoney);
+        const days = charges.map((c) => c.days);
+        const raw = charges.map((c) => calledOf?.rawByTenant.get(c.tenantId) ?? 0);
+        const total = reg?.isFinalized ? roundMoney(reg.totalProvisions) : (calledOf?.total ?? 0);
+        const provisions = allocateCents(total, raw, days);
         parts = charges.map((c, i) => ({
           tenantId: c.tenantId,
           days: c.days,
@@ -234,6 +232,14 @@ export async function getTenantChargeDetail(
         });
       }
 
+      // Provisions réglées par titulaire (information) : total payé réparti
+      // selon les sommes réglées non arrondies de chacun.
+      const paid = allocateCents(
+        calledOf?.paidTotal ?? 0,
+        parts.map((p) => calledOf?.paidRawByTenant.get(p.tenantId) ?? 0),
+        parts.map(() => 0),
+      );
+
       // Charges de CET immeuble (R17) : part de l'immeuble pour un bail sur
       // plusieurs immeubles, rien d'autre pour un lot secondaire.
       const mainBuildingId = lease.lot.buildingId ?? buildingId;
@@ -250,13 +256,14 @@ export async function getTenantChargeDetail(
       }
 
       const sharedLease = parts.length > 1;
-      return parts.map((part) => ({
+      return parts.map((part, i) => ({
         rowKey: `${lease.id}:${part.tenantId}`,
         leaseId: lease.id,
         tenantId: part.tenantId,
         tenantName: holderNameOf(holderLease, part.tenantId),
         lotNumber: lease.lot.number,
         totalProvisions: part.provisions,
+        paidProvisions: secondaryBuilding ? 0 : (paid[i] ?? 0),
         totalChargesAllocated: part.charges,
         balance: part.balance,
         hasRegularization: !!reg,
