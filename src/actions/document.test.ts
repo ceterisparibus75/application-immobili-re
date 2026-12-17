@@ -14,7 +14,7 @@ vi.mock("@/lib/document-ai-reading", () => ({
   DOCUMENT_AI_READING_FAILED: "Erreur lors de l analyse",
 }));
 
-import { updateDocument, deleteDocument, getDocuments, createDocumentVersion, relaunchDocumentAiReading } from "./document";
+import { updateDocument, deleteDocument, getDocuments, reloadDocuments, createDocumentVersion, relaunchDocumentAiReading } from "./document";
 import { createAuditLog } from "@/lib/audit";
 
 const SOCIETY_ID = "society-1";
@@ -40,7 +40,7 @@ describe("updateDocument", () => {
 
   beforeEach(() => {
     prismaMock.document.findFirst.mockResolvedValue(buildDocument() as never);
-    prismaMock.document.update.mockResolvedValue(buildDocument({ category: "assurance" }) as never);
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 } as never);
   });
 
   it("erreur si non authentifié", async () => {
@@ -75,9 +75,9 @@ describe("updateDocument", () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await updateDocument(SOCIETY_ID, DOC_ID, validInput);
     expect(r.success).toBe(true);
-    expect(prismaMock.document.update).toHaveBeenCalledWith(
+    expect(prismaMock.document.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: DOC_ID },
+        where: { id: DOC_ID, societyId: SOCIETY_ID, deletedAt: null },
         data: expect.objectContaining({ category: "assurance" }),
       })
     );
@@ -89,7 +89,7 @@ describe("updateDocument", () => {
   it("remet expiresAt à null si chaîne vide passée", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     await updateDocument(SOCIETY_ID, DOC_ID, { category: "bail", expiresAt: "" });
-    const call = prismaMock.document.update.mock.calls[0][0];
+    const call = prismaMock.document.updateMany.mock.calls[0][0];
     expect(call.data.expiresAt).toBeNull();
   });
 
@@ -106,7 +106,7 @@ describe("updateDocument", () => {
 describe("deleteDocument", () => {
   beforeEach(() => {
     prismaMock.document.findFirst.mockResolvedValue(buildDocument() as never);
-    prismaMock.document.update.mockResolvedValue(buildDocument() as never);
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 } as never);
   });
 
   it("erreur si non authentifié", async () => {
@@ -134,8 +134,8 @@ describe("deleteDocument", () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);
     expect(r.success).toBe(true);
-    expect(prismaMock.document.update).toHaveBeenCalledWith({
-      where: { id: DOC_ID },
+    expect(prismaMock.document.updateMany).toHaveBeenCalledWith({
+      where: { id: DOC_ID, societyId: SOCIETY_ID, deletedAt: null },
       data: expect.objectContaining({
         deletedAt: expect.any(Date),
         deletedBy: "user-1",
@@ -159,6 +159,50 @@ describe("deleteDocument", () => {
     prismaMock.document.findFirst.mockRejectedValue(new Error("DB connection lost"));
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);
     expect(r).toEqual({ success: false, error: "Erreur lors de la suppression" });
+  });
+});
+
+// ─── Revue R13 : écritures conditionnées, relecture explicite ─────────────────
+
+describe("revue R13 — updateDocument / deleteDocument écrivent sous condition", () => {
+  beforeEach(() => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.document.findFirst.mockResolvedValue(buildDocument() as never);
+  });
+
+  it("document supprimé entre la lecture et l'écriture : updateDocument refuse", async () => {
+    vi.mocked(createAuditLog).mockClear();
+    prismaMock.document.updateMany.mockResolvedValue({ count: 0 } as never);
+    const r = await updateDocument(SOCIETY_ID, DOC_ID, { category: "bail" });
+    expect(r).toEqual({ success: false, error: "Document introuvable" });
+    expect(createAuditLog).not.toHaveBeenCalled();
+  });
+
+  it("deleteDocument : rien d'écrit → refus, pas de journal de suppression", async () => {
+    vi.mocked(createAuditLog).mockClear();
+    prismaMock.document.updateMany.mockResolvedValue({ count: 0 } as never);
+    const r = await deleteDocument(SOCIETY_ID, DOC_ID);
+    expect(r).toEqual({ success: false, error: "Document introuvable" });
+    expect(createAuditLog).not.toHaveBeenCalled();
+  });
+});
+
+describe("revue R13 — reloadDocuments", () => {
+  it("sans accès : échec explicite, jamais une liste vide", async () => {
+    mockUnauthenticated();
+    const r = await reloadDocuments(SOCIETY_ID);
+    expect(r.success).toBe(false);
+    expect(prismaMock.document.findMany).not.toHaveBeenCalled();
+  });
+
+  it("avec accès : liste filtrée, versions limitées à la société", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    prismaMock.document.findMany.mockResolvedValue([] as never);
+    const r = await reloadDocuments(SOCIETY_ID, { tenantId: "t1" });
+    expect(r).toEqual({ success: true, data: [] });
+    const args = prismaMock.document.findMany.mock.calls[0][0] as { where: Record<string, unknown>; include: { versions: { where: Record<string, unknown> } } };
+    expect(args.where).toMatchObject({ societyId: SOCIETY_ID, tenantId: "t1", deletedAt: null, versionOf: null });
+    expect(args.include.versions.where).toEqual({ deletedAt: null, societyId: SOCIETY_ID });
   });
 });
 
@@ -218,11 +262,11 @@ describe("updateDocument — expiresAt fournie (ligne 80)", () => {
     prismaMock.document.findFirst.mockResolvedValue({
       id: DOC_ID, societyId: SOCIETY_ID, fileUrl: "https://example.com/file.pdf",
     } as never);
-    prismaMock.document.update.mockResolvedValue({} as never);
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 } as never);
 
     const r = await updateDocument(SOCIETY_ID, DOC_ID, { category: "assurance", expiresAt: "2030-12-31" });
     expect(r.success).toBe(true);
-    const call = prismaMock.document.update.mock.calls[0][0];
+    const call = prismaMock.document.updateMany.mock.calls[0][0];
     expect(call.data.expiresAt).toBeInstanceOf(Date);
   });
 });
@@ -235,11 +279,11 @@ describe("deleteDocument — archivage logique", () => {
     prismaMock.document.findFirst.mockResolvedValue({
       id: DOC_ID, societyId: SOCIETY_ID, fileUrl: "https://cdn.example.com/file.pdf",
     } as never);
-    prismaMock.document.update.mockResolvedValue({} as never);
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 } as never);
 
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);
     expect(r.success).toBe(true);
-    expect(prismaMock.document.update).toHaveBeenCalledWith(expect.objectContaining({
+    expect(prismaMock.document.updateMany).toHaveBeenCalledWith(expect.objectContaining({
       data: expect.objectContaining({ deletedAt: expect.any(Date) }),
     }));
   });
