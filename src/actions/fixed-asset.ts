@@ -40,6 +40,16 @@ import {
 
 const REVALIDATE_PATH = "/comptabilite/immobilisations";
 
+/**
+ * Délais explicites de la transaction de création (relecture R17) : elle
+ * attend le verrou partagé des exercices, qu'une clôture en cours tient en
+ * exclusif. Attente d'une connexion 15 s, durée totale 30 s ; au-delà
+ * (P2028), message clair, rien n'est créé.
+ */
+const CREATE_FIXED_ASSET_TRANSACTION_OPTIONS = { maxWait: 15_000, timeout: 30_000 } as const;
+const CREATE_FIXED_ASSET_TIMEOUT_MESSAGE =
+  "La création a attendu trop longtemps la fin d'une autre opération comptable (par exemple une clôture d'exercice en cours). Rien n'a été créé : réessayez dans quelques instants.";
+
 function roundCents(value: number): number {
   return Math.round((value + Number.EPSILON) * 100) / 100;
 }
@@ -345,7 +355,7 @@ export async function createFixedAsset(
         },
         select: { id: true },
       });
-    });
+    }, CREATE_FIXED_ASSET_TRANSACTION_OPTIONS);
 
     await createAuditLog({
       societyId,
@@ -372,6 +382,9 @@ export async function createFixedAsset(
     // Clé étrangère rompue (relecture A364) : facture, immeuble, écriture
     // d'achat ou compte supprimé entre la lecture et la création ; le message
     // nomme l'élément disparu.
+    if ((error as { code?: unknown } | null)?.code === "P2028") {
+      return { success: false, error: CREATE_FIXED_ASSET_TIMEOUT_MESSAGE };
+    }
     if ((error as { code?: unknown } | null)?.code === "P2003") {
       return { success: false, error: fixedAssetForeignKeyMessage(error) };
     }

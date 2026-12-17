@@ -22,6 +22,15 @@ type DepreciationClient = Pick<Prisma.TransactionClient, "fixedAssetDepreciation
  * Dotation encore à comptabiliser : prévue, ou marquée comptabilisée alors que
  * son écriture n'existe plus (suppression antérieure au correctif).
  */
+/**
+ * Plus petit montant de dotation que la génération accepte (relecture R17) :
+ * l'écriture est contrôlée en centimes entiers (`toCents` = Math.round(× 100),
+ * `assertBalancedEntry` refuse une écriture à 0 centime). `toCents(montant) ≥ 1`
+ * équivaut à `montant ≥ 0,005 €` : une dotation de 0,004 € n'est pas exigée
+ * par la clôture, une dotation de 0,005 € (1 centime) l'est.
+ */
+export const MIN_POSTABLE_DEPRECIATION_AMOUNT = 0.005;
+
 export const DEPRECIATION_LINE_TO_POST_WHERE = {
   OR: [{ status: "PLANNED" as const }, { status: "POSTED" as const, journalEntryId: null }],
 };

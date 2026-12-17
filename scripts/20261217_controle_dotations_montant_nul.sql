@@ -1,5 +1,6 @@
 -- Contrôle des dotations d'amortissement de montant nul ou négatif — relecture
--- R15 du 17/12/2026 (décision « Bloquer la clôture »).
+-- R15 du 17/12/2026 (décision « Bloquer la clôture ») ; règle des centimes
+-- (relecture R17) : montant arrondi au centime nul, soit amount < 0,005 €.
 -- LECTURE SEULE : aucune écriture, aucun verrou durable. À exécuter dans
 -- Supabase › SQL Editor (production) pour mesurer les données historiques.
 -- Ces dotations « à comptabiliser » sont refusées par la génération (écriture
@@ -20,6 +21,6 @@ SELECT
   l."journalEntryId"        AS journal_entry_id
 FROM "FixedAssetDepreciationLine" l
 JOIN "FixedAsset" a ON a."id" = l."fixedAssetId"
-WHERE l."amount" <= 0
+WHERE l."amount" < 0.005
   AND (l."status" = 'PLANNED' OR (l."status" = 'POSTED' AND l."journalEntryId" IS NULL))
 ORDER BY a."societyId", a."name", l."fiscalYear";

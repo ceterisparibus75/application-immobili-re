@@ -15,6 +15,7 @@ import {
   DEPRECIATION_LINE_TO_POST_WHERE,
   depreciationEntryDiffers,
   FIXED_ASSET_EXITED_STATUSES,
+  MIN_POSTABLE_DEPRECIATION_AMOUNT,
 } from "@/lib/fixed-asset-depreciation";
 import type { CloseFinalizationStatus } from "@/lib/fiscal-year-close-finalize";
 import {
@@ -361,14 +362,14 @@ export async function buildFiscalYearCloseChecklist(
     ? { ...activeAssetWhere, id: { notIn: invertedPlanAssetIds } }
     : activeAssetWhere;
 
-  // Montant > 0 (relecture R15) : une dotation de montant nul ou négatif est
-  // refusée par la génération (écriture déséquilibrée ou vide) ; elle ne peut
-  // pas être exigée. Contrôle en lecture seule :
+  // Montant d'au moins 1 centime (relecture R15, règle des centimes R17) : une
+  // dotation de 0 centime ou négative est refusée par la génération
+  // (écriture vide) ; elle ne peut pas être exigée. Contrôle en lecture seule :
   // scripts/20261217_controle_dotations_montant_nul.sql.
   const unpostedDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       status: "PLANNED",
-      amount: { gt: 0 },
+      amount: { gte: MIN_POSTABLE_DEPRECIATION_AMOUNT },
       fixedAsset: postableAssetWhere,
       ...depreciationPeriodWhere,
     },
@@ -381,7 +382,7 @@ export async function buildFiscalYearCloseChecklist(
     where: {
       status: "POSTED",
       journalEntryId: null,
-      amount: { gt: 0 }, // régénération refusée sinon (relecture R15)
+      amount: { gte: MIN_POSTABLE_DEPRECIATION_AMOUNT }, // régénération refusée sinon (relecture R15)
       fixedAsset: postableAssetWhere,
       ...depreciationPeriodWhere,
     },
@@ -390,16 +391,18 @@ export async function buildFiscalYearCloseChecklist(
   // Deux comptages distincts (relecture R14) : dotations prévues, et
   // dotations « POSTED » dont l'écriture n'existe plus.
   const invertedPlanWhere = { societyId, id: { in: invertedPlanAssetIds } };
-  const [invertedPlanPlanned, invertedPlanOrphans] = invertedPlanAssetIds.length > 0
-    ? await Promise.all([
-        db.fixedAssetDepreciationLine.count({
-          where: { status: "PLANNED", fixedAsset: invertedPlanWhere, ...depreciationPeriodWhere },
-        }),
-        db.fixedAssetDepreciationLine.count({
-          where: { status: "POSTED", journalEntryId: null, fixedAsset: invertedPlanWhere, ...depreciationPeriodWhere },
-        }),
-      ])
-    : [0, 0];
+  // Appels séquentiels (relecture R17) : la liste est relue dans la
+  // transaction de clôture, dont le client n'exécute qu'une requête à la fois.
+  let invertedPlanPlanned = 0;
+  let invertedPlanOrphans = 0;
+  if (invertedPlanAssetIds.length > 0) {
+    invertedPlanPlanned = await db.fixedAssetDepreciationLine.count({
+      where: { status: "PLANNED", fixedAsset: invertedPlanWhere, ...depreciationPeriodWhere },
+    }) ?? 0;
+    invertedPlanOrphans = await db.fixedAssetDepreciationLine.count({
+      where: { status: "POSTED", journalEntryId: null, fixedAsset: invertedPlanWhere, ...depreciationPeriodWhere },
+    }) ?? 0;
+  }
   const invertedPlanDepreciations = (invertedPlanPlanned ?? 0) + (invertedPlanOrphans ?? 0);
   const invertedPlanParts = [
     (invertedPlanPlanned ?? 0) > 0 ? `${invertedPlanPlanned} dotation(s) prévue(s) non générée(s)` : null,
@@ -412,7 +415,7 @@ export async function buildFiscalYearCloseChecklist(
   const unpostedByAsset = new Map<string, { name: string; cents: number }>();
   if (unpostedDepreciations > 0) {
     const unpostedLines = (await db.fixedAssetDepreciationLine.findMany({
-      where: { status: "PLANNED", amount: { gt: 0 }, fixedAsset: postableAssetWhere, ...depreciationPeriodWhere },
+      where: { status: "PLANNED", amount: { gte: MIN_POSTABLE_DEPRECIATION_AMOUNT }, fixedAsset: postableAssetWhere, ...depreciationPeriodWhere },
       select: { amount: true, fixedAsset: { select: { id: true, name: true } } },
     })) ?? [];
     for (const line of unpostedLines) {

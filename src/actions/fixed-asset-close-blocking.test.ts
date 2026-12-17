@@ -34,8 +34,9 @@ function matching(where: Record<string, unknown>): Line[] {
     if (assetWhere.id?.in && !assetWhere.id.in.includes(line.assetId)) return false;
     if (where.status && where.status !== line.status) return false;
     if (where.journalEntryId === null && line.journalEntryId !== null) return false;
-    const amountWhere = where.amount as { gt?: number } | undefined;
+    const amountWhere = where.amount as { gt?: number; gte?: number } | undefined;
     if (amountWhere?.gt !== undefined && !(line.amount > amountWhere.gt)) return false;
+    if (amountWhere?.gte !== undefined && !(line.amount >= amountWhere.gte)) return false;
     return true;
   });
 }
@@ -119,6 +120,15 @@ describe("relecture R15 — dotation en attente de montant nul ou négatif", () 
     expect(checklist?.canClose).toBe(true);
   });
 
+  it("règle des centimes : 0,004 € (0 centime) ne bloque pas, 0,005 € (1 centime) bloque", async () => {
+    lines = [{ assetId: VALID_ID, name: "Toiture", status: "PLANNED", journalEntryId: null, amount: 0.004 }];
+    let checklist = await buildFiscalYearCloseChecklist(SOCIETY_ID, fy2026.id, prismaMock as never);
+    expect(checklist?.checks.find((c) => c.key === "depreciationPosting")?.status).toBe("PASS");
+    lines = [{ assetId: VALID_ID, name: "Toiture", status: "PLANNED", journalEntryId: null, amount: 0.005 }];
+    checklist = await buildFiscalYearCloseChecklist(SOCIETY_ID, fy2026.id, prismaMock as never);
+    expect(checklist?.checks.find((c) => c.key === "depreciationPosting")?.status).toBe("BLOCKING");
+  });
+
   it("le point « Amortissements postés » ne compte plus les dotations non passées (redite retirée)", async () => {
     lines = [{ assetId: VALID_ID, name: "Toiture", status: "PLANNED", journalEntryId: null, amount: 1200 }];
     const checklist = await buildFiscalYearCloseChecklist(SOCIETY_ID, fy2026.id, prismaMock as never);
@@ -200,6 +210,17 @@ describe("décision du 17/12/2026 « Refuser la création » — dotation dans u
     expect(prismaMock.$queryRaw.mock.invocationCallOrder[lockIndex]).toBeLessThan(
       prismaMock.fiscalYear.findMany.mock.invocationCallOrder[0]
     );
+  });
+
+  it("transaction avec délais explicites (attente 15 s, durée 30 s) ; délai expiré : message clair", async () => {
+    await createFixedAsset(SOCIETY_ID, input);
+    expect(prismaMock.$transaction.mock.calls[0][1]).toEqual({ maxWait: 15_000, timeout: 30_000 });
+
+    prismaMock.$transaction.mockRejectedValueOnce(Object.assign(new Error("Transaction already closed"), { code: "P2028" }));
+    const result = await createFixedAsset(SOCIETY_ID, input);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("attendu trop longtemps");
+    expect(result.error).toContain("Rien n'a été créé");
   });
 
   it("(b) création après la clôture : refusée avec la marche à suivre", async () => {
