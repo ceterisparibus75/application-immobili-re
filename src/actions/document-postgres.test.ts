@@ -24,6 +24,7 @@ import { createPgliteDatabase } from "@/test/pglite-database";
 import { updateDocument } from "./document";
 import { documentContentSearchSql } from "@/lib/document-content-search";
 import { aiRetryCandidatesSql } from "@/lib/document-ai-retry-candidates";
+import { textBackfillCandidatesSql } from "@/lib/document-text-backfill";
 
 let pg: PgliteDatabase;
 
@@ -140,5 +141,26 @@ describe("revue R17 — reprise horaire des lectures IA (PostgreSQL)", () => {
     await insert({ ...base, id: "T", aiRetryCount: 3 });
     await insert({ ...base, id: "U", mimeType: "text/plain" });
     expect(await ids(aiRetryCandidatesSql(now))).toEqual(["P3", "Q", "S"]);
+  });
+});
+
+describe("décision « Extraire l'existant » — sélection de nuit (PostgreSQL)", () => {
+  it("dernières versions PDF sans texte, déposées depuis plus d'une heure ; ni remplacées, ni supprimées, ni autres formats", async () => {
+    await pg.db.exec(`DELETE FROM "Document"`);
+    const old = new Date("2026-01-01");
+    const now = new Date("2026-12-17T10:00:00Z");
+    const base = { mimeType: "application/pdf", storagePath: "x", createdAt: old };
+    await insert({ ...base, id: "V1" });
+    await insert({ ...base, id: "V2", versionOf: "V1", versionNumber: 2 }); // dernière
+    await insert({ ...base, id: "W1" });
+    await insert({ ...base, id: "W2", versionOf: "W1", versionNumber: 2, deletedAt: new Date() }); // supprimée : W1 dernière
+    await insert({ ...base, id: "X1", fullText: "" }); // déjà traité (marqueur)
+    await insert({ ...base, id: "Y1", fullText: "texte" });
+    await insert({ ...base, id: "Z1", mimeType: "image/png" });
+    await insert({ ...base, id: "R1", createdAt: new Date("2026-12-17T09:30:00Z") }); // trop récent
+    await insert({ ...base, id: "S1", deletedAt: new Date() });
+    await insert({ ...base, id: "S2", versionOf: "S1", versionNumber: 2 }); // d'un document supprimé
+    await insert({ ...base, id: "N1", storagePath: null });
+    expect(await ids(textBackfillCandidatesSql(now))).toEqual(["V2", "W1"]);
   });
 });
