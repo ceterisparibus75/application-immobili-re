@@ -28,7 +28,7 @@ export function MarkAssemblyHeldButton({ assemblyId, title, status }: { assembly
     setError("");
     const ok = await confirm({
       title: `Marquer « ${title} » comme tenue ?`,
-      description: "L'assemblée passera au statut Terminée : ses décisions sur les budgets pourront être enregistrées aussitôt, et les votes de ses résolutions ne pourront plus être modifiés.",
+      description: "L'assemblée passera au statut Terminée : ses décisions sur les budgets pourront être enregistrées aussitôt, et les votes de ses résolutions ne pourront plus être modifiés. Toutes ses résolutions doivent être clôturées.",
       confirmLabel: "Marquer comme tenue",
     });
     if (!ok) return;

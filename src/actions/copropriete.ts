@@ -540,8 +540,9 @@ export async function updateAssembly(
 
 /**
  * « Marquer comme tenue » (administrateur) : passe l'assemblée au statut
- * terminée (`COMPLETED`). Refusé pour une assemblée annulée, déjà terminée ou
- * dont le jour (Paris) n'est pas encore arrivé. Écriture conditionnée au statut :
+ * terminée (`COMPLETED`). Refusé pour une assemblée annulée, déjà terminée,
+ * dont le jour (Paris) n'est pas encore arrivé, ou dont une résolution reste
+ * ouverte (`PENDING`, comptée dans la transaction de l'écriture). Écriture conditionnée au statut :
  * deux demandes simultanées n'en enregistrent qu'une. Comme toute assemblée
  * terminée, ses votes ne peuvent plus être modifiés.
  */
@@ -555,11 +556,31 @@ export async function markAssemblyHeld(societyId: string, assemblyId: string): P
     if (startOfAccountingDay(assembly.date).getTime() > Date.now()) {
       return { success: false, error: `L'assemblée générale du ${formatParisDay(assembly.date)} n'a pas encore eu lieu : elle ne peut pas être marquée comme tenue avant ce jour` };
     }
-    const updated = await prisma.coproAssembly.updateMany({
-      where: { id: assembly.id, status: assembly.status },
-      data: { status: "COMPLETED" },
+    // Résolutions ouvertes (décision de l'utilisateur du 18/12/2026, « refuser
+    // si ouvertes ») : comptées dans la transaction de l'écriture, juste avant.
+    const outcome = await prisma.$transaction(async (tx) => {
+      const open = await tx.coproResolution.count({ where: { assemblyId: assembly.id, status: "PENDING" } });
+      if (open > 0) return { open, count: 0 };
+      const updated = await tx.coproAssembly.updateMany({
+        where: { id: assembly.id, status: assembly.status },
+        data: { status: "COMPLETED" },
+      });
+      return { open: 0, count: updated.count };
     });
-    if (updated.count === 0) return { success: false, error: "L'assemblée générale a été modifiée entre-temps : rechargez la page" };
+    if (outcome.open > 0) {
+      return {
+        success: false,
+        error: outcome.open === 1
+          ? "Une résolution de cette assemblée est encore ouverte : clôturez-la (adoptée, rejetée ou ajournée) avant de marquer l'assemblée comme tenue"
+          : `${outcome.open} résolutions de cette assemblée sont encore ouvertes : clôturez-les (adoptées, rejetées ou ajournées) avant de marquer l'assemblée comme tenue`,
+      };
+    }
+    if (outcome.count === 0) {
+      // Course perdue : la relecture distingue un marquage simultané d'une autre modification.
+      const current = await findAssemblyInSociety(assembly.id, societyId);
+      if (current?.status === "COMPLETED") return { success: false, error: "L'assemblée générale est déjà marquée comme tenue" };
+      return { success: false, error: "L'assemblée générale a été modifiée entre-temps : rechargez la page" };
+    }
 
     await createAuditLog({
       societyId,
