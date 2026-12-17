@@ -447,9 +447,11 @@ export async function sendMail(
         ? [{ name: EMAIL_PROOF_PENDING_TAG, value: "1" }]
         : [];
     const tags = [...proofTag, ...(options?.tags ?? [])];
+    // Client construit avant l'envoi : une clé absente n'est jamais une issue « incertaine ».
+    const resend = getResend();
     sendStarted = true;
     const sendResult = await withRetry(() =>
-      getResend().emails.send(
+      resend.emails.send(
         {
           from,
           to,
@@ -467,17 +469,54 @@ export async function sendMail(
     );
     responded = true;
     const { data, error } = sendResult;
+    const keepPending = options?.keepProofPendingWhenUncertain === true;
+    // Relecture R14 : le SDK Resend ne lève pas d'exception. Coupure réseau, délai dépassé ou
+    // réponse illisible → `error.statusCode` null ; erreur du serveur → 5xx. Dans ces cas le
+    // courriel a pu partir : issue incertaine. Les 4xx restent un refus.
+    const errorStatus = error ? (error as { statusCode?: number | null }).statusCode : undefined;
+    const errorUncertain = Boolean(error) && (errorStatus === null || (typeof errorStatus === "number" && errorStatus >= 500));
+    if (error && errorUncertain && keepPending) {
+      console.error("[sendMail] Resend : issue incertaine", error);
+      const reason = `Issue incertaine (réponse ${errorStatus ?? "absente"} de la messagerie) : ${(error as { message?: string }).message ?? String(error)}`;
+      if (proofId) {
+        const pendingId = proofId;
+        const updateError = await updateProofSafely(() => markEmailDeliveryProofUncertain(pendingId, reason));
+        return { success: false, error: reason, proofId, proofError: updateError, uncertain: true };
+      }
+      const pendingProof = proofInput
+        ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "SENDING", errorMessage: reason })
+        : {};
+      return { success: false, error: reason, uncertain: true, ...pendingProof };
+    }
     if (error) {
       console.error("[sendMail] Resend error:", error);
       const errorMessage = (error as { message?: string }).message ?? String(error);
+      // Sans l'option : comportement inchangé (échec), l'incertitude est seulement signalée.
+      const flag = errorUncertain ? { uncertain: true } : {};
       if (proofId) {
         const updateError = await updateProofSafely(() => markEmailDeliveryProofFailed(proofId!, errorMessage));
-        return { success: false, error: errorMessage, proofId, proofError: updateError };
+        return { success: false, error: errorMessage, proofId, proofError: updateError, ...flag };
       }
       const failedProof = proofInput
         ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "FAILED", errorMessage })
         : {};
-      return { success: false, error: errorMessage, ...failedProof };
+      return { success: false, error: errorMessage, ...failedProof, ...flag };
+    }
+
+    // Réponse sans identifiant de message : l'acceptation n'est pas établie. Avec l'option,
+    // issue incertaine (preuve laissée en cours d'envoi) ; sans elle, comportement inchangé.
+    if (!data?.id && keepPending) {
+      const reason = "Issue incertaine : réponse de la messagerie sans identifiant de message.";
+      console.error("[sendMail] Resend : réponse sans identifiant", data);
+      if (proofId) {
+        const pendingId = proofId;
+        const updateError = await updateProofSafely(() => markEmailDeliveryProofUncertain(pendingId, reason));
+        return { success: false, error: reason, proofId, proofError: updateError, uncertain: true };
+      }
+      const pendingProof = proofInput
+        ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "SENDING", errorMessage: reason })
+        : {};
+      return { success: false, error: reason, uncertain: true, ...pendingProof };
     }
 
     if (proofId) {
@@ -600,6 +639,11 @@ interface RevisionNotificationEmailParams {
   now?: Date;
   /** Triennale avant la demande formelle : courriel d'information, sans date d'effet chiffrée (décision du 16/12/2026) */
   triennialInformation?: boolean;
+  /**
+   * Ligne « Date d'effet » et phrase d'effet imposées par le courrier (`revisionLetterEffect`) :
+   * habitation informative après l'effet, triennale « Demande » à la date de la demande (R14).
+   */
+  effectOverride?: { row: string; sentence: string } | null;
 }
 
 /** Sujet et corps HTML de la notification de révision (pur, testé). */
@@ -631,7 +675,9 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
       : `Conformément aux stipulations de votre bail, nous procédons à la révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>.`;
 
   // N'affirme plus « appliqué sur les prochains appels » quand l'effet est passé.
-  const effectSentence = isInformation
+  const effectSentence = params.effectOverride
+    ? params.effectOverride.sentence
+    : isInformation
     ? TRIENNIAL_INFORMATION_EFFECT
     : params.effectiveDateValue
     ? revisionEffectSentence(params.effectiveDateValue, now)
@@ -643,7 +689,7 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
     ${para(intro)}
     ${infoTable([
       { label: "Mode d'indexation", value: indexLabel(params.indexType, null) },
-      { label: "Date d'effet", value: isInformation ? TRIENNIAL_INFORMATION_EFFECT_ROW : params.effectiveDate },
+      { label: "Date d'effet", value: params.effectOverride ? params.effectOverride.row : isInformation ? TRIENNIAL_INFORMATION_EFFECT_ROW : params.effectiveDate },
       { label: "Loyer précédent (HT)", value: fmt(params.previousRentHT) },
       { label: "Nouveau loyer (HT)", value: fmt(params.newRentHT), bold: true },
       { label: "Variation", value: `${sign}${fmt(variationHT)} (${sign}${variationPct.toFixed(2)} %)` },

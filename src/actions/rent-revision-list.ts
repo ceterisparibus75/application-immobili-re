@@ -11,6 +11,7 @@ import {
   type IndexCache,
 } from "@/lib/rent-revision-loader";
 import { isEffectWithoutDemand, resolveIndexationRegime } from "@/lib/rent-revision-proposal";
+import { isProofToVerify } from "@/lib/email-delivery-proof-to-verify";
 import { getLeaseListIndexationStatus, type LeaseIndexationListStatus } from "@/lib/revision-list-status";
 import {
   RECORD_CANDIDATE_STATUSES,
@@ -79,6 +80,11 @@ export type SocietyRevisionItem = {
    * enregistrée : alerte sur la révision, réglée à la main (décision du 16/12/2026).
    */
   effectWithoutDemand: boolean;
+  /**
+   * Dernier envoi à l'issue incertaine (preuve « en cours d'envoi » sans identifiant du
+   * prestataire) : `toVerify` passé 24 h sans confirmation (relecture R14), sinon en attente.
+   */
+  notificationUncertain: { since: Date; toVerify: boolean } | null;
   validatedAt: Date | null;
   validatedByName: string | null;
   rejectedAt: Date | null;
@@ -185,6 +191,15 @@ export async function getSocietyRevisions(
       proofsByRevision.set(entityId, list);
     }
 
+    const uncertainOf = (proofs: RevisionProofForRecord[], at: Date) => {
+      const pending = proofs
+        .filter((p) => p.status === "SENDING" && !p.providerMessageId)
+        .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())[0];
+      return pending
+        ? { since: pending.sentAt, toVerify: isProofToVerify({ status: pending.status, createdAt: pending.sentAt }, at) }
+        : null;
+    };
+
     const userIds = [
       ...new Set(revisions.flatMap((r) => [r.validatedBy, r.rejectedById]).filter((id): id is string => Boolean(id))),
     ];
@@ -235,6 +250,7 @@ export async function getSocietyRevisions(
             { regime: resolveIndexationRegime(r.lease), status: r.status, effectiveDate: r.effectiveDate, notifiedAt: r.notifiedAt },
             now,
           ),
+          notificationUncertain: uncertainOf(proofsByRevision.get(r.id) ?? [], now),
           validatedAt: r.validatedAt,
           validatedByName: r.validatedBy ? (userName.get(r.validatedBy) ?? null) : null,
           rejectedAt: r.rejectedAt,

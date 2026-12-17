@@ -58,6 +58,7 @@ import {
 } from "@/lib/revision-notification-record";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { formatDateFr } from "@/lib/paris-date";
+import { revisionLetterEffect } from "@/lib/revision-letter";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
 
@@ -597,7 +598,9 @@ export async function markRevisionNotified(
       where: { id: revision.id },
       data: {
         notifiedAt: parsed.data.notifiedAt,
-        ...(parsed.data.notificationProofId ? { notificationProofId: parsed.data.notificationProofId } : {}),
+        // Relecture R14 : une date saisie à la main remplace toute preuve de courriel antérieure
+        // (la requête de contrôle des triennales n'y voit plus une date venue d'un courriel).
+        notificationProofId: parsed.data.notificationProofId ?? null,
       },
     });
 
@@ -744,6 +747,8 @@ async function performRevisionNotification(
       effectiveDate: letter.effectiveDate.toLocaleDateString("fr-FR"),
       effectiveDateValue: letter.effectiveDate,
       triennialInformation: letter.triennialInformation === true,
+      effectOverride:
+        letter.effectWithoutDemand || letter.effectOnDemandDate ? revisionLetterEffect(letter) : null,
       previousRentHT: revision.previousRentHT,
       newRentHT: revision.newRentHT,
       indexType: revision.indexType,
