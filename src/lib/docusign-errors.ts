@@ -189,6 +189,17 @@ export function isDocuSignAccessRefused(error: unknown): boolean {
 }
 
 /**
+ * Décision « Erreur ordinaire » (relecture R20) : réponse de refus de
+ * DocuSign (4xx de l'API hors panne générale : 403, 400…) à la RECHERCHE d'un
+ * envoi sans enveloppe. Ni panne, ni avis ; message propre au bouton.
+ */
+export function isDocuSignSearchRefusal(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { name, status } = error as { name?: unknown; status?: unknown };
+  return name === "DocuSignApiError" && typeof status === "number" && status >= 400 && status < 500 && !isDocuSignUnavailableError(error);
+}
+
+/**
  * Relecture R19 : DocuSign n'a pas répondu du tout (délai dépassé, coupure
  * réseau) ou refuse toute connexion (configuration, jeton) — par opposition
  * à une réponse HTTP de l'API, qui peut ne concerner qu'une enveloppe. Dès la

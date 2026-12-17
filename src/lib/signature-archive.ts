@@ -20,6 +20,7 @@ import {
   docuSignFailureNature,
   docuSignOutageLabel,
   isDocuSignConnectionFailure,
+  isDocuSignSearchRefusal,
   isDocuSignUnavailableError,
   type EnvelopeReadErrorKind,
 } from "@/lib/docusign-errors";
@@ -605,6 +606,34 @@ async function notifyBlockedUncertainSend(
   return true;
 }
 
+/**
+ * Décision « Erreur ordinaire » (relecture R20) : DocuSign a répondu à la
+ * recherche d'un envoi sans enveloppe par un refus (403 ou autre 4xx). Ce
+ * n'est pas une panne : aucun début de panne, aucun avis ; la réponse de
+ * DocuSign termine une éventuelle panne en cours (`statusUnavailableSince`
+ * effacé, relecture R15). Le support est prévenu UNE fois par demande :
+ * réservation atomique de `blockedNoticeSentAt` (dernier signalement émis
+ * pour la demande) là où il est nul — une panne ultérieure (début postérieur)
+ * peut toujours donner son avis « Envoi en signature bloqué ».
+ */
+async function recordSearchRefusal(
+  request: { id: string; status: SignatureStatus },
+  error: unknown,
+  now: Date
+): Promise<void> {
+  await prisma.signatureRequest.updateMany({
+    where: { id: request.id, status: request.status, envelopeId: null, statusUnavailableSince: { not: null } },
+    data: { statusUnavailableSince: null },
+  });
+  const claimed = await prisma.signatureRequest.updateMany({
+    where: { id: request.id, status: request.status, envelopeId: null, blockedNoticeSentAt: null },
+    data: { blockedNoticeSentAt: now },
+  });
+  if (claimed.count === 1) {
+    reportError("signature.reprise.recherche-refusee", error, { signatureRequestId: request.id, status: request.status });
+  }
+}
+
 /** Date la tentative (rotation équitable des demandes sans enveloppe, relecture R17). */
 async function touchUnattachedAttempt(request: { id: string; status: SignatureStatus }, now: Date): Promise<void> {
   await prisma.signatureRequest.updateMany({
@@ -743,6 +772,19 @@ export const SIGNATURE_RETRY_BUDGET_MS = 200_000;
 export const SIGNATURE_ARCHIVE_PHASE_BUDGET_MS = 30_000;
 
 /**
+ * Relecture R20 : durée maximale de la fonction (300 s par défaut) et temps à
+ * garder pour un archivage lancé juste après une relecture qui trouve
+ * l'enveloppe signée : jeton à refaire (20 s) + téléchargement (120 s) +
+ * marge (10 s). Sans ce temps, l'archivage est laissé à la boucle des
+ * archivages du passage suivant (compteur `skipped`). Pire cas d'un passage :
+ * archivages lancés avant 30 s (fin avant 170 s), relectures lancées avant
+ * 200 s (jeton + lecture + seconde lecture de confirmation = 60 s, fin avant
+ * 260 s), archivage après relecture lancé avant 150 s (fin avant 290 s).
+ */
+export const SIGNATURE_FUNCTION_LIMIT_MS = 300_000;
+export const SIGNATURE_INLINE_ARCHIVE_RESERVE_MS = 150_000;
+
+/**
  * A558 : enregistre un échec de lecture propre à l'enveloppe (jamais une
  * panne générale). Chaque tentative date la demande (`updatedAt`) : elle passe
  * derrière les autres au passage suivant. La prochaine vérification est
@@ -816,7 +858,11 @@ export async function retryPendingSignatureWork(
   // incertains restants sont alors traités comme en panne, sans appel.
   const clock = options.clock ?? Date.now;
   const startedAt = clock();
-  const pass: { halted: { error: unknown } | null } = { halted: null };
+  // `halted` : coupure constatée sur une LECTURE (ou recherche) — arrête les
+  // appels du passage. `archiveHalted` : coupure du téléchargement d'un PDF
+  // signé — n'arrête que les archivages (relecture R20 : un PDF trop long à
+  // télécharger ne dit rien de la lecture des enveloppes).
+  const pass: { halted: { error: unknown } | null; archiveHalted: boolean } = { halted: null, archiveHalted: false };
   const callAllowed = (budgetMs = SIGNATURE_RETRY_BUDGET_MS) =>
     pass.halted === null && clock() - startedAt < budgetMs;
   const noteFailure = (error: unknown) => {
@@ -850,7 +896,7 @@ export async function retryPendingSignatureWork(
     take: limit,
   });
   for (const { id } of toArchive) {
-    if (!callAllowed(SIGNATURE_ARCHIVE_PHASE_BUDGET_MS)) {
+    if (pass.archiveHalted || !callAllowed(SIGNATURE_ARCHIVE_PHASE_BUDGET_MS)) {
       summary.skipped++;
       continue;
     }
@@ -858,7 +904,9 @@ export async function retryPendingSignatureWork(
     if (result.status === "archived") summary.archived++;
     if (result.status === "error") {
       summary.archiveErrors++;
-      if (result.docuSignError !== undefined) noteFailure(result.docuSignError);
+      if (result.docuSignError !== undefined && isDocuSignConnectionFailure(result.docuSignError)) {
+        pass.archiveHalted = true;
+      }
     }
   }
 
@@ -887,9 +935,21 @@ export async function retryPendingSignatureWork(
     if (check.changed) {
       summary.statusUpdated++;
       if (check.next === "COMPLETED") {
+        // Relecture R20 : archivage lancé seulement s'il reste le temps d'un
+        // téléchargement complet, et jamais après une coupure des archivages ;
+        // sinon la boucle des archivages du passage suivant le reprend.
+        if (pass.archiveHalted || !callAllowed(SIGNATURE_FUNCTION_LIMIT_MS - SIGNATURE_INLINE_ARCHIVE_RESERVE_MS)) {
+          summary.skipped++;
+          return;
+        }
         const archived = await archiveSignedDocument(request.id);
         if (archived.status === "archived") summary.archived++;
-        if (archived.status === "error") summary.archiveErrors++;
+        if (archived.status === "error") {
+          summary.archiveErrors++;
+          if (archived.docuSignError !== undefined && isDocuSignConnectionFailure(archived.docuSignError)) {
+            pass.archiveHalted = true;
+          }
+        }
       }
     }
   };
@@ -997,6 +1057,17 @@ export async function retryPendingSignatureWork(
     } catch (error) {
       console.error("[retryPendingSignatureWork] rattachement", request.id, error);
       await touchUnattachedAttempt(request, now).catch(() => undefined);
+      if (isDocuSignSearchRefusal(error)) {
+        // Décision « Erreur ordinaire » : DocuSign refuse la recherche (403…).
+        // Ni panne ni avis : la demande reste telle quelle (bloquante si
+        // CREATING) ; signalée au support une seule fois par demande.
+        try {
+          await recordSearchRefusal(request, error, now);
+        } catch (recordError) {
+          console.error("[retryPendingSignatureWork] refus non enregistré", request.id, recordError);
+        }
+        continue;
+      }
       if (!isDocuSignUnavailableError(error)) {
         // Relecture R17 : erreur hors DocuSign (code, base) — jamais comptée
         // comme une panne de DocuSign, ni annoncée comme telle.
