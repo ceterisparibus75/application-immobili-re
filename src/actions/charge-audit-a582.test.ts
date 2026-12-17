@@ -284,3 +284,22 @@ describe("Relecture R17 — budget et détail identiques", () => {
     expect(r.data!.buildings[0]!.warnings.join(" ")).toContain("Jean Nouveau");
   });
 });
+
+describe("Décision « immeuble de lancement » (17/12/2026)", () => {
+  it("ancien décompte sans détail par immeuble, lancé depuis l'immeuble du lot secondaire : compté sur cet immeuble", async () => {
+    lease.lotId = "autre";
+    lease.lot = { id: "autre", number: "9", buildingId: "A", building: { id: "A" } };
+    lease.leaseLots = [{ lotId: "lot" }];
+    regs = [{ leaseId: "L", fiscalYear: 2026, isFinalized: true, totalCharges: 300, totalProvisions: 1200, balance: -900, details: { buildingId: B } }];
+    expect((await budget()).actualCharges).toBe(300);
+    expect(await detail()).toMatchObject([{ secondaryBuilding: true, totalChargesAllocated: 300 }]);
+  });
+
+  it("sans immeuble de lancement enregistré : repli sur l'immeuble du lot principal", async () => {
+    lease.lotId = "autre";
+    lease.lot = { id: "autre", number: "9", buildingId: "A", building: { id: "A" } };
+    lease.leaseLots = [{ lotId: "lot" }];
+    regs = [{ leaseId: "L", fiscalYear: 2026, isFinalized: true, totalCharges: 300, totalProvisions: 1200, balance: -900 }];
+    expect((await budget()).actualCharges).toBe(0);
+  });
+});

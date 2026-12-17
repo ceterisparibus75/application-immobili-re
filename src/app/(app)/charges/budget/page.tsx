@@ -334,6 +334,11 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                         ))}
                       </tbody>
                     </table>
+                    {tenants.some((t) => t.multiBuilding) && (
+                      <p className="mt-3 text-xs text-muted-foreground">
+                        Bail sur plusieurs immeubles : le solde du détail est celui du décompte, tous immeubles confondus (positif = complément dû par le locataire), alors que le solde du budget compare les provisions aux charges de cet immeuble seul ; les deux ne se recoupent donc pas.
+                      </p>
+                    )}
                   </div>
                 )}
               </CardContent>
