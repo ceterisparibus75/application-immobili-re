@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { computeTenantBalanceContext } from "@/lib/tenant-balances";
+import { computeTenantBalanceContext, tenantBalanceFromComponents } from "@/lib/tenant-balances";
 import {
   computeBankTransactionShares,
   loadBankTransactionShareInputs,
@@ -24,8 +24,9 @@ export type { OverpaymentEffectStatus } from "@/lib/labels/overpayment-effect";
  *   - le total crédité au titre du virement (parts des locataires + reprises
  *     créditrices rattachées) ne descend pas sous min(montant du virement,
  *     total avant suppression) ;
- *   - aucun AUTRE locataire ne voit sa part du virement changer (sinon le
- *     crédit désigné passerait à quelqu'un d'autre) ;
+ *   - aucun AUTRE locataire ne porte de part ni de reprise sur ce virement
+ *     (crédit désigné : la suppression pourrait le reporter sur un autre
+ *     locataire, relecture R17) ;
  *   - le virement existe, et la suppression ne fait pas réapparaître un
  *     paiement manuel jusque-là écarté comme écho du virement.
  *
@@ -47,6 +48,11 @@ type TxAdjustment = { id: string; tenantId: string; amount: number; isReconciled
 
 export type OverpaymentEffectData = {
   balances: Map<string, number>;
+  /** Soldes avant l'arrondi final de computeTenantBalances. */
+  rawBalances: Map<string, number>;
+  /** Composantes du solde (même calcul que computeTenantBalances). */
+  components: Awaited<ReturnType<typeof computeTenantBalanceContext>>["components"];
+  shares: Awaited<ReturnType<typeof computeTenantBalanceContext>>["shares"];
   flowByTenant: Map<string, Set<string>>;
   reconFlowByTenant: Map<string, Set<string>>;
   txById: Map<string, { id: string; amount: number; reference: string | null }>;
@@ -58,6 +64,8 @@ export type OverpaymentEffectData = {
   shareAdjustments: Map<string, Array<ShareAdjustment & { id: string }>>;
   /** Toutes les reprises de la société rattachées au virement. */
   txAdjustments: Map<string, TxAdjustment[]>;
+  /** Locataires comptant le virement par un rapprochement de paiement (index inverse). */
+  reconTenantsByTx: Map<string, string[]>;
 };
 
 const EPS = 0.005;
@@ -114,10 +122,20 @@ export async function loadOverpaymentEffectData(
   for (const a of adjs ?? []) tenantIds.add(a.tenantId);
   const ctx = await computeTenantBalanceContext(societyId, [...tenantIds], client);
 
-  return { ...ctx, transactions, shareReconciliations, shareAdjustments, txAdjustments };
+  const reconTenantsByTx = new Map<string, string[]>();
+  for (const [tenantId, set] of ctx.reconFlowByTenant) {
+    for (const txId of set) if (transactions.has(txId)) push(reconTenantsByTx, txId, tenantId);
+  }
+  return { ...ctx, transactions, shareReconciliations, shareAdjustments, txAdjustments, reconTenantsByTx };
 }
 
-type TxState = { credited: number; contrib: Map<string, number>; flows: Set<string> };
+type TxState = {
+  credited: number;
+  contrib: Map<string, number>;
+  flows: Set<string>;
+  /** Locataires qui portent une part ou une reprise sur ce virement. */
+  involved: Set<string>;
+};
 
 function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string>): TxState | null {
   const tx = data.transactions.get(txId);
@@ -128,7 +146,7 @@ function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string
 
   // Locataires dont le solde compte ce virement (même règle que computeTenantBalances).
   const flows = new Set<string>();
-  for (const [tenantId, set] of data.reconFlowByTenant) if (set.has(txId)) flows.add(tenantId);
+  for (const tenantId of data.reconTenantsByTx.get(txId) ?? []) flows.add(tenantId);
   for (const a of txAdjs) if (a.isReconciled) flows.add(a.tenantId);
 
   const contrib = new Map<string, number>();
@@ -139,7 +157,11 @@ function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string
     credited += value;
   }
   for (const a of txAdjs) if (a.amount < 0) credited += -a.amount;
-  return { credited: round2(credited), contrib, flows };
+
+  const involved = new Set<string>([...flows, ...share.byTenant.keys()]);
+  for (const r of data.shareReconciliations.get(txId) ?? []) if (r.tenantId) involved.add(r.tenantId);
+  for (const a of txAdjs) involved.add(a.tenantId);
+  return { credited: round2(credited), contrib, flows, involved };
 }
 
 /**
@@ -154,72 +176,112 @@ export function evaluateOverpaymentLines(
 ): Map<string, OverpaymentLineEffect> {
   const result = new Map<string, OverpaymentLineEffect>();
   const accepted = new Set<string>();
-  const balanceDelta = new Map<string, number>();
-  // Virements retirés des flux d'un locataire par les lignes déjà retenues.
-  const removedFlows = new Map<string, Set<string>>();
 
+  /** Part du virement revenant au locataire, recalculée si une reprise du virement est exclue. */
+  const shareValue = (txId: string, tenantId: string, excluded: Set<string>) => {
+    const tx = data.transactions.get(txId);
+    const adjs = data.shareAdjustments.get(txId);
+    if (tx && adjs?.some((a) => excluded.has(a.id))) {
+      const share = computeBankTransactionShares(
+        [tx],
+        data.shareReconciliations.get(txId) ?? [],
+        adjs.filter((a) => !excluded.has(a.id)),
+      ).get(txId)!;
+      return tenantShareOfTransaction(share, tenantId);
+    }
+    const share = data.shares.get(txId);
+    return share ? tenantShareOfTransaction(share, tenantId) : 0;
+  };
+
+  /**
+   * Solde NON arrondi du locataire sans les reprises exclues : même calcul que
+   * computeTenantBalances (`tenantBalanceFromComponents`), donc au centime près
+   * identique au solde réel après suppression (relecture R17).
+   */
+  const balanceWithout = (tenantId: string, excluded: Set<string>) => {
+    const c = data.components.get(tenantId);
+    if (!c) return { raw: 0, removedFlows: new Set<string>() };
+    const removedFlows = new Set<string>();
+    for (const txId of c.flows) {
+      if (!data.transactions.has(txId)) continue; // virement non visé par le nettoyage : inchangé
+      if (data.reconFlowByTenant.get(tenantId)?.has(txId)) continue;
+      const keeps = (data.txAdjustments.get(txId) ?? []).some(
+        (a) => a.tenantId === tenantId && a.isReconciled && !excluded.has(a.id),
+      );
+      if (!keeps) removedFlows.add(txId);
+    }
+    const raw = tenantBalanceFromComponents(c, {
+      tenantId,
+      shareOf: (txId) => shareValue(txId, tenantId, excluded),
+      txReference: (txId) => data.txById.get(txId)?.reference ?? null,
+      excludedAdjustmentIds: excluded,
+      removedFlows,
+    });
+    return { raw, removedFlows };
+  };
+
+  /** Références des virements comptés : un paiement « virement » de même référence est écarté (écho). */
+  const flowRefs = (tenantId: string, removedFlows: Set<string>) =>
+    new Set(
+      (data.components.get(tenantId)?.flows ?? [])
+        .filter((txId) => !removedFlows.has(txId))
+        .map((txId) => data.txById.get(txId)?.reference?.trim())
+        .filter((r): r is string => Boolean(r)),
+    );
+
+  const none = new Set<string>();
   for (const line of lines) {
-    const base = options.cumulative ? accepted : new Set<string>();
-    const before0 = data.balances.get(line.tenantId) ?? 0;
-    const balanceBefore = round2(before0 + (options.cumulative ? balanceDelta.get(line.tenantId) ?? 0 : 0));
-    const refuse = (status: OverpaymentEffectStatus, after = balanceBefore) =>
-      result.set(line.id, { status, deletable: false, balanceBefore, balanceAfter: round2(after) });
-
+    // Ensemble mutable (pas de copie par ligne) : la ligne y est ajoutée pour le calcul
+    // « après », puis retirée si elle est refusée.
+    const base = options.cumulative ? accepted : none;
+    const beforeCalc = balanceWithout(line.tenantId, base);
     const before = line.transactionId ? txState(data, line.transactionId, base) : null;
-    if (!line.transactionId || !before) {
-      refuse("VIREMENT_INTROUVABLE", balanceBefore - line.amount);
+    const excluded = options.cumulative ? accepted : new Set([line.id]);
+    excluded.add(line.id);
+    const afterCalc = balanceWithout(line.tenantId, excluded);
+    const after = before && line.transactionId ? txState(data, line.transactionId, excluded) : null;
+    if (options.cumulative) accepted.delete(line.id);
+    const rawBefore = beforeCalc.raw;
+    const rawAfter = afterCalc.raw;
+    const balanceBefore = round2(rawBefore);
+    const balanceAfter = round2(rawAfter);
+    const refuse = (status: OverpaymentEffectStatus) =>
+      result.set(line.id, { status, deletable: false, balanceBefore, balanceAfter });
+
+    if (!line.transactionId || !before || !after) {
+      refuse("VIREMENT_INTROUVABLE");
       continue;
     }
-    const excluded = new Set(base);
-    excluded.add(line.id);
-    const after = txState(data, line.transactionId, excluded)!;
 
-    const contribBefore = before.contrib.get(line.tenantId) ?? 0;
-    const contribAfter = after.contrib.get(line.tenantId) ?? 0;
-    let delta = -line.amount - (contribAfter - contribBefore);
-
-    // Paiement manuel écarté comme écho : réapparaît si le virement quitte les flux.
+    // Paiement manuel écarté comme écho : réapparaît si sa référence quitte les virements comptés.
     let echo = 0;
-    if (before.flows.has(line.tenantId) && !after.flows.has(line.tenantId)) {
-      const ref = data.transactions.get(line.transactionId)?.reference?.trim();
-      if (ref) {
-        const removed = options.cumulative ? removedFlows.get(line.tenantId) : undefined;
-        const otherSameRef = [...(data.flowByTenant.get(line.tenantId) ?? [])].some(
-          (txId) => txId !== line.transactionId && !removed?.has(txId) && data.txById.get(txId)?.reference?.trim() === ref,
-        );
-        if (!otherSameRef) echo = data.virementPaymentsByTenantRef.get(line.tenantId)?.get(ref) ?? 0;
-      }
+    const refsAfter = flowRefs(line.tenantId, afterCalc.removedFlows);
+    for (const ref of flowRefs(line.tenantId, beforeCalc.removedFlows)) {
+      if (!refsAfter.has(ref)) echo += data.virementPaymentsByTenantRef.get(line.tenantId)?.get(ref) ?? 0;
     }
-    delta -= echo;
-    const balanceAfter = round2(balanceBefore + delta);
 
     const tx = data.transactions.get(line.transactionId)!;
     const lost = after.credited < Math.min(tx.amount, before.credited) - EPS;
-    let otherChanged = false;
+    // Crédit désigné (relecture R17, cas S1 et S8) : dès qu'un autre locataire porte une
+    // part ou une reprise sur ce virement, le locataire de la ligne n'en est pas l'unique
+    // bénéficiaire et la suppression pourrait reporter le crédit : jamais de report silencieux.
+    let otherChanged = [...before.involved].some((tenantId) => tenantId !== line.tenantId);
     for (const tenantId of new Set([...before.contrib.keys(), ...after.contrib.keys()])) {
       if (tenantId === line.tenantId) continue;
       if (Math.abs((after.contrib.get(tenantId) ?? 0) - (before.contrib.get(tenantId) ?? 0)) > EPS) otherChanged = true;
     }
 
-    if (lost) refuse("CREDIT_REEL", balanceAfter);
-    else if (otherChanged) refuse("AUTRE_LOCATAIRE", balanceAfter);
-    else if (Math.abs(echo) > EPS) refuse("PAIEMENT_LIE", balanceAfter);
+    if (lost) refuse("CREDIT_REEL");
+    else if (otherChanged) refuse("AUTRE_LOCATAIRE");
+    else if (Math.abs(echo) > EPS) refuse("PAIEMENT_LIE");
     else {
       result.set(line.id, {
-        status: Math.abs(delta) > EPS ? "DOUBLON" : "SANS_EFFET",
+        status: Math.abs(rawAfter - rawBefore) > EPS ? "DOUBLON" : "SANS_EFFET",
         deletable: true,
         balanceBefore,
         balanceAfter,
       });
-      if (options.cumulative) {
-        accepted.add(line.id);
-        balanceDelta.set(line.tenantId, (balanceDelta.get(line.tenantId) ?? 0) + delta);
-        if (before.flows.has(line.tenantId) && !after.flows.has(line.tenantId)) {
-          const set = removedFlows.get(line.tenantId) ?? new Set<string>();
-          set.add(line.transactionId);
-          removedFlows.set(line.tenantId, set);
-        }
-      }
+      if (options.cumulative) accepted.add(line.id);
     }
   }
   return result;

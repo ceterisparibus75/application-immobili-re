@@ -1,7 +1,66 @@
 import { prisma } from "@/lib/prisma";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
-import { loadBankTransactionShares, tenantShareOfTransaction } from "@/lib/tenant-bank-share";
+import {
+  loadBankTransactionShares,
+  tenantShareOfTransaction,
+  type BankTransactionShare,
+} from "@/lib/tenant-bank-share";
+
+/** Composantes du solde d'un locataire, dans l'ordre du calcul. */
+export type TenantBalanceComponents = {
+  /** Reprises (signe brut). */
+  adjustments: Array<{ id: string; amount: number }>;
+  /** Factures (TTC) et avoirs (négatifs). */
+  invoices: number[];
+  /** Virements comptés au crédit (ordre de prise en compte). */
+  flows: string[];
+  /** Paiements non rapprochés (référence nettoyée). */
+  payments: Array<{ amount: number; reference: string | null; virement: boolean }>;
+};
+
+/**
+ * Solde NON arrondi d'un locataire à partir de ses composantes — seule
+ * implémentation, utilisée par `computeTenantBalanceContext` et par le calcul
+ * d'effet du nettoyage des trop-perçus (`excludedAdjustmentIds`,
+ * `removedFlows`, parts recalculées par `shareOf`).
+ */
+export function tenantBalanceFromComponents(
+  c: TenantBalanceComponents,
+  opts: {
+    tenantId: string;
+    shareOf: (txId: string) => number;
+    txReference: (txId: string) => string | null;
+    excludedAdjustmentIds?: Set<string>;
+    removedFlows?: Set<string>;
+  },
+): number {
+  let balance = 0;
+  // Reprises (signe brut).
+  for (const adj of c.adjustments) {
+    if (opts.excludedAdjustmentIds?.has(adj.id)) continue;
+    balance += adj.amount;
+  }
+  // Factures : totalTTC en débit, avoirs en crédit (les paiements sont soustraits
+  // via les virements et les paiements manuels — évite les Payment echo legacy).
+  for (const amount of c.invoices) balance += amount;
+  // Virements en crédit (part du locataire uniquement, anomalie A02).
+  const flows = opts.removedFlows ? c.flows.filter((txId) => !opts.removedFlows!.has(txId)) : c.flows;
+  if (c.flows.length > 0) {
+    let total = 0;
+    for (const txId of flows) total += opts.shareOf(txId);
+    balance -= total;
+  }
+  // Paiements manuels non-écho en crédit.
+  const flowRefs = new Set(
+    flows.map((txId) => opts.txReference(txId)?.trim()).filter((r): r is string => Boolean(r && r.length > 0)),
+  );
+  for (const p of c.payments) {
+    if (p.reference && p.virement && flowRefs.has(p.reference)) continue; // écho legacy d'un virement déjà comptabilisé
+    balance -= p.amount;
+  }
+  return balance;
+}
 
 /**
  * Calculs de solde locataire SANS contrôle d'accès.
@@ -41,13 +100,16 @@ export async function computeTenantBalanceContext(
   client: BalanceClient = prisma,
 ): Promise<{
   balances: Map<string, number>;
+  rawBalances: Map<string, number>;
+  components: Map<string, TenantBalanceComponents>;
+  shares: Map<string, BankTransactionShare>;
   flowByTenant: Map<string, Set<string>>;
   reconFlowByTenant: Map<string, Set<string>>;
   txById: Map<string, { id: string; amount: number; reference: string | null }>;
   virementPaymentsByTenantRef: Map<string, Map<string, number>>;
 }> {
   if (tenantIds.length === 0) {
-    return { balances: new Map(), flowByTenant: new Map(), reconFlowByTenant: new Map(), txById: new Map(), virementPaymentsByTenantRef: new Map() };
+    return { balances: new Map(), rawBalances: new Map(), components: new Map(), shares: new Map(), flowByTenant: new Map(), reconFlowByTenant: new Map(), txById: new Map(), virementPaymentsByTenantRef: new Map() };
   }
 
   // Chargement batch — invoices (avec payments détaillés pour dédup echo) et
@@ -74,6 +136,7 @@ export async function computeTenantBalanceContext(
     client.tenantBalanceAdjustment.findMany({
       where: { societyId, tenantId: { in: tenantIds } },
       select: {
+        id: true,
         tenantId: true,
         amount: true,
         isReconciled: true,
@@ -152,69 +215,53 @@ export async function computeTenantBalanceContext(
   // montant total quand le virement est réparti entre plusieurs locataires.
   const shares = await loadBankTransactionShares([...txById.values()], client);
 
-  // Calcul du solde par tenant.
-  const balances = new Map<string, number>();
-
-  // Adjustments (signe brut).
-  for (const adj of adjustments) {
-    balances.set(adj.tenantId, (balances.get(adj.tenantId) ?? 0) + Number(adj.amount));
-  }
-
-  // Factures : totalTTC en débit (les crédits sont soustraits via bankFlows/
-  // manualPayments plus bas — évite les Payment echo legacy).
+  // Composantes du solde de chaque locataire, dans l'ordre du calcul : le même
+  // calcul (`tenantBalanceFromComponents`) sert au solde et à l'effet d'une
+  // reprise (nettoyage des trop-perçus), au flottant près identique.
+  const components = new Map<string, TenantBalanceComponents>();
+  const comp = (tid: string) => {
+    let c = components.get(tid);
+    if (!c) { c = { adjustments: [], invoices: [], flows: [], payments: [] }; components.set(tid, c); }
+    return c;
+  };
+  for (const adj of adjustments) comp(adj.tenantId).adjustments.push({ id: adj.id ?? "", amount: Number(adj.amount) });
   for (const inv of invoices) {
-    const cur = balances.get(inv.tenantId) ?? 0;
-    if (inv.invoiceType === "AVOIR") {
-      balances.set(inv.tenantId, cur - getCreditNoteAmount(inv.totalTTC));
-    } else {
-      balances.set(inv.tenantId, cur + inv.totalTTC);
-    }
+    comp(inv.tenantId).invoices.push(inv.invoiceType === "AVOIR" ? -getCreditNoteAmount(inv.totalTTC) : inv.totalTTC);
   }
-
-  // BankFlows en crédit (part du locataire uniquement).
-  for (const [tid, txIds] of flowByTenant) {
-    let total = 0;
-    for (const txId of txIds) {
-      const share = shares.get(txId);
-      if (share) total += tenantShareOfTransaction(share, tid);
-    }
-    balances.set(tid, (balances.get(tid) ?? 0) - total);
-  }
-
-  // ManualPayments non-écho en crédit.
+  for (const [tid, txIds] of flowByTenant) comp(tid).flows.push(...txIds);
   const virementPaymentsByTenantRef = new Map<string, Map<string, number>>();
   for (const inv of invoices) {
     const reconciledSet = reconciledPaymentIdsByTenant.get(inv.tenantId);
-    const tenantFlowRefs = new Set(
-      [...(flowByTenant.get(inv.tenantId) ?? [])]
-        .map((txId) => txById.get(txId)?.reference?.trim())
-        .filter((r): r is string => Boolean(r && r.length > 0)),
-    );
     for (const p of inv.payments ?? []) {
       if (reconciledSet?.has(p.id)) continue;
-      const pRef = p.reference?.trim();
-      if (pRef && p.method?.toLowerCase().includes("virement")) {
+      const pRef = p.reference?.trim() || null;
+      const virement = Boolean(p.method?.toLowerCase().includes("virement"));
+      comp(inv.tenantId).payments.push({ amount: p.amount, reference: pRef, virement });
+      if (pRef && virement) {
         let byRef = virementPaymentsByTenantRef.get(inv.tenantId);
         if (!byRef) { byRef = new Map(); virementPaymentsByTenantRef.set(inv.tenantId, byRef); }
         byRef.set(pRef, (byRef.get(pRef) ?? 0) + p.amount);
       }
-      if (
-        pRef
-        && p.method?.toLowerCase().includes("virement")
-        && tenantFlowRefs.has(pRef)
-      ) {
-        continue; // écho legacy d'un virement déjà comptabilisé
-      }
-      balances.set(inv.tenantId, (balances.get(inv.tenantId) ?? 0) - p.amount);
     }
   }
 
-  // Arrondir
-  for (const [id, val] of balances) {
-    balances.set(id, Math.round(val * 100) / 100);
+  const txReference = (txId: string) => txById.get(txId)?.reference ?? null;
+  const rawBalances = new Map<string, number>();
+  const balances = new Map<string, number>();
+  for (const [tid, c] of components) {
+    const raw = tenantBalanceFromComponents(c, {
+      tenantId: tid,
+      shareOf: (txId) => {
+        const share = shares.get(txId);
+        return share ? tenantShareOfTransaction(share, tid) : 0;
+      },
+      txReference,
+    });
+    rawBalances.set(tid, raw);
+    balances.set(tid, Math.round(raw * 100) / 100);
   }
 
-  return { balances, flowByTenant, reconFlowByTenant, txById, virementPaymentsByTenantRef };
+  return { balances, rawBalances, components, shares, flowByTenant, reconFlowByTenant, txById, virementPaymentsByTenantRef };
 }
 
 /**
