@@ -18,6 +18,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import { analyzeManagementReport } from "@/lib/management-report-ai";
 import { downloadSocietyStorageFile } from "@/lib/society-storage";
+import { emitPaymentOutcome } from "@/lib/webhooks/business-events";
 import {
   completeManagementReport,
   confirmManagementReport,
@@ -76,6 +77,10 @@ function makeReport(overrides: Record<string, unknown> = {}) {
 }
 
 const db = prismaMock;
+/** Règlements créés : virements nets (rapprochables) et parts retenues par l'agence. */
+const createdPayments = () => db.payment.create.mock.calls.map((c: any) => c[0].data);
+const bankPayments = () => createdPayments().filter((p: any) => !p.collectedByAgency);
+const agencyPayments = () => createdPayments().filter((p: any) => p.collectedByAgency === true);
 const confirm = () => confirmManagementReport(SOCIETY_ID, REPORT_ID);
 let report: any;
 let counter: number;
@@ -103,7 +108,8 @@ beforeEach(() => {
     return [{ id: "verrou" }];
   }) as any);
   db.invoice.create.mockImplementation((async ({ data }: any) => ({ id: "i" + counter, ...data })) as any);
-  db.payment.create.mockImplementation((async ({ data }: any) => ({ id: "p" + counter, ...data })) as any);
+  // Règlement du virement « p<n> », règlement agence « pa<n> » (n = numéro de facture).
+  db.payment.create.mockImplementation((async ({ data }: any) => ({ id: (data.collectedByAgency ? "pa" : "p") + counter, ...data })) as any);
   // Transactions exécutées l'une après l'autre (comme deux transactions qui se
   // succèdent sur le même verrou de ligne) ; une transaction qui échoue est
   // annulée (le compte rendu reprend son état d'avant).
@@ -140,7 +146,8 @@ describe("A573 — deux confirmations simultanées", () => {
     expect(results.filter((r) => r.success)).toHaveLength(1);
     expect(results.find((r) => !r.success)?.error).toMatch(/déjà rapproché/);
     expect(db.invoice.create).toHaveBeenCalledTimes(1);
-    expect(db.payment.create).toHaveBeenCalledTimes(1);
+    expect(bankPayments()).toHaveLength(1);
+    expect(agencyPayments()).toHaveLength(1);
     expect(report.reconciledPaymentId).toBe("p1");
   });
 
@@ -204,7 +211,7 @@ describe("A574 — titulaire et lot de la période", () => {
     expect(result.data?.paymentIds).toHaveLength(2);
 
     const invoices = db.invoice.create.mock.calls.map((c: any) => c[0].data);
-    const payments = db.payment.create.mock.calls.map((c: any) => c[0].data);
+    const payments = bankPayments();
     expect(invoices.map((x: any) => x.tenantId)).toEqual(["monsieurA", "madameB"]);
     expect(invoices[0].periodStart).toEqual(new Date("2025-01-01"));
     expect(invoices[0].periodEnd).toEqual(new Date("2025-01-15"));
@@ -221,6 +228,49 @@ describe("A574 — titulaire et lot de la période", () => {
     expect(sum(payments.map((x: any) => x.amount))).toBe(1056);
     expect(invoices[0].lines.create[0].label).toContain("15/31 jours");
     expect(report.reconciledPaymentId).toBe(result.data?.paymentIds[0]);
+    // Part retenue par l'agence sur chaque facture : TTC − net.
+    expect(agencyPayments().map((x: any) => x.amount)).toEqual([69.68, 74.32]);
+  });
+
+  it("titulaire qui revient (A, B puis A) : trois factures, chacune avec sa période exacte", async () => {
+    report.lease = makeLease({
+      tenantId: "monsieurA",
+      tenantHistories: [
+        { tenantId: "monsieurA", startDate: new Date("2024-01-01"), endDate: new Date("2025-01-11") },
+        { tenantId: "madameB", startDate: new Date("2025-01-11"), endDate: new Date("2025-01-21") },
+        { tenantId: "monsieurA", startDate: new Date("2025-01-21"), endDate: null },
+      ],
+    });
+    const result = await confirm();
+    expect(result.success, result.error).toBe(true);
+    const invoices = db.invoice.create.mock.calls.map((c: any) => c[0].data);
+    expect(invoices.map((x: any) => [x.tenantId, x.periodStart, x.periodEnd])).toEqual([
+      ["monsieurA", new Date("2025-01-01"), new Date("2025-01-10")],
+      ["madameB", new Date("2025-01-11"), new Date("2025-01-20")],
+      ["monsieurA", new Date("2025-01-21"), new Date("2025-01-31")],
+    ]);
+    expect(invoices[0].lines.create[0].label).toContain("10/31 jours");
+    expect(invoices[2].lines.create[0].label).toContain("11/31 jours");
+    const sum = (xs: number[]) => Math.round(xs.reduce((a, b) => a + b, 0) * 100) / 100;
+    expect(sum(invoices.map((x: any) => x.totalHT))).toBe(1200);
+    expect(sum(bankPayments().map((x: any) => x.amount))).toBe(1056);
+  });
+});
+
+describe("Règlement « encaissé par l'agence »", () => {
+  it("chaque facture est soldée : virement net + part retenue par l'agence = TTC", async () => {
+    report.lease = makeLease({ vatRate: 20 });
+    const result = await confirm();
+    expect(result.success, result.error).toBe(true);
+    const inv: any = db.invoice.create.mock.calls[0][0].data;
+    expect(inv.totalTTC).toBe(1440);
+    expect(bankPayments().map((p: any) => [p.amount, p.method])).toEqual([[1056, "Virement agence"]]);
+    expect(agencyPayments().map((p: any) => [p.amount, p.method, p.reference])).toEqual([
+      [384, "Encaissé par l'agence", bankPayments()[0].reference],
+    ]);
+    // Le règlement agence n'est ni renvoyé comme règlement reçu, ni annoncé aux webhooks.
+    expect(result.data?.paymentIds).toEqual(["p1"]);
+    expect(vi.mocked(emitPaymentOutcome).mock.calls.at(-1)?.[1].paymentIds).toEqual(["p1"]);
   });
 });
 
@@ -302,27 +352,30 @@ describe("A575 — extraction incomplète", () => {
     expect(c.success, c.error).toBe(true);
     const inv: any = db.invoice.create.mock.calls[0][0].data;
     expect(inv.periodStart).toEqual(new Date("2025-01-01"));
-    expect(db.payment.create.mock.calls[0][0].data.amount).toBe(1056);
+    expect(bankPayments()[0].amount).toBe(1056);
   });
 
-  it("virement nul : facture payée sans règlement (décision du 17/12/2026)", async () => {
+  it("virement nul : facture payée, sans virement, soldée par la part retenue par l'agence", async () => {
     report.netTransfer = 0;
     const c = await confirm();
     expect(c.success, c.error).toBe(true);
     expect(c.data?.paymentId).toBeNull();
-    expect(db.payment.create).not.toHaveBeenCalled();
+    expect(c.data?.paymentIds).toEqual([]);
+    expect(bankPayments()).toHaveLength(0);
+    expect(agencyPayments().map((p: any) => p.amount)).toEqual([1200]);
     const inv: any = db.invoice.create.mock.calls[0][0].data;
     expect(inv).toMatchObject({ status: "PAYE", totalTTC: 1200, expectedNetAmount: 0 });
     expect(report.isReconciled).toBe(true);
     expect(report.reconciledPaymentId).toBeNull();
   });
 
-  it("virement négatif : somme due à l'agence, facture payée sans règlement", async () => {
+  it("virement négatif : somme due à l'agence, facture payée sans virement, tout le TTC encaissé par l'agence", async () => {
     report.netTransfer = -50;
     report.feeAmountTTC = 1250;
     const c = await confirm();
     expect(c.success, c.error).toBe(true);
-    expect(db.payment.create).not.toHaveBeenCalled();
+    expect(bankPayments()).toHaveLength(0);
+    expect(agencyPayments().map((p: any) => p.amount)).toEqual([1200]);
     expect((db.invoice.create.mock.calls[0][0].data as any).expectedNetAmount).toBe(-50);
   });
 

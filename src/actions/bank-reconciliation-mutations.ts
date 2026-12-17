@@ -26,6 +26,7 @@ import {
   buildBankAccountFallback,
   buildSupplierAccountFallback,
   createBankJournalEntryForTransaction,
+  createGroupedReportReconciliation,
   createReconciliationRecord,
   findLoanComponentMatch,
   findOwnPaymentJournalEntry,
@@ -48,6 +49,7 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
+import { BANK_PAYMENT_WHERE, findReportPaymentGroup } from "@/lib/agency-payment";
 
 // Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
 // une facture en brouillon ou annulée, ni sur un avoir ou une quittance (ce ne
@@ -68,12 +70,18 @@ function nonReconcilableInvoiceError(invoice: {
 // Rapprochement automatique : un conflit d'écriture de banque (écriture de
 // transaction validée + écriture propre du paiement) écarte la paire sans
 // arrêter le lot ; elle reste à traiter à la main.
-async function reconcileOrSkipConflict(run: () => Promise<void>): Promise<boolean> {
+async function reconcileOrSkipConflict(
+  run: () => Promise<void>,
+  options: { skipPaymentConflict?: boolean } = {},
+): Promise<boolean> {
   try {
     await run();
     return true;
   } catch (error) {
     if (error instanceof BankEntryConflictError) return false;
+    // Passe groupée : un conflit relu sous verrou (règlement ou transaction
+    // modifiés entre-temps) écarte le groupe sans interrompre les autres.
+    if (options.skipPaymentConflict && error instanceof PaymentConflictError) return false;
     throw error;
   }
 }
@@ -103,10 +111,11 @@ export async function autoReconcile(
         orderBy: { transactionDate: "asc" },
       }),
       prisma.payment.findMany({
-        where: { isReconciled: false, invoice: { societyId } },
+        // Jamais la part retenue par une agence : aucune somme reçue en banque.
+        where: { isReconciled: false, ...BANK_PAYMENT_WHERE, invoice: { societyId } },
         include: {
           invoice: {
-            select: { isThirdPartyManaged: true, expectedNetAmount: true, managementFeeTTC: true },
+            select: { id: true, leaseId: true, isThirdPartyManaged: true, expectedNetAmount: true, managementFeeTTC: true },
           },
         },
         orderBy: { paidAt: "asc" },
@@ -204,6 +213,27 @@ export async function autoReconcile(
         usedPaymentIds.add(uniqueMatch.id);
         usedTransactionIds.add(tx.id);
         matched++;
+        continue;
+      }
+
+      // Passe 5 : virement d'une agence pour un compte rendu réparti entre
+      // titulaires (une facture par segment) — les règlements d'un même compte
+      // rendu (même bail, même référence « CRG … ») dont la somme égale le
+      // virement sont rapprochés ensemble, tout ou rien. Un seul groupe
+      // possible, sinon la main est laissée à l'utilisateur. Les règlements
+      // agence sont déjà exclus de la liste.
+      const group = findReportPaymentGroup(
+        payments.filter((p) => !usedPaymentIds.has(p.id)),
+        tx.amount,
+      );
+      if (group) {
+        if (!(await reconcileOrSkipConflict(
+          () => createGroupedReportReconciliation(societyId, tx, group, context.userId),
+          { skipPaymentConflict: true },
+        ))) continue;
+        for (const p of group) usedPaymentIds.add(p.id);
+        usedTransactionIds.add(tx.id);
+        matched++;
       }
     }
 
@@ -289,6 +319,12 @@ export async function manualReconcile(
       },
     });
     if (!payment) return { success: false, error: "Paiement introuvable" };
+    if (payment.collectedByAgency) {
+      return {
+        success: false,
+        error: "Ce règlement correspond à la part retenue par l'agence : aucune somme n'est arrivée en banque, il ne se rapproche pas",
+      };
+    }
     if (Math.abs(transaction.amount - payment.amount) > 0.01) {
       return { success: false, error: "Le montant de la transaction ne correspond pas au paiement sélectionné" };
     }

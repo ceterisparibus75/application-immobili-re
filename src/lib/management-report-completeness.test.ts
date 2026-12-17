@@ -1,5 +1,6 @@
 import { describe, it, expect } from "vitest";
 import {
+  historyMissingFields,
   managementReportBlockingReason,
   missingManagementReportFields,
   noTransferNotice,
@@ -73,6 +74,16 @@ describe("missingManagementReportFields", () => {
   });
 });
 
+describe("historyMissingFields", () => {
+  const unread = { aiAnalyzed: true, aiRawResponse: { ...complete, netTransfer: null } };
+  it("« Non lu » seulement pour un compte rendu non rapproché", () => {
+    expect(historyMissingFields({ ...unread, isReconciled: false })).toEqual(["netTransfer"]);
+  });
+  it("un compte rendu déjà rapproché n'affiche jamais « Non lu »", () => {
+    expect(historyMissingFields({ ...unread, isReconciled: true })).toEqual([]);
+  });
+});
+
 describe("managementReportBlockingReason", () => {
   const base = {
     aiAnalyzed: true,
@@ -96,7 +107,7 @@ describe("managementReportBlockingReason", () => {
   });
   it("annonce un virement nul ou une somme due à l'agence", () => {
     expect(noTransferNotice(10)).toBeNull();
-    expect(noTransferNotice(0)).toMatch(/^Aucun virement de l'agence\. .*sans règlement/);
+    expect(noTransferNotice(0)).toMatch(/^Aucun virement de l'agence\. .*encaissé par l'agence/);
     expect(noTransferNotice(-50)).toMatch(/^Somme due à l'agence : 50,00\s€/);
   });
 });

@@ -1,16 +1,16 @@
 // Comptes rendus d'agence : répartition d'une période entre titulaires
-// (décision de l'utilisateur du 17/12/2026, « Prorata automatique »).
+// (prorata automatique, une facture par segment).
 //
 // Une période qui couvre plusieurs titulaires du bail donne une part par
-// titulaire, au prorata de ses jours de titularité (jours de Paris,
-// `holdersForPeriod`). Chaque montant du compte rendu (loyer brut, charges,
-// honoraires HT et TTC, virement net) est réparti par `splitAmountByHolders` :
-// arrondi au centime, la dernière part absorbe l'écart, la somme des parts
-// est exactement le montant du compte rendu. Un titulaire qui revient
-// (A → B → A) a une seule part (jours cumulés), qui court de son premier à son
-// dernier jour dans la période.
+// segment de titularité (jours de Paris, `holdersForPeriod`), au prorata de
+// ses jours. Un titulaire qui revient (A du 01 au 10, B du 11 au 20, A du 21
+// au 31) a une part par segment : trois factures, chacune avec sa période
+// exacte. Chaque montant du compte rendu (loyer brut, charges, honoraires HT
+// et TTC, virement net) est réparti par `splitAmountBySegments` : arrondi au
+// centime, le dernier segment absorbe l'écart, la somme des parts est
+// exactement le montant du compte rendu.
 
-import { holdersForPeriod, splitAmountByHolders, type LeaseHolderSource } from "@/lib/lease-state-at";
+import { holdersForPeriod, type HolderSegment, type LeaseHolderSource } from "@/lib/lease-state-at";
 
 export type ReportAmounts = {
   grossRent: number;
@@ -35,6 +35,23 @@ function utcDay(d: Date): Date {
   return new Date(Date.UTC(d.getFullYear(), d.getMonth(), d.getDate()));
 }
 
+/**
+ * Répartit un montant sur des segments (sans les fusionner par titulaire) au
+ * prorata des jours : arrondi au centime, le dernier segment absorbe l'écart.
+ */
+export function splitAmountBySegments(amount: number, segments: HolderSegment[]): number[] {
+  const totalDays = segments.reduce((s, seg) => s + seg.days, 0);
+  if (totalDays === 0) return segments.map(() => 0);
+  let allocated = 0;
+  return segments.map((seg, i) => {
+    const value = i === segments.length - 1
+      ? Math.round((amount - allocated) * 100) / 100
+      : Math.round(amount * (seg.days / totalDays) * 100) / 100;
+    allocated = Math.round((allocated + value) * 100) / 100;
+    return value;
+  });
+}
+
 export function splitManagementReport(
   lease: LeaseHolderSource,
   periodStart: Date,
@@ -53,21 +70,21 @@ export function splitManagementReport(
       totalDays,
     }];
   }
-  const gross = splitAmountByHolders(amounts.grossRent, holders);
-  const charges = amounts.chargesAmount == null ? null : splitAmountByHolders(amounts.chargesAmount, holders);
-  const feeHT = splitAmountByHolders(amounts.feeAmountHT, holders);
-  const feeTTC = splitAmountByHolders(amounts.feeAmountTTC, holders);
-  const net = splitAmountByHolders(amounts.netTransfer, holders);
-  return gross.map((part, i) => ({
-    tenantId: part.tenantId,
-    start: utcDay(part.start),
-    end: utcDay(part.end),
-    days: part.days,
+  const gross = splitAmountBySegments(amounts.grossRent, holders);
+  const charges = amounts.chargesAmount == null ? null : splitAmountBySegments(amounts.chargesAmount, holders);
+  const feeHT = splitAmountBySegments(amounts.feeAmountHT, holders);
+  const feeTTC = splitAmountBySegments(amounts.feeAmountTTC, holders);
+  const net = splitAmountBySegments(amounts.netTransfer, holders);
+  return holders.map((segment, i) => ({
+    tenantId: segment.tenantId,
+    start: utcDay(segment.start),
+    end: utcDay(segment.end),
+    days: segment.days,
     totalDays,
-    grossRent: part.amount,
-    chargesAmount: charges ? charges[i]!.amount : null,
-    feeAmountHT: feeHT[i]!.amount,
-    feeAmountTTC: feeTTC[i]!.amount,
-    netTransfer: net[i]!.amount,
+    grossRent: gross[i]!,
+    chargesAmount: charges ? charges[i]! : null,
+    feeAmountHT: feeHT[i]!,
+    feeAmountTTC: feeTTC[i]!,
+    netTransfer: net[i]!,
   }));
 }

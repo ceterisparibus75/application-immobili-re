@@ -74,7 +74,8 @@ export async function emitPaymentsReceived(societyId: string, paymentIds: Array<
   if (ids.length === 0) return;
   await emitWebhookEvents(societyId, "payment.received", async () => {
     const rows = await prisma.payment.findMany({
-      where: { id: { in: ids }, amount: { gt: 0 }, invoice: { societyId } },
+      // La part retenue par une agence n'est pas un règlement reçu.
+      where: { id: { in: ids }, amount: { gt: 0 }, collectedByAgency: false, invoice: { societyId } },
       select: paymentSelect,
       orderBy: { id: "asc" },
     });

@@ -75,7 +75,7 @@ describe("emitPaymentsReceived", () => {
     ] as never);
     await emitPaymentsReceived("soc-a", ["p-1"]);
     const args = vi.mocked(prismaMock.payment.findMany).mock.calls[0][0] as { where: Record<string, unknown>; select: Record<string, unknown> };
-    expect(args.where).toEqual({ id: { in: ["p-1"] }, amount: { gt: 0 }, invoice: { societyId: "soc-a" } });
+    expect(args.where).toEqual({ id: { in: ["p-1"] }, amount: { gt: 0 }, collectedByAgency: false, invoice: { societyId: "soc-a" } });
     expect(args.select).not.toHaveProperty("reference");
     expect(args.select).not.toHaveProperty("notes");
     expect(delivery.built[0].items[0]).toEqual({

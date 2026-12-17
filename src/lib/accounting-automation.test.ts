@@ -135,6 +135,25 @@ describe("accounting automation", () => {
     );
   });
 
+  it("aucune écriture de banque pour la part retenue par une agence (aucune somme reçue en banque)", async () => {
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.payment.findFirst.mockResolvedValue({
+      id: PAYMENT_ID,
+      collectedByAgency: true,
+      amount: 144,
+      paidAt: new Date("2026-01-05"),
+      method: "Encaissé par l'agence",
+      reference: "CRG janvier 2026 - janvier 2026",
+      invoice: {
+        invoiceNumber: "FAC-2026-0001",
+        tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+      },
+    } as never);
+    const result = await createCustomerPaymentJournalEntry(prismaMock as never, SOCIETY_ID, PAYMENT_ID);
+    expect(result).toBeNull();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
   it("contre-passe le rejet SEPA au débit locataire et au crédit banque", async () => {
     prismaMock.journalEntry.findFirst.mockResolvedValue(null);
     prismaMock.payment.findFirst.mockResolvedValue({

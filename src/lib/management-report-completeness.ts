@@ -97,6 +97,17 @@ export function missingManagementReportFields(report: CompletenessSource): Manag
   });
 }
 
+/**
+ * Champs « Non lu » à afficher dans l'historique : seulement pour un compte
+ * rendu non rapproché. Un compte rendu rapproché a été confirmé avec des
+ * valeurs complètes (saisies ou lues) : il n'affiche jamais « Non lu ».
+ */
+export function historyMissingFields(
+  report: CompletenessSource & { isReconciled: boolean },
+): ManagementReportRequiredField[] {
+  return report.isReconciled ? [] : missingManagementReportFields(report);
+}
+
 /** Réponse brute de l'IA complétée de la liste des champs saisis par l'utilisateur. */
 export function withManualFields(aiRawResponse: unknown, fields: readonly string[]): Record<string, unknown> {
   const raw =
@@ -138,7 +149,7 @@ export function managementReportBlockingReason(report: ConfirmationSource): stri
 export function noTransferNotice(netTransfer: number): string | null {
   if (netTransfer > 0) return null;
   const base =
-    "La facture du locataire sera marquée payée (l'agence a encaissé le loyer), sans règlement pour le propriétaire.";
+    "La facture du locataire sera marquée payée : le loyer est enregistré comme encaissé par l'agence, sans virement à rapprocher pour le propriétaire.";
   if (netTransfer === 0) return `Aucun virement de l'agence. ${base}`;
   const due = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(-netTransfer);
   return `Somme due à l'agence : ${due}. ${base}`;

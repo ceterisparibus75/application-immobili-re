@@ -83,7 +83,7 @@ export function CRGHistory({ rows }: { rows: CRGHistoryRow[] }) {
         </TableHeader>
         <TableBody>
           {rows.map((row) => {
-            const missing = new Set<string>(row.missingFields);
+            const missing = new Set<string>(row.isReconciled ? [] : row.missingFields);
             const fmt = (d: string) =>
               new Date(d).toLocaleDateString("fr-FR", { month: "short", year: "2-digit", timeZone: "UTC" });
             const periodLabel =

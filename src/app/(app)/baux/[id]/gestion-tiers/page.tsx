@@ -8,7 +8,7 @@ import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
 import { CRGUploadForm } from "./crg-upload-form";
 import { CRGHistory, type CRGHistoryRow } from "./crg-history";
-import { missingManagementReportFields } from "@/lib/management-report-completeness";
+import { historyMissingFields } from "@/lib/management-report-completeness";
 import type { TenantEntityType } from "@/generated/prisma/client";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
@@ -61,12 +61,13 @@ export default async function GestionTiersPage({
         }>)
       : [];
   const iso = (d: string | Date) => new Date(d).toISOString();
-  // Champs non lus calculés ici : l'historique affiche « Non lu », jamais la valeur de remplacement.
+  // Champs non lus calculés ici, pour les seuls comptes rendus non rapprochés :
+  // l'historique affiche « Non lu », jamais la valeur de remplacement.
   const rows: CRGHistoryRow[] = reports.map((r) => ({
     id: r.id,
     isReconciled: r.isReconciled,
     createdAt: iso(r.createdAt),
-    missingFields: missingManagementReportFields(r),
+    missingFields: historyMissingFields(r),
     report: {
       id: r.id,
       periodStart: iso(r.periodStart),

@@ -163,7 +163,9 @@ export function CRGReviewPanel({
       id: `crg-${analysis.id}-${field}`,
       label: EDITABLE_LABELS[field],
       value: edit[field],
-      min: 0,
+      // Le virement net peut être négatif (somme due à l'agence) ; les autres
+      // montants restent positifs.
+      ...(field === "netTransfer" ? {} : { min: 0 }),
     }));
     const numberError = checkNumberFields(rules);
     if (numberError) {
@@ -336,7 +338,8 @@ export function CRGReviewPanel({
         {!blocking && split.length > 1 && (
           <div className="rounded-md border border-warning-border bg-warning-soft p-3 space-y-1">
             <p className="text-sm font-medium text-warning">
-              La période couvre {split.length} titulaires : {split.length} factures seront créées, au prorata des jours.
+              La période est partagée entre plusieurs titulaires : {split.length} factures seront créées, une par
+              période de titularité, au prorata des jours.
             </p>
             <ul className="list-disc list-inside space-y-0.5">
               {split.map((part, i) => (
@@ -348,7 +351,9 @@ export function CRGReviewPanel({
               ))}
             </ul>
             <p className="text-xs text-warning">
-              Si l&apos;agence a réparti autrement, corrigez ensuite les factures à la main.
+              Les factures créées sont réglées et ne pourront plus être modifiées. Si l&apos;agence a réparti
+              autrement, vérifiez avec elle avant de confirmer : après confirmation, une facture ne se corrige que par
+              un avoir qui l&apos;annule entièrement.
             </p>
           </div>
         )}
@@ -374,7 +379,8 @@ export function CRGReviewPanel({
                   <Input
                     id={inputId}
                     type={isDate ? "date" : "text"}
-                    inputMode={isDate ? undefined : "decimal"}
+                    // Virement net : clavier texte, pour pouvoir taper le signe moins.
+                    inputMode={isDate ? undefined : field === "netTransfer" ? "text" : "decimal"}
                     value={edit[field]}
                     aria-invalid={invalidField === inputId || undefined}
                     onChange={(e) => setEdit((prev) => ({ ...prev, [field]: e.target.value }))}

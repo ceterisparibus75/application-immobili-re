@@ -31,6 +31,11 @@ import { primaryLotIdAt, tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { splitManagementReport, type ReportShare } from "@/lib/management-report-split";
 import { getParisDateParts } from "@/lib/paris-date";
 import {
+  AGENCY_PAYMENT_METHOD,
+  agencyRetainedAmount,
+  REPORT_PAYMENT_REFERENCE_PREFIX,
+} from "@/lib/agency-payment";
+import {
   MANAGEMENT_REPORT_REQUIRED_FIELDS,
   managementReportBlockingReason,
   missingManagementReportFields,
@@ -110,12 +115,15 @@ function round2(amount: number): number {
 }
 
 /**
- * Facture d'une part du compte rendu (toute la période, ou la part d'un
- * titulaire) : statut PAYE (l'agence a encaissé le loyer), règlement du
- * virement net s'il est positif. Virement nul ou négatif (décision du
- * 17/12/2026, « Confirmer sans règlement ») : aucun règlement ;
- * `expectedNetAmount` porte le net (≤ 0), donc reste dû bailleur nul ; un net
- * négatif est une somme due à l'agence.
+ * Facture d'une part du compte rendu (toute la période, ou un segment d'un
+ * titulaire) : statut PAYE (l'agence a encaissé le loyer). Deux règlements :
+ * - le virement net s'il est positif (« Virement agence », rapprochable avec
+ *   le relevé bancaire) ;
+ * - la part retenue par l'agence (`collectedByAgency`, `agency-payment.ts`) :
+ *   TTC − net, ou tout le TTC si le net est nul ou négatif. Le compte du
+ *   locataire est ainsi soldé ; ce règlement n'entre dans aucun rapprochement
+ *   bancaire ni aucune écriture de banque.
+ * `expectedNetAmount` porte le net (≤ 0 possible : somme due à l'agence).
  */
 async function createReportInvoice(
   tx: Prisma.TransactionClient,
@@ -128,7 +136,7 @@ async function createReportInvoice(
     periodLabel: string;
     vatRate: number;
   },
-): Promise<{ invoiceId: string; paymentId: string | null }> {
+): Promise<{ invoiceId: string; paymentId: string | null; agencyPaymentId: string | null }> {
   const { societyId, leaseId, share, split, lotNumber, periodLabel, vatRate } = input;
   const dayFmt = (d: Date) => d.toLocaleDateString("fr-FR", { day: "2-digit", month: "2-digit", timeZone: "UTC" });
   const partLabel = split
@@ -197,17 +205,37 @@ async function createReportInvoice(
     },
   });
 
-  if (!(share.netTransfer > 0)) return { invoiceId: invoice.id, paymentId: null };
-  const payment = await tx.payment.create({
-    data: {
-      invoiceId: invoice.id,
-      amount: share.netTransfer,
-      paidAt: new Date(),
-      method: "Virement agence",
-      reference: `CRG ${periodLabel}`,
-    },
-  });
-  return { invoiceId: invoice.id, paymentId: payment.id };
+  const paidAt = new Date();
+  const reference = `${REPORT_PAYMENT_REFERENCE_PREFIX}${periodLabel}`;
+  let paymentId: string | null = null;
+  if (share.netTransfer > 0) {
+    const payment = await tx.payment.create({
+      data: {
+        invoiceId: invoice.id,
+        amount: share.netTransfer,
+        paidAt,
+        method: "Virement agence",
+        reference,
+      },
+    });
+    paymentId = payment.id;
+  }
+  let agencyPaymentId: string | null = null;
+  const retained = agencyRetainedAmount(totalTTC, share.netTransfer);
+  if (retained > 0) {
+    const agencyPayment = await tx.payment.create({
+      data: {
+        invoiceId: invoice.id,
+        amount: retained,
+        paidAt,
+        method: AGENCY_PAYMENT_METHOD,
+        reference,
+        collectedByAgency: true,
+      },
+    });
+    agencyPaymentId = agencyPayment.id;
+  }
+  return { invoiceId: invoice.id, paymentId, agencyPaymentId };
 }
 
 // ---------------------------------------------------------------------------
@@ -514,8 +542,9 @@ export async function confirmManagementReport(
       const vatRate = report.lease.vatRate ?? 20;
       const invoiceIds: string[] = [];
       const paymentIds: string[] = [];
+      const agencyPaymentIds: string[] = [];
       for (const share of shares) {
-        const { invoiceId, paymentId } = await createReportInvoice(tx, {
+        const { invoiceId, paymentId, agencyPaymentId } = await createReportInvoice(tx, {
           societyId,
           leaseId,
           share,
@@ -526,6 +555,7 @@ export async function confirmManagementReport(
         });
         invoiceIds.push(invoiceId);
         if (paymentId) paymentIds.push(paymentId);
+        if (agencyPaymentId) agencyPaymentIds.push(agencyPaymentId);
       }
 
       // 6. Référence du règlement sur le compte rendu (déjà réservé) ; aucune
@@ -535,7 +565,7 @@ export async function confirmManagementReport(
         data: { reconciledPaymentId: paymentIds[0] ?? null },
       });
 
-      return { invoiceIds, paymentIds, netTransfer: report.netTransfer, parts: shares.length };
+      return { invoiceIds, paymentIds, agencyPaymentIds, netTransfer: report.netTransfer, parts: shares.length };
     });
 
     // 6. Audit log
@@ -549,13 +579,16 @@ export async function confirmManagementReport(
         action: "confirm",
         invoiceIds: result.invoiceIds,
         paymentIds: result.paymentIds,
+        agencyPaymentIds: result.agencyPaymentIds ?? [],
         netTransfer: result.netTransfer,
         parts: result.parts,
         sansReglement: result.paymentIds.length === 0,
       },
     });
 
-    // Webhooks (API publique) : factures émises directement réglées par l'agence.
+    // Webhooks (API publique) : factures émises directement réglées par
+    // l'agence. Seuls les virements nets sont des règlements reçus : la part
+    // retenue par l'agence n'est pas annoncée comme `payment.received`.
     await emitInvoiceEvents(societyId, "invoice.created", result.invoiceIds);
     await emitPaymentOutcome(societyId, { paymentIds: result.paymentIds, paidInvoiceIds: result.invoiceIds });
 

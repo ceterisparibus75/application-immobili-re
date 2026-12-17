@@ -49,4 +49,28 @@ describe("splitManagementReport", () => {
     expect(parts.map((p) => p.netTransfer)).toEqual([-15, -16]);
     expect(parts.every((p) => p.chargesAmount === null)).toBe(true);
   });
+
+  it("titulaire qui revient (A, B puis A) : une part par segment, période exacte, total au centime", () => {
+    const lease = {
+      tenantId: "a",
+      tenantHistories: [
+        { tenantId: "a", startDate: new Date("2024-01-01"), endDate: new Date("2025-01-11") },
+        { tenantId: "b", startDate: new Date("2025-01-11"), endDate: new Date("2025-01-21") },
+        { tenantId: "a", startDate: new Date("2025-01-21"), endDate: null },
+      ],
+    };
+    const odd = { grossRent: 1000.01, chargesAmount: 33.33, feeAmountHT: 100, feeAmountTTC: 120.01, netTransfer: 913.33 };
+    const parts = splitManagementReport(lease, new Date("2025-01-01"), new Date("2025-01-31"), odd);
+    expect(parts.map((p) => [p.tenantId, p.days, p.totalDays])).toEqual([["a", 10, 31], ["b", 10, 31], ["a", 11, 31]]);
+    expect(parts.map((p) => [p.start, p.end])).toEqual([
+      [new Date("2025-01-01"), new Date("2025-01-10")],
+      [new Date("2025-01-11"), new Date("2025-01-20")],
+      [new Date("2025-01-21"), new Date("2025-01-31")],
+    ]);
+    for (const key of ["grossRent", "chargesAmount", "feeAmountHT", "feeAmountTTC", "netTransfer"] as const) {
+      expect(sum(parts.map((p) => p[key] ?? 0))).toBe(odd[key]);
+    }
+    // Prorata au centime : 10/31, 10/31, le dernier segment absorbe l'écart.
+    expect(parts.map((p) => p.grossRent)).toEqual([322.58, 322.58, 354.85]);
+  });
 });
