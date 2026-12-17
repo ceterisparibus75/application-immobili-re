@@ -81,6 +81,17 @@ export function hasContractInProgress(sub: Pick<CoverageSubscription, "status" |
   return Boolean(sub.stripeSubscriptionId) && sub.status !== "CANCELED";
 }
 
+/**
+ * Résiliation programmée d'un contrat encore en cours : date de fin connue (`cancelAt`,
+ * écrit depuis `cancel_at` ou `cancel_at_period_end` de Stripe), pas encore passée.
+ */
+export function isCancellationScheduled(
+  sub: Pick<CoverageSubscription, "cancelAt"> | null | undefined,
+  now: Date = new Date()
+): boolean {
+  return Boolean(sub?.cancelAt && sub.cancelAt.getTime() > now.getTime());
+}
+
 /** Essai implicite de 14 jours en cours (sans Stripe). */
 export function isImplicitTrialRunning(sub: CoverageSubscription | null | undefined, now: Date = new Date()): boolean {
   if (!sub || sub.status !== "TRIALING" || sub.stripeSubscriptionId) return false;

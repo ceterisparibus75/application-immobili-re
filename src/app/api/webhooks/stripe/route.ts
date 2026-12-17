@@ -14,6 +14,7 @@ import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
 import { mapStripeSubscriptionStatus } from "@/lib/stripe-subscription-state";
 import {
   hasContractInProgress,
+  isCancellationScheduled,
   isLivePaidSubscription,
   loadOwnerScopeForSociety,
   PLAN_RANK,
@@ -299,7 +300,10 @@ async function applyStripeSubscription(
     trialEnd: subscription.trial_end ? new Date(subscription.trial_end * 1000) : null,
     currentPeriodStart: period.currentPeriodStart,
     currentPeriodEnd: period.currentPeriodEnd,
-    cancelAt: subscription.cancel_at ? new Date(subscription.cancel_at * 1000) : null,
+    // Fin de période si seule `cancel_at_period_end` est posée (rattachement « Autoriser dès résiliation »).
+    cancelAt: subscription.cancel_at
+      ? new Date(subscription.cancel_at * 1000)
+      : subscription.cancel_at_period_end ? period.currentPeriodEnd : null,
     canceledAt: subscription.canceled_at ? new Date(subscription.canceled_at * 1000) : null,
   } as const;
 
@@ -368,7 +372,9 @@ function livePlanOf(scope: OwnerScope | null, societyId: string): PlanId | null 
  * point 3) :
  * - un second abonnement en cours apparaît pour le même propriétaire ;
  * - un changement de formule fait perdre la couverture à des sociétés alors qu'un
- *   abonnement reste en cours (rétrogradation hors quota, refusée dans l'application).
+ *   abonnement reste en cours (rétrogradation hors quota, refusée dans l'application) ;
+ * - la résiliation programmée d'un contrat est annulée alors qu'un autre contrat du
+ *   propriétaire est en cours (rattachement « Autoriser dès résiliation », 17/12/2026).
  * Aucune notification interne aux administrateurs de la plateforme : il n'existe pas de
  * type de notification adapté (en ajouter un demanderait une migration).
  */
@@ -388,6 +394,21 @@ async function alertOwnerBillingAnomalies(
     const contractsAfter = contractCount(scope);
     if (contractsAfter > 1 && contractsAfter > contractCount(beforeScope)) {
       anomalies.push(`second abonnement en cours pour le même propriétaire (${contractsAfter} abonnements)`);
+    }
+    // Résiliation annulée (décision « Autoriser dès résiliation » du 17/12/2026) : la
+    // société avait été rattachée, ou gardée, parce que la résiliation de son contrat
+    // était programmée ; si elle est annulée alors qu'un autre contrat du propriétaire est
+    // en cours, deux abonnements seront facturés. Comportement prudent : l'état Stripe
+    // est appliqué tel quel (aucune résiliation forcée ni coupure d'accès : quotas
+    // additionnés comme le cas hérité), et l'anomalie est signalée pour régularisation.
+    const subBefore = beforeScope?.societies.find((s) => s.id === societyId)?.subscription ?? null;
+    const subAfter = scope.societies.find((s) => s.id === societyId)?.subscription ?? null;
+    if (
+      contractsAfter > 1 &&
+      subBefore && hasContractInProgress(subBefore) && isCancellationScheduled(subBefore) &&
+      subAfter && hasContractInProgress(subAfter) && !subAfter.cancelAt
+    ) {
+      anomalies.push("résiliation annulée alors qu'un autre abonnement du même propriétaire est en cours : deux abonnements facturés");
     }
     // Changement hors quota : seulement une BAISSE de formule de cet abonnement, resté en
     // cours (pas une résiliation ni un impayé, relecture R13).
