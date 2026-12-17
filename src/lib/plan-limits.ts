@@ -882,33 +882,33 @@ export interface ClaimImpact {
 /** Avertissement de rattachement à accepter (voir `ClaimImpact.warning`). */
 export type ClaimWarning = "readOnly" | "coveredUntil";
 
-/**
- * Société rattachée au-delà des plafonds de lots ou d'utilisateurs de `planId` (formule
- * qui s'appliquera à elle) : motif du refus, sinon null — décision « Refuser » du
- * 17/12/2026, même règle que la souscription et le changement de formule (A533).
- * `endDate` : fin de la période de coexistence (null : la formule s'applique dès le
- * rattachement).
- */
-async function claimedOverLimitsRefusal(
-  db: ImpactDb,
-  societyId: string,
-  name: string,
-  planId: PlanId,
-  endDate: string | null
-): Promise<string | null> {
-  const limits = PLANS[planId];
+/** Lots et utilisateurs d'une société (plafonds au rattachement). */
+async function societyUsage(db: ImpactDb, societyId: string): Promise<{ lots: number; users: number }> {
   const [lots, users] = await Promise.all([
-    limits.maxLots === -1 ? Promise.resolve(0) : db.lot.count({ where: { building: { societyId } } }),
-    limits.maxUsers === -1 ? Promise.resolve(0) : db.userSociety.count({ where: { societyId } }),
+    db.lot.count({ where: { building: { societyId } } }),
+    db.userSociety.count({ where: { societyId } }),
   ]);
+  return { lots: lots ?? 0, users: users ?? 0 };
+}
+
+const PLAN_ORDER: PlanId[] = ["STARTER", "PRO", "ENTERPRISE"];
+
+/** Plus petite formule qui couvre `societies` sociétés et contient ces lots et utilisateurs. */
+function requiredPlan(societies: number, usage: { lots: number; users: number }): PlanId {
+  const fits = (n: number, max: number) => max === -1 || n <= max;
+  return PLAN_ORDER.find((id) => {
+    const p = PLANS[id];
+    return fits(societies, p.maxSocieties) && fits(usage.lots, p.maxLots) && fits(usage.users, p.maxUsers);
+  }) ?? "ENTERPRISE";
+}
+
+/** Plafonds de `planId` dépassés par `usage` (« 60 lots (limite : 50) »), vide sinon. */
+function overLimits(planId: PlanId, usage: { lots: number; users: number }): string[] {
+  const limits = PLANS[planId];
   const over: string[] = [];
-  if (limits.maxLots !== -1 && (lots ?? 0) > limits.maxLots) over.push(`${lots} lots (limite : ${limits.maxLots})`);
-  if (limits.maxUsers !== -1 && (users ?? 0) > limits.maxUsers) over.push(`${users} utilisateurs (limite : ${limits.maxUsers})`);
-  if (over.length === 0) return null;
-  const formula = endDate
-    ? `plafonds de votre formule ${limits.name}, qui s'appliquera seule après le ${endDate}`
-    : `plafonds de votre formule ${limits.name}`;
-  return `« ${name} » compte ${over.join(" et ")}, au-delà des ${formula}. Passez à une formule supérieure avant de la rattacher.`;
+  if (limits.maxLots !== -1 && usage.lots > limits.maxLots) over.push(`${usage.lots} lots (limite : ${limits.maxLots})`);
+  if (limits.maxUsers !== -1 && usage.users > limits.maxUsers) over.push(`${usage.users} utilisateurs (limite : ${limits.maxUsers})`);
+  return over;
 }
 
 /**
@@ -965,40 +965,73 @@ export async function computeClaimImpact(userId: string, societyId: string, db?:
     };
   }
 
-  const added: CoverageSociety = {
+  // Impayé (PAST_DUE, UNPAID, INCOMPLETE) : le contrat en cours est contrôlé comme
+  // payé pour les plafonds et les avertissements (décision « Contrôler comme payé » du
+  // 17/12/2026, comme `computePlanChangeImpact`, A534) — sinon la société serait
+  // rattachée sans contrôle, puis couverte hors plafonds dès le paiement régularisé.
+  const asPaid = <T extends { subscription: CoverageSociety["subscription"] }>(soc: T): T =>
+    soc.subscription && hasContractInProgress(soc.subscription) && !isLivePaidSubscription(soc.subscription)
+      ? { ...soc, subscription: { ...soc.subscription, status: "ACTIVE" } }
+      : soc;
+  const owned = scope.societies.map(asPaid);
+  const added: CoverageSociety = asPaid({
     id: claimed.id,
     name,
     createdAt: claimed.createdAt ?? new Date(),
     ownerAttachedAt: new Date(),
     subscription: claimedSub,
-  };
-  const after = computeOwnerCoverage([...scope.societies, added]);
+  });
+  const after = computeOwnerCoverage([...owned, added]);
   const covered = after.coveredIds.has(societyId);
   if (!covered && after.planId) {
+    // Lecture seule faute de place (décision « Accepter, formule requise » du 17/12/2026) :
+    // l'avertissement nomme la formule nécessaire et les plafonds dépassés.
     const planName = PLANS[after.planId].name;
+    const usage = await societyUsage(client, societyId);
+    const needed = PLANS[requiredPlan(owned.length + 1, usage)].name;
+    const over = overLimits(after.planId, usage);
+    const requirement = over.length > 0
+      ? `« ${name} » compte ${over.join(" et ")} : il faut la formule ${needed} pour la rendre modifiable.`
+      : `Pour la rendre modifiable, il faut la formule ${needed}.`;
     return {
       allowed: true,
       covered: false,
       requiresAcceptance: true,
       warning: "readOnly",
-      message: `Votre formule ${planName} couvre ${societyCountLabel(after.quota)}, toutes déjà utilisées : « ${name} » sera rattachée en lecture seule (données conservées) tant que vous ne passez pas à une formule supérieure.`,
+      message: `Votre formule ${planName} couvre ${societyCountLabel(after.quota)}, toutes déjà utilisées : « ${name} » sera rattachée en lecture seule (données conservées). ${requirement}`,
     };
   }
   // État final (relecture R15, I1) : couverte pendant la période grâce aux quotas
   // additionnés, mais plus à la fin des contrats dont la résiliation est programmée
   // (dont le sien) — avertissement à accepter.
   if (covered) {
-    const final = simulateFinalState([...scope.societies, added]);
+    const final = simulateFinalState([...owned, added]);
     const ending = final.endingIds.length > 0;
     const finalCoverage = ending ? computeOwnerCoverage(final.societies) : after;
     const coveredAtEnd = finalCoverage.coveredIds.has(societyId);
     // Plafonds de lots et d'utilisateurs (décision « Refuser » du 17/12/2026, en
-    // coexistence comme hors coexistence) : formule qui s'appliquera à la société —
-    // celle de l'état final si elle y reste couverte, sinon la formule actuelle.
+    // coexistence comme hors coexistence, y compris pour la propre formule de la
+    // société) : formule qui s'appliquera à elle — celle de l'état final si elle y reste
+    // couverte, sinon la formule actuelle.
     const limitPlan = coveredAtEnd ? finalCoverage.planId : after.planId;
     if (limitPlan) {
-      const refusal = await claimedOverLimitsRefusal(client, societyId, name, limitPlan, ending && coveredAtEnd ? formatEndDate(final.firstEnd) : null);
-      if (refusal) return { allowed: false, covered: false, message: refusal };
+      const usage = await societyUsage(client, societyId);
+      const over = overLimits(limitPlan, usage);
+      if (over.length > 0) {
+        const planName = PLANS[limitPlan].name;
+        const ownPlan = !ownerHasContract && isLivePaidSubscription(claimedSub);
+        const which = ownPlan
+          ? `de sa propre formule ${planName} (son abonnement)`
+          : ending && coveredAtEnd
+            ? `de la formule ${planName} qui s'appliquera à elle après le ${formatEndDate(final.firstEnd)}`
+            : `de la formule ${planName} qui s'appliquera à elle`;
+        const needed = PLANS[requiredPlan(ownPlan ? 1 : owned.length + 1, usage)].name;
+        return {
+          allowed: false,
+          covered: false,
+          message: `« ${name} » compte ${over.join(" et ")}, au-delà des plafonds ${which} : il faut la formule ${needed}. Changez de formule avant de la rattacher.`,
+        };
+      }
     }
     if (ending && !coveredAtEnd) {
       const date = formatEndDate(final.firstEnd);

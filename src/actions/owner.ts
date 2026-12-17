@@ -505,7 +505,7 @@ export async function previewClaimSociety(societyId: string): Promise<ActionResu
 export async function claimSociety(
   societyId: string,
   proprietaireId?: string,
-  options?: { acceptedWarning?: ClaimWarning }
+  options?: { acceptedWarning?: ClaimWarning; /** Ancienne version de l'écran (avant R19). */ acceptReadOnly?: boolean }
 ): Promise<ActionResult<void>> {
   const context = await getOptionalAuthenticatedActionContext();
   if (!context) return { success: false, error: "Non authentifie" };
@@ -556,11 +556,16 @@ export async function claimSociety(
       // situation a changé sous le verrou (ex. : « couverte jusqu'au … » accepté, mais
       // une création dans un autre onglet la fait passer en lecture seule), l'accord est
       // redemandé.
+      // Décision « Message puis reclic » (17/12/2026) : le message invite à cliquer de
+      // nouveau sur « Rattacher » (nouvel aperçu, nouvelle question).
       if (impact.requiresAcceptance && options?.acceptedWarning !== impact.warning) {
-        const changed = options?.acceptedWarning ? "La situation a changé depuis votre accord : " : "";
-        return impact.covered
-          ? `${changed}${impact.message} Confirmez le rattachement pour continuer.`
-          : `${changed}${impact.message} Confirmez le rattachement en lecture seule pour continuer.`;
+        // Onglet resté sur une version précédente (envoie `acceptReadOnly`, relecture R20
+        // m-7) : rechargement demandé, sinon la question reviendrait en boucle.
+        if (options && "acceptReadOnly" in options && !options.acceptedWarning) {
+          return "Cette page date d'une version précédente de MyGestia : rechargez-la (bouton « Recharger » du bandeau de nouvelle version, ou rechargement de la page), puis cliquez de nouveau sur « Rattacher ».";
+        }
+        const changed = options?.acceptedWarning ? "La situation a changé depuis votre accord : " : "La situation a changé depuis l'aperçu : ";
+        return `${changed}${impact.message} Rien n'a été rattaché : cliquez de nouveau sur « Rattacher » pour voir la nouvelle situation et décider.`;
       }
       const updated = await tx.society.updateMany({
         where: { id: societyId, ownerId: null },

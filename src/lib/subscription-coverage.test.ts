@@ -761,7 +761,7 @@ describe("état final de la coexistence (relecture R15)", () => {
     const impact = await computeClaimImpact("u1", "X");
     expect(impact).toMatchObject({ allowed: false });
     expect(impact.requiresAcceptance).toBeUndefined();
-    expect(impact.message).toMatch(/^« SCI X » compte 80 lots \(limite : 50\) et 9 utilisateurs \(limite : 5\), au-delà des plafonds de votre formule Pro, qui s'appliquera seule après le \d{2}\/\d{2}\/\d{4}\. Passez à une formule supérieure avant de la rattacher\.$/);
+    expect(impact.message).toMatch(/^« SCI X » compte 80 lots \(limite : 50\) et 9 utilisateurs \(limite : 5\), au-delà des plafonds de la formule Pro qui s'appliquera à elle après le \d{2}\/\d{2}\/\d{4} : il faut la formule Enterprise\. Changez de formule avant de la rattacher\.$/);
     // Dans les plafonds : couverte, sans avertissement.
     lots = { X: 40 };
     members = { X: 3 };
@@ -777,7 +777,56 @@ describe("état final de la coexistence (relecture R15)", () => {
     lots = { X: 60 };
     const impact = await computeClaimImpact("u1", "X");
     expect(impact.allowed).toBe(false);
-    expect(impact.message).toBe("« SCI X » compte 60 lots (limite : 50), au-delà des plafonds de votre formule Pro. Passez à une formule supérieure avant de la rattacher.");
+    expect(impact.message).toBe("« SCI X » compte 60 lots (limite : 50), au-delà des plafonds de la formule Pro qui s'appliquera à elle : il faut la formule Enterprise. Changez de formule avant de la rattacher.");
+  });
+
+  it("R20 E1 (« Contrôler comme payé ») : abonnement du propriétaire impayé, société de 60 lots : refusée comme si le contrat était payé", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    for (const status of ["PAST_DUE", "UNPAID", "INCOMPLETE"]) {
+      subs = [sub("A", "PRO", status, { stripeSubscriptionId: "sub_A" })];
+      lots = { X: 60 };
+      const impact = await computeClaimImpact("u1", "X");
+      expect(impact.allowed, status).toBe(false);
+      expect(impact.message).toContain("« SCI X » compte 60 lots (limite : 50)");
+    }
+  });
+
+  it("R20 E1 bis : impayé et formule complète : avertissement de lecture seule à accepter (plus de rattachement muet)", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "STARTER", "PAST_DUE", { stripeSubscriptionId: "sub_A" })];
+    const impact = await computeClaimImpact("u1", "X");
+    expect(impact).toMatchObject({ allowed: true, covered: false, requiresAcceptance: true, warning: "readOnly" });
+  });
+
+  it("R20 E2 (« Accepter, formule requise ») : lecture seule faute de place, plafonds dépassés et formule nécessaire nommés", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    lots = { X: 60 };
+    const impact = await computeClaimImpact("u1", "X");
+    expect(impact).toMatchObject({ allowed: true, covered: false, requiresAcceptance: true, warning: "readOnly" });
+    expect(impact.message).toContain("« SCI X » compte 60 lots (limite : 20) : il faut la formule Enterprise pour la rendre modifiable.");
+    expect(impact.message).not.toContain("formule supérieure");
+    // Dans les plafonds de Pro : la formule nécessaire est Pro (2 sociétés).
+    lots = { X: 10 };
+    expect((await computeClaimImpact("u1", "X")).message).toContain("Pour la rendre modifiable, il faut la formule Pro.");
+  });
+
+  it("R20 E3 (« Refuser ») : société seule au-delà de sa propre formule : refus qui nomme sa formule, pas « votre formule »", async () => {
+    societies = [{ id: "X", name: "SCI X", ownerId: null, createdAt: day(5) }];
+    subs = [sub("X", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_X" })];
+    lots = { X: 60 };
+    const impact = await computeClaimImpact("u1", "X");
+    expect(impact.allowed).toBe(false);
+    expect(impact.message).toBe("« SCI X » compte 60 lots (limite : 50), au-delà des plafonds de sa propre formule Pro (son abonnement) : il faut la formule Enterprise. Changez de formule avant de la rattacher.");
   });
 
   it("R19 : avertissements typés (readOnly, coveredUntil) pour l'accord renvoyé par l'écran", async () => {

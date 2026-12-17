@@ -270,7 +270,7 @@ export default function NouvelImmeubleePage() {
           description: lot.description ?? undefined,
           status: "VACANT",
         },
-          { acceptEndOfPeriodWarning }), extractedLots.length - i);
+          { acceptEndOfPeriodWarning, seriesRemaining: extractedLots.length - i }), extractedLots.length - i);
         if (lotSeries.refused()) {
           notCreated = extractedLots.length - i;
           break;
@@ -288,7 +288,8 @@ export default function NouvelImmeubleePage() {
       }
       if (lotErrors.length > 0) {
         setError(lotErrors.join("\n"));
-        toast.error(lotErrors.join("\n"), { duration: 15000 });
+        // Une seule ligne (les sauts de ligne ne s'affichent pas dans le toast).
+        toast.error(lotErrors.join(" ; "), { duration: 15000 });
       }
     }
     setIsLoading(false);

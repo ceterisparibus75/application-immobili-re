@@ -70,7 +70,9 @@ describe("webhook Stripe — anomalies du modèle « un abonnement par propriét
     expect(mocks.reportError).toHaveBeenCalledTimes(1);
     expect(String(mocks.reportError.mock.calls[0][1])).toContain("changement de formule hors quota : 2 société(s)");
     // Décision « Support seul » (17/12/2026) : rien dans le journal d'audit du client.
-    expect(mocks.createAuditLog).not.toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ anomalie: expect.anything() }) }));
+    // Aucun appel au journal d'audit, quel qu'il soit (relecture R20, m-8).
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
     expect(mocks.reportError.mock.calls[0][2]).toEqual(expect.objectContaining({ societyId: "A", ownerId: expect.anything() }));
   });
 
@@ -87,7 +89,9 @@ describe("webhook Stripe — anomalies du modèle « un abonnement par propriét
     expect(mocks.reportError).toHaveBeenCalledTimes(1);
     expect(String(mocks.reportError.mock.calls[0][1])).toContain("résiliation annulée");
     expect(String(mocks.reportError.mock.calls[0][1])).not.toContain("second abonnement en cours");
-    expect(mocks.createAuditLog).not.toHaveBeenCalledWith(expect.objectContaining({ details: expect.objectContaining({ anomalie: expect.anything() }) }));
+    // Aucun appel au journal d'audit, quel qu'il soit (relecture R20, m-8).
+    expect(mocks.createAuditLog).not.toHaveBeenCalled();
+    expect(prismaMock.auditLog.create).not.toHaveBeenCalled();
   });
 
   it("résiliation programmée (cancel_at_period_end seul) : fin de période enregistrée comme date de fin, aucune alerte", async () => {

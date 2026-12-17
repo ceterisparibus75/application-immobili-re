@@ -33,7 +33,15 @@ function lotNumberTakenMessage(number: string, existingNumber: string): string {
 export async function createLot(
   societyId: string,
   input: CreateLotInput,
-  options?: { acceptEndOfPeriodWarning?: boolean }
+  options?: {
+    acceptEndOfPeriodWarning?: boolean;
+    /**
+     * Série de créations (immeuble et lots lus par l'IA) : nombre de lots que la série
+     * ajoutera encore, celui-ci compris — l'avertissement de fin de période annonce le
+     * total après la série (relecture R20, m-6). Borné à 1..500, sert au seul texte.
+     */
+    seriesRemaining?: number;
+  }
 ): Promise<ActionResult<{ id: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -44,7 +52,8 @@ export async function createLot(
     const lotCheck = await checkLotLimit(societyId);
     if (!lotCheck.allowed) return { success: false, error: lotCheck.message };
     // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
-    const endWarning = options?.acceptEndOfPeriodWarning ? null : await lotEndOfPeriodWarning(societyId);
+    const seriesAdding = Math.min(500, Math.max(1, Math.trunc(Number(options?.seriesRemaining) || 1)));
+    const endWarning = options?.acceptEndOfPeriodWarning ? null : await lotEndOfPeriodWarning(societyId, seriesAdding);
     if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
 
     const parsed = createLotSchema.safeParse(input);
