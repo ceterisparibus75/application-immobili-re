@@ -579,8 +579,13 @@ export function calledProvisionInvoicesWhere(societyId: string, leaseIds: string
     societyId,
     leaseId: { in: leaseIds },
     status: { notIn: ["BROUILLON" as const, "ANNULEE" as const] },
-    periodStart: { lte: periodEnd },
-    periodEnd: { gte: periodStart },
+    // Bornes élargies d'un jour (A584, 17/12/2026) : un appel du seul 31/12
+    // enregistré à minuit UTC (31/12 01:00 à Paris) tombait après la borne
+    // « 31/12 minuit Paris » (30/12 23:00 UTC) et sortait de l'exercice. Le
+    // calcul au jour civil parisien (`sumCalledProvisions`) écarte ensuite ce
+    // qui ne chevauche pas la période (appel du 01/01 suivant, par exemple).
+    periodStart: { lte: addParisDays(periodEnd, 1) },
+    periodEnd: { gte: addParisDays(periodStart, -1) },
     OR: [
       { invoiceType: "APPEL_LOYER" as const },
       { invoiceType: "AVOIR" as const, creditNoteFor: { invoiceType: "APPEL_LOYER" as const, status: { not: "ANNULEE" as const } } },
@@ -652,11 +657,36 @@ export function sumCalledProvisions(
 /** Statuts de bail retenus : un bail en contentieux occupe toujours le lot. */
 export const REGULARIZATION_LEASE_STATUSES = ["EN_COURS", "RESILIE", "RENOUVELE", "CONTENTIEUX"] as const;
 
+/**
+ * Périmètre des baux du budget et du détail par locataire (A583, 17/12/2026),
+ * aligné sur la régularisation : baux non supprimés, de statut
+ * `REGULARIZATION_LEASE_STATUSES` (contentieux compris), commencés avant la
+ * fin de l'exercice. Un bail portant un décompte FINALISÉ de l'exercice reste
+ * retenu quel que soit son statut actuel : le statut a pu changer depuis la
+ * clôture, le décompte arrêté demeure.
+ */
+export function chargeScopeLeaseWhere(params: {
+  societyId: string;
+  fiscalYear: number;
+  /** Borne exclue : début du jour parisien qui suit la fin de l'exercice. */
+  startBefore: Date;
+}) {
+  return {
+    societyId: params.societyId,
+    deletedAt: null,
+    startDate: { lt: params.startBefore },
+    OR: [
+      { status: { in: [...REGULARIZATION_LEASE_STATUSES] } },
+      { chargeRegularizations: { some: { fiscalYear: params.fiscalYear, isFinalized: true } } },
+    ],
+  };
+}
+
 export type RunBuildingRegularizationResult =
   | { ok: true; created: number; totalBalance: number; warnings: string[] }
   | { ok: false; error: string };
 
-function regularizationChargesQuery(societyId: string, buildingId: string | { in: string[] }, periodStart: Date, periodEnd: Date) {
+export function regularizationChargesQuery(societyId: string, buildingId: string | { in: string[] }, periodStart: Date, periodEnd: Date) {
   return prisma.charge.findMany({
     where: {
       societyId,
@@ -679,10 +709,10 @@ function regularizationChargesQuery(societyId: string, buildingId: string | { in
   });
 }
 
-type RegularizationChargeRow = Awaited<ReturnType<typeof regularizationChargesQuery>>[number];
+export type RegularizationChargeRow = Awaited<ReturnType<typeof regularizationChargesQuery>>[number];
 
 /** Catégories récupérables à clé explicite (compteur, personnalisée) sans clé saisie. */
-function categoriesMissingKey(charges: RegularizationChargeRow[]): string[] {
+export function categoriesMissingKey(charges: RegularizationChargeRow[]): string[] {
   return [
     ...new Set(
       charges

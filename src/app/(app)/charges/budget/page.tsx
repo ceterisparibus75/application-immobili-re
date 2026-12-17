@@ -107,7 +107,15 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
           {/* Totals summary */}
           <div className="grid gap-4 sm:grid-cols-3">
             <StatCard label="Provisions appelées" value={formatCurrency(data.totals.totalProvisions)} detail={`Appels de charges ${year}`} />
-            <StatCard label="Charges récupérables" value={formatCurrency(data.totals.actualCharges)} detail={`Quote-part récupérable ${year}`} />
+            <StatCard
+              label="Charges récupérables"
+              value={formatCurrency(data.totals.actualCharges)}
+              detail={
+                data.totals.theoreticalCharges !== data.totals.actualCharges
+                  ? `Imputables aux locataires ${year} — part théorique ${formatCurrency(data.totals.theoreticalCharges)}`
+                  : `Imputables aux locataires ${year}`
+              }
+            />
             <StatCard
               label="Solde prévisionnel"
               value={`${data.totals.balance >= 0 ? "+" : ""}${formatCurrency(data.totals.balance)}`}
@@ -138,6 +146,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                         <th className="pb-3 text-left font-medium">Immeuble</th>
                         <th className="pb-3 text-right font-medium">Provisions</th>
                         <th className="pb-3 text-right font-medium">Charges récupérables</th>
+                        <th className="pb-3 text-right font-medium">Part théorique</th>
                         <th className="pb-3 text-right font-medium">Solde</th>
                         <th className="pb-3 text-right font-medium">Taux consommé</th>
                         <th className="pb-3" />
@@ -165,9 +174,22 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                                 <ChevronRight className={`h-3.5 w-3.5 text-muted-foreground transition-transform ${isSelected ? "rotate-90" : ""}`} />
                               </Link>
                               <p className="text-xs text-muted-foreground">{row.buildingCity}</p>
+                              {row.warnings.length > 0 && (
+                                <ul className="mt-1 space-y-0.5 text-xs text-warning">
+                                  {row.warnings.map((w) => (
+                                    <li key={w}>{w}</li>
+                                  ))}
+                                </ul>
+                              )}
                             </td>
                             <td className="py-3 text-right tabular-nums">{formatCurrency(row.totalProvisions)}</td>
                             <td className="py-3 text-right tabular-nums">{formatCurrency(row.actualCharges)}</td>
+                            <td
+                              className="py-3 text-right tabular-nums text-muted-foreground"
+                              title="Charges × taux récupérable de la catégorie, tous lots confondus (lots vacants et exclusions compris)"
+                            >
+                              {formatCurrency(row.theoreticalCharges)}
+                            </td>
                             <td className="py-3 text-right tabular-nums">
                               <span className={`flex items-center justify-end gap-1 font-medium ${
                                 isOver ? "text-danger" : isEven ? "text-muted-foreground" : "text-success"
@@ -210,6 +232,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                           <td className="pt-3">Total</td>
                           <td className="pt-3 text-right tabular-nums">{formatCurrency(data.totals.totalProvisions)}</td>
                           <td className="pt-3 text-right tabular-nums">{formatCurrency(data.totals.actualCharges)}</td>
+                          <td className="pt-3 text-right tabular-nums text-muted-foreground">{formatCurrency(data.totals.theoreticalCharges)}</td>
                           <td className="pt-3 text-right tabular-nums">
                             <span className={data.totals.balance < 0 ? "text-danger" : "text-success"}>
                               {data.totals.balance >= 0 ? "+" : ""}{formatCurrency(data.totals.balance)}
@@ -257,8 +280,17 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                       </thead>
                       <tbody className="divide-y">
                         {tenants.map((t) => (
-                          <tr key={t.leaseId} className="hover:bg-muted/30 transition-colors">
-                            <td className="py-2.5 pr-4 font-medium">{t.tenantName}</td>
+                          <tr key={t.rowKey} className="hover:bg-muted/30 transition-colors">
+                            <td className="py-2.5 pr-4">
+                              <span className="font-medium">{t.tenantName}</span>
+                              {(t.sharedLease || t.formerHolder) && (
+                                <p className="text-xs text-muted-foreground">
+                                  {t.sharedLease
+                                    ? `Titulaire ${t.holderDays} jour${t.holderDays > 1 ? "s" : ""} sur l'exercice (bail partagé, part au prorata)`
+                                    : "Titulaire de l'exercice (n'est plus titulaire du bail)"}
+                                </p>
+                              )}
+                            </td>
                             <td className="py-2.5 pr-4 text-muted-foreground">Lot {t.lotNumber}</td>
                             <td className="py-2.5 text-right tabular-nums">{formatCurrency(t.totalProvisions)}</td>
                             <td className="py-2.5 text-right tabular-nums">
