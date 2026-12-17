@@ -172,8 +172,16 @@ function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string
 export function evaluateOverpaymentLines(
   data: OverpaymentEffectData,
   lines: OverpaymentLine[],
-  options: { cumulative: boolean },
+  options: {
+    cumulative: boolean;
+    /**
+     * Statuts retenus en mode cumulé (défaut : DOUBLON et SANS_EFFET). La
+     * confirmation spécifique passe le seul motif confirmé.
+     */
+    accept?: (status: OverpaymentEffectStatus) => boolean;
+  },
 ): Map<string, OverpaymentLineEffect> {
+  const accept = options.accept ?? ((status: OverpaymentEffectStatus) => status === "DOUBLON" || status === "SANS_EFFET");
   const result = new Map<string, OverpaymentLineEffect>();
   const accepted = new Set<string>();
 
@@ -245,8 +253,10 @@ export function evaluateOverpaymentLines(
     const rawAfter = afterCalc.raw;
     const balanceBefore = round2(rawBefore);
     const balanceAfter = round2(rawAfter);
-    const refuse = (status: OverpaymentEffectStatus) =>
+    const refuse = (status: OverpaymentEffectStatus) => {
       result.set(line.id, { status, deletable: false, balanceBefore, balanceAfter });
+      if (options.cumulative && accept(status)) accepted.add(line.id);
+    };
 
     if (!line.transactionId || !before || !after) {
       refuse("VIREMENT_INTROUVABLE");
@@ -275,13 +285,9 @@ export function evaluateOverpaymentLines(
     else if (otherChanged) refuse("AUTRE_LOCATAIRE");
     else if (Math.abs(echo) > EPS) refuse("PAIEMENT_LIE");
     else {
-      result.set(line.id, {
-        status: Math.abs(rawAfter - rawBefore) > EPS ? "DOUBLON" : "SANS_EFFET",
-        deletable: true,
-        balanceBefore,
-        balanceAfter,
-      });
-      if (options.cumulative) accepted.add(line.id);
+      const status = Math.abs(rawAfter - rawBefore) > EPS ? "DOUBLON" : "SANS_EFFET";
+      result.set(line.id, { status, deletable: true, balanceBefore, balanceAfter });
+      if (options.cumulative && accept(status)) accepted.add(line.id);
     }
   }
   return result;

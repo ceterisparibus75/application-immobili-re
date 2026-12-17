@@ -27,6 +27,10 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import {
+  isOverpaymentConfirmable,
+  type OverpaymentConfirmableStatus,
+} from "@/lib/labels/overpayment-effect";
+import {
   evaluateOverpaymentLines,
   loadOverpaymentEffectData,
   type OverpaymentEffectStatus,
@@ -47,7 +51,7 @@ export type OverpaymentAdjustment = {
   balanceBefore: number;
   balanceAfter: number;
   effect: OverpaymentEffectStatus;
-  /** Faux : la suppression ferait perdre un crédit réel (case désactivée). */
+  /** Vrai : supprimable par la sélection ordinaire (doublon ou sans effet). */
   deletable: boolean;
 };
 
@@ -68,6 +72,13 @@ export type OverpaymentGroup = {
   blockedCount: number;
   blockedByReason: Partial<Record<OverpaymentEffectStatus, number>>;
   blockedSample: OverpaymentAdjustment[];
+  /**
+   * Lignes supprimables seulement par confirmation spécifique (« Virement
+   * introuvable », « Paiement manuel lié ») : nombre total par motif et lignes
+   * affichées (limite propre de 5 000 par passage).
+   */
+  confirmableByReason: Partial<Record<OverpaymentConfirmableStatus, number>>;
+  confirmable: OverpaymentAdjustment[];
   /** Lignes supprimables affichées. */
   adjustments: OverpaymentAdjustment[];
 };
@@ -143,6 +154,7 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
     const groups: OverpaymentGroup[] = [];
     const shown = new Map<string, Evaluated>();
     let remaining = DISPLAY_LIMIT;
+    let confirmRemaining = DISPLAY_LIMIT;
 
     for (const t of [...totals].sort((a, b) => a.societyId.localeCompare(b.societyId))) {
       const group: OverpaymentGroup = {
@@ -156,6 +168,8 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
         blockedCount: 0,
         blockedByReason: {},
         blockedSample: [],
+        confirmableByReason: {},
+        confirmable: [],
         adjustments: [],
       };
       groups.push(group);
@@ -203,6 +217,13 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
             shown.set(r.id, { id: r.id, amount, effect });
             group.count += 1;
             group.totalCredited += Math.abs(amount);
+          }
+        } else if (isOverpaymentConfirmable(effect.status)) {
+          group.confirmableByReason[effect.status] = (group.confirmableByReason[effect.status] ?? 0) + 1;
+          if (confirmRemaining > 0) {
+            confirmRemaining -= 1;
+            shown.set(r.id, { id: r.id, amount, effect });
+            group.confirmable.push({ id: r.id } as OverpaymentAdjustment);
           }
         } else {
           group.blockedCount += 1;
@@ -254,6 +275,7 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
     }
     for (const g of groups) {
       g.blockedSample = g.blockedSample.map((x) => byId.get(x.id)).filter((x): x is OverpaymentAdjustment => Boolean(x));
+      g.confirmable = g.confirmable.map((x) => byId.get(x.id)).filter((x): x is OverpaymentAdjustment => Boolean(x));
     }
     for (const r of details) {
       const item = byId.get(r.id);
@@ -284,10 +306,16 @@ export async function listOverpaymentAdjustments(): Promise<ActionResult<Overpay
  *   ligne qui ferait perdre un crédit réel est écartée (`refused`).
  * - A594 : `DELETE … RETURNING` dans la même transaction — le journal et le
  *   compteur sont bâtis sur les lignes réellement supprimées.
+ * - Confirmation spécifique (décision du 17/12/2026) : « Virement introuvable »
+ *   et « Paiement manuel lié » ne sont supprimés que si `options.confirm` vaut
+ *   ce motif ; l'appel ne retient alors QUE les lignes de ce motif (recalculé
+ *   sous verrou), jamais les doublons ordinaires ni un autre motif. « Crédit
+ *   réel » et « Crédit désigné » ne sont jamais supprimés.
  */
 export async function deleteOverpaymentAdjustments(
   societyId: string,
   ids: string[],
+  options: { confirm?: OverpaymentConfirmableStatus } = {},
 ): Promise<ActionResult<{
   deleted: number;
   requested: number;
@@ -299,6 +327,10 @@ export async function deleteOverpaymentAdjustments(
 
     if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || id.length === 0)) {
       return { success: false, error: "Sélection invalide : aucun ajustement n'a été supprimé." };
+    }
+    const confirm = options?.confirm;
+    if (confirm !== undefined && !isOverpaymentConfirmable(confirm)) {
+      return { success: false, error: "Confirmation invalide : aucun ajustement n'a été supprimé." };
     }
     const requestedIds = Array.from(new Set(ids));
     if (requestedIds.length === 0) {
@@ -322,7 +354,7 @@ export async function deleteOverpaymentAdjustments(
 
     const outcome = await prisma.$transaction(async (tx) => {
       const first = await tx.tenantBalanceAdjustment.findMany({ where: candidateWhere, select: candidateSelect });
-      if (first.length === 0) return { deleted: [], refused: {} as Record<string, number> };
+      if (first.length === 0) return { deleted: [], refused: {} as Record<string, number>, reasons: {} as Record<string, number> };
       const txIds = [...new Set(first.map((r) => r.reconciledBankTransactionId!))].sort();
       // Ordre des verrous : virements (triés, comme payment-locks.ts), puis les reprises
       // visées (triées) — une reprise modifiée par une opération en cours (rapprochement,
@@ -345,15 +377,21 @@ export async function deleteOverpaymentAdjustments(
         amount: Number(r.amount),
       }));
       const data = await loadOverpaymentEffectData(societyId, lines, tx);
-      const effects = evaluateOverpaymentLines(data, lines, { cumulative: true });
+      const accept = confirm
+        ? (status: OverpaymentEffectStatus) => status === confirm
+        : (status: OverpaymentEffectStatus) => status === "DOUBLON" || status === "SANS_EFFET";
+      const effects = evaluateOverpaymentLines(data, lines, { cumulative: true, accept });
       const refused: Record<string, number> = {};
+      const reasons: Record<string, number> = {};
       const acceptedIds: string[] = [];
       for (const line of lines) {
         const effect = effects.get(line.id)!;
-        if (effect.deletable) acceptedIds.push(line.id);
-        else refused[effect.status] = (refused[effect.status] ?? 0) + 1;
+        if (accept(effect.status)) {
+          acceptedIds.push(line.id);
+          reasons[effect.status] = (reasons[effect.status] ?? 0) + 1;
+        } else refused[effect.status] = (refused[effect.status] ?? 0) + 1;
       }
-      if (acceptedIds.length === 0) return { deleted: [], refused };
+      if (acceptedIds.length === 0) return { deleted: [], refused, reasons };
       const deleted = await tx.$queryRaw<
         Array<{ id: string; tenantId: string; amount: number; reconciledBankTransactionId: string | null }>
       >(Prisma.sql`
@@ -366,7 +404,7 @@ export async function deleteOverpaymentAdjustments(
           AND "id" = ANY(${acceptedIds}::text[])
         RETURNING "id", "tenantId", "amount", "reconciledBankTransactionId"
       `);
-      return { deleted: deleted ?? [], refused };
+      return { deleted: deleted ?? [], refused, reasons };
     }, { maxWait: 10_000, timeout: 60_000 });
 
     const deleted = outcome.deleted;
@@ -390,6 +428,9 @@ export async function deleteOverpaymentAdjustments(
         requested: requestedIds.length,
         deleted: deleted.length,
         refused: outcome.refused,
+        // Motif de chaque suppression (évalué sous verrou) et confirmation spécifique éventuelle.
+        reasons: outcome.reasons,
+        confirmation: confirm ?? null,
         ids: deleted.map((d) => d.id),
         totalCreditRemoved:
           Math.round(deleted.reduce((s, d) => s + Math.abs(Number(d.amount)), 0) * 100) / 100,

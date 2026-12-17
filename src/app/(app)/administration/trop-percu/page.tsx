@@ -16,6 +16,10 @@ export default async function TropPercuCleanupPage() {
   const displayedRows = groups.reduce((s, g) => s + g.count, 0);
   const deletableRows = groups.reduce((s, g) => s + g.deletableCount, 0);
   const blockedRows = groups.reduce((s, g) => s + g.blockedCount, 0);
+  const confirmableRows = groups.reduce(
+    (s, g) => s + Object.values(g.confirmableByReason).reduce((a, n) => a + (n ?? 0), 0),
+    0,
+  );
   const toItem = (a: (typeof groups)[number]["adjustments"][number]) => ({
     id: a.id,
     tenantId: a.tenantId,
@@ -50,9 +54,10 @@ export default async function TropPercuCleanupPage() {
             virement y figure déjà) ; d&apos;autres portent seules un crédit réel
             (virement partagé entre plusieurs locataires, surplus désigné).
             Chaque ligne indique le solde du locataire avant et après
-            suppression : seules les lignes qui ne font perdre aucun crédit
-            réel peuvent être supprimées, et le contrôle est refait au moment
-            de la suppression. Aucune nouvelle reprise de ce type n&apos;est créée.
+            suppression : les doublons se suppriment directement ; un virement
+            introuvable ou un paiement manuel lié exige une confirmation
+            spécifique qui rappelle le risque ; un crédit réel ou désigné ne se
+            supprime jamais. Le contrôle est refait au moment de la suppression. Aucune nouvelle reprise de ce type n&apos;est créée.
           </p>
         </div>
       </div>
@@ -92,6 +97,7 @@ export default async function TropPercuCleanupPage() {
                 <span className="font-semibold">{formatCurrency(totalCredit)}</span>
                 <p className="mt-1 text-muted-foreground">
                   {deletableRows} supprimable{deletableRows > 1 ? "s" : ""}
+                  {confirmableRows > 0 && `, ${confirmableRows} à supprimer après une confirmation spécifique (virement introuvable, paiement manuel lié)`}
                   {blockedRows > 0 && `, ${blockedRows} non supprimable${blockedRows > 1 ? "s" : ""} (résumées par motif dans chaque société)`}.
                   {displayedRows < deletableRows &&
                     ` ${displayedRows} ligne${displayedRows > 1 ? "s" : ""} supprimable${displayedRows > 1 ? "s" : ""} affichée${displayedRows > 1 ? "s" : ""} (5 000 au plus par passage) : les autres lignes supprimables apparaîtront après suppression des lignes affichées.`}
@@ -112,6 +118,8 @@ export default async function TropPercuCleanupPage() {
               blockedCount={g.blockedCount}
               blockedByReason={g.blockedByReason}
               blockedSample={g.blockedSample.map(toItem)}
+              confirmableByReason={g.confirmableByReason}
+              confirmable={g.confirmable.map(toItem)}
               adjustments={g.adjustments.map(toItem)}
             />
           ))}
