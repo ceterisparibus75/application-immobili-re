@@ -228,7 +228,12 @@ function creationEndOfPeriodWarning(scope: OwnerScope): string | null {
  * null. Société non couverte à la fin : elle passera en lecture seule de toute façon
  * (avertissement donné au rattachement ou à la création), rien de plus ici.
  */
-async function usageEndOfPeriodWarning(societyId: string, kind: "lots" | "users", adding: number): Promise<string | null> {
+async function usageEndOfPeriodWarning(
+  societyId: string,
+  kind: "lots" | "users",
+  adding: number,
+  announcedAdding: number = adding
+): Promise<string | null> {
   const scope = await loadOwnerScopeForSociety(societyId);
   if (!scope || !scope.coverage.coveredIds.has(societyId)) return null;
   const final = simulateFinalState(scope.societies);
@@ -245,12 +250,19 @@ async function usageEndOfPeriodWarning(societyId: string, kind: "lots" | "users"
   const date = formatEndDate(final.firstEnd);
   const name = scope.societies.find((s) => s.id === societyId)?.name ?? "";
   const unit = kind === "lots" ? "lots" : "utilisateurs";
-  return `Au-delà de votre formule après le ${date} : d'ici là, l'abonnement de ${endingNames(scope, final.endingIds)}, dont la résiliation est programmée, s'ajoute au vôtre ; ensuite, la formule ${limits.name} autorise ${max} ${unit} par société et « ${name} » en comptera ${used + adding}. Rien ne sera supprimé, mais aucun ${kind === "lots" ? "lot" : "utilisateur"} ne pourra plus être ajouté après cette date tant que vous ne passez pas à une formule supérieure.`;
+  const total = used + Math.max(adding, announcedAdding);
+  return `Au-delà de votre formule après le ${date} : d'ici là, l'abonnement de ${endingNames(scope, final.endingIds)}, dont la résiliation est programmée, s'ajoute au vôtre ; ensuite, la formule ${limits.name} autorise ${max} ${unit} par société et « ${name} » en comptera ${total}. Rien ne sera supprimé, mais aucun ${kind === "lots" ? "lot" : "utilisateur"} ne pourra plus être ajouté après cette date tant que vous ne passez pas à une formule supérieure.`;
 }
 
-/** Lots : avertissement de fin de période (null si le geste reste dans la formule de l'état final). */
-export async function lotEndOfPeriodWarning(societyId: string, adding = 1): Promise<string | null> {
-  return usageEndOfPeriodWarning(societyId, "lots", adding);
+/**
+ * Lots : avertissement de fin de période (null si le geste reste dans la formule de l'état
+ * final). `adding` : lots créés par ce geste (seuil de la question) ; `announcedAdding` :
+ * lots que la série ajoutera encore, ce geste compris — seulement pour le total annoncé
+ * (décision « Question au dépassement » du 17/12/2026 : la question tombe au lot qui
+ * franchit le plafond, avec le total recalculé à ce moment-là).
+ */
+export async function lotEndOfPeriodWarning(societyId: string, adding = 1, announcedAdding = adding): Promise<string | null> {
+  return usageEndOfPeriodWarning(societyId, "lots", adding, announcedAdding);
 }
 
 /** Utilisateurs : avertissement de fin de période (null si le geste reste dans la formule de l'état final). */
@@ -891,6 +903,16 @@ async function societyUsage(db: ImpactDb, societyId: string): Promise<{ lots: nu
   return { lots: lots ?? 0, users: users ?? 0 };
 }
 
+/**
+ * Usage maximal par société parmi `societyIds` (lots et utilisateurs pris séparément) :
+ * la formule nécessaire doit contenir toutes les sociétés qui deviendraient couvertes,
+ * y compris celles aujourd'hui en lecture seule (relecture R21, m-2).
+ */
+async function maxSocietyUsage(db: ImpactDb, societyIds: string[]): Promise<{ lots: number; users: number }> {
+  const usages = await Promise.all(societyIds.map((id) => societyUsage(db, id)));
+  return usages.reduce((m, u) => ({ lots: Math.max(m.lots, u.lots), users: Math.max(m.users, u.users) }), { lots: 0, users: 0 });
+}
+
 const PLAN_ORDER: PlanId[] = ["STARTER", "PRO", "ENTERPRISE"];
 
 /** Plus petite formule qui couvre `societies` sociétés et contient ces lots et utilisateurs. */
@@ -988,7 +1010,8 @@ export async function computeClaimImpact(userId: string, societyId: string, db?:
     // l'avertissement nomme la formule nécessaire et les plafonds dépassés.
     const planName = PLANS[after.planId].name;
     const usage = await societyUsage(client, societyId);
-    const needed = PLANS[requiredPlan(owned.length + 1, usage)].name;
+    const allUsage = await maxSocietyUsage(client, [...owned.map((o) => o.id), societyId]);
+    const needed = PLANS[requiredPlan(owned.length + 1, allUsage)].name;
     const over = overLimits(after.planId, usage);
     const requirement = over.length > 0
       ? `« ${name} » compte ${over.join(" et ")} : il faut la formule ${needed} pour la rendre modifiable.`
@@ -1025,7 +1048,8 @@ export async function computeClaimImpact(userId: string, societyId: string, db?:
           : ending && coveredAtEnd
             ? `de la formule ${planName} qui s'appliquera à elle après le ${formatEndDate(final.firstEnd)}`
             : `de la formule ${planName} qui s'appliquera à elle`;
-        const needed = PLANS[requiredPlan(ownPlan ? 1 : owned.length + 1, usage)].name;
+        const neededUsage = ownPlan ? usage : await maxSocietyUsage(client, [...owned.map((o) => o.id), societyId]);
+        const needed = PLANS[requiredPlan(ownPlan ? 1 : owned.length + 1, neededUsage)].name;
         return {
           allowed: false,
           covered: false,

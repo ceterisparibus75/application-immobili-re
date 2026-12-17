@@ -820,6 +820,41 @@ describe("état final de la coexistence (relecture R15)", () => {
     expect((await computeClaimImpact("u1", "X")).message).toContain("Pour la rendre modifiable, il faut la formule Pro.");
   });
 
+  it("R21 « Question au dépassement » : 30 lots, série de 30, plafond 50 : question au 21ᵉ lot, total recalculé « en comptera 60 »", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: "u1", createdAt: day(5), ownerAttachedAt: day(9) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "ENTERPRISE", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end() })];
+    const { lotEndOfPeriodWarning } = await import("./plan-limits");
+    const series = 30;
+    let askedAt = -1;
+    let text: string | null = null;
+    for (let i = 0; i < series; i++) {
+      lots = { A: 30 + i }; // lots déjà créés gardés
+      text = await lotEndOfPeriodWarning("A", 1, series - i);
+      if (text) {
+        askedAt = i + 1;
+        break;
+      }
+    }
+    expect(askedAt).toBe(21);
+    expect(text).toContain("la formule Pro autorise 50 lots par société et « SCI A » en comptera 60");
+  });
+
+  it("R21 m-2 : formule nécessaire calculée sur toutes les sociétés, y compris celles en lecture seule (F2)", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "B", name: "SCI B", ownerId: "u1", createdAt: day(2) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "STARTER", "ACTIVE", { stripeSubscriptionId: "sub_A" })];
+    lots = { B: 60 };
+    const impact = await computeClaimImpact("u1", "X");
+    expect(impact).toMatchObject({ allowed: true, covered: false, warning: "readOnly" });
+    expect(impact.message).toContain("Pour la rendre modifiable, il faut la formule Enterprise.");
+  });
+
   it("R20 E3 (« Refuser ») : société seule au-delà de sa propre formule : refus qui nomme sa formule, pas « votre formule »", async () => {
     societies = [{ id: "X", name: "SCI X", ownerId: null, createdAt: day(5) }];
     subs = [sub("X", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_X" })];

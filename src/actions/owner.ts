@@ -562,7 +562,7 @@ export async function claimSociety(
         // Onglet resté sur une version précédente (envoie `acceptReadOnly`, relecture R20
         // m-7) : rechargement demandé, sinon la question reviendrait en boucle.
         if (options && "acceptReadOnly" in options && !options.acceptedWarning) {
-          return "Cette page date d'une version précédente de MyGestia : rechargez-la (bouton « Recharger » du bandeau de nouvelle version, ou rechargement de la page), puis cliquez de nouveau sur « Rattacher ».";
+          return "Cette page date d'une version précédente de MyGestia : rechargez-la, puis cliquez de nouveau sur « Rattacher ».";
         }
         const changed = options?.acceptedWarning ? "La situation a changé depuis votre accord : " : "La situation a changé depuis l'aperçu : ";
         return `${changed}${impact.message} Rien n'a été rattaché : cliquez de nouveau sur « Rattacher » pour voir la nouvelle situation et décider.`;
