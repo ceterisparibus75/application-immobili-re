@@ -17,6 +17,7 @@
  */
 
 import { prisma } from "@/lib/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import { ForbiddenError } from "@/lib/permissions";
@@ -72,6 +73,63 @@ const ORPHAN_DETAIL_LIMIT = 500;
 
 class OrphanAttachError extends Error {}
 
+const CONCURRENT_OPERATION_MESSAGE =
+  "Une autre opération sur les écritures de cette société était en cours : rien n'a été modifié. Recommencez.";
+
+/**
+ * Interblocage (40P01) ou conflit d'écriture signalé par PostgreSQL : la
+ * transaction a été annulée en entier, l'utilisateur peut recommencer
+ * (relecture R17). Prisma le remonte en P2034, ou en P2010 avec le code
+ * PostgreSQL dans `meta`, selon la requête.
+ */
+function isConcurrentOperationError(error: unknown): boolean {
+  if (!(error instanceof Error)) return false;
+  const known = error as Error & { code?: unknown; meta?: { code?: unknown } | null; cause?: unknown };
+  if (known.code === "P2034" || known.code === "40P01") return true;
+  if (known.meta?.code === "40P01") return true;
+  const cause = known.cause as { code?: unknown } | undefined;
+  if (cause?.code === "40P01") return true;
+  return /40P01|deadlock detected/i.test(error.message);
+}
+
+/** Taille des lots de `updateMany` (limite de paramètres d'une requête). */
+const ATTACH_BATCH_SIZE = 5000;
+
+/**
+ * Rattache à l'exercice les orphelines DÉJÀ verrouillées (`ids`), par lots,
+ * en ne touchant que celles encore orphelines et datées dans `range`.
+ */
+async function attachLockedOrphans(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  ids: string[],
+  fiscalYearId: string,
+  range: { gte: Date; lt: Date },
+): Promise<number> {
+  let count = 0;
+  for (let start = 0; start < ids.length; start += ATTACH_BATCH_SIZE) {
+    const batch = ids.slice(start, start + ATTACH_BATCH_SIZE);
+    const updated = await tx.journalEntry.updateMany({
+      where: { societyId, fiscalYearId: null, id: { in: batch }, entryDate: range },
+      data: { fiscalYearId },
+    });
+    count += updated.count;
+  }
+  return count;
+}
+
+/** Plus petite et plus grande date, sans étaler un tableau (aucune limite de taille). */
+function dateBounds(dates: Date[]): { minDate: Date; maxDate: Date } {
+  let min = Infinity;
+  let max = -Infinity;
+  for (const date of dates) {
+    const time = new Date(date).getTime();
+    if (time < min) min = time;
+    if (time > max) max = time;
+  }
+  return { minDate: new Date(min), maxDate: new Date(max) };
+}
+
 /**
  * Liste les orphelines groupées par société. Un ADMIN_SOCIETE ne voit que sa
  * société ; un SUPER_ADMIN voit toutes celles où il a au moins un accès.
@@ -118,16 +176,36 @@ export async function listOrphanJournalEntries(): Promise<ActionResult<OrphanGro
     });
     const nameById = new Map(societies.map((society) => [society.id, society.name]));
 
+    // Détail : une seule requête, au plus ORPHAN_DETAIL_LIMIT écritures par
+    // société (les plus anciennes), quel que soit le nombre de sociétés.
+    const detailRows = (await prisma.$queryRaw<Array<OrphanEntry & { societyId: string }>>`
+      SELECT "id", "societyId", "entryDate", "journalType"::text AS "journalType", "piece", "label"
+      FROM (
+        SELECT "id", "societyId", "entryDate", "journalType", "piece", "label",
+          ROW_NUMBER() OVER (PARTITION BY "societyId" ORDER BY "entryDate", "id") AS "rank"
+        FROM "JournalEntry"
+        WHERE "fiscalYearId" IS NULL
+          AND "societyId" IN (${Prisma.join(withOrphans.map((row) => row.societyId))})
+      ) AS ranked
+      WHERE "rank" <= ${ORPHAN_DETAIL_LIMIT}
+      ORDER BY "societyId", "entryDate", "id"`) ?? [];
+    const detailBySociety = new Map<string, OrphanEntry[]>();
+    for (const detail of detailRows) {
+      const list = detailBySociety.get(detail.societyId) ?? [];
+      list.push({
+        id: detail.id,
+        entryDate: new Date(detail.entryDate),
+        journalType: detail.journalType,
+        piece: detail.piece,
+        label: detail.label,
+      });
+      detailBySociety.set(detail.societyId, list);
+    }
+
     const groups: OrphanGroup[] = [];
     for (const row of withOrphans) {
       const minDate = row._min.entryDate as Date;
       const maxDate = row._max.entryDate as Date;
-      const entries = await prisma.journalEntry.findMany({
-        where: { fiscalYearId: null, societyId: row.societyId },
-        select: { id: true, entryDate: true, journalType: true, piece: true, label: true },
-        orderBy: [{ entryDate: "asc" }, { id: "asc" }],
-        take: ORPHAN_DETAIL_LIMIT,
-      });
       const covering = coveringFiscalYearBounds(minDate, maxDate);
       groups.push({
         societyId: row.societyId,
@@ -138,13 +216,7 @@ export async function listOrphanJournalEntries(): Promise<ActionResult<OrphanGro
         coveringYear: covering.year,
         coveringStartDate: covering.startDate,
         coveringEndDate: covering.endDate,
-        entries: entries.map((entry) => ({
-          id: entry.id,
-          entryDate: entry.entryDate,
-          journalType: entry.journalType,
-          piece: entry.piece,
-          label: entry.label,
-        })),
+        entries: detailBySociety.get(row.societyId) ?? [],
       });
     }
 
@@ -185,12 +257,24 @@ export async function attachOrphansToFiscalYear(
     // dans la transaction ; seules les orphelines DATÉES dans l'exercice y
     // sont rattachées (ensemble unique des écritures d'un exercice, A3) — avant,
     // toutes les orphelines l'étaient, quelle que soit leur date.
+    // Relecture R17 : même ordre de verrous que la création d'un exercice
+    // couvrant — société (FOR NO KEY UPDATE), exercice (FOR SHARE), puis les
+    // orphelines visées par un seul FOR UPDATE trié par id. Le `updateMany`
+    // non trié verrouillait les lignes dans l'ordre de l'index et
+    // interbloquait (40P01) avec « Créer et rattacher ».
+    const range = fiscalYearDateRange(fy);
     const result = await prisma.$transaction(async (tx) => {
+      await lockSocietyFiscalYears(tx, societyId);
       if ((await lockFiscalYearForWrite(tx, fy.id)) === true) return null;
-      return tx.journalEntry.updateMany({
-        where: { societyId, fiscalYearId: null, entryDate: fiscalYearDateRange(fy) },
-        data: { fiscalYearId },
-      });
+      const orphans = (await tx.$queryRaw<{ id: string }[]>`
+        SELECT "id" FROM "JournalEntry"
+        WHERE "societyId" = ${societyId} AND "fiscalYearId" IS NULL
+          AND "entryDate" >= ${range.gte} AND "entryDate" < ${range.lt}
+        ORDER BY "id"
+        FOR UPDATE`) ?? [];
+      if (orphans.length === 0) return { count: 0 };
+      const count = await attachLockedOrphans(tx, societyId, orphans.map((orphan) => orphan.id), fiscalYearId, range);
+      return { count };
     });
     if (!result) {
       return { success: false, error: "Impossible de rattacher à un exercice clos. Choisissez un exercice ouvert." };
@@ -222,6 +306,7 @@ export async function attachOrphansToFiscalYear(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (isConcurrentOperationError(error)) return { success: false, error: CONCURRENT_OPERATION_MESSAGE };
     console.error("[attachOrphansToFiscalYear]", error);
     return { success: false, error: "Erreur lors du rattachement" };
   }
@@ -284,9 +369,7 @@ export async function createCoveringFiscalYearAndAttach(
       if (!orphans || orphans.length === 0) {
         return { error: "Aucune orpheline à rattacher pour cette société" } as const;
       }
-      const times = orphans.map((orphan) => new Date(orphan.entryDate).getTime());
-      const minDate = new Date(Math.min(...times));
-      const maxDate = new Date(Math.max(...times));
+      const { minDate, maxDate } = dateBounds(orphans.map((orphan) => orphan.entryDate));
       if (
         orphans.length !== perimeter.count ||
         minDate.getTime() !== perimeter.minTime ||
@@ -323,17 +406,14 @@ export async function createCoveringFiscalYearAndAttach(
         data: { societyId, year, startDate, endDate },
       });
       const ids = orphans.map((orphan) => orphan.id);
-      const updated = await tx.journalEntry.updateMany({
-        where: { societyId, fiscalYearId: null, id: { in: ids }, entryDate: fiscalYearDateRange(fy) },
-        data: { fiscalYearId: fy.id },
-      });
-      if (updated.count !== ids.length) {
+      const updated = await attachLockedOrphans(tx, societyId, ids, fy.id, fiscalYearDateRange(fy));
+      if (updated !== ids.length) {
         // Impossible sous verrou, sauf incohérence : on annule tout.
         throw new OrphanAttachError(
-          `Rattachement incomplet (${updated.count} sur ${ids.length}) : rien n'a été modifié.`
+          `Rattachement incomplet (${updated} sur ${ids.length}) : rien n'a été modifié.`
         );
       }
-      return { fy, year, startDate, endDate, updated: updated.count };
+      return { fy, year, startDate, endDate, updated };
     });
     if ("error" in result) return { success: false, error: result.error };
 
@@ -359,6 +439,7 @@ export async function createCoveringFiscalYearAndAttach(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof OrphanAttachError) return { success: false, error: error.message };
+    if (isConcurrentOperationError(error)) return { success: false, error: CONCURRENT_OPERATION_MESSAGE };
     console.error("[createCoveringFiscalYearAndAttach]", error);
     return { success: false, error: "Erreur lors de la création de l'exercice couvrant" };
   }

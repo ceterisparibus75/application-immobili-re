@@ -97,8 +97,9 @@ describe("detectAccountAnomalies", () => {
       _sum: { debit: 1200, credit: 1000 },
     } as never);
     prismaMock.journalEntryLine.count.mockResolvedValue(0 as never);
-    prismaMock.journalEntry.findMany.mockResolvedValue([
-      { id: "e1", piece: "F1", entryDate: new Date("2026-02-01"), lines: [{ debit: 1200, credit: 0 }, { debit: 0, credit: 1000 }] },
+    prismaMock.journalEntry.findMany.mockResolvedValue([] as never);
+    prismaMock.$queryRaw.mockResolvedValue([
+      { accountId: ACCOUNT_ID, id: "e1", piece: "F1", entryDate: new Date("2026-02-01T10:00:00Z"), gapCents: 20000 },
     ] as never);
 
     const result = await detectAccountAnomalies(SOCIETY_ID, ACCOUNT_ID, FISCAL_YEAR_ID);

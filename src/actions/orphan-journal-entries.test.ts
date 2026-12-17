@@ -33,8 +33,11 @@ describe("attachOrphansToFiscalYear", () => {
     expect(where.fiscalYearId).toBeNull();
     expect(where.entryDate.gte).toBeInstanceOf(Date);
     expect(where.entryDate.lt).toBeInstanceOf(Date);
-    const sql = (prismaMock.$queryRaw.mock.calls[0][0] as unknown as string[]).join("?");
-    expect(sql).toMatch(/FOR SHARE/);
+    const sqls = prismaMock.$queryRaw.mock.calls.map((call) => (call[0] as unknown as string[]).join("?"));
+    // Relecture R17 : société, puis exercice (FOR SHARE), puis orphelines triées.
+    expect(sqls[0]).toMatch(/FROM "Society"[\s\S]*FOR NO KEY UPDATE/);
+    expect(sqls[1]).toMatch(/FROM "FiscalYear"[\s\S]*FOR SHARE/);
+    expect(sqls[2]).toMatch(/FROM "JournalEntry"[\s\S]*ORDER BY "id"[\s\S]*FOR UPDATE/);
   });
 
   it("exercice clôturé entre-temps (relu sous verrou) : refus, rien n'est rattaché", async () => {
