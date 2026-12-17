@@ -784,7 +784,8 @@ describe("generate-drafts — audit A516 à A520", () => {
     prefs.refused.add("u1");
     await run(2026, 12, 17);
     expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
-    expect(leases[0]!.rentCallNoticeKey).toMatch(/^attente:2026-12-17\|/);
+    // Personne ne peut recevoir : en attente SANS jour d'échec (aucune borne ne court, R17).
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^attente:\|sans-appel:/);
   });
 
   it("R14-3 (I-2) — dernière pièce en juin et appel futur annulé (mars 2027) : juillet à novembre rattrapés, rien de doublé", async () => {
@@ -933,7 +934,9 @@ describe("generate-drafts — audit A516 à A520", () => {
     expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
     prefs.refused.clear();
     await run(2027, 1, 2);
-    expect(sentTo()).toEqual([["gestion@example.org", 4, 1, 0]]);
+    // Brouillons non retenus quand personne ne peut recevoir (R14 I-1, R17) : signalement seul.
+    expect(sentTo()).toEqual([["gestion@example.org", 0, 1, 0]]);
+    expect(gapsSent()).toEqual([["sans-appel", "2026-01-01", "2026-09-30"]]);
   });
 
   it("R16 (option a) — seul destinataire au compte désactivé le 31/12 : signalement reçu par le gestionnaire ajouté ensuite", async () => {
@@ -943,7 +946,7 @@ describe("generate-drafts — audit A516 à A520", () => {
     expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
     managers({ id: "u2", email: "nouveau@example.org", digest: false });
     await run(2027, 1, 1);
-    expect(sentTo()).toEqual([["nouveau@example.org", 4, 1, 0]]);
+    expect(sentTo()).toEqual([["nouveau@example.org", 0, 1, 0]]);
     expect(gapsSent()).toEqual([["sans-appel", "2026-01-01", "2026-09-30"]]);
   });
 
@@ -952,9 +955,11 @@ describe("generate-drafts — audit A516 à A520", () => {
     sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
     for (let day = 10; day <= 17; day++) await run(2026, 11, day);
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8); // du 10 au 17/11
-    await run(2026, 11, 18);
+    const abandon = await run(2026, 11, 18);
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8); // abandon le 18/11
     expect(leases[0]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
+    // Relecture R17 : l'abandon figure aussi dans les erreurs du passage.
+    expect(abandon.errors.some((e: string) => e.includes("Bail lease-1") && e.includes("abandonné après 7 jours"))).toBe(true);
     expect(errorSpy.mock.calls.some((c) => String(c[0]).includes("signalement-abandonne"))).toBe(true);
     await run(2026, 11, 19);
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
@@ -969,11 +974,13 @@ describe("generate-drafts — audit A516 à A520", () => {
     sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
     for (let day = 18; day <= 24; day++) await run(2026, 12, day);
     expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(7);
+    // Relecture R17 : abandonnée après l'échec réel du 25/12 (8 jours Paris après la suppression).
     const last = await run(2026, 12, 25);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
     expect(last.errors.some((e: string) => e.includes("abandonné après 7 jours"))).toBe(true);
     expect(deletions[0]!.noticeSentAt).toBeInstanceOf(Date);
     await run(2026, 12, 26);
-    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(7);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
   });
 
   it("R16 — clé d'idempotence par société, jour, contenu et destinataire : stable le même jour, différente le lendemain", async () => {
@@ -1003,6 +1010,138 @@ describe("generate-drafts — audit A516 à A520", () => {
     );
     await run(2026, 11, 10);
     expect(sentTo().map((x) => x[0]).sort()).toEqual(["deux@example.org", "un@example.org"]);
+  });
+
+  // ── Relecture R17 (17/12/2026) ─────────────────────────────────────────────
+
+  const validateAll = () => { for (const i of created()) i.status = "VALIDEE"; };
+
+  it("R17 (S1) — brouillons tous validés après l'échec du 31/12 : le 01/01 le signalement « sans appel » repart quand même, puis plus rien", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 12, 31);
+    validateAll();
+    sendDraftsReadyEmail.mockClear();
+    await run(2027, 1, 1);
+    expect(sentTo()).toEqual([["gestion@example.org", 0, 1, 0]]);
+    expect(gapsSent()).toEqual([["sans-appel", "2026-01-01", "2026-09-30"]]);
+    expect(leases[0]!.rentCallNoticeKey ?? null).toBeNull(); // reçu, plus rien à signaler
+    sendDraftsReadyEmail.mockClear();
+    await run(2027, 1, 2);
+    await run(2027, 1, 3);
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+  });
+
+  it("R17 (S1b) — un seul brouillon validé sur quatre : le 01/01 les trois autres et le signalement partent ensemble", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 12, 31);
+    created()[0]!.status = "VALIDEE";
+    sendDraftsReadyEmail.mockClear();
+    await run(2027, 1, 1);
+    expect(sentTo()).toEqual([["gestion@example.org", 3, 1, 0]]);
+    expect(gapsSent()).toEqual([["sans-appel", "2026-01-01", "2026-09-30"]]);
+  });
+
+  it("R17 (S2) — un brouillon supprimé après l'échec du 31/12 : le 01/01 « À vérifier » ET « sans appel » partent", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 12, 31);
+    deleteAutoDraft("2026-10-01", new Date(2026, 11, 31, 15));
+    sendDraftsReadyEmail.mockClear();
+    await run(2027, 1, 1);
+    expect(sentTo()).toEqual([["gestion@example.org", 3, 1, 1]]);
+    expect(gapsSent()).toEqual([["sans-appel", "2026-01-01", "2026-09-30"]]);
+  });
+
+  it("R17 (S1, échecs prolongés) — brouillons validés et envois toujours refusés : clé lue renvoyée 8 jours, puis abandon tracé, jamais remise à NULL sans trace", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    await run(2026, 12, 31);
+    validateAll();
+    for (let day = 1; day <= 7; day++) {
+      await run(2027, 1, day);
+      expect(leases[0]!.rentCallNoticeKey).toMatch(/^attente:2026-12-31\|sans-appel:/);
+    }
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+    const abandon = await run(2027, 1, 8);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+    expect(abandon.errors.some((e: string) => e.includes("abandonné après 7 jours"))).toBe(true);
+    expect(errorSpy.mock.calls.some((c) => String(c[0]).includes("signalement-abandonne"))).toBe(true);
+  });
+
+  it("R17 (S10) — personne ne peut recevoir pendant 10 jours (semestriel, sans brouillon) : aucune erreur, aucun abandon, envoi le jour où le refus est levé", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    prefs.refused.add("u1");
+    for (let day = 10; day <= 19; day++) {
+      const body = await run(2026, 11, day);
+      expect(body.errors).toEqual([]);
+    }
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+    expect(errorSpy.mock.calls.some((c) => String(c[0]).includes("signalement-abandonne"))).toBe(false);
+    prefs.refused.clear();
+    await run(2026, 11, 20);
+    expect(sentTo()).toEqual([["gestion@example.org", 0, 1, 0]]);
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
+  });
+
+  it("R17 (S7) — personne ne peut recevoir pendant 14 jours avec brouillons : aucune erreur du passage, issue réussie", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    prefs.refused.add("u1");
+    for (let day = 1; day <= 14; day++) {
+      const body = await run(2027, 1, day);
+      expect(body.errors).toEqual([]);
+    }
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+    expect(errorSpy).not.toHaveBeenCalled();
+  });
+
+  it("R17 — personne ne pouvait recevoir, puis vrais échecs : la borne de 7 jours court depuis le premier échec réel", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    prefs.refused.add("u1");
+    for (let day = 1; day <= 5; day++) await run(2026, 11, day);
+    prefs.refused.clear();
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    for (let day = 6; day <= 13; day++) await run(2026, 11, day);
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^attente:2026-11-06\|/);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+    await run(2026, 11, 14);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
+  });
+
+  it("R17 — suppression « À vérifier » : personne ne peut recevoir pendant 10 jours, jamais abandonnée, reçue quand le refus est levé", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    await run(2026, 12, 17);
+    deleteAutoDraft("2027-01-01", new Date(2026, 11, 17, 15));
+    prefs.refused.add("u1");
+    sendDraftsReadyEmail.mockClear();
+    for (let day = 18; day <= 27; day++) {
+      const body = await run(2026, 12, day);
+      expect(body.errors).toEqual([]);
+    }
+    expect(deletions[0]!.noticeSentAt ?? null).toBeNull();
+    prefs.refused.clear();
+    await run(2026, 12, 28);
+    expect(deletedSent(0)).toEqual([["2027-01-01", "2027-01-31", "2026-12-17"]]);
+  });
+
+  it("R17 — brouillons : même borne en jours Paris que les signalements (8 essais, quelle que soit l'heure du passage)", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    // Passages tardifs : créé le 17/12 à 23 h 30, essais jusqu'au 24/12 à 23 h 45 (une borne en
+    // millisecondes abandonnait dès le 24/12, après 7 essais seulement).
+    const late = async (day: number) => {
+      vi.setSystemTime(new Date(2026, 11, day, 23, day === 17 ? 30 : 45));
+      return (await GET(new Request("http://localhost/api/cron/generate-drafts", { headers: { authorization: "Bearer cron-secret" } }) as never)).json();
+    };
+    for (let day = 17; day <= 24; day++) await late(day);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+    const abandon = await run(2026, 12, 25);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(8);
+    expect(abandon.errors.some((e: string) => e.includes("abandonné après 7 jours"))).toBe(true);
   });
 
   it("Garde du filtre simulé : `not` sous ses différentes formes", () => {
