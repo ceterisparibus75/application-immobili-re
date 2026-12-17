@@ -286,7 +286,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                               {(t.sharedLease || t.formerHolder) && (
                                 <p className="text-xs text-muted-foreground">
                                   {t.sharedLease
-                                    ? `Titulaire ${t.holderDays} jour${t.holderDays > 1 ? "s" : ""} sur l'exercice (bail partagé, part au prorata)`
+                                    ? `Titulaire ${t.holderDays} jour${t.holderDays > 1 ? "s" : ""} sur l'exercice (bail partagé)`
                                     : "Titulaire de l'exercice (n'est plus titulaire du bail)"}
                                 </p>
                               )}
@@ -334,6 +334,11 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                         ))}
                       </tbody>
                     </table>
+                    {tenants.some((t) => t.sharedLease) && (
+                      <p className="mt-3 text-xs text-muted-foreground">
+                        Bail partagé : charges réparties au prorata des jours de chaque titulaire, provisions réellement appelées à chacun ; le solde par titulaire peut donc différer de sa part dans la facture de régularisation, qui répartit le solde au prorata des jours.
+                      </p>
+                    )}
                     {tenants.some((t) => t.multiBuilding) && (
                       <p className="mt-3 text-xs text-muted-foreground">
                         Bail sur plusieurs immeubles : le solde du détail est celui du décompte, tous immeubles confondus (positif = complément dû par le locataire), alors que le solde du budget compare les provisions aux charges de cet immeuble seul ; les deux ne se recoupent donc pas.

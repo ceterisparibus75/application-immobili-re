@@ -38,6 +38,8 @@ FAILED_CANDIDATES=(
   # échec (ex. lock_timeout de 5 s dépassé) est sûr.
   "20261216120000_rattrapage_scripts_sql"
   "20261216130000_comptabilite_fec_ligne_figee"
+  # Historique des budgets de copropriété (17/12/2026) : idempotente.
+  "20261217080000_historique_budgets_copro"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do

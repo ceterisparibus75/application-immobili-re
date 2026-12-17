@@ -35,7 +35,7 @@ export default function CoproprietePage() {
         </HelpStep>
         <HelpStep number={4} title="Configurez le budget prévisionnel">
           <p>Définissez le budget annuel de la copropriété par catégorie de charges (entretien, ascenseur, gardiennage, assurance, etc.). Les appels de fonds sont calculés au prorata des tantièmes.</p>
-          <p>Un budget s'approuve une seule fois, depuis l'état brouillon ou soumis : une nouvelle demande d'approbation d'un budget déjà approuvé est refusée et l'assemblée et la date de la décision initiale sont conservées.</p>
+          <p>Chaque décision sur un budget — soumission au vote, approbation, rejet — est conservée avec sa date, l'assemblée concernée et son auteur ; l'historique s'affiche sous le budget, sur la fiche de la copropriété. Un budget approuvé l'est une fois pour toutes : une nouvelle demande d'approbation est refusée et l'assemblée et la date de la décision initiale sont conservées. Un budget rejeté peut être approuvé par une assemblée tenue après celle qui l'a rejeté ; le rejet reste dans l'historique. Exemple : budget 2027 rejeté par l'AG du 15 mars, puis approuvé par l'AG du 20 juin — l'historique affiche les deux décisions.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>

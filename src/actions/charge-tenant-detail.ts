@@ -7,12 +7,12 @@ import { ForbiddenError } from "@/lib/permissions";
 import { calendarYearDateRange, parisMidnight } from "@/lib/accounting-dates";
 import {
   chargeScopeLeaseWhere,
-  fetchCalledProvisionsByLease,
+  fetchCalledProvisionsByHolder,
   leaseOccupancyInPeriod,
   regularizationChargesForBuilding,
   roundMoney,
 } from "@/actions/charge-shared";
-import { holdersForPeriod, splitAmountByHolders } from "@/lib/lease-state-at";
+import { holdersForPeriod, splitAmountByHolders, tenantAt } from "@/lib/lease-state-at";
 import { holderNameOf, regularizationHolderShares } from "@/lib/regularization-holders";
 
 export type TenantChargeRow = {
@@ -62,6 +62,22 @@ export type TenantChargeRow = {
  *    facturation de la régularisation (`regularizationHolderShares`).
  * Bornes en jours civils Europe/Paris (`calendarYearDateRange`).
  */
+/**
+ * Répartit `total` (au centime) proportionnellement à `weights` ; poids tous
+ * nuls → proportionnellement à `fallback` (jours). Le dernier reçoit le reste.
+ */
+function allocateLike(total: number, weights: number[], fallback: number[]): number[] {
+  const base = weights.some((w) => w > 0) ? weights : fallback;
+  const sum = base.reduce((s, w) => s + w, 0);
+  if (sum <= 0) return base.map((_, i) => (i === base.length - 1 ? total : 0));
+  let allocated = 0;
+  return base.map((w, i) => {
+    const value = i === base.length - 1 ? roundMoney(total - allocated) : roundMoney((total * w) / sum);
+    allocated = roundMoney(allocated + value);
+    return value;
+  });
+}
+
 export async function getTenantChargeDetail(
   societyId: string,
   buildingId: string,
@@ -125,25 +141,11 @@ export async function getTenantChargeDetail(
       .map((lease) => ({ lease, occupancy: leaseOccupancyInPeriod(lease, periodStart, periodEnd) }))
       .filter(({ lease, occupancy }) => occupancy !== null || regByLease.has(lease.id));
 
-    const called = await fetchCalledProvisionsByLease(
-      societyId,
-      visible
-        .filter(({ lease, occupancy }) => occupancy !== null && !regByLease.get(lease.id)?.isFinalized)
-        .map(({ lease, occupancy }) => ({
-          id: lease.id,
-          provisionLabels: (lease.chargeProvisions ?? []).map((p) => p.label),
-          occupancy: occupancy!,
-        })),
-      periodStart,
-      periodEnd
-    );
-
-    const rows: TenantChargeRow[] = visible.flatMap(({ lease, occupancy }) => {
+    // Titulaires de l'exercice, au prorata de leurs jours ; `balanceShares`
+    // = solde du décompte réparti comme à sa facturation (A89).
+    const prepared = visible.map(({ lease, occupancy }) => {
       const reg = regByLease.get(lease.id);
       const holderLease = { ...lease, tenantHistories: lease.tenantHistories ?? [] };
-
-      // Titulaires de l'exercice, au prorata de leurs jours ; `balanceShares`
-      // = solde du décompte réparti comme à sa facturation.
       const balanceShares = reg
         ? regularizationHolderShares({
             balance: reg.balance,
@@ -161,10 +163,56 @@ export async function getTenantChargeDetail(
       const holders = segments.length > 0
         ? segments
         : [{ tenantId: lease.tenantId, start: periodStart, end: periodEnd, days: 1 }];
+      return { lease, occupancy, reg, holderLease, holders };
+    });
+
+    // Provisions réellement appelées, au total et par titulaire (appel
+    // rattaché au titulaire à qui il a été adressé).
+    const called = await fetchCalledProvisionsByHolder(
+      societyId,
+      prepared
+        .filter(({ occupancy, reg, holders }) => occupancy !== null && (!reg?.isFinalized || new Set(holders.map((h) => h.tenantId)).size > 1))
+        .map(({ lease, occupancy, holderLease, holders }) => {
+          const holderIds = new Set(holders.map((h) => h.tenantId));
+          return {
+            id: lease.id,
+            provisionLabels: (lease.chargeProvisions ?? []).map((p) => p.label),
+            occupancy: occupancy!,
+            holderOf: (invoice: { tenantId: string; periodStart: Date | null }) => {
+              if (holderIds.has(invoice.tenantId)) return invoice.tenantId;
+              const atStart = tenantAt(holderLease, invoice.periodStart ?? occupancy!.start);
+              return holderIds.has(atStart) ? atStart : holders[0]!.tenantId;
+            },
+          };
+        }),
+      periodStart,
+      periodEnd
+    );
+
+    const rows: TenantChargeRow[] = prepared.flatMap(({ lease, reg, holderLease, holders }) => {
       const split = (amount: number) => splitAmountByHolders(amount, holders);
+      const calledOf = called.get(lease.id);
 
       let parts: Array<{ tenantId: string; days: number; provisions: number; charges: number; balance: number }>;
-      if (reg?.isFinalized) {
+      const shared = new Set(holders.map((h) => h.tenantId)).size > 1;
+      if (shared) {
+        // Bail partagé (décision du 17/12/2026, « provisions réelles ») :
+        // charges au prorata des jours, provisions réellement appelées à
+        // chaque titulaire sur sa période. Décompte finalisé : son total de
+        // provisions, réparti selon les appels réels de chacun. Le solde par
+        // titulaire (charges − provisions) ne suit donc plus la facture de
+        // régularisation, qui répartit le solde aux jours.
+        const charges = split(reg ? roundMoney(reg.totalCharges) : 0);
+        const real = charges.map((c) => calledOf?.byTenant.get(c.tenantId) ?? 0);
+        const provisions = reg?.isFinalized ? allocateLike(roundMoney(reg.totalProvisions), real, charges.map((c) => c.days)) : real.map(roundMoney);
+        parts = charges.map((c, i) => ({
+          tenantId: c.tenantId,
+          days: c.days,
+          charges: reg ? c.amount : 0,
+          provisions: provisions[i] ?? 0,
+          balance: reg ? roundMoney(c.amount - (provisions[i] ?? 0)) : 0,
+        }));
+      } else if (reg?.isFinalized) {
         const charges = split(roundMoney(reg.totalCharges));
         const balances = split(roundMoney(reg.balance));
         parts = charges.map((c, i) => {
@@ -172,7 +220,7 @@ export async function getTenantChargeDetail(
           return { tenantId: c.tenantId, days: c.days, charges: c.amount, balance, provisions: roundMoney(c.amount - balance) };
         });
       } else {
-        const provisions = split(called.get(lease.id) ?? 0);
+        const provisions = split(calledOf?.total ?? 0);
         const charges = split(reg ? roundMoney(reg.totalCharges) : 0);
         parts = provisions.map((p, i) => {
           const chargesPart = reg ? (charges[i]?.amount ?? 0) : 0;
