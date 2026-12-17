@@ -117,12 +117,33 @@ export function classifyEnvelopeReadError(error: unknown): EnvelopeReadErrorKind
 }
 
 /**
+ * Codes d'erreur réseau (cause de `fetch`) tenus pour une panne de DocuSign
+ * (relecture R18 : codes réseau seulement, jamais un code de fichier comme
+ * `ENOENT` ou `EACCES`).
+ */
+const NETWORK_ERROR_CODES = new Set([
+  "ECONNRESET",
+  "ECONNREFUSED",
+  "ECONNABORTED",
+  "ETIMEDOUT",
+  "ENOTFOUND",
+  "EAI_AGAIN",
+  "EPIPE",
+  "EHOSTUNREACH",
+  "EHOSTDOWN",
+  "ENETUNREACH",
+  "ENETDOWN",
+  "ENETRESET",
+]);
+
+/**
  * Panne de DocuSign au sens strict (relecture R17) : erreur du client DocuSign
  * classée « générale » (configuration, authentification, 408, 429, 5xx, 404
- * sans code) ou erreur réseau de `fetch` (`TypeError` « fetch failed »,
- * cause portant un code système, délai dépassé ou appel interrompu). Une
- * erreur de programmation (`TypeError` quelconque) ou de la base n'en est
- * pas une : elle n'est jamais annoncée comme « DocuSign ne répond pas ».
+ * sans code, réponse illisible) ou erreur réseau de `fetch` (`TypeError`
+ * « fetch failed », cause portant un code réseau, délai dépassé ou appel
+ * interrompu). Une erreur de programmation (`TypeError` quelconque) ou de la
+ * base n'en est pas une : elle n'est jamais annoncée comme une panne de
+ * DocuSign.
  */
 export function isDocuSignUnavailableError(error: unknown): boolean {
   if (!error || typeof error !== "object") return false;
@@ -133,7 +154,32 @@ export function isDocuSignUnavailableError(error: unknown): boolean {
   if (name === "AbortError" || name === "TimeoutError") return true;
   if (name === "TypeError" && message === "fetch failed") return true;
   if (cause && typeof cause === "object" && typeof (cause as { code?: unknown }).code === "string") {
-    return /^(E[A-Z]+|UND_ERR_[A-Z_]+)$/.test((cause as { code: string }).code);
+    const code = (cause as { code: string }).code;
+    return NETWORK_ERROR_CODES.has(code) || /^UND_ERR_[A-Z_]+$/.test(code);
   }
   return false;
+}
+
+/**
+ * Décision « Deux libellés » : DocuSign refuse l'accès de l'application
+ * (configuration absente ou illisible, jeton refusé en 4xx, 401 ou 403 de
+ * l'API) — par opposition à une panne où DocuSign ne répond pas. Le blocage
+ * du renvoi est le même ; seul le texte change.
+ */
+export function isDocuSignAccessRefused(error: unknown): boolean {
+  if (!error || typeof error !== "object") return false;
+  const { name, status } = error as { name?: unknown; status?: unknown };
+  if (name === "DocuSignConfigError") return true;
+  if (name === "DocuSignAuthError") {
+    return typeof status === "number" && status >= 400 && status < 500 && status !== 408 && status !== 429;
+  }
+  return name === "DocuSignApiError" && (status === 401 || status === 403);
+}
+
+export const DOCUSIGN_UNAVAILABLE_LABEL = "DocuSign ne répond pas";
+export const DOCUSIGN_ACCESS_REFUSED_LABEL = "DocuSign refuse l'accès de l'application : contactez le support";
+
+/** Libellé visible d'une panne générale selon sa nature (décision « Deux libellés »). */
+export function docuSignOutageLabel(error: unknown): string {
+  return isDocuSignAccessRefused(error) ? DOCUSIGN_ACCESS_REFUSED_LABEL : DOCUSIGN_UNAVAILABLE_LABEL;
 }

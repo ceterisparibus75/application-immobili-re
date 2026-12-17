@@ -917,3 +917,80 @@ describe("Relecture R17 : famine, réservation et erreurs hors DocuSign", () => 
     expect(isDocuSignUnavailableError(null)).toBe(false);
   });
 });
+
+describe("Décision « Deux libellés » et relecture R18", () => {
+  const ACCESS = /DocuSign refuse l'accès de l'application : contactez le support/;
+  const blockedNotices = () => vi.mocked(notifyRecipientsOnce).mock.calls.filter(([arg]) => arg.title === "Envoi en signature bloqué");
+  const blockedReports = () => vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.envoi-incertain.bloque");
+  const uncertain = (extra: Row = {}) => ({
+    id: "r0", societyId: "s", status: "FAILED", sendError: "x", documentName: "Bail.pdf", leaseId: "b", documentId: "b",
+    signerName: "Ancien", updatedAt: ago(30), createdAt: ago(31), envelopeId: "env-r0", statusCheckFailures: 0,
+    statusCheckNextAt: null, statusUnavailableSince: null, blockedNoticeSentAt: null, ...extra,
+  });
+
+  it("refus d'authentification prolongé : avis « DocuSign refuse l'accès de l'application », même blocage", async () => {
+    const { DocuSignAuthError } = await import("@/lib/docusign-errors");
+    store.rows.push(uncertain({ statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw new DocuSignAuthError("DocuSign OAuth error 400: consent_required", 400);
+    });
+    await retryPendingSignatureWork(now);
+    expect(blockedNotices()).toHaveLength(1);
+    const message = blockedNotices()[0][0].message;
+    expect(message).toMatch(ACCESS);
+    expect(message).not.toMatch(/ne répond pas/);
+    expect(blockedReports()[0][2]).toMatchObject({ nature: "acces_refuse" });
+    expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: "env-r0" });
+  });
+
+  it("panne prolongée : avis « DocuSign ne répond pas »", async () => {
+    store.rows.push(uncertain({ statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw new DocuSignApiError("DocuSign API GET -> 503: x", 503);
+    });
+    await retryPendingSignatureWork(now);
+    expect(blockedNotices()[0][0].message).toMatch(/DocuSign ne répond pas\./);
+    expect(blockedReports()[0][2]).toMatchObject({ nature: "sans_reponse" });
+  });
+
+  it("configuration illisible : le renvoi reste bloqué et le bouton disent que DocuSign refuse l'accès", async () => {
+    const { DocuSignConfigError } = await import("@/lib/docusign-errors");
+    store.rows.push(uncertain());
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw new DocuSignConfigError("Clé privée DocuSign illisible");
+    });
+    const result = await send();
+    expect(result.data?.alreadyPending).toBe(true);
+    expect(result.data?.message).toMatch(ACCESS);
+    expect(provider.createEnvelope).not.toHaveBeenCalled();
+    const sync = await syncSignatureStatus("s", "r0");
+    expect(sync.success).toBe(false);
+    expect(sync.error).toMatch(ACCESS);
+    expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: "env-r0" });
+  });
+
+  it("réponse illisible à la recherche d'un envoi sans enveloppe : panne générale, comme à la relecture", async () => {
+    store.rows.push(uncertain({ status: "CREATING", envelopeId: null, sendError: null, createdAt: ago(1) }));
+    orderedFindMany();
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => {
+      throw new DocuSignApiError("DocuSign API GET /envelopes -> 200: réponse illisible", 200, "<html>Portail</html>");
+    });
+    const summary = await retryPendingSignatureWork(now);
+    expect(summary.statusUnavailable).toBe(1);
+    expect((store.rows[0].statusUnavailableSince as Date).getTime()).toBe(now.getTime());
+    expect(vi.mocked(reportError).mock.calls.some(([label]) => label === "signature.reprise.rattachement")).toBe(false);
+  });
+
+  it("seuls les codes réseau comptent comme panne (jamais ENOENT ni EACCES)", async () => {
+    const { isDocuSignUnavailableError } = await import("@/lib/docusign-errors");
+    const withCode = (code: string) => Object.assign(new Error("x"), { cause: { code } });
+    for (const code of ["ECONNRESET", "ETIMEDOUT", "ECONNREFUSED", "ENOTFOUND", "EAI_AGAIN", "UND_ERR_SOCKET"]) {
+      expect(isDocuSignUnavailableError(withCode(code))).toBe(true);
+    }
+    for (const code of ["ENOENT", "EACCES", "EISDIR", "EMFILE"]) {
+      expect(isDocuSignUnavailableError(withCode(code))).toBe(false);
+    }
+  });
+});
