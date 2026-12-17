@@ -34,6 +34,20 @@ export default function ContactPage() {
           </p>
         </div>
 
+        <div className="mb-10 rounded-2xl border border-primary/20 bg-primary/5 p-6">
+          <h2 className="text-lg font-semibold text-foreground mb-2">
+            Réservez votre démonstration
+          </h2>
+          <p className="text-sm text-muted-foreground leading-relaxed mb-4">
+            20 minutes avec Cindy Tilin, du lundi au vendredi de 9h à 18h, pour découvrir MyGestia sur votre cas : sociétés, baux, comptabilité et reporting consolidé.
+          </p>
+          <Button asChild className="rounded-xl h-11 px-6">
+            <a href="https://calendly.com/contact-mygestia/demo-mygestia" target="_blank" rel="noopener noreferrer">
+              Choisir un créneau
+            </a>
+          </Button>
+        </div>
+
         {state.error && (
           <div className="mb-6 rounded-xl bg-destructive/8 border border-destructive/20 p-4 text-sm text-destructive">
             {state.error}
