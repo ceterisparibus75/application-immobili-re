@@ -152,7 +152,7 @@ export default function CloturePage() {
             <div className="space-y-1">
               <p className="font-medium">À-nouveaux non générés : le journal des à-nouveaux contient déjà des écritures</p>
               <p className="text-muted-foreground">
-                Pour régénérer les à-nouveaux, supprimez les brouillons et contre-passez les écritures validées dans le journal « À nouveaux » (mêmes comptes, montants inversés, avec l’expert-comptable), puis relancez la génération : elle est acceptée dès que ces écritures s’annulent compte par compte. Une contre-passation passée dans un autre journal ne compte pas. Pour garder la reprise existante, ne faites rien : les états annuels la comparent aux soldes de clôture.
+                Pour régénérer les à-nouveaux, supprimez les brouillons, puis ramenez à zéro dans le journal « À nouveaux » le solde de chaque compte indiqué dans le message (avec l’expert-comptable), et relancez la génération : elle est acceptée dès que le solde de chaque compte y est nul. Une écriture passée dans un autre journal ne compte pas. Pour garder la reprise existante, ne faites rien : les états annuels la comparent aux soldes de clôture.
               </p>
               <ul className="list-inside list-disc">
                 {openingConflict.entries.map((entry) => (
