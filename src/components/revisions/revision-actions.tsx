@@ -31,6 +31,7 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import {
   markRevisionNotified,
+  previewRevisionDatedDemand,
   recalculateRevision,
   rejectRevision,
   renounceRevision,
@@ -38,9 +39,9 @@ import {
   sendRevisionNotification,
   validateRevision,
 } from "@/actions/rent-revision";
-import type { AcceptedRevisionSend } from "@/actions/rent-revision-mutations";
+import type { AcceptedRevisionSend, DatedDemandPreview } from "@/actions/rent-revision-mutations";
 import { getRevisionInvoiceImpact, type RevisionInvoiceImpact } from "@/actions/revision-invoice-impact";
-import { formatDate } from "@/lib/utils";
+import { formatCurrency, formatDate } from "@/lib/utils";
 import { PROOF_TO_VERIFY_MESSAGE } from "@/lib/email-delivery-proof-to-verify";
 import { RevisionInvoiceImpactDialog, changedImpactItems } from "./revision-invoice-impact-dialog";
 
@@ -95,8 +96,13 @@ export type RevisionActionTarget = {
   notificationFileUrl: string | null;
   /** Envoi accepté non reflété par la révision (calculé côté serveur depuis les preuves d'envoi) */
   notificationRecordPending?: boolean;
-  /** Validée, effet passé sans demande enregistrée (habitation, triennale) : alerte, courriel informatif */
+  /**
+   * Validée, effet passé sans demande enregistrée : alerte. Habitation : l'envoi vaut nouvelle
+   * demande datée (décision B du 17/12/2026) ; triennale : courriel informatif.
+   */
   effectWithoutDemand?: boolean;
+  /** Dernier envoi accepté par la messagerie : « Renvoyer » (décision A du 17/12/2026) */
+  lastAcceptedSendAt?: Date | string | null;
   /** Envoi à l'issue incertaine (preuve sans confirmation de la messagerie) */
   notificationUncertain?: { since: Date | string; toVerify: boolean } | null;
   /** Date d'effet (messages de l'alerte) */
@@ -145,17 +151,35 @@ export function RevisionActions({
   // Identifiants de l'envoi accepté (preuve absente ou non marquée) rendus par l'action d'envoi.
   const [acceptedSend, setAcceptedSend] = useState<AcceptedRevisionSend | null>(null);
   const showResume = recordPending || Boolean(revision.notificationRecordPending);
+  // Décision B du 17/12/2026 : calcul de la nouvelle demande datée, montré avant l'envoi.
+  const [datedPreview, setDatedPreview] = useState<
+    { loading: true } | { loading: false; data?: DatedDemandPreview; error?: string } | null
+  >(null);
 
   const isPending = revision.status === "PROPOSEE";
   const isValidated = revision.status === "VALIDEE";
   const isClosed = !isPending && !isValidated;
   const isTriennial = revision.regime === "REVISION_TRIENNALE";
+  const isDatedDemand = Boolean(revision.effectWithoutDemand) && revision.regime === "LOI_1989";
+  // Décision A du 17/12/2026 : un envoi déjà accepté n'est renvoyé que par « Renvoyer ».
+  const alreadySent = Boolean(revision.notifiedAt || revision.lastAcceptedSendAt);
   const btn = size === "xs" ? "h-7 text-xs" : "text-xs";
 
   function openDialog(kind: DialogKind) {
     setReason("");
     setNotifiedDate(todayInputValue());
     setDialog(kind);
+    if (kind === "notify" && isDatedDemand) void loadDatedPreview();
+  }
+
+  async function loadDatedPreview() {
+    setDatedPreview({ loading: true });
+    const result = await previewRevisionDatedDemand(societyId, revision.id);
+    setDatedPreview(
+      result.success && result.data
+        ? { loading: false, data: result.data }
+        : { loading: false, error: result.error ?? "Calcul de la nouvelle demande impossible" },
+    );
   }
 
   async function showImpact(onlyIfChanged: boolean): Promise<boolean> {
@@ -235,7 +259,7 @@ export function RevisionActions({
 
   async function handleNotify() {
     setBusy("notify");
-    const result = await sendRevisionNotification(societyId, revision.id);
+    const result = await sendRevisionNotification(societyId, revision.id, { resend: alreadySent });
     setBusy(null);
     if (result.success) {
       if (result.data?.recordPending || result.data?.warning) {
@@ -304,12 +328,21 @@ export function RevisionActions({
       {revision.effectWithoutDemand && (
         <p className="mb-2 flex items-start gap-1.5 rounded-md border border-warning-border bg-warning-soft/50 p-2 text-xs text-warning">
           <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
-          <span>
-            Révision appliquée depuis le {effectLabel} sans demande enregistrée au locataire : le loyer révisé n&apos;est
-            dû qu&apos;à compter de la demande. À régler à la main : si une demande a été faite au plus tard le{" "}
-            {effectLabel}, enregistrez-la avec « Marquer notifiée » ; sinon, régularisez la révision et les appels de
-            loyer concernés. Un courriel envoyé maintenant reste informatif.
-          </span>
+          {isDatedDemand ? (
+            <span>
+              Révision appliquée depuis le {effectLabel} sans demande enregistrée au locataire : le loyer révisé n&apos;est
+              dû qu&apos;à compter de la demande. Si une demande a été faite au plus tard le {effectLabel}, enregistrez-la
+              avec « Marquer notifiée ». Sinon, « Nouvelle demande » envoie une demande datée du jour : la révision
+              prendra effet à cette date.
+            </span>
+          ) : (
+            <span>
+              Révision appliquée depuis le {effectLabel} sans demande enregistrée au locataire : le loyer révisé n&apos;est
+              dû qu&apos;à compter de la demande. À régler à la main : si une demande a été faite au plus tard le{" "}
+              {effectLabel}, enregistrez-la avec « Marquer notifiée » ; sinon, régularisez la révision et les appels de
+              loyer concernés. Un courriel envoyé maintenant reste informatif.
+            </span>
+          )}
         </p>
       )}
       {revision.notificationUncertain && (
@@ -362,7 +395,7 @@ export function RevisionActions({
         {!revision.isStale && (
           <Button variant="outline" size="sm" className={btn} onClick={() => openDialog("notify")} disabled={busy !== null}>
             <Mail className="mr-1 h-3.5 w-3.5" />
-            {revision.notifiedAt ? "Renvoyer" : "Notifier"}
+            {alreadySent ? "Renvoyer" : isDatedDemand ? "Nouvelle demande" : "Notifier"}
           </Button>
         )}
         <Button variant="ghost" size="sm" className={btn} onClick={() => openDialog("mark")} disabled={busy !== null}>
@@ -477,7 +510,9 @@ export function RevisionActions({
           {dialog === "notify" && (
             <>
               <DialogHeader>
-                <DialogTitle>{revision.notifiedAt ? "Renvoyer la notification" : "Notifier le locataire"}</DialogTitle>
+                <DialogTitle>
+                  {alreadySent ? "Renvoyer la notification" : isDatedDemand ? "Nouvelle demande datée" : "Notifier le locataire"}
+                </DialogTitle>
                 <DialogDescription>
                   Un email est envoyé au locataire avec le courrier de révision en PDF, et une preuve d&apos;envoi est
                   conservée. Si la messagerie refuse le courriel, rien n&apos;est envoyé ni enregistré et le message
@@ -490,12 +525,41 @@ export function RevisionActions({
                       : ""}
                 </DialogDescription>
               </DialogHeader>
-              {revision.effectWithoutDemand && (
+              {revision.effectWithoutDemand && !isDatedDemand && (
                 <p className="rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                   Courriel informatif : cette révision a pris effet le {effectLabel} sans demande enregistrée. Ce
                   courriel ne vaudra pas demande : il ne fixe ni date de demande ni preuve de demande. L&apos;écart
                   reste signalé sur la révision et se règle à la main.
                 </p>
+              )}
+              {isDatedDemand && (
+                <div className="space-y-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
+                  <p>
+                    Nouvelle demande datée : cette révision a pris effet le {effectLabel} sans demande enregistrée. Le
+                    courriel vaudra demande de révision, datée du jour de l&apos;envoi, et la révision prendra effet à
+                    cette date (art. 17-1, I de la loi du 6 juillet 1989). Les appels de loyer émis avant la demande ne
+                    sont pas régularisés ; ceux de la période qui suit seront signalés « à régulariser », sans
+                    correction automatique.
+                  </p>
+                  {datedPreview?.loading && (
+                    <p className="flex items-center gap-1.5">{spinner} Calcul de la nouvelle demande…</p>
+                  )}
+                  {datedPreview && !datedPreview.loading && datedPreview.error && (
+                    <p className="font-medium text-destructive">{datedPreview.error}</p>
+                  )}
+                  {datedPreview && !datedPreview.loading && datedPreview.data && (
+                    <dl className="grid grid-cols-2 gap-x-3 gap-y-1 text-foreground">
+                      <dt className="text-muted-foreground">Loyer avant révision (HT)</dt>
+                      <dd className="text-right">{formatCurrency(datedPreview.data.previousRentHT)}</dd>
+                      <dt className="text-muted-foreground">Loyer révisé (HT)</dt>
+                      <dd className="text-right font-semibold">{formatCurrency(datedPreview.data.newRentHT)}</dd>
+                      <dt className="text-muted-foreground">Date d&apos;effet actuelle</dt>
+                      <dd className="text-right">{formatDate(datedPreview.data.previousEffectiveDate)}</dd>
+                      <dt className="text-muted-foreground">Nouvelle date d&apos;effet</dt>
+                      <dd className="text-right font-semibold">{formatDate(datedPreview.data.effectiveDate)}</dd>
+                    </dl>
+                  )}
+                </div>
               )}
               {isTriennial && (
                 <p className="rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
@@ -507,7 +571,10 @@ export function RevisionActions({
               )}
               <DialogFooter className="gap-2 sm:gap-0">
                 <Button variant="outline" onClick={() => setDialog(null)}>Annuler</Button>
-                <Button onClick={handleNotify} disabled={busy !== null}>
+                <Button
+                  onClick={handleNotify}
+                  disabled={busy !== null || (isDatedDemand && !(datedPreview && !datedPreview.loading && datedPreview.data))}
+                >
                   {busy === "notify" ? spinner : <Mail className="mr-1 h-4 w-4" />}
                   Envoyer
                 </Button>

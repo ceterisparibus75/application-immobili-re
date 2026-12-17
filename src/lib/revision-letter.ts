@@ -77,10 +77,12 @@ export interface RevisionLetterData {
   triennialInformation?: boolean;
   /**
    * Habitation : révision validée dont l'effet est passé sans demande enregistrée
-   * (décision « Courriel informatif ») — aucune date passée ni régularisation annoncée
-   * (relecture R14, art. 17-1, I de la loi du 6 juillet 1989).
+   * (décision B « Nouvelle demande datée » du 17/12/2026). Le courrier vaut demande, datée
+   * du jour du courrier, et la révision prend effet à cette date (`effectiveDate` = jour du
+   * courrier) : aucune date passée ni régularisation annoncée (art. 17-1, I de la loi du
+   * 6 juillet 1989).
    */
-  effectWithoutDemand?: boolean;
+  datedDemand?: boolean;
   /**
    * Triennale, version « Demande » produite à la date d'effet ou après, sans demande
    * enregistrée : l'effet est la date de la demande, encore inconnue (relecture R14,
@@ -95,10 +97,15 @@ export const TRIENNIAL_INFORMATION_EFFECT =
   "Le nouveau loyer sera dû à compter de la demande formée par lettre recommandée avec demande d'avis de réception ou par acte extrajudiciaire (art. R. 145-20 du Code de commerce).";
 export const TRIENNIAL_INFORMATION_EFFECT_ROW = "À compter de la demande formelle";
 
-/** Habitation, courriel informatif après l'effet sans demande (relecture R14) : phrase neutre, sans date passée. */
-export const INFORMATIVE_HABITATION_EFFECT =
-  "Ce courrier vous est adressé à titre d'information : il ne vaut pas demande de révision. La révision du loyer prend effet à compter de sa demande (art. 17-1, I de la loi du 6 juillet 1989).";
-export const INFORMATIVE_HABITATION_EFFECT_ROW = "À compter de la demande";
+export const DATED_DEMAND_TITLE = "Demande de révision de votre loyer";
+
+/** Habitation, nouvelle demande datée (décision B du 17/12/2026) : effet à la date de la présente demande. */
+export function datedDemandEffectRow(effectiveDate: Date): string {
+  return `${fmtDateFr(effectiveDate)} (date de la présente demande)`;
+}
+export function datedDemandEffectSentence(effectiveDate: Date): string {
+  return `En application de l'article 17-1, I de la loi du 6 juillet 1989, la révision prend effet à compter de la présente demande, soit le ${fmtDateFr(effectiveDate)}. Le nouveau loyer sera repris sur les appels de loyer correspondants.`;
+}
 
 /** Triennale, demande produite à la date d'effet ou après (relecture R14). */
 export const TRIENNIAL_DEMAND_EFFECT_ROW =
@@ -114,8 +121,8 @@ export function revisionLetterEffect(data: RevisionLetterData): { row: string; s
   if (data.regime === "REVISION_TRIENNALE" && data.effectOnDemandDate) {
     return { row: TRIENNIAL_DEMAND_EFFECT_ROW, sentence: TRIENNIAL_DEMAND_EFFECT };
   }
-  if (data.effectWithoutDemand) {
-    return { row: INFORMATIVE_HABITATION_EFFECT_ROW, sentence: INFORMATIVE_HABITATION_EFFECT };
+  if (data.regime === "LOI_1989" && data.datedDemand) {
+    return { row: datedDemandEffectRow(data.effectiveDate), sentence: datedDemandEffectSentence(data.effectiveDate) };
   }
   return { row: fmtDateFr(data.effectiveDate), sentence: revisionEffectSentence(data.effectiveDate, data.letterDate) };
 }
@@ -274,13 +281,17 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
     ? TRIENNIAL_INFORMATION_TITLE
     : isTriennial
       ? "Demande de révision triennale du loyer"
-      : "Révision de votre loyer";
+      : data.regime === "LOI_1989" && data.datedDemand
+        ? DATED_DEMAND_TITLE
+        : "Révision de votre loyer";
   const subject = `${title} — ${data.propertyLabel}`;
 
   const intro = isInformation
     ? `Nous vous informons de la révision du loyer que nous entendons demander pour le local situé ${data.propertyLabel}, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
     : isTriennial
     ? `Par la présente, nous vous notifions notre demande de révision du loyer du bail portant sur le local situé ${data.propertyLabel}, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : data.regime === "LOI_1989" && data.datedDemand
+      ? `Par la présente, nous vous demandons la révision annuelle du loyer du logement situé ${data.propertyLabel}${data.scheduledDate ? `, prévue par votre bail à l'échéance du ${fmtDateFr(data.scheduledDate)}` : ""}, en application de votre bail et de l'article 17-1 de la loi du 6 juillet 1989.`
     : data.regime === "LOI_1989"
       ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous vous informons de la révision annuelle du loyer du logement situé ${data.propertyLabel}.`
       : `Conformément à la clause d'indexation de votre bail, nous vous informons de la révision du loyer du local situé ${data.propertyLabel}.`;

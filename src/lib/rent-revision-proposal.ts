@@ -1339,10 +1339,11 @@ export function notificationAfterEffectError(input: {
 
 /**
  * Révision VALIDÉE en habitation ou en triennale, date d'effet passée, sans aucune demande
- * enregistrée (décision « Courriel informatif » du 16/12/2026). L'effet ne pouvant précéder
- * la demande (art. 17-1, I de la loi du 6 juillet 1989 ; art. R. 145-20 du Code de
- * commerce), cet écart est signalé sur la révision et se règle à la main ; un courriel
- * envoyé dans cette situation est informatif (il ne fixe ni date ni preuve de demande).
+ * enregistrée. L'effet ne pouvant précéder la demande (art. 17-1, I de la loi du 6 juillet
+ * 1989 ; art. R. 145-20 du Code de commerce), cet écart est signalé sur la révision.
+ * Habitation : l'envoi par l'application vaut nouvelle demande datée et déplace l'effet à sa
+ * date (décision B du 17/12/2026, `isDatedDemandCase`) ; triennale : courriel informatif
+ * (décision du 16/12/2026), l'écart se règle à la main.
  * Même seuil que `notificationAfterEffectError` : effet strictement antérieur au jour donné.
  */
 export function isEffectWithoutDemand(

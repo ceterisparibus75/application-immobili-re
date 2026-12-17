@@ -70,6 +70,24 @@ describe("buildRevisionNotificationEmail (M8)", () => {
     expect(html).not.toContain("régularisation");
   });
 
+  it("habitation, nouvelle demande datée (décision B du 17/12/2026) : titre « Demande », effet à la date de la demande", () => {
+    const { subject, html } = buildRevisionNotificationEmail({
+      ...base, regime: "LOI_1989", indexType: "IRL", effectiveDate: "10/09/2026", effectiveDateValue: d(2026, 9, 10),
+      now: d(2026, 9, 10),
+      datedDemand: true,
+      effectOverride: {
+        row: "10/09/2026 (date de la présente demande)",
+        sentence: "En application de l'article 17-1, I de la loi du 6 juillet 1989, la révision prend effet à compter de la présente demande, soit le 10/09/2026.",
+      },
+    });
+    expect(subject).toContain("Demande de révision de votre loyer");
+    expect(html).toContain("nous vous demandons la révision annuelle");
+    expect(html).toContain("10/09/2026 (date de la présente demande)");
+    expect(html).not.toContain("à titre d'information");
+    expect(html).not.toContain("régularisation");
+    expect(html).not.toContain("applicable depuis");
+  });
+
   it("échelle mobile > +25 % : mention L145-39", () => {
     const { html } = buildRevisionNotificationEmail({
       ...base,

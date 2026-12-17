@@ -14,6 +14,8 @@ import { isEffectWithoutDemand, resolveIndexationRegime } from "@/lib/rent-revis
 import { isProofToVerify } from "@/lib/email-delivery-proof-to-verify";
 import { getLeaseListIndexationStatus, type LeaseIndexationListStatus } from "@/lib/revision-list-status";
 import {
+  REVISION_SEND_RESERVATION_SUBJECT,
+  lastAcceptedRevisionSendAt,
   RECORD_CANDIDATE_STATUSES,
   computeRevisionRecordGap,
   hasRevisionRecordGap,
@@ -85,6 +87,8 @@ export type SocietyRevisionItem = {
    * prestataire) : `toVerify` passé 24 h sans confirmation (relecture R14), sinon en attente.
    */
   notificationUncertain: { since: Date; toVerify: boolean } | null;
+  /** Dernier envoi accepté par la messagerie : bouton « Renvoyer » (décision A du 17/12/2026). */
+  lastAcceptedSendAt: Date | null;
   validatedAt: Date | null;
   validatedByName: string | null;
   rejectedAt: Date | null;
@@ -179,13 +183,15 @@ export async function getSocietyRevisions(
             providerMessageId: true,
             attachmentStoragePath: true,
             evidence: true,
+            subject: true,
           },
         })
       : [];
     const now = new Date();
     const proofsByRevision = new Map<string, RevisionProofForRecord[]>();
-    for (const { entityId, ...proof } of proofRows) {
-      if (!entityId) continue;
+    // Réservations jamais complétées (décision A du 17/12/2026) : aucun courriel n'est parti.
+    for (const { entityId, subject, ...proof } of proofRows) {
+      if (!entityId || subject === REVISION_SEND_RESERVATION_SUBJECT) continue;
       const list = proofsByRevision.get(entityId) ?? [];
       list.push(proof);
       proofsByRevision.set(entityId, list);
@@ -251,6 +257,7 @@ export async function getSocietyRevisions(
             now,
           ),
           notificationUncertain: uncertainOf(proofsByRevision.get(r.id) ?? [], now),
+          lastAcceptedSendAt: lastAcceptedRevisionSendAt(proofsByRevision.get(r.id) ?? []),
           validatedAt: r.validatedAt,
           validatedByName: r.validatedBy ? (userName.get(r.validatedBy) ?? null) : null,
           rejectedAt: r.rejectedAt,
