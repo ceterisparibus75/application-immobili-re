@@ -250,6 +250,27 @@ describe("recordLeaseNotice", () => {
     )
   })
 
+  it("sous-location (art. 8) : congé sans préavis calculé, journal sans « 0 mois »", async () => {
+    const { createAuditLog } = await import("@/lib/audit")
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    prismaMock.lease.findFirst.mockResolvedValue({
+      id: LEASE_ID, tenantId: "tenant-1", leaseType: "SOUS_LOCATION", status: "EN_COURS", isFurnished: true,
+      startDate: d("2026-01-01"), endDate: d("2027-07-01"), durationMonths: 18, exitDate: null,
+      society: { naturalPersonLessor: true },
+    } as never)
+    prismaMock.legalEvent.create.mockResolvedValue({ id: "evt-2" } as never)
+    const r = await recordLeaseNotice("society-1", { leaseId: LEASE_ID, givenBy: "LOCATAIRE", noticeDate: "2026-03-10" })
+    expect(r.success).toBe(true)
+    expect(r.data?.exitDate).toBeNull()
+    const event = prismaMock.legalEvent.create.mock.calls.at(-1)![0] as { data: { description: string; dueDate: Date | null } }
+    expect(event.data.dueDate).toBeNull()
+    expect(event.data.description).toContain("Préavis : délais prévus au contrat de sous-location (art. 8 de la loi du 6 juillet 1989).")
+    expect(event.data.description).not.toContain("0 mois")
+    const details = (vi.mocked(createAuditLog).mock.calls.at(-1)![0] as { details: Record<string, unknown> }).details
+    expect(details.noticeMonths).toBeNull()
+    expect(details.contractual).toBe(true)
+  })
+
   it("exige le motif du préavis réduit", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
     const r = await recordLeaseNotice("society-1", { leaseId: LEASE_ID, givenBy: "LOCATAIRE", noticeDate: "2026-03-10", reducedNotice: true })

@@ -528,7 +528,7 @@ export default function ModifierBailPage() {
                 </select>
               </div>
               {leaseAsksFurnished(leaseTypeValue) && (
-                <IsFurnishedField value={isFurnished} onChange={setIsFurnished} />
+                <IsFurnishedField value={isFurnished} onChange={setIsFurnished} leaseType={leaseTypeValue} />
               )}
               <div className="space-y-2">
                 <Label htmlFor="status">Statut *</Label>

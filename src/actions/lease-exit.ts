@@ -145,7 +145,9 @@ export async function recordLeaseNotice(
         leaseId: lease.id,
         givenBy: data.givenBy,
         noticeDate: data.noticeDate,
-        noticeMonths: notice.rule.months,
+        // Sous-location (art. 8) : délais du contrat, aucun préavis calculé.
+        noticeMonths: notice.rule.contractual ? null : notice.rule.months,
+        contractual: notice.rule.contractual === true,
         exitDate: notice.exitDate?.toISOString() ?? null,
       },
     });

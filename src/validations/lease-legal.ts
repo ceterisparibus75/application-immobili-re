@@ -1,6 +1,6 @@
 import { getDefaultDepositMonths, type LeaseType } from "@/validations/lease";
 import { defaultNaturalPersonLessor, NATURAL_PERSON_LESSOR_LABEL, unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
-import { IS_FURNISHED_LABEL, IS_FURNISHED_MISSING_WARNING } from "@/lib/lease-furnished";
+import { IS_FURNISHED_LABEL, IS_FURNISHED_MISSING_WARNING, SUBLEASE_ESTIMATE_NOTE } from "@/lib/lease-furnished";
 
 /**
  * Contrôles légaux d'un bail selon son type (B10).
@@ -219,16 +219,19 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     }
     warnings.push(`Colocation : ${IS_FURNISHED_MISSING_WARNING} (case « ${IS_FURNISHED_LABEL} » du bail).`);
   } else if (type === "SOUS_LOCATION") {
-    // Sous-location : la case suit la même répartition, en avertissement seulement — le
-    // contrat de sous-location dépend aussi du bail principal, que l'application ignore.
+    // Sous-location : la case suit la même répartition, en avertissement seulement et
+    // présentée comme une estimation (décision du 17/12/2026, « Estimation signalée ») :
+    // l'art. 8 écarte les art. 10 et 25-7 du contrat de sous-location.
     if (input.isFurnished === true) {
-      if (duration < 12) warnings.push("Sous-location d'un logement meublé : une durée d'au moins un an est attendue (art. 25-7 de la loi du 6 juillet 1989).");
+      if (duration < 12) {
+        warnings.push(`Sous-location d'un logement meublé : durée inférieure à un an, durée de référence des meublés (art. 25-7) — ${SUBLEASE_ESTIMATE_NOTE}.`);
+      }
     } else if (input.isFurnished === false) {
-      // Qualité du bailleur inconnue : durée la plus prudente (6 ans), relecture R13.
-      const minimum = unfurnishedLeaseTermMonths(input.landlordNaturalPerson === true);
-      if (duration < minimum) {
+      // Qualité du bailleur inconnue : référence la plus longue (6 ans), relecture R13.
+      const reference = unfurnishedLeaseTermMonths(input.landlordNaturalPerson === true);
+      if (duration < reference) {
         warnings.push(
-          `Sous-location d'un logement vide : une durée d'au moins ${minimum / 12} ans est attendue (art. 10 de la loi du 6 juillet 1989).`,
+          `Sous-location d'un logement vide : durée inférieure à ${reference / 12} ans, durée de référence des logements vides (art. 10) — ${SUBLEASE_ESTIMATE_NOTE}.`,
         );
       }
     } else {

@@ -59,3 +59,13 @@ export function showFurnishedMissingBanner(
 ): boolean {
   return term.isRunning && isFurnishedMissing(lease.leaseType, lease.isFurnished);
 }
+
+/**
+ * Sous-location (décision du 17/12/2026, « Estimation signalée ») : le terme reconduit
+ * et les durées de référence (art. 10 et 25-7) restent calculés selon la case, mais
+ * présentés comme une estimation — « Les autres dispositions de la présente loi ne
+ * sont pas applicables au contrat de sous-location » (art. 8, dernière phrase). Jamais
+ * « minimum légal » ni obligation.
+ */
+export const SUBLEASE_ESTIMATE_NOTE =
+  "estimation, à vérifier selon le contrat de sous-location (l'art. 8 de la loi de 1989 écarte les art. 10 et 25-7)";

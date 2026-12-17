@@ -592,7 +592,7 @@ export default function BailRapidePage() {
                 </select>
               </div>
               {leaseAsksFurnished(leaseType) && (
-                <IsFurnishedField value={isFurnished} onChange={setIsFurnished} />
+                <IsFurnishedField value={isFurnished} onChange={setIsFurnished} leaseType={leaseType} />
               )}
               <div className="space-y-2">
                 <Label htmlFor="destination">Destination des locaux</Label>

@@ -48,17 +48,36 @@ export const RENEWAL_REMINDER_DAYS = 15;
 /** Délai par défaut (mois) quand la loi ne fixe pas de préavis. */
 const DEFAULT_NOTICE_MONTHS = 6;
 
+/**
+ * Délai de prudence d'une règle sans délai légal (relecture R16, 17/12/2026) : la
+ * notification annonce « Délai de prudence retenu : N mois avant le terme (vérifiez
+ * les délais <contrat>) », sans « Congé du bailleur » ni « Préavis du locataire », et
+ * le rappel porte un titre neutre.
+ */
+export type PrudenceNotice = {
+  /** Complément de « vérifiez les délais … » (ex. « du contrat de sous-location »). */
+  contract: string;
+  /** Titre du rappel. */
+  reminderTitle: string;
+};
+
 /** Délais imposés (bailleur, locataire), prioritaires sur `getNoticeRule`. */
-const NOTICE_OVERRIDES: Record<string, { landlord: number; tenant: number; basis: string }> = {
+const NOTICE_OVERRIDES: Record<string, { landlord: number; tenant: number; basis: string; prudence?: PrudenceNotice }> = {
   RURAL: { landlord: 18, tenant: 18, basis: "art. L411-47 du code rural et de la pêche maritime" },
   DEROGATOIRE: {
     landlord: 6,
     tenant: 6,
     basis: "délai de prudence ; art. L145-5 du code de commerce (bail commercial formé un mois après le terme)",
+    prudence: { contract: "du bail dérogatoire", reminderTitle: "Rappel : échéance du bail dérogatoire à examiner" },
   },
   // Sous-location (décision du 17/12/2026, « Selon le contrat ») : la loi du 6 juillet
   // 1989 ne s'applique pas, hors son art. 8 ; délai de prudence de 6 mois, meublée ou vide.
-  SOUS_LOCATION: { landlord: DEFAULT_NOTICE_MONTHS, tenant: DEFAULT_NOTICE_MONTHS, basis: SUBLEASE_NOTICE_BASIS },
+  SOUS_LOCATION: {
+    landlord: DEFAULT_NOTICE_MONTHS,
+    tenant: DEFAULT_NOTICE_MONTHS,
+    basis: `délai de prudence ; ${SUBLEASE_NOTICE_BASIS}`,
+    prudence: { contract: "du contrat de sous-location", reminderTitle: "Rappel : échéance de la sous-location à examiner" },
+  },
 };
 
 /**
@@ -100,6 +119,11 @@ export type LeaseRenewalAlert = {
   /** Ce qui se passe au terme à défaut de congé. */
   outcome: string;
   /**
+   * Délai de prudence d'une règle sans délai légal (sous-location, bail dérogatoire) ;
+   * null = délais légaux annoncés.
+   */
+  prudence: PrudenceNotice | null;
+  /**
    * Colocation ou sous-location sans case « Logement meublé » : terme calculé
    * selon la règle antérieure, à vérifier (décision du 16/12/2026).
    */
@@ -118,7 +142,7 @@ function isoDay(date: Date): string {
 function noticeMonths(
   leaseType: string,
   isFurnished: boolean | null,
-): { landlord: number | null; tenant: number | null; basis: string } {
+): { landlord: number | null; tenant: number | null; basis: string; prudence?: PrudenceNotice } {
   const override = NOTICE_OVERRIDES[leaseType];
   if (override) return override;
   // Colocation meublée : art. 25-8 (relecture R15) ; case non renseignée : ancienne
@@ -137,6 +161,8 @@ function outcomeAtTerm(lease: LeaseTermInput, termEnd: Date): string {
   if (lease.leaseType === "DEROGATOIRE") {
     return "Si le locataire reste en place plus d'un mois après le terme, un bail commercial se forme (art. L145-5 du code de commerce).";
   }
+  // Sous-location : la reconduction légale (art. 10, 25-7) ne s'applique pas au contrat (art. 8).
+  if (lease.leaseType === "SOUS_LOCATION") return "À défaut de congé, le sort du bail au terme dépend du contrat de sous-location.";
   const dayAfter = new Date(termEnd.getTime() + 24 * 60 * 60 * 1000);
   const next = getLeaseTermStatus({ ...lease, endDate: termEnd, exitDate: null }, dayAfter);
   if (next.regime === "RECONDUCTION") return "À défaut de congé, le bail sera reconduit tacitement.";
@@ -185,6 +211,7 @@ export function getLeaseRenewalAlert(lease: LeaseTermInput, now: Date = new Date
     landlordDeadline,
     basis: months.basis,
     outcome: outcomeAtTerm(lease, termEnd),
+    prudence: months.prudence ?? null,
     furnishedMissing: isFurnishedMissing(lease.leaseType, lease.isFurnished),
   };
 }
@@ -242,7 +269,12 @@ export function formatLeaseRenewalAlert(
   // Phrase repère de l'échéance : ne pas la reformuler (déduplication des notifications
   // antérieures au 17/12/2026, `leaseRenewalAlertDedupe`).
   const parts = [`Le bail de ${context.tenantName} (${context.lotLabel}) ${termSentence(alert.termEnd)}`];
-  if (alert.landlordDeadline && alert.landlordNoticeMonths) {
+  if (alert.prudence && alert.landlordNoticeMonths) {
+    // Pas de délai légal : délai de prudence, ni « Congé du bailleur » ni « Préavis du locataire ».
+    parts.push(
+      `Délai de prudence retenu : ${alert.landlordNoticeMonths} mois avant le terme (vérifiez les délais ${alert.prudence.contract}).`,
+    );
+  } else if (alert.landlordDeadline && alert.landlordNoticeMonths) {
     const passed = alert.landlordDeadline.getTime() < toUtcDay(now).getTime();
     parts.push(
       `Congé du bailleur : ${alert.landlordNoticeMonths} mois avant le terme, soit au plus tard le ${fmt(alert.landlordDeadline)}${
@@ -252,11 +284,14 @@ export function formatLeaseRenewalAlert(
   } else {
     parts.push("Le bailleur ne peut pas donner congé pour ce type de bail.");
   }
-  if (alert.tenantNoticeMonths) parts.push(`Préavis du locataire : ${alert.tenantNoticeMonths} mois.`);
+  if (alert.tenantNoticeMonths && !alert.prudence) parts.push(`Préavis du locataire : ${alert.tenantNoticeMonths} mois.`);
   parts.push(`Base : ${alert.basis}.`);
   parts.push(alert.outcome);
   if (alert.furnishedMissing) {
     parts.push(`${IS_FURNISHED_MISSING_WARNING}. Renseignez la case « ${IS_FURNISHED_LABEL} » du bail depuis le lien de cette alerte.`);
+  }
+  if (alert.stage === "RAPPEL" && alert.prudence) {
+    return { title: alert.prudence.reminderTitle, message: parts.join(" ") };
   }
   if (alert.stage === "RAPPEL" && alert.landlordDeadline) {
     const left = Math.round((alert.landlordDeadline.getTime() - toUtcDay(now).getTime()) / (24 * 60 * 60 * 1000));

@@ -73,9 +73,14 @@ const FAMILY_BY_TYPE: Record<string, NoticeFamily> = {
   BAIL_PROFESSIONNEL: "PROFESSIONNEL",
 };
 
-/** Baux soumis à la loi de 1989 (majoration de 10 % pour restitution tardive du dépôt). */
+/**
+ * Baux soumis à la loi de 1989 (majoration de 10 % pour restitution tardive du dépôt).
+ * Sans la sous-location (décision du 17/12/2026, « Retirer la majoration ») : « Les
+ * autres dispositions de la présente loi ne sont pas applicables au contrat de
+ * sous-location » (art. 8, dernière phrase).
+ */
 const LOI_1989_TYPES: ReadonlySet<string> = new Set([
-  "HABITATION", "ANAH", "MIXTE", "GLISSANT", "COLOCATION", "SOUS_LOCATION", "MEUBLE", "ETUDIANT", "MOBILITE",
+  "HABITATION", "ANAH", "MIXTE", "GLISSANT", "COLOCATION", "MEUBLE", "ETUDIANT", "MOBILITE",
 ]);
 
 export function isLoi1989Lease(leaseType: string): boolean {
