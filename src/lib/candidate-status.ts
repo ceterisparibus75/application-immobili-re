@@ -58,6 +58,18 @@ export function activeCandidateWhere(societyId: string) {
   };
 }
 
+/**
+ * Candidatures « acceptées / converties » d'une société (bloc repliable du
+ * tableau, décision du 17/12/2026) : statut « Accepté » ou conversion faite.
+ * Hors compteurs ; un dossier clos non converti n'y figure pas.
+ */
+export function acceptedOrConvertedCandidateWhere(societyId: string) {
+  return {
+    societyId,
+    OR: [{ status: "ACCEPTED" as const }, { convertedAt: { not: null } }],
+  };
+}
+
 /** Filtre de statut de la prise de conversion : dossier non clos (A566). */
 export function convertibleCandidateStatusFilter() {
   return { notIn: [...CANDIDATE_CLOSED_STATUSES] };

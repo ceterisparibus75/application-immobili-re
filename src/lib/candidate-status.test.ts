@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   CANDIDATE_ACTIVE_STATUSES,
   CANDIDATE_CLOSED_STATUSES,
+  acceptedOrConvertedCandidateWhere,
   activeCandidateWhere,
   isCandidateActive,
   averageCandidateScore,
@@ -79,5 +80,17 @@ describe("réouverture (A566)", () => {
       "Dossier rouvert : WITHDRAWN → VISIT_DONE",
       "Statut changé : VISIT_DONE → WITHDRAWN",
     ])).toBe("CONTACTED");
+  });
+});
+
+describe("acceptées / converties (bloc repliable, 17/12/2026)", () => {
+  it("statut « Accepté » ou conversion faite, dossiers clos non convertis exclus", () => {
+    expect(acceptedOrConvertedCandidateWhere("soc-1")).toEqual({
+      societyId: "soc-1",
+      OR: [
+        { status: "ACCEPTED" },
+        { convertedAt: { not: null } },
+      ],
+    });
   });
 });
