@@ -14,7 +14,7 @@ import {
 } from "@/lib/email-delivery-proof";
 import { EMAIL_PROOF_PENDING_TAG, EMAIL_PROOF_TAG } from "@/lib/email-delivery-transitions";
 import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
-import type { IndexationRegime } from "@/generated/prisma/client";
+import type { IndexationRegime, Prisma } from "@/generated/prisma/client";
 import {
   DATED_DEMAND_TITLE,
   TRIENNIAL_INFORMATION_EFFECT,
@@ -339,6 +339,15 @@ interface EmailResult {
   uncertain?: boolean;
   /** Aucun appel à la messagerie n'a eu lieu (réservation non confirmée, décision A du 17/12/2026). */
   notSent?: boolean;
+  /**
+   * Relecture R16 (I1) : CET appel a fait passer la preuve de SENDING à SENT (écriture
+   * conditionnelle). Faux si un autre appelant (reprise simultanée) ou le webhook l'a déjà fait.
+   */
+  proofTransitioned?: boolean;
+  /** Code d'erreur de la messagerie (ex. `invalid_idempotent_request`), s'il est connu. */
+  errorCode?: string;
+  /** Expéditeur effectivement utilisé (inscrit sur la preuve d'une révision, relecture R16). */
+  sender?: string;
 }
 
 async function createProofSafely(input: Parameters<typeof createEmailDeliveryProof>[0]): Promise<{ proofId?: string; proofError?: string }> {
@@ -354,7 +363,7 @@ async function createProofSafely(input: Parameters<typeof createEmailDeliveryPro
 }
 
 /** Mise à jour d'une preuve après l'envoi, sans jamais faire échouer l'envoi lui-même. */
-async function updateProofSafely(update: () => Promise<void>): Promise<string | undefined> {
+async function updateProofSafely(update: () => Promise<unknown>): Promise<string | undefined> {
   try {
     await update();
     return undefined;
@@ -389,6 +398,11 @@ export type SendMailOptions = {
    * complétée. Un conflit d'idempotence (409) reste une issue incertaine, jamais un échec.
    */
   retryProofId?: string;
+  /**
+   * Expéditeur imposé (reprise d'un envoi incertain, relecture R16 m2) : celui inscrit sur la
+   * preuve d'origine, pour que le contenu envoyé à Resend reste identique.
+   */
+  fromOverride?: string;
 };
 
 /**
@@ -432,7 +446,9 @@ export async function sendMail(
     if (isDemoEmailAddress(to) || (await isDemoSociety(resolvedSocietyId))) {
       return { success: false, error: DEMO_EMAIL_BLOCKED_MESSAGE };
     }
-    const { from, fromAddress } = await resolveFrom(resolvedSocietyId);
+    const resolved = await resolveFrom(resolvedSocietyId);
+    const from = options?.fromOverride ?? resolved.from;
+    const fromAddress = resolved.fromAddress;
     const bccList = bcc ? (Array.isArray(bcc) ? bcc : [bcc]).filter(Boolean) : [];
     const proofInput = proofContext
       ? {
@@ -458,7 +474,16 @@ export async function sendMail(
       // Réservation : la preuve existe déjà ; sans elle complétée, aucun envoi (prudence).
       let filled = false;
       try {
-        filled = await fillReservedEmailDeliveryProof(options.reservedProofId, proofInput);
+        // Relecture R16 (m2) : l'expéditeur est inscrit sur la preuve (`evidence.sender`), pour
+        // qu'une reprise renvoie exactement le même contenu à Resend.
+        const evidence =
+          proofInput.evidence && typeof proofInput.evidence === "object" && !Array.isArray(proofInput.evidence)
+            ? { ...(proofInput.evidence as Record<string, unknown>), sender: from }
+            : { sender: from };
+        filled = await fillReservedEmailDeliveryProof(options.reservedProofId, {
+          ...proofInput,
+          evidence: evidence as Prisma.InputJsonValue,
+        });
       } catch (fillException) {
         console.error("[sendMail] reserved proof fill exception:", fillException);
       }
@@ -521,15 +546,16 @@ export async function sendMail(
     if (error && errorUncertain && keepPending) {
       console.error("[sendMail] Resend : issue incertaine", error);
       const reason = `Issue incertaine (réponse ${errorStatus ?? "absente"} de la messagerie) : ${(error as { message?: string }).message ?? String(error)}`;
+      const errorCode = (error as { name?: string }).name;
       if (proofId) {
         const pendingId = proofId;
         const updateError = await updateProofSafely(() => markEmailDeliveryProofUncertain(pendingId, reason));
-        return { success: false, error: reason, proofId, proofError: updateError, uncertain: true };
+        return { success: false, error: reason, proofId, proofError: updateError, uncertain: true, ...(errorCode ? { errorCode } : {}) };
       }
       const pendingProof = proofInput
         ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "SENDING", errorMessage: reason })
         : {};
-      return { success: false, error: reason, uncertain: true, ...pendingProof };
+      return { success: false, error: reason, uncertain: true, ...pendingProof, ...(errorCode ? { errorCode } : {}) };
     }
     if (error) {
       console.error("[sendMail] Resend error:", error);
@@ -562,8 +588,13 @@ export async function sendMail(
       return { success: false, error: reason, uncertain: true, ...pendingProof };
     }
 
+    let proofTransitioned: boolean | undefined;
     if (proofId) {
-      proofError = await updateProofSafely(() => markEmailDeliveryProofSent(proofId!, data?.id ?? null));
+      const sentId = proofId;
+      proofError = await updateProofSafely(async () => {
+        const count = await markEmailDeliveryProofSent(sentId, data?.id ?? null, { keepSentAt: Boolean(options?.retryProofId) });
+        proofTransitioned = count === 1;
+      });
     } else if (proofInput) {
       // Preuve impossible à créer avant l'envoi : créée après, comme auparavant ;
       // `createEmailDeliveryProof` y rejoue les événements déjà reçus (un
@@ -573,7 +604,14 @@ export async function sendMail(
       proofError = late.proofError ?? proofError;
     }
 
-    return { success: true, emailId: data?.id, proofId, proofError };
+    return {
+      success: true,
+      emailId: data?.id,
+      proofId,
+      proofError,
+      sender: from,
+      ...(proofTransitioned !== undefined ? { proofTransitioned } : {}),
+    };
   } catch (error) {
     console.error("[sendMail] exception:", error);
     const uncertain = (sendStarted && !responded) || Boolean(options?.retryProofId);
@@ -793,6 +831,8 @@ export async function resendUncertainEmailDeliveryProof(params: {
   replyTo?: string | null;
   bcc?: string[];
   attachments?: Array<{ filename: string; content: Buffer; storagePath?: string | null }>;
+  /** Expéditeur inscrit sur la preuve d'origine (`evidence.sender`) ; absent : recalculé. */
+  sender?: string | null;
 }): Promise<EmailResult> {
   return sendMail(
     params.to,
@@ -803,7 +843,11 @@ export async function resendUncertainEmailDeliveryProof(params: {
     params.bcc?.length ? params.bcc : undefined,
     undefined,
     params.societyId,
-    { keepProofPendingWhenUncertain: true, retryProofId: params.proofId },
+    {
+      keepProofPendingWhenUncertain: true,
+      retryProofId: params.proofId,
+      ...(params.sender ? { fromOverride: params.sender } : {}),
+    },
   );
 }
 

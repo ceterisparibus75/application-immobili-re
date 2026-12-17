@@ -6,6 +6,7 @@ import {
   lastAcceptedRevisionSendAt,
   proofDatedDemand,
   proofIsDemand,
+  markDatedDemandProofCheck,
   proofReferenceDate,
   REVISION_SEND_RESERVATION_SUBJECT,
   revisionSendReservationDecision,
@@ -148,12 +149,19 @@ describe("revisionSendReservationDecision — réservation ou envoi incertain", 
     expect(refused.kind).toBe("refuse")
     expect(refused.kind === "refuse" && refused.error).toContain("Renvoyer")
   })
-  it("issue incertaine, « Renvoyer » dans les 24 h : reprise de la même preuve", () => {
-    expect(revisionSendReservationDecision([filled("2026-09-09T10:00:01Z")], now, { resend: true })).toEqual({ kind: "retry", proofId: "pu" })
-    expect(revisionSendReservationDecision([filled("2026-09-10T09:59:00Z")], now, { resend: true })).toEqual({ kind: "retry", proofId: "pu" })
+  it("issue incertaine, « Renvoyer » dans les 23 h : reprise de la même preuve", () => {
+    expect(revisionSendReservationDecision([filled("2026-09-09T11:00:01Z")], now, { resend: true })).toEqual({ kind: "retry", proofId: "pu" })
+    expect(revisionSendReservationDecision([{ ...filled("2026-09-10T09:59:00Z"), errorMessage: "Issue incertaine" }], now, { resend: true })).toEqual({ kind: "retry", proofId: "pu" })
   })
-  it("issue incertaine, « Renvoyer » 24 h après ou plus : nouvel envoi", () => {
-    expect(revisionSendReservationDecision([filled("2026-09-09T10:00:00Z")], now, { resend: true })).toEqual({ kind: "new" })
+  it("issue incertaine, « Renvoyer » 23 h après ou plus (marge d'une heure sur la clé de 24 h, R16 m4) : nouvel envoi", () => {
+    expect(revisionSendReservationDecision([filled("2026-09-09T11:00:00Z")], now, { resend: true })).toEqual({ kind: "new" })
+    expect(revisionSendReservationDecision([filled("2026-09-09T10:30:00Z")], now, { resend: true })).toEqual({ kind: "new" })
+  })
+  it("R16 m3 : preuve complétée sans motif depuis moins de 10 min : envoi en cours, ni « Notifier » ni « Renvoyer »", () => {
+    for (const resend of [false, true]) {
+      const decision = revisionSendReservationDecision([filled("2026-09-10T09:55:00Z")], now, { resend })
+      expect(decision.kind === "refuse" && decision.error).toContain("déjà en cours")
+    }
   })
   it("issue incertaine plus ancienne qu'un envoi accepté : règles de l'envoi accepté", () => {
     const accepted = { id: "pa", status: "DELIVERED", providerMessageId: "e1", createdAt: at("2026-09-09T12:00:00Z"), sentAt: at("2026-09-09T12:00:00Z"), subject: "x" }
@@ -170,5 +178,32 @@ describe("proofReferenceDate (défaut 9 : passage de minuit)", () => {
       proof({ sentAt: new Date("2026-09-10T22:00:30Z"), evidence: { isDemand: true, referenceDate: "2026-09-10T21:59:59.000Z" } }),
     ])
     expect(gap.demand?.notifiedAt).toEqual(new Date("2026-09-10T21:59:59.000Z"))
+  })
+})
+
+// Relecture R16 (I2) : « Marquer notifiée » face aux envois de l'application.
+describe("markDatedDemandProofCheck", () => {
+  const now = new Date("2026-09-13T10:00:00Z")
+  const at = (iso: string) => new Date(iso)
+  const accepted = (iso: string) => ({
+    id: "p1", status: "SENT", providerMessageId: "e1", createdAt: at(iso), sentAt: at(iso), subject: "Demande",
+    evidence: { isDemand: true, referenceDate: iso },
+  })
+  it("demande acceptée non enregistrée, antérieure ou du même jour : refus vers « Reprendre l'enregistrement »", () => {
+    expect(markDatedDemandProofCheck({ notifiedAt: null }, [accepted("2026-09-05T10:00:00Z")], d(2026, 9, 12), now).error).toContain("Reprendre l'enregistrement")
+    expect(markDatedDemandProofCheck({ notifiedAt: null }, [accepted("2026-09-12T08:00:00Z")], d(2026, 9, 12), now).error).toBeTruthy()
+  })
+  it("demande acceptée postérieure à la date saisie, ou révision déjà notifiée : accepté", () => {
+    expect(markDatedDemandProofCheck({ notifiedAt: null }, [accepted("2026-09-12T08:00:00Z")], d(2026, 9, 9), now)).toEqual({})
+    expect(markDatedDemandProofCheck({ notifiedAt: d(2026, 9, 2) }, [accepted("2026-09-05T10:00:00Z")], d(2026, 9, 12), now)).toEqual({})
+  })
+  it("envoi en préparation ou en attente de réponse : refus ; incertain < 23 h : refus ; plus ancien : avertissement", () => {
+    const reservation = { id: "r", status: "SENDING", providerMessageId: null, createdAt: at("2026-09-13T09:55:00Z"), sentAt: at("2026-09-13T09:55:00Z"), subject: REVISION_SEND_RESERVATION_SUBJECT, evidence: null }
+    expect(markDatedDemandProofCheck({ notifiedAt: null }, [reservation], d(2026, 9, 9), now).error).toContain("en cours")
+    const uncertain = (iso: string) => ({ id: "u", status: "SENDING", providerMessageId: null, createdAt: at(iso), sentAt: at(iso), subject: "Révision", errorMessage: "Issue incertaine", evidence: { isDemand: true } })
+    expect(markDatedDemandProofCheck({ notifiedAt: null }, [uncertain("2026-09-13T08:00:00Z")], d(2026, 9, 9), now).error).toContain("issue incertaine")
+    const old = markDatedDemandProofCheck({ notifiedAt: null }, [uncertain("2026-09-11T08:00:00Z")], d(2026, 9, 9), now)
+    expect(old.error).toBeUndefined()
+    expect(old.warning).toContain("issue incertaine")
   })
 })

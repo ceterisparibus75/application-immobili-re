@@ -18,6 +18,11 @@ vi.mock("@/lib/society-logo", () => ({ loadSocietyLogoDataUrl: async () => null 
 
 import { GET } from "./route"
 
+// Réseau interdit dans les tests (règle du 17/12/2026).
+vi.stubGlobal("fetch", async (input: unknown) => {
+  throw new Error(`Appel réseau interdit dans les tests : ${String(input)}`)
+})
+
 const d = (y: number, m: number, day: number): Date => new Date(y, m - 1, day)
 const REVISION_ID = "clh3x2z4k0000qh8g7z1y2v3t"
 

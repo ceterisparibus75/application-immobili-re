@@ -149,10 +149,12 @@ export const REVISION_SEND_RESERVATION_TTL_MS = EMAIL_PROOF_RESERVATION_TTL_MS;
 /**
  * Durée pendant laquelle « Renvoyer » reprend une preuve à l'issue incertaine avec la même
  * clé d'idempotence (`mygestia-proof-<id>`) : la messagerie (Resend) écarte le doublon si le
- * premier courriel est parti. Au-delà, la clé a expiré chez Resend : « Renvoyer » crée un
+ * premier courriel est parti. La clé expire chez Resend 24 heures après son premier usage ;
+ * la fenêtre est de 23 heures (relecture R16 m4 : une heure de marge, pour qu'une reprise
+ * lancée en fin de fenêtre n'arrive jamais après l'expiration). Au-delà, « Renvoyer » crée un
  * nouvel envoi (décision de l'utilisateur du 17/12/2026, relecture R15).
  */
-export const REVISION_UNCERTAIN_RETRY_WINDOW_MS = 24 * 60 * 60_000;
+export const REVISION_UNCERTAIN_RETRY_WINDOW_MS = 23 * 60 * 60_000;
 
 /**
  * Objet provisoire de la preuve qui réserve un envoi, remplacé par le vrai objet du courriel
@@ -174,6 +176,11 @@ export type RevisionProofForReservation = {
   sentAt: Date;
   /** Objet : l'objet provisoire distingue une réservation jamais complétée d'un envoi transmis. */
   subject?: string | null;
+  /**
+   * Motif inscrit (« Issue incertaine… ») : absent sur une preuve complétée, l'envoi attend
+   * encore la réponse de la messagerie (relecture R16 m3).
+   */
+  errorMessage?: string | null;
 };
 
 /** Réservation jamais complétée : objet provisoire, en cours d'envoi, sans identifiant du prestataire. */
@@ -204,7 +211,7 @@ export type RevisionSendReservationDecision =
  * - Envoi accepté (SENT, DELIVERY_DELAYED, DELIVERED, ou SENDING avec identifiant du
  *   prestataire) de moins de 10 minutes : refus, même pour un renvoi (double clic, deux onglets).
  * - Envoi complété à l'issue incertaine (SENDING sans identifiant, objet réel), plus récent que
- *   le dernier envoi accepté : refus sans « Renvoyer ». Avec « Renvoyer » : dans les 24 heures
+ *   le dernier envoi accepté : refus sans « Renvoyer ». Avec « Renvoyer » : dans les 23 heures
  *   qui suivent son envoi, reprise de LA MÊME preuve (même clé d'idempotence, la messagerie
  *   écarte le doublon) ; au-delà, nouvel envoi.
  * - Envoi accepté plus ancien : refus, sauf renvoi explicite (« Renvoyer ») — nouvel envoi.
@@ -219,6 +226,13 @@ export function revisionSendReservationDecision(
     (p) => isUnfilledReservation(p) && nowMs - p.createdAt.getTime() < REVISION_SEND_RESERVATION_TTL_MS,
   );
   if (inProgress) return { kind: "refuse", error: REVISION_SEND_IN_PROGRESS_MESSAGE };
+  // Relecture R16 (m3) : preuve complétée sans motif depuis moins de 10 minutes = la réponse
+  // de la messagerie est attendue. Ni « Notifier » ni « Renvoyer » (qui recevrait un 409
+  // « requête concurrente ») : envoi en cours.
+  const awaitingResponse = proofs.some(
+    (p) => isUncertainSentProof(p) && !p.errorMessage && nowMs - p.sentAt.getTime() < REVISION_SEND_RESERVATION_TTL_MS,
+  );
+  if (awaitingResponse) return { kind: "refuse", error: REVISION_SEND_IN_PROGRESS_MESSAGE };
   const latestAccepted = proofs
     .filter((p) => isAcceptedRevisionProof(p))
     .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())[0];
@@ -236,7 +250,7 @@ export function revisionSendReservationDecision(
     if (!options.resend) {
       return {
         kind: "refuse",
-        error: `L'issue de l'envoi du ${formatDayFr(latestUncertain.sentAt)} à ${formatHourFr(latestUncertain.sentAt)} est incertaine : le courriel a pu partir. Pour l'adresser, utilisez « Renvoyer » : ${withinWindow ? "dans les 24 heures qui suivent cet envoi, le renvoi reprend le même envoi et la messagerie écarte le doublon si le premier est parti" : "plus de 24 heures après cet envoi, le renvoi est un nouvel envoi"}. Rien n'a été envoyé.`,
+        error: `L'issue de l'envoi du ${formatDayFr(latestUncertain.sentAt)} à ${formatHourFr(latestUncertain.sentAt)} est incertaine : le courriel a pu partir. Pour l'adresser, utilisez « Renvoyer » : ${withinWindow ? "dans les 23 heures qui suivent cet envoi, le renvoi reprend le même envoi et la messagerie écarte le doublon si le premier est parti" : "plus de 23 heures après cet envoi, le renvoi est un nouvel envoi"}. Rien n'a été envoyé.`,
       };
     }
     if (withinWindow && latestUncertain.id) return { kind: "retry", proofId: latestUncertain.id };
@@ -266,4 +280,57 @@ export function revisionSendReservationRefusal(
 export function lastAcceptedRevisionSendAt(proofs: Array<Pick<RevisionProofForRecord, "status" | "providerMessageId" | "sentAt">>): Date | null {
   const accepted = proofs.filter((p) => isAcceptedRevisionProof(p)).map((p) => p.sentAt.getTime());
   return accepted.length > 0 ? new Date(Math.max(...accepted)) : null;
+}
+
+/**
+ * « Marquer notifiée » en nouvelle demande datée (relecture R16, I2) : la date saisie ne doit
+ * jamais effacer en silence une demande envoyée par l'application. Règle pure :
+ * - demande acceptée par la messagerie, pas encore enregistrée, datée (date de référence) au
+ *   plus tard le jour saisi → refus, « Reprendre l'enregistrement » (sinon la révision
+ *   prendrait effet à la date saisie et le loyer révisé entre les deux serait perdu) ;
+ * - envoi en préparation ou en attente de la réponse de la messagerie → refus ;
+ * - envoi à l'issue incertaine de moins de 23 heures (encore repris sous la même clé par
+ *   « Renvoyer ») → refus ; plus ancien → accepté, avec un avertissement.
+ */
+export function markDatedDemandProofCheck(
+  revision: { notifiedAt: Date | null },
+  proofs: Array<RevisionProofForReservation & { id: string; evidence: unknown }>,
+  enteredDate: Date,
+  now: Date,
+): { error?: string; warning?: string } {
+  if (revision.notifiedAt) return {};
+  const nowMs = now.getTime();
+  const parisDay = (date: Date) => date.toLocaleDateString("sv-SE", { timeZone: "Europe/Paris" });
+  const acceptedDemandDates = proofs
+    .filter((p) => isAcceptedRevisionProof(p) && proofIsDemand(p.evidence))
+    .map((p) => proofReferenceDate(p.evidence) ?? p.sentAt)
+    .sort((a, b) => a.getTime() - b.getTime());
+  const firstDemand = acceptedDemandDates[0];
+  if (firstDemand && parisDay(firstDemand) <= parisDay(enteredDate)) {
+    return {
+      error: `Une demande envoyée par courriel le ${formatDayFr(firstDemand)} a été acceptée par la messagerie mais n'est pas encore enregistrée : utilisez « Reprendre l'enregistrement ». La date saisie (${formatDayFr(enteredDate)}) la remplacerait et la révision prendrait effet plus tard. Rien n'a été enregistré.`,
+    };
+  }
+  const busy = proofs.some(
+    (p) =>
+      (isUnfilledReservation(p) && nowMs - p.createdAt.getTime() < REVISION_SEND_RESERVATION_TTL_MS) ||
+      (isUncertainSentProof(p) && !p.errorMessage && nowMs - p.sentAt.getTime() < REVISION_SEND_RESERVATION_TTL_MS),
+  );
+  if (busy) {
+    return { error: "Un envoi par courriel de cette révision est en cours : attendez son résultat avant de saisir une date. Rien n'a été enregistré." };
+  }
+  const uncertain = proofs
+    .filter((p) => isUncertainSentProof(p))
+    .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())[0];
+  if (uncertain && nowMs - uncertain.sentAt.getTime() < REVISION_UNCERTAIN_RETRY_WINDOW_MS) {
+    return {
+      error: `L'envoi par courriel du ${formatDayFr(uncertain.sentAt)} a une issue incertaine : il a pu partir. Vérifiez sa preuve d'envoi ; s'il est confirmé, utilisez « Reprendre l'enregistrement ». Rien n'a été enregistré.`,
+    };
+  }
+  if (uncertain) {
+    return {
+      warning: `L'envoi par courriel du ${formatDayFr(uncertain.sentAt)} reste à l'issue incertaine : s'il est confirmé plus tard, la date saisie reste celle de la demande.`,
+    };
+  }
+  return {};
 }
