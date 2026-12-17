@@ -534,3 +534,61 @@ describe("A281 — restitution supérieure au reste à restituer", () => {
     expect(r.depassementRestitution).toBeUndefined()
   })
 })
+
+describe("R21 — sous-location : motif de majoration jamais écrit, date de mise en ligne lue hors transaction", () => {
+  // Sous-location de 1 000 €/mois, dépôt 800 €, sortie avec une ancienne échéance au
+  // 01/11/2026 : restitution tardive du 21/12/2026 (l'ancienne règle aurait ajouté 200 €).
+  const subLease = {
+    id: LEASE_ID, tenantId: "tenant-1", leaseType: "SOUS_LOCATION", status: "RESILIE", exitDate: d("2026-10-01"),
+    currentRentHT: 1000, paymentFrequency: "MENSUEL", depositAmount: 800,
+    depositMovements: [{ id: "mv-enc", type: "ENCAISSEMENT", amount: 800, reason: null, createdAt: d("2025-01-01") }],
+    legalEvents: [{ id: "evt-exit", type: "AUTRE", title: "Sortie du locataire", eventDate: d("2026-10-01"), dueDate: d("2026-11-01"), description: null, status: "EN_COURS" }],
+  }
+  let inTransaction = false
+  const settingReads: boolean[] = []
+
+  beforeEach(async () => {
+    const { resetSubleaseCutoverCacheForTests } = await import("@/lib/sublease-penalty-cutover")
+    resetSubleaseCutoverCacheForTests()
+    const { computeTenantBalances } = await import("@/lib/tenant-balances")
+    vi.mocked(computeTenantBalances).mockResolvedValue(new Map([["tenant-1", 0]]))
+    inTransaction = false
+    settingReads.length = 0
+    prismaMock.$transaction.mockImplementation((async (callback: (tx: typeof prismaMock) => unknown) => {
+      inTransaction = true
+      try {
+        return await callback(prismaMock)
+      } finally {
+        inTransaction = false
+      }
+    }) as never)
+    prismaMock.appSetting.findUnique.mockImplementation((() => {
+      settingReads.push(inTransaction)
+      // Valeur absente : rien n'est gardé en mémoire, chaque lecture est observée.
+      return Promise.resolve(null)
+    }) as never)
+    prismaMock.invoice.findMany.mockResolvedValue([])
+    prismaMock.lease.findFirst.mockResolvedValue(subLease as never)
+    prismaMock.depositMovement.create.mockResolvedValue({ id: "mv-new" } as never)
+  })
+
+  it("restitution tardive d'une sous-location : motif sans « majoration de retard »", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    const r = await recordDepositRefund("society-1", { leaseId: LEASE_ID, amount: 800, refundedAt: "2026-12-21" })
+    expect(r.success).toBe(true)
+    const data = (prismaMock.depositMovement.create.mock.calls[0][0] as { data: { reason: string } }).data
+    expect(data.reason).toBe("Restitution du 21/12/2026")
+    expect(data.reason).not.toMatch(/majoration/i)
+  })
+
+  it("date de mise en ligne lue avant la transaction, jamais dedans", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    await recordDepositRefund("society-1", { leaseId: LEASE_ID, amount: 800, refundedAt: "2026-12-21" })
+    prismaMock.depositMovement.findFirst.mockResolvedValue({
+      id: "mv-x", leaseId: LEASE_ID, type: "RETENUE", amount: 10, lease: { tenantId: "tenant-1", leaseType: "SOUS_LOCATION" },
+    } as never)
+    await deleteDepositMovement("society-1", "mv-x")
+    expect(settingReads.length).toBeGreaterThan(0)
+    expect(settingReads).not.toContain(true)
+  })
+})
