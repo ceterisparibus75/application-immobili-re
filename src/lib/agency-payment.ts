@@ -1,19 +1,22 @@
 /**
  * Règlement « encaissé par l'agence » et règlements d'un même compte rendu de
- * gestion (gestion déléguée à une agence).
+ * gestion (gestion déléguée à une agence). Fonctions pures, sans base.
  *
- * Quand une agence encaisse le loyer, retient ses honoraires et vire le net au
- * propriétaire, le locataire a tout payé. La confirmation du compte rendu crée
- * donc, sur chaque facture :
- *   - le règlement du virement net (« Virement agence », rapprochable) ;
+ * Quand une agence encaisse le loyer, garde sa part et vire le net au
+ * propriétaire, le locataire a tout payé. Chaque facture en gestion de tiers
+ * soldée par le net reçoit donc deux règlements :
+ *   - le règlement du virement net (rapprochable avec le relevé bancaire) ;
  *   - un règlement technique « Encaissé par l'agence » (`collectedByAgency`)
- *     pour la part retenue par l'agence : TTC − net, ou tout le TTC si le net
+ *     pour la part gardée par l'agence : TTC − net, ou tout le TTC si le net
  *     est nul ou négatif.
  * Le compte du locataire, le solde de tout compte, le relevé et le « solde
  * précédent » des PDF additionnent les règlements sans règle spéciale. Le
  * règlement agence n'est jamais rapproché d'une ligne de banque (aucune somme
- * n'est arrivée sur le compte) et n'a pas d'écriture de banque : l'écriture du
- * virement de l'agence (512 net, 622 honoraires, 411 brut) solde déjà le 411.
+ * n'est arrivée sur le compte), n'a pas d'écriture d'encaissement de banque et
+ * ne donne lieu à aucune quittance (l'agence, mandataire du bailleur, la
+ * délivre). Création en base : `src/lib/agency-settlement.ts` ; écritures des
+ * comptes rendus : `createAgencyCollectionJournalEntry`
+ * (`src/lib/accounting-automation.ts`).
  */
 
 export const AGENCY_PAYMENT_METHOD = "Encaissé par l'agence";
@@ -21,17 +24,55 @@ export const AGENCY_PAYMENT_METHOD = "Encaissé par l'agence";
 /** Filtre Prisma : règlements qui correspondent à un mouvement de banque possible. */
 export const BANK_PAYMENT_WHERE = { collectedByAgency: false } as const;
 
+/** Refus d'émettre une quittance pour un loyer encaissé par l'agence (message affiché). */
+export const AGENCY_QUITTANCE_REFUSAL =
+  "Loyer encaissé par l'agence de gestion : c'est l'agence, mandataire du bailleur, qui délivre la quittance. L'application n'en émet pas pour ce loyer.";
+
+/** Montant en centimes entiers (comparaisons exactes, sans erreur de flottant). */
+export function toCents(amount: number): number {
+  return Math.round(amount * 100);
+}
+
 function round2(value: number): number {
-  return Math.round(value * 100) / 100;
+  return toCents(value) / 100;
 }
 
 /**
- * Part retenue par l'agence sur une facture de compte rendu : TTC − net, ou
- * tout le TTC si le net est nul ou négatif. 0 si rien n'est retenu (net ≥ TTC).
+ * Part gardée par l'agence sur une facture soldée par le net : TTC − net, ou
+ * tout le TTC si le net est nul ou négatif. 0 si rien n'est gardé (net ≥ TTC).
  */
 export function agencyRetainedAmount(totalTTC: number, netTransfer: number): number {
   const retained = netTransfer > 0 ? round2(totalTTC - netTransfer) : round2(totalTTC);
   return retained > 0 ? retained : 0;
+}
+
+/**
+ * Écart anormal entre la part gardée par l'agence et ses honoraires TTC :
+ * |TTC − net − honoraires TTC| au-delà d'un centime par facture (arrondis de
+ * la répartition). Renvoie l'écart en euros, ou null s'il est normal.
+ */
+export function agencyFeeGap(
+  parts: Array<{ totalTTC: number; netTransfer: number; feeAmountTTC: number }>,
+): number | null {
+  const gapCents = parts.reduce(
+    (sum, p) => sum + toCents(p.totalTTC) - toCents(p.netTransfer) - toCents(p.feeAmountTTC),
+    0,
+  );
+  return Math.abs(gapCents) > parts.length ? gapCents / 100 : null;
+}
+
+/** Montants encaissés répartis : virés au propriétaire et gardés par l'agence. */
+export function splitCollectedAmounts(
+  payments: Array<{ amount: number | null; collectedByAgency?: boolean | null }>,
+): { total: number; owner: number; agency: number } {
+  let owner = 0;
+  let agency = 0;
+  for (const p of payments) {
+    const cents = toCents(p.amount ?? 0);
+    if (p.collectedByAgency) agency += cents;
+    else owner += cents;
+  }
+  return { total: (owner + agency) / 100, owner: owner / 100, agency: agency / 100 };
 }
 
 /** Préfixe de référence des règlements créés par un compte rendu confirmé. */
@@ -57,6 +98,12 @@ export function reportPaymentGroupKey(payment: GroupablePayment): string | null 
   return `${payment.invoice.leaseId}|${reference}`;
 }
 
+/** Somme des règlements égale au virement, au centime près (en centimes entiers). */
+export function sumMatchesAmount(payments: Array<{ amount: number }>, amount: number): boolean {
+  const sum = payments.reduce((s, p) => s + toCents(p.amount), 0);
+  return Math.abs(sum - toCents(amount)) <= 1;
+}
+
 /**
  * Groupe unique de règlements d'un même compte rendu (au moins deux) dont la
  * somme égale le virement de l'agence, au centime près. Plusieurs groupes
@@ -71,8 +118,6 @@ export function findReportPaymentGroup<T extends GroupablePayment>(payments: T[]
     list.push(payment);
     groups.set(key, list);
   }
-  const matching = [...groups.values()].filter(
-    (group) => group.length >= 2 && Math.abs(round2(group.reduce((s, p) => s + p.amount, 0)) - amount) <= 0.01,
-  );
+  const matching = [...groups.values()].filter((group) => group.length >= 2 && sumMatchesAmount(group, amount));
   return matching.length === 1 ? matching[0]! : null;
 }

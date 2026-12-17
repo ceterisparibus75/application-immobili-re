@@ -543,3 +543,102 @@ export async function createCustomerPaymentJournalEntry(
 
   return entry.id;
 }
+
+/**
+ * Compte de tiers de l'agence de gestion (mandataire qui encaisse les loyers).
+ * Un seul compte par société : le premier compte actif dont le numéro commence
+ * par 4671 (ordre des numéros), créé sinon sous le numéro 467100 « Agence de
+ * gestion (mandataire) ». Pour suivre plusieurs agences, la société ouvre ses
+ * propres comptes 4671xx dans le plan comptable : le premier est retenu.
+ */
+export const AGENCY_ACCOUNT_PREFIX = "4671";
+export const AGENCY_ACCOUNT_FALLBACK = { code: "467100", label: "Agence de gestion (mandataire)", type: "4" } as const;
+
+export async function ensureAgencyAccount(
+  tx: Pick<Prisma.TransactionClient, "accountingAccount">,
+  societyId: string,
+): Promise<AccountingAccountRef> {
+  return ensureAccount(tx as AccountingClient, societyId, [AGENCY_ACCOUNT_PREFIX], AGENCY_ACCOUNT_FALLBACK);
+}
+
+/** Référence de l'écriture « encaissement par l'agence » d'une facture de compte rendu. */
+export function agencyCollectionReference(invoiceId: string): string {
+  return `invoice:${invoiceId}:agence`;
+}
+
+/**
+ * Écriture « encaissement par l'agence » d'une facture de compte rendu de
+ * gestion confirmé (journal OD, brouillon), après l'écriture de vente :
+ *   - 467 agence débit / 411 locataire crédit du TTC : l'agence a encaissé le
+ *     loyer pour le compte du propriétaire, le compte du locataire est soldé ;
+ *   - virement net nul ou négatif (aucun virement à venir) : 622 honoraires
+ *     débit / 467 agence crédit des honoraires TTC ; un net négatif laisse au
+ *     467 la somme due à l'agence (crédit).
+ * Un net positif est soldé au virement : 512 net et 622 honoraires débit,
+ * 467 crédit (`createBankJournalEntryForTransaction`).
+ * Idempotent (référence `invoice:<id>:agence`). Lève NoOpenFiscalYearError
+ * sans exercice ouvert à la date.
+ */
+export async function createAgencyCollectionJournalEntry(
+  tx: AccountingClient,
+  societyId: string,
+  invoiceId: string,
+  input: { entryDate: Date; netTransfer: number; feeAmountTTC: number },
+): Promise<string | null> {
+  const reference = agencyCollectionReference(invoiceId);
+  const existing = await tx.journalEntry.findFirst({ where: { societyId, reference }, select: { id: true } });
+  if (existing) return existing.id;
+
+  const invoice = await tx.invoice.findFirst({
+    where: { id: invoiceId, societyId },
+    select: {
+      invoiceNumber: true,
+      totalTTC: true,
+      tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
+    },
+  });
+  if (!invoice) return null;
+  const totalTTC = roundCents(invoice.totalTTC);
+  const fees = input.netTransfer > 0 ? 0 : roundCents(input.feeAmountTTC);
+  if (totalTTC <= 0 && fees <= 0) return null;
+
+  const tenantName =
+    invoice.tenant.entityType === "PERSONNE_MORALE"
+      ? invoice.tenant.companyName ?? "Locataire"
+      : `${invoice.tenant.firstName ?? ""} ${invoice.tenant.lastName ?? ""}`.trim() || "Locataire";
+  const account411 = await ensureAccount(tx, societyId, ["411"], { code: "411000", label: "Locataires", type: "4" });
+  const account467 = await ensureAgencyAccount(tx, societyId);
+  const lines: JournalLineInput[] = [];
+  if (totalTTC > 0) {
+    lines.push({ accountId: account467.id, debit: totalTTC, credit: 0, label: "Loyer encaissé par l'agence" });
+    lines.push({ accountId: account411.id, debit: 0, credit: totalTTC, label: tenantName });
+  }
+  if (fees > 0) {
+    // Même compte que l'écriture du virement de l'agence (622).
+    const account622 = await ensureAccount(tx, societyId, ["622"], {
+      code: "622",
+      label: "Remunerations d'intermediaires et honoraires",
+      type: "6",
+    });
+    lines.push({ accountId: account622.id, debit: fees, credit: 0, label: "Honoraires de gestion" });
+    lines.push({ accountId: account467.id, debit: 0, credit: fees, label: "Honoraires retenus par l'agence" });
+  }
+
+  // Exercice verrouillé (FOR SHARE) avant l'écriture et ses lignes.
+  const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, input.entryDate);
+  const entry = await tx.journalEntry.create({
+    data: {
+      societyId,
+      fiscalYearId,
+      journalType: "OD",
+      entryDate: input.entryDate,
+      piece: invoice.invoiceNumber ?? undefined,
+      label: `Encaissement par l'agence ${invoice.invoiceNumber ?? ""} - ${tenantName}`.trim(),
+      reference,
+      status: "BROUILLON",
+      lines: { create: balancedLines(lines) },
+    },
+    select: { id: true },
+  });
+  return entry.id;
+}

@@ -64,12 +64,16 @@ describe("createManagementReportSchema", () => {
     }
   });
 
-  it("rejette netTransfer négatif", () => {
-    const result = createManagementReportSchema.safeParse({ ...validReport, netTransfer: -1 });
+  it("accepte un virement net négatif à la saisie manuelle, comme à l'import", () => {
+    const result = createManagementReportSchema.safeParse({ ...validReport, netTransfer: "-120.5" });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.netTransfer).toBe(-120.5);
+  });
+
+  it("rejette un virement net non numérique", () => {
+    const result = createManagementReportSchema.safeParse({ ...validReport, netTransfer: "abc" });
     expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues[0].message).toMatch(/montant net/);
-    }
+    if (!result.success) expect(result.error.issues[0].message).toMatch(/montant net/);
   });
 
   it("coerce grossRent depuis une chaîne", () => {

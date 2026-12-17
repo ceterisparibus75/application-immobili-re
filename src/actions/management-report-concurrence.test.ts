@@ -23,6 +23,7 @@ import {
   completeManagementReport,
   confirmManagementReport,
   deleteManagementReport,
+  getManagementReportSplit,
   uploadAndAnalyzeReport,
 } from "./management-report";
 
@@ -271,6 +272,107 @@ describe("Règlement « encaissé par l'agence »", () => {
     // Le règlement agence n'est ni renvoyé comme règlement reçu, ni annoncé aux webhooks.
     expect(result.data?.paymentIds).toEqual(["p1"]);
     expect(vi.mocked(emitPaymentOutcome).mock.calls.at(-1)?.[1].paymentIds).toEqual(["p1"]);
+  });
+});
+
+describe("Écritures d'un compte rendu confirmé", () => {
+  /** Facture créée relue par les écritures comptables, comptes et exercice simulés. */
+  function mockAccounting(fiscalYear: { id: string; isClosed: boolean } | null = { id: "fy-2025", isClosed: false }) {
+    const order: string[] = [];
+    db.invoice.findFirst.mockImplementation((async () => {
+      const created: any = db.invoice.create.mock.calls.at(-1)?.[0].data;
+      if (!created) return null;
+      return {
+        id: "i" + counter,
+        invoiceNumber: created.invoiceNumber ?? "FAC-1",
+        invoiceType: created.invoiceType,
+        issueDate: created.issueDate,
+        totalTTC: created.totalTTC,
+        totalVAT: created.totalVAT,
+        lease: { leaseType: "HABITATION", destination: null },
+        creditNoteFor: null,
+        tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+        lines: (created.lines?.create ?? []).map((l: any) => ({ label: l.label, totalHT: l.totalHT, totalVAT: l.totalVAT, accountingAccountCode: null })),
+      };
+    }) as any);
+    db.accountingAccount.findFirst.mockImplementation((async ({ where }: any) => ({
+      id: "acc-" + where.code.startsWith,
+      code: where.code.startsWith.padEnd(6, "0"),
+      label: "Compte",
+    })) as any);
+    db.fiscalYear.findFirst.mockResolvedValue(fiscalYear as never);
+    db.fiscalYear.count.mockResolvedValue(1 as never);
+    const queryRaw = db.$queryRaw.getMockImplementation()!;
+    db.$queryRaw.mockImplementation((async (query: any) => {
+      const sql = String(query?.sql ?? query?.strings?.join("?") ?? query);
+      if (sql.includes("FiscalYear")) {
+        order.push("exercice");
+        return [{ isClosed: false }];
+      }
+      return queryRaw(query);
+    }) as any);
+    db.journalEntry.create.mockImplementation((async ({ data }: any) => {
+      order.push("écriture " + data.journalType);
+      return { id: "je-" + data.journalType };
+    }) as any);
+    return order;
+  }
+  const entryLines = (journalType: string) =>
+    (db.journalEntry.create.mock.calls.map((c: any) => c[0].data).find((d: any) => d.journalType === journalType)?.lines.create ?? [])
+      .map((l: any) => [l.accountId, l.debit, l.credit]);
+
+  it("vente 411 / 706 / 44571, puis encaissement par l'agence 467 / 411 ; exercice verrouillé avant chaque écriture", async () => {
+    report.lease = makeLease({ vatRate: 20 });
+    const order = mockAccounting();
+    const result = await confirm();
+    expect(result.success, result.error).toBe(true);
+    expect(entryLines("VT")).toEqual(expect.arrayContaining([
+      ["acc-411", 1440, 0],
+      ["acc-4457", 0, 240],
+    ]));
+    expect(entryLines("VT").some(([account, , credit]: any) => String(account).startsWith("acc-706") && credit === 1200)).toBe(true);
+    expect(entryLines("OD")).toEqual([
+      ["acc-4671", 1440, 0],
+      ["acc-411", 0, 1440],
+    ]);
+    expect(order).toEqual(["exercice", "écriture VT", "exercice", "écriture OD"]);
+  });
+
+  it("virement négatif : les honoraires passent aussi au 467 (622 au débit), aucun virement attendu", async () => {
+    report = makeReport({ netTransfer: -50 });
+    mockAccounting();
+    const result = await confirm();
+    expect(result.success, result.error).toBe(true);
+    expect(entryLines("OD")).toEqual([
+      ["acc-4671", 1200, 0],
+      ["acc-411", 0, 1200],
+      ["acc-622", 144, 0],
+      ["acc-4671", 0, 144],
+    ]);
+  });
+
+  it("sans exercice ouvert à la date : confirmation refusée, rien n'est enregistré", async () => {
+    mockAccounting(null);
+    const result = await confirm();
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/^Confirmation impossible : /);
+    expect(report.isReconciled).toBe(false);
+  });
+});
+
+describe("Écart entre la part gardée par l'agence et ses honoraires, annoncé avant confirmation", () => {
+  it("loyer HT, TVA du bail à 20 % : la part gardée (1 440 − 1 056) dépasse les honoraires de 240 €", async () => {
+    report.lease = makeLease({ vatRate: 20 });
+    db.tenant.findMany.mockResolvedValue([{ id: TENANT_ID, entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null }] as never);
+    const result = await getManagementReportSplit(SOCIETY_ID, REPORT_ID);
+    expect(result.success, result.error).toBe(true);
+    expect(result.data?.feeGap).toBe(240);
+  });
+
+  it("sans TVA : part gardée égale aux honoraires, aucun avertissement", async () => {
+    db.tenant.findMany.mockResolvedValue([] as never);
+    const result = await getManagementReportSplit(SOCIETY_ID, REPORT_ID);
+    expect(result.data?.feeGap).toBeNull();
   });
 });
 

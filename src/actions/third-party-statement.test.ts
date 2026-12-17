@@ -15,6 +15,7 @@ import {
   getStatementById,
   getThirdPartyManagedLeases,
   markStatementConforme,
+  reconcileWithStatement,
   recordStatementPayment,
   updateStatement,
   validateStatement,
@@ -347,5 +348,64 @@ describe("relevés tiers — cloisonnement des rattachements (anti-IDOR)", () =>
     } as never);
     expect(result.success).toBe(true);
     expect(prismaMock.thirdPartyStatement.update).toHaveBeenCalled();
+  });
+});
+
+describe("décompte de gestion rapproché : part gardée par l'agence", () => {
+  const LEASE_ID = "clh3x2z4k0005qh8g7z1y2v5a";
+  const TX_ID = "clh3x2z4k0006qh8g7z1y2v6b";
+  const INVOICE_ID = "clh3x2z4k0007qh8g7z1y2v7c";
+
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
+    prismaMock.$transaction.mockImplementation(async (callback) => callback(prismaMock as never));
+    prismaMock.$queryRaw.mockResolvedValue([] as never);
+    prismaMock.thirdPartyStatement.findFirst.mockResolvedValue({
+      id: STATEMENT_ID,
+      type: "DECOMPTE_GESTION",
+      thirdPartyName: "Agence Martin",
+      periodLabel: "mars 2026",
+      reference: null,
+      netAmount: 1056,
+      leaseId: LEASE_ID,
+      lease: { id: LEASE_ID, tenantId: "tenant-1", tenant: {} },
+      leases: [],
+    } as never);
+    prismaMock.bankTransaction.findFirst.mockResolvedValue({
+      id: TX_ID, amount: 1056, transactionDate: new Date("2026-03-05"), reference: "VIR AGENCE MARTIN",
+    } as never);
+    prismaMock.payment.aggregate.mockResolvedValue({ _sum: { amount: null } } as never);
+    prismaMock.payment.create.mockImplementation((async ({ data }: { data: { collectedByAgency?: boolean } }) =>
+      ({ id: data.collectedByAgency ? "cpayagence" : "cpaynet" })) as never);
+  });
+
+  it("facture soldée par le net : un règlement « encaissé par l'agence » de TTC − net est créé", async () => {
+    const invoice = {
+      id: INVOICE_ID, status: "ENVOYEE", invoiceType: "APPEL_LOYER", totalTTC: 1200,
+      isThirdPartyManaged: true, expectedNetAmount: 1056,
+    };
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce(invoice as never)
+      .mockResolvedValueOnce({
+        ...invoice,
+        payments: [{ amount: 1056, collectedByAgency: false, reference: "VIR AGENCE MARTIN" }],
+        creditNotes: [],
+      } as never);
+    const result = await reconcileWithStatement(SOCIETY_ID, STATEMENT_ID, TX_ID);
+    expect(result.success, result.error).toBe(true);
+    const created = prismaMock.payment.create.mock.calls.map((c) => (c[0] as { data: Record<string, unknown> }).data);
+    expect(created.map((p) => [p.amount, p.collectedByAgency ?? false])).toEqual([[1056, false], [144, true]]);
+    expect(prismaMock.invoice.update).toHaveBeenCalledWith({ where: { id: INVOICE_ID }, data: { status: "PAYE" } });
+  });
+
+  it("facture hors gestion de tiers ou paiement partiel : aucun règlement agence", async () => {
+    prismaMock.invoice.findFirst.mockResolvedValueOnce({
+      id: INVOICE_ID, status: "ENVOYEE", invoiceType: "APPEL_LOYER", totalTTC: 1200,
+      isThirdPartyManaged: true, expectedNetAmount: 2000,
+    } as never);
+    const result = await reconcileWithStatement(SOCIETY_ID, STATEMENT_ID, TX_ID);
+    expect(result.success, result.error).toBe(true);
+    expect(prismaMock.payment.create).toHaveBeenCalledTimes(1);
   });
 });

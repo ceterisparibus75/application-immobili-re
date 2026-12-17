@@ -106,7 +106,7 @@ export function CRGHistory({ rows }: { rows: CRGHistoryRow[] }) {
                 <TableCell>
                   {row.isReconciled ? (
                     <Badge variant="success">
-                      {row.report.netTransfer > 0 ? "Rapproché" : "Rapproché sans règlement"}
+                      {row.report.netTransfer > 0 ? "Rapproché" : "Rapproché sans virement"}
                     </Badge>
                   ) : (
                     <Badge variant="outline">En attente</Badge>

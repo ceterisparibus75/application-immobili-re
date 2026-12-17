@@ -1610,6 +1610,49 @@ describe("generateQuittanceForPaidInvoice", () => {
   });
 });
 
+describe("Loyer encaissé par l'agence de gestion : aucune quittance", () => {
+  it("émission à la main refusée, avec l'explication affichée", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValueOnce({
+      id: INVOICE_ID, invoiceType: "APPEL_LOYER", status: "PAYE",
+      payments: [
+        { paidAt: new Date("2026-08-05"), collectedByAgency: false },
+        { paidAt: new Date("2026-08-05"), collectedByAgency: true },
+      ],
+    } as never);
+    const result = await generateQuittanceForPaidInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/encaissé par l'agence de gestion/);
+    expect(result.error).toMatch(/l'agence, mandataire du bailleur, qui délivre la quittance/);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("generateAndSendQuittance (paiement, rapprochement) refuse aussi, sans rien créer", async () => {
+    prismaMock.invoice.findFirst.mockResolvedValueOnce(makePaidInvoice({
+      payments: [
+        { amount: 1056, paidAt: new Date("2025-01-10"), collectedByAgency: false },
+        { amount: 144, paidAt: new Date("2025-01-10"), collectedByAgency: true },
+      ],
+    }) as never);
+    const result = await generateAndSendQuittance(SOCIETY_ID, INVOICE_ID, new Date("2025-01-10"));
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/encaissé par l'agence/);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("le rattrapage en masse écarte ces loyers dès la requête", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.invoice.findMany.mockResolvedValueOnce([] as never).mockResolvedValueOnce([] as never);
+    const result = await generateMissingQuittances(SOCIETY_ID);
+    expect(result.data).toEqual({ generated: 0, failed: 0, remaining: 0 });
+    expect(prismaMock.invoice.findMany.mock.calls[0][0]?.where).toMatchObject({
+      invoiceType: "APPEL_LOYER",
+      status: "PAYE",
+      AND: expect.arrayContaining([{ payments: { none: { collectedByAgency: true } } }]),
+    });
+  });
+});
+
 describe("generateMissingQuittances", () => {
   it("distingue deux baux du même locataire sur le même mois", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);

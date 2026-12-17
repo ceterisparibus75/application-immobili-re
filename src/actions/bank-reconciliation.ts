@@ -34,6 +34,7 @@ export type { AllocationInput } from "@/actions/bank-reconciliation-mutations";
 export {
   autoReconcile,
   manualReconcile,
+  manualReconcileGroup,
   unreconcile,
   generateJournalEntry,
   generateMissingBankJournalEntries,
