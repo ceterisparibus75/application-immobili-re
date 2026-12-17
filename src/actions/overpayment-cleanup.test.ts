@@ -35,6 +35,7 @@ type Db = {
 };
 let db: Db;
 let deleteCalls: string[][];
+let lockCalls: string[];
 let beforeDelete: (() => void) | null;
 
 function matches(row: Record<string, unknown>, where: Record<string, unknown> = {}): boolean {
@@ -58,6 +59,7 @@ const tenantOf = (paymentId: string) => {
 function installDb(initial: Partial<Db>) {
   db = { tx: [], invoices: [], payments: [], recon: [], adj: [], ...initial } as Db;
   deleteCalls = [];
+  lockCalls = [];
   beforeDelete = null;
   prismaMock.userSociety.findMany.mockResolvedValue([{ societyId: S }, { societyId: S2 }] as never);
   prismaMock.society.findMany.mockResolvedValue([{ id: S, name: "Agence" }, { id: S2, name: "Autre" }] as never);
@@ -94,18 +96,20 @@ function installDb(initial: Partial<Db>) {
     const isTemplate = Array.isArray(query);
     const sql = isTemplate ? (query as readonly string[]).join("?") : (query as { sql: string }).sql;
     if (sql.includes("FOR UPDATE")) {
-      expect(sql).toContain('"BankTransaction"');
+      expect(sql).toMatch(/"BankTransaction"|"TenantBalanceAdjustment"/);
+      lockCalls.push(sql.includes('"BankTransaction"') ? "BankTransaction" : "TenantBalanceAdjustment");
       return [];
     }
     expect(sql).toContain('DELETE FROM "TenantBalanceAdjustment"');
     expect(sql).toContain("RETURNING");
     beforeDelete?.();
     const values = isTemplate ? rest : (query as { values: unknown[] }).values;
-    const ids = values.find((v) => Array.isArray(v)) as string[];
+    const arrays = values.filter((v) => Array.isArray(v)) as string[][];
+    const [txIds, ids] = [arrays[0], arrays[arrays.length - 1]];
     const societyId = values[0];
     deleteCalls.push(ids);
     const removed = db.adj.filter((a) =>
-      ids.includes(a.id) && a.societyId === societyId && a.label === LABEL && a.source === "BANK_RECONCILIATION" && a.reconciledBankTransactionId !== null);
+      ids.includes(a.id) && txIds.includes(a.reconciledBankTransactionId!) && a.societyId === societyId && a.label === LABEL && a.source === "BANK_RECONCILIATION" && a.reconciledBankTransactionId !== null);
     db.adj = db.adj.filter((a) => !removed.includes(a));
     return removed.map(({ id, tenantId, amount, reconciledBankTransactionId }) => ({ id, tenantId, amount, reconciledBankTransactionId }));
   }) as never);
@@ -127,7 +131,7 @@ const empty = (): Partial<Db> => ({ tx: [], invoices: [], payments: [], recon: [
 const balance = async (tenantId: string) => (await computeTenantBalances(S, [tenantId])).get(tenantId) ?? 0;
 const lineOf = async (id: string) => {
   const list = await listOverpaymentAdjustments();
-  return list.data!.flatMap((g) => g.adjustments).find((a) => a.id === id)!;
+  return list.data!.flatMap((g) => [...g.adjustments, ...g.blockedSample]).find((a) => a.id === id)!;
 };
 
 describe("nettoyage des trop-perçus : effet par ligne", () => {
@@ -144,7 +148,7 @@ describe("nettoyage des trop-perçus : effet par ligne", () => {
     expect([line.balanceBefore, line.balanceAfter, line.effect, line.deletable]).toEqual([-400, -200, "DOUBLON", true]);
     expect(await balance("tA")).toBe(-400);
     const r = await deleteOverpaymentAdjustments(S, [g.id]);
-    expect(r.data).toEqual({ deleted: 1, requested: 1, refused: 0 });
+    expect(r.data).toEqual({ deleted: 1, requested: 1, refused: 0, refusedByReason: {} });
     expect(await balance("tA")).toBe(-200);
   });
 
@@ -173,7 +177,7 @@ describe("nettoyage des trop-perçus : effet par ligne", () => {
     const line = await lineOf(g.id);
     expect([line.balanceBefore, line.balanceAfter, line.effect, line.deletable]).toEqual([-200, 0, "CREDIT_REEL", false]);
     const r = await deleteOverpaymentAdjustments(S, [g.id]);
-    expect(r.data).toEqual({ deleted: 0, requested: 1, refused: 1 });
+    expect(r.data).toEqual({ deleted: 0, requested: 1, refused: 1, refusedByReason: { CREDIT_REEL: 1 } });
     expect(deleteCalls).toHaveLength(0);
     expect(await balance("tA")).toBe(-200);
   });
@@ -203,6 +207,55 @@ describe("nettoyage des trop-perçus : effet par ligne", () => {
     const line = await lineOf(g.id);
     expect(line.deletable).toBe(false);
     expect(line.effect).toBe("AUTRE_LOCATAIRE");
+    // Refus côté serveur même si l'identifiant est envoyé directement.
+    const r = await deleteOverpaymentAdjustments(S, [g.id]);
+    expect(r.data).toEqual({ deleted: 0, requested: 1, refused: 1, refusedByReason: { AUTRE_LOCATAIRE: 1 } });
+    expect(deleteCalls).toHaveLength(0);
+    expect(db.adj).toHaveLength(1);
+  });
+
+  it("S1 : ancienne ventilation non rapprochée au nom d'un autre locataire que le seul rapproché — crédit désigné, refusé", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const g = ghost("tC", "x1", -200);
+    d.adj!.push(g);
+    installDb(d);
+    const list = (await listOverpaymentAdjustments()).data![0];
+    expect(list.adjustments).toHaveLength(0);
+    expect(list.blockedByReason).toEqual({ AUTRE_LOCATAIRE: 1 });
+    expect(list.blockedSample.map((a) => [a.id, a.balanceBefore, a.balanceAfter])).toEqual([[g.id, -200, 0]]);
+    const r = await deleteOverpaymentAdjustments(S, [g.id]);
+    expect(r.data?.refusedByReason).toEqual({ AUTRE_LOCATAIRE: 1 });
+    expect(await balance("tC")).toBe(-200);
+  });
+
+  it("S8 : virement partagé, une reprise non rapprochée par locataire — les deux refusées, aucun report", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 500);
+    paidInvoice(d, "tB", "x1", 300);
+    const gA = ghost("tA", "x1", -200);
+    const gB = ghost("tB", "x1", -200);
+    d.adj!.push(gA, gB);
+    installDb(d);
+    const list = (await listOverpaymentAdjustments()).data![0];
+    expect(list.deletableCount).toBe(0);
+    expect(list.blockedByReason).toEqual({ AUTRE_LOCATAIRE: 2 });
+    const r = await deleteOverpaymentAdjustments(S, [gA.id, gB.id]);
+    expect(r.data).toMatchObject({ deleted: 0, refused: 2 });
+    expect([await balance("tA"), await balance("tB")]).toEqual([-200, -200]);
+  });
+
+  it("verrouille les virements puis les reprises avant de recalculer", async () => {
+    const d = empty();
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const g = ghost("tA", "x1", -200);
+    d.adj!.push(g);
+    installDb(d);
+    await deleteOverpaymentAdjustments(S, [g.id]);
+    expect(lockCalls).toEqual(["BankTransaction", "TenantBalanceAdjustment"]);
   });
 
   it("une ligne devenue non conforme entre l'affichage et la suppression est écartée, avec le nombre", async () => {
@@ -216,12 +269,13 @@ describe("nettoyage des trop-perçus : effet par ligne", () => {
     installDb(d);
     const list = await listOverpaymentAdjustments();
     expect(list.data![0].deletableCount).toBe(2);
+    // Les deux lignes sont affichées supprimables, puis x2 devient partagé.
     // Entre-temps, un second locataire est rapproché sur x2 : le virement devient partagé.
     db.invoices.push({ id: "i-late", societyId: S, tenantId: "tB", totalTTC: 100, invoiceType: "APPEL_LOYER", status: "PAYE" });
     db.payments.push({ id: "p-late", invoiceId: "i-late", amount: 100, method: "Virement", reference: null });
     db.recon.push({ transactionId: "x2", paymentId: "p-late", amount: 100 });
     const r = await deleteOverpaymentAdjustments(S, [g1.id, g2.id]);
-    expect(r.data).toEqual({ deleted: 1, requested: 2, refused: 1 });
+    expect(r.data).toMatchObject({ deleted: 1, requested: 2, refused: 1 });
     expect(db.adj.map((a) => a.id)).toEqual([g2.id]);
     const details = vi.mocked(createAuditLog).mock.calls.at(-1)![0].details as Record<string, unknown>;
     expect(details.ids).toEqual([g1.id]);
@@ -262,11 +316,31 @@ describe("nettoyage des trop-perçus : périmètre et journal", () => {
     installDb(soleDuplicates(5001));
     const g = (await listOverpaymentAdjustments()).data![0];
     expect([g.adjustments.length, g.count, g.totalCredited, g.totalCount, g.totalCreditedAll]).toEqual([5000, 5000, 50000, 5001, 50010]);
-    expect(g.deletableCount).toBe(5000);
+    expect(g.deletableCount).toBe(5001);
     const r = await deleteOverpaymentAdjustments(S, g.adjustments.map((a) => a.id));
     expect(r.data?.deleted).toBe(5000);
     expect(deleteCalls).toHaveLength(1);
     expect(db.adj.map((a) => a.id)).toEqual(["xg5000"]);
+  });
+
+  it("R17 : des lignes non supprimables en tête n'occupent pas la limite et ne masquent pas les doublons", async () => {
+    const d = empty();
+    for (let i = 0; i < 5000; i++) {
+      d.adj!.push(ghost("tA", "supprime" + i, -10, { id: "old" + i, dueDate: new Date("2020-01-01") }));
+    }
+    d.tx!.push({ id: "x1", amount: 1000, reference: null });
+    paidInvoice(d, "tA", "x1", 800);
+    const dup = ghost("tA", "x1", -200);
+    d.adj!.push(dup);
+    const other = soleDuplicates(1, S2, "y");
+    installDb({ ...d, tx: [...d.tx!, ...other.tx!], invoices: [...d.invoices!, ...other.invoices!], payments: [...d.payments!, ...other.payments!], recon: [...d.recon!, ...other.recon!], adj: [...d.adj!, ...other.adj!] });
+    const list = (await listOverpaymentAdjustments()).data!;
+    const g = list.find((x) => x.societyId === S)!;
+    expect(g.adjustments.map((a) => a.id)).toEqual([dup.id]);
+    expect([g.blockedCount, g.blockedByReason, g.blockedSample.length]).toEqual([5000, { VIREMENT_INTROUVABLE: 5000 }, 20]);
+    expect(list.find((x) => x.societyId === S2)!.adjustments).toHaveLength(1);
+    const r = await deleteOverpaymentAdjustments(S, [dup.id]);
+    expect(r.data?.deleted).toBe(1);
   });
 
   it("A592 : la limite d'affichage ne cache pas le total d'une autre société", async () => {
@@ -280,7 +354,7 @@ describe("nettoyage des trop-perçus : périmètre et journal", () => {
   it("A592/A593 : sans identifiants, liste vide, trop longue ou mal formée : rien n'est supprimé", async () => {
     installDb(soleDuplicates(2));
     expect((await deleteOverpaymentAdjustments(S, undefined as unknown as string[])).success).toBe(false);
-    expect(await deleteOverpaymentAdjustments(S, [])).toEqual({ success: true, data: { deleted: 0, requested: 0, refused: 0 } });
+    expect(await deleteOverpaymentAdjustments(S, [])).toEqual({ success: true, data: { deleted: 0, requested: 0, refused: 0, refusedByReason: {} } });
     expect((await deleteOverpaymentAdjustments(S, Array.from({ length: 5001 }, (_, i) => "z" + i))).success).toBe(false);
     expect((await deleteOverpaymentAdjustments(S, [1 as unknown as string])).success).toBe(false);
     expect(deleteCalls).toHaveLength(0);
@@ -314,7 +388,7 @@ describe("nettoyage des trop-perçus : périmètre et journal", () => {
     // Une autre opération retire « xg2 » juste avant la suppression.
     beforeDelete = () => { db.adj = db.adj.filter((a) => a.id !== "xg2"); };
     const r = await deleteOverpaymentAdjustments(S, ["xg0", "xg1", "xg2"]);
-    expect(r.data).toEqual({ deleted: 2, requested: 3, refused: 0 });
+    expect(r.data).toEqual({ deleted: 2, requested: 3, refused: 0, refusedByReason: {} });
     const details = vi.mocked(createAuditLog).mock.calls.at(-1)![0].details as Record<string, unknown>;
     expect(details.deleted).toBe(2);
     expect(details.ids).toEqual(["xg0", "xg1"]);
@@ -324,7 +398,7 @@ describe("nettoyage des trop-perçus : périmètre et journal", () => {
   it("n'écrit pas de journal quand rien n'a été supprimé", async () => {
     installDb(empty());
     const r = await deleteOverpaymentAdjustments(S, ["absent"]);
-    expect(r.data).toEqual({ deleted: 0, requested: 1, refused: 0 });
+    expect(r.data).toEqual({ deleted: 0, requested: 1, refused: 0, refusedByReason: {} });
     expect(createAuditLog).not.toHaveBeenCalled();
   });
 });

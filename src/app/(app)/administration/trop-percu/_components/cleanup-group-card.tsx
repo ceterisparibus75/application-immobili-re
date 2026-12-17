@@ -19,7 +19,11 @@ import { deleteOverpaymentAdjustments } from "@/actions/overpayment-cleanup";
 import { formatCurrency } from "@/lib/utils";
 import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { OVERPAYMENT_EFFECT_LABELS, type OverpaymentEffectStatus } from "@/lib/labels/overpayment-effect";
+import {
+  formatOverpaymentRefusals,
+  OVERPAYMENT_EFFECT_LABELS,
+  type OverpaymentEffectStatus,
+} from "@/lib/labels/overpayment-effect";
 
 interface Adjustment {
   id: string;
@@ -39,24 +43,36 @@ interface Adjustment {
 interface Props {
   societyId: string;
   societyName: string;
+  /** Lignes supprimables affichées. */
   count: number;
-  /** Nombre réel de lignes éligibles (peut dépasser les lignes affichées). */
+  /** Crédit des lignes supprimables affichées. */
+  totalCredited: number;
+  /** Nombre réel de lignes éligibles. */
   totalCount: number;
+  /** Toutes les lignes supprimables de la société (affichées ou non). */
   deletableCount: number;
-  deletableCredited: number;
+  blockedCount: number;
+  blockedByReason: Partial<Record<OverpaymentEffectStatus, number>>;
+  blockedSample: Adjustment[];
+  /** Lignes supprimables affichées. */
   adjustments: Adjustment[];
 }
 
 const plural = (n: number, singular: string, pluralForm: string) => (n > 1 ? pluralForm : singular);
 
-function deletionToast(data: { deleted: number; requested: number; refused: number }) {
+type DeletionResult = {
+  deleted: number;
+  requested: number;
+  refused: number;
+  refusedByReason: Partial<Record<OverpaymentEffectStatus, number>>;
+};
+
+function deletionToast(data: DeletionResult) {
   const { deleted, requested, refused } = data;
   const vanished = Math.max(0, requested - deleted - refused);
   const parts = [`${deleted} ${plural(deleted, "ajustement supprimé", "ajustements supprimés")}`];
   if (refused > 0) {
-    parts.push(
-      `${refused} ${plural(refused, "écarté : sa suppression ferait", "écartés : leur suppression ferait")} perdre un crédit réel`,
-    );
+    parts.push(`${refused} ${plural(refused, "écarté, devenu non supprimable", "écartés, devenus non supprimables")} (${formatOverpaymentRefusals(data.refusedByReason)})`);
   }
   if (vanished > 0) {
     parts.push(`${vanished} ${plural(vanished, "n'existait plus (déjà retiré", "n'existaient plus (déjà retirés")} entre-temps)`);
@@ -70,13 +86,17 @@ export function CleanupGroupCard({
   societyId,
   societyName,
   count,
+  totalCredited,
   totalCount,
   deletableCount,
-  deletableCredited,
+  blockedCount,
+  blockedByReason,
+  blockedSample,
   adjustments,
 }: Props) {
-  const hidden = Math.max(0, totalCount - count);
-  const blocked = count - deletableCount;
+  // Lignes supprimables non affichées (au-delà de la limite d'un passage).
+  const hidden = Math.max(0, deletableCount - count);
+  const [showBlocked, setShowBlocked] = useState(false);
   const router = useRouter();
   const [open, setOpen] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
@@ -103,7 +123,7 @@ export function CleanupGroupCard({
     startTransition(async () => {
       const r = await deleteOverpaymentAdjustments(societyId, ids);
       if (r.success) {
-        deletionToast(r.data ?? { deleted: 0, requested: ids.length, refused: 0 });
+        deletionToast(r.data ?? { deleted: 0, requested: ids.length, refused: 0, refusedByReason: {} });
         setSelected(new Set());
         router.refresh();
       } else {
@@ -131,16 +151,16 @@ export function CleanupGroupCard({
     if (ids.length === 0) return;
     const n = ids.length;
     const notes = ["Cette action est irréversible."];
-    if (blocked > 0) {
-      notes.push(`${blocked} ${plural(blocked, "ligne affichée porte", "lignes affichées portent")} un crédit réel et ${plural(blocked, "est conservée", "sont conservées")}.`);
+    if (blockedCount > 0) {
+      notes.push(`${blockedCount} ${plural(blockedCount, "ligne non supprimable est conservée", "lignes non supprimables sont conservées")} (${formatOverpaymentRefusals(blockedByReason)}).`);
     }
     if (hidden > 0) {
-      notes.push(`${hidden} ${plural(hidden, "autre ajustement, non affiché, n'est", "autres ajustements, non affichés, ne sont")} pas concerné${hidden > 1 ? "s" : ""} : ${plural(hidden, "il apparaîtra", "ils apparaîtront")} après suppression des lignes affichées.`);
+      notes.push(`${hidden} autre${hidden > 1 ? "s" : ""} ${plural(hidden, "ligne supprimable, non affichée, n'est", "lignes supprimables, non affichées, ne sont")} pas concernée${hidden > 1 ? "s" : ""} : ${plural(hidden, "elle apparaîtra", "elles apparaîtront")} après suppression des lignes affichées.`);
     }
     const ok = await confirm({
       title: n > 1
-        ? `Supprimer les ${n} ajustements supprimables affichés de « ${societyName} » (crédit ${formatCurrency(deletableCredited)}) ?`
-        : `Supprimer l'ajustement supprimable affiché de « ${societyName} » (crédit ${formatCurrency(deletableCredited)}) ?`,
+        ? `Supprimer les ${n} ajustements supprimables affichés de « ${societyName} » (crédit ${formatCurrency(totalCredited)}) ?`
+        : `Supprimer l'ajustement supprimable affiché de « ${societyName} » (crédit ${formatCurrency(totalCredited)}) ?`,
       description: notes.join(" "),
       confirmLabel: n > 1 ? "Supprimer les lignes" : "Supprimer la ligne",
       destructive: true,
@@ -149,9 +169,9 @@ export function CleanupGroupCard({
   }
 
   const allSelected = deletableIds.length > 0 && selectedIds.length === deletableIds.length;
-  const deleteAllLabel = deletableCount > 1
-    ? `Supprimer les ${deletableCount} ajustements supprimables`
-    : "Supprimer l'ajustement supprimable";
+  const deleteAllLabel = count > 1
+    ? `Supprimer les ${count} ajustements supprimables affichés`
+    : "Supprimer l'ajustement supprimable affiché";
 
   return (
     <Card>
@@ -161,9 +181,10 @@ export function CleanupGroupCard({
             <span>{societyName}</span>
             <Badge variant="outline">{totalCount} à examiner</Badge>
             <span className="text-sm text-muted-foreground">
-              — {deletableCount} {plural(deletableCount, "supprimable", "supprimables")} ({formatCurrency(deletableCredited)})
-              {blocked > 0 && `, ${blocked} ${plural(blocked, "crédit réel conservé", "crédits réels conservés")}`}
-              {hidden > 0 && `, ${hidden} non ${plural(hidden, "affiché", "affichés")}`}
+              — {deletableCount} {plural(deletableCount, "supprimable", "supprimables")}
+              {hidden > 0 && ` (${count} ${plural(count, "affichée", "affichées")}, ${formatCurrency(totalCredited)})`}
+              {hidden === 0 && count > 0 && ` (${formatCurrency(totalCredited)})`}
+              {blockedCount > 0 && ` ; ${blockedCount} non ${plural(blockedCount, "supprimable", "supprimables")} : ${formatOverpaymentRefusals(blockedByReason)}`}
             </span>
           </div>
           <div className="flex items-center gap-2">
@@ -179,7 +200,7 @@ export function CleanupGroupCard({
               variant="destructive"
               size="sm"
               onClick={handleDeleteAll}
-              disabled={isPending || deletableCount === 0}
+              disabled={isPending || count === 0}
             >
               {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <Trash2 className="h-4 w-4" />}
               {deleteAllLabel}
@@ -248,6 +269,53 @@ export function CleanupGroupCard({
               </TableBody>
             </Table>
           </div>
+          {blockedCount > 0 && (
+            <div className="space-y-2 rounded-md border p-3">
+              <button
+                type="button"
+                className="text-sm font-medium"
+                onClick={() => setShowBlocked((v) => !v)}
+              >
+                {showBlocked ? "▾" : "▸"} Lignes conservées ({blockedCount}) : {formatOverpaymentRefusals(blockedByReason)}
+              </button>
+              {showBlocked && (
+                <div className="overflow-x-auto">
+                  <p className="text-xs text-muted-foreground">
+                    {blockedSample.length < blockedCount
+                      ? `Échantillon de ${blockedSample.length} lignes sur ${blockedCount}. `
+                      : ""}
+                    Ces lignes ne peuvent pas être supprimées depuis cet écran.
+                  </p>
+                  <Table>
+                    <TableHeader>
+                      <TableRow>
+                        <TableHead>Date</TableHead>
+                        <TableHead>Locataire</TableHead>
+                        <TableHead className="text-right">Crédit</TableHead>
+                        <TableHead className="text-right">Solde avant</TableHead>
+                        <TableHead className="text-right">Solde après</TableHead>
+                        <TableHead>Motif</TableHead>
+                      </TableRow>
+                    </TableHeader>
+                    <TableBody>
+                      {blockedSample.map((a) => (
+                        <TableRow key={a.id}>
+                          <TableCell className="text-sm">{a.formattedDueDate}</TableCell>
+                          <TableCell className="text-sm">{a.tenantName}</TableCell>
+                          <TableCell className="text-right text-sm">{formatCurrency(Math.abs(a.amount))}</TableCell>
+                          <TableCell className="text-right text-sm">{formatCurrency(a.balanceBefore)}</TableCell>
+                          <TableCell className="text-right text-sm">{formatCurrency(a.balanceAfter)}</TableCell>
+                          <TableCell className="text-xs">
+                            <Badge variant="destructive">{OVERPAYMENT_EFFECT_LABELS[a.effect]}</Badge>
+                          </TableCell>
+                        </TableRow>
+                      ))}
+                    </TableBody>
+                  </Table>
+                </div>
+              )}
+            </div>
+          )}
         </CardContent>
       )}
     </Card>

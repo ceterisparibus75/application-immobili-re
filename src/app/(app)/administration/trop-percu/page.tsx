@@ -14,6 +14,22 @@ export default async function TropPercuCleanupPage() {
   const totalRows = groups.reduce((s, g) => s + g.totalCount, 0);
   const totalCredit = groups.reduce((s, g) => s + g.totalCreditedAll, 0);
   const displayedRows = groups.reduce((s, g) => s + g.count, 0);
+  const deletableRows = groups.reduce((s, g) => s + g.deletableCount, 0);
+  const blockedRows = groups.reduce((s, g) => s + g.blockedCount, 0);
+  const toItem = (a: (typeof groups)[number]["adjustments"][number]) => ({
+    id: a.id,
+    tenantId: a.tenantId,
+    tenantName: a.tenantName,
+    amount: a.amount,
+    dueDate: a.dueDate.toISOString(),
+    formattedDueDate: formatDate(a.dueDate),
+    notes: a.notes,
+    reference: a.reference,
+    balanceBefore: a.balanceBefore,
+    balanceAfter: a.balanceAfter,
+    effect: a.effect,
+    deletable: a.deletable,
+  });
 
   return (
     <div className="space-y-6 max-w-5xl">
@@ -74,14 +90,12 @@ export default async function TropPercuCleanupPage() {
                 sur <span className="font-semibold">{groups.length}</span>{" "}
                 société{groups.length > 1 ? "s" : ""} — crédit total porté :{" "}
                 <span className="font-semibold">{formatCurrency(totalCredit)}</span>
-                {displayedRows < totalRows && (
-                  <p className="mt-1 text-muted-foreground">
-                    {displayedRows} {displayedRows > 1 ? "lignes affichées" : "ligne affichée"} sur{" "}
-                    {totalRows} (5 000 au plus par passage) : seules les lignes affichées
-                    peuvent être supprimées ; les suivantes apparaîtront après
-                    suppression des lignes affichées.
-                  </p>
-                )}
+                <p className="mt-1 text-muted-foreground">
+                  {deletableRows} supprimable{deletableRows > 1 ? "s" : ""}
+                  {blockedRows > 0 && `, ${blockedRows} non supprimable${blockedRows > 1 ? "s" : ""} (résumées par motif dans chaque société)`}.
+                  {displayedRows < deletableRows &&
+                    ` ${displayedRows} ligne${displayedRows > 1 ? "s" : ""} supprimable${displayedRows > 1 ? "s" : ""} affichée${displayedRows > 1 ? "s" : ""} (5 000 au plus par passage) : les autres lignes supprimables apparaîtront après suppression des lignes affichées.`}
+                </p>
               </div>
             </CardContent>
           </Card>
@@ -92,23 +106,13 @@ export default async function TropPercuCleanupPage() {
               societyId={g.societyId}
               societyName={g.societyName}
               count={g.count}
+              totalCredited={g.totalCredited}
               totalCount={g.totalCount}
               deletableCount={g.deletableCount}
-              deletableCredited={g.deletableCredited}
-              adjustments={g.adjustments.map((a) => ({
-                id: a.id,
-                tenantId: a.tenantId,
-                tenantName: a.tenantName,
-                amount: a.amount,
-                dueDate: a.dueDate.toISOString(),
-                formattedDueDate: formatDate(a.dueDate),
-                notes: a.notes,
-                reference: a.reference,
-                balanceBefore: a.balanceBefore,
-                balanceAfter: a.balanceAfter,
-                effect: a.effect,
-                deletable: a.deletable,
-              }))}
+              blockedCount={g.blockedCount}
+              blockedByReason={g.blockedByReason}
+              blockedSample={g.blockedSample.map(toItem)}
+              adjustments={g.adjustments.map(toItem)}
             />
           ))}
         </>
