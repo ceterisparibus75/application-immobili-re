@@ -7,11 +7,17 @@
  * 25-12 (mobilité), 22 (dépôt de garantie) ; code de commerce L145-4, L145-9 ;
  * loi n° 86-1290 art. 57 A (bail professionnel).
  *
- * Colocation et sous-location (relecture R15, 17/12/2026) : la case « Logement
- * meublé » (`Lease.isFurnished`) fixe le régime — meublé : art. 25-8 (titre Ier
- * bis, champ défini à l'art. 25-3 ; l'art. 15 n'y figure pas parmi les articles
- * applicables) ; vide : art. 15 I ; non renseignée : ancienne règle (logement
- * vide) et avertissement (décision du 16/12/2026).
+ * Colocation (relecture R15, 17/12/2026) : la case « Logement meublé »
+ * (`Lease.isFurnished`) fixe le régime — meublé : art. 25-8 (titre Ier bis, champ
+ * défini à l'art. 25-3 ; l'art. 15 n'y figure pas parmi les articles applicables) ;
+ * vide : art. 15 I ; non renseignée : ancienne règle (logement vide) et
+ * avertissement (décision du 16/12/2026).
+ *
+ * Sous-location (décision du 17/12/2026, « Selon le contrat ») : « Les autres
+ * dispositions de la présente loi ne sont pas applicables au contrat de
+ * sous-location » (art. 8, dernière phrase) — aucun délai légal calculé, ni
+ * préavis réduit ni congé motivé ; la case « Logement meublé » est sans effet sur
+ * le préavis.
  */
 
 import { toUtcDay } from "@/lib/lease-exit-prorata";
@@ -44,13 +50,14 @@ export const REDUCED_NOTICE_REASONS = {
 } as const;
 export type ReducedNoticeReason = keyof typeof REDUCED_NOTICE_REASONS;
 
-type NoticeFamily = "VIDE" | "MEUBLE" | "MOBILITE" | "COMMERCIAL" | "PROFESSIONNEL" | "AUTRE";
+type NoticeFamily = "VIDE" | "MEUBLE" | "MOBILITE" | "COMMERCIAL" | "PROFESSIONNEL" | "SOUS_LOCATION" | "AUTRE";
 
 /**
- * Régime de congé par type de bail. COLOCATION et SOUS_LOCATION : « VIDE » est la
- * règle par défaut (case « Logement meublé » non renseignée ou décochée) ;
- * `noticeFamilyOf` les classe en « MEUBLE » quand la case est cochée. Ne jamais lire
- * cette table directement : passer par `noticeFamilyOf`.
+ * Régime de congé par type de bail. COLOCATION : « VIDE » est la règle par défaut
+ * (case « Logement meublé » non renseignée ou décochée) ; `noticeFamilyOf` la classe
+ * en « MEUBLE » quand la case est cochée. SOUS_LOCATION : stipulations du contrat
+ * (art. 8), meublée ou vide. Ne jamais lire cette table directement : passer par
+ * `noticeFamilyOf`.
  */
 const FAMILY_BY_TYPE: Record<string, NoticeFamily> = {
   HABITATION: "VIDE",
@@ -58,7 +65,7 @@ const FAMILY_BY_TYPE: Record<string, NoticeFamily> = {
   MIXTE: "VIDE",
   GLISSANT: "VIDE",
   COLOCATION: "VIDE",
-  SOUS_LOCATION: "VIDE",
+  SOUS_LOCATION: "SOUS_LOCATION",
   MEUBLE: "MEUBLE",
   ETUDIANT: "MEUBLE",
   MOBILITE: "MOBILITE",
@@ -75,13 +82,21 @@ export function isLoi1989Lease(leaseType: string): boolean {
   return LOI_1989_TYPES.has(leaseType);
 }
 
+/** Types dont le préavis dépend de la case « Logement meublé » (la sous-location suit son contrat). */
+const FURNISHED_NOTICE_LEASE_TYPES: ReadonlySet<string> = new Set(["COLOCATION"]);
+
+/** Le préavis de ce bail dépend-il de la case « Logement meublé » ? */
+export function noticeDependsOnFurnished(leaseType: string): boolean {
+  return FURNISHED_NOTICE_LEASE_TYPES.has(leaseType) && leaseAsksFurnished(leaseType);
+}
+
 /**
- * Régime de congé d'un bail : colocation ou sous-location meublée (case cochée) →
- * meublé (art. 25-8) ; sinon selon le type (case non renseignée : ancienne règle,
- * logement vide).
+ * Régime de congé d'un bail : colocation meublée (case cochée) → meublé
+ * (art. 25-8) ; sinon selon le type (colocation sans case : ancienne règle,
+ * logement vide ; sous-location : contrat, quelle que soit la case).
  */
 function noticeFamilyOf(leaseType: string, isFurnished?: boolean | null): NoticeFamily {
-  if (leaseAsksFurnished(leaseType) && isFurnished === true) return "MEUBLE";
+  if (noticeDependsOnFurnished(leaseType) && isFurnished === true) return "MEUBLE";
   return FAMILY_BY_TYPE[leaseType] ?? "AUTRE";
 }
 
@@ -97,7 +112,15 @@ export type NoticeRule = {
   /** Le congé doit viser le terme du bail (congé du bailleur). */
   forTerm: boolean;
   note: string | null;
+  /**
+   * Délais fixés par le seul contrat (sous-location, art. 8) : aucun préavis ni date
+   * de sortie calculés.
+   */
+  contractual?: boolean;
 };
+
+/** Base affichée du préavis d'une sous-location (décision du 17/12/2026). */
+export const SUBLEASE_NOTICE_BASIS = "délais prévus au contrat de sous-location (art. 8 de la loi du 6 juillet 1989)";
 
 /**
  * Préavis d'un congé. `isFurnished` : case « Logement meublé » d'une colocation ou
@@ -167,6 +190,14 @@ export function getNoticeRule(
             forTerm: true,
             note: "Congé au moins six mois avant le terme.",
           };
+    case "SOUS_LOCATION":
+      return {
+        months: 0,
+        basis: SUBLEASE_NOTICE_BASIS,
+        forTerm: false,
+        contractual: true,
+        note: "La loi du 6 juillet 1989 ne s'applique pas au contrat de sous-location, hors son article 8 : appliquez les délais du contrat ; aucune date de sortie n'est calculée.",
+      };
     default:
       return {
         months: 0,
@@ -176,6 +207,20 @@ export function getNoticeRule(
       };
   }
 }
+
+/**
+ * Plus long délai de congé calculé par `getNoticeRule` (toutes familles, deux parties,
+ * case « Logement meublé » cochée ou non). Sert à la fenêtre de déduplication des
+ * alertes d'échéance (`lease-renewal-alert.ts`).
+ */
+export const LONGEST_NOTICE_RULE_MONTHS: number = Math.max(
+  0,
+  ...Object.keys(FAMILY_BY_TYPE).flatMap((leaseType) =>
+    (["BAILLEUR", "LOCATAIRE"] as const).flatMap((party) =>
+      [true, false].map((furnished) => getNoticeRule(leaseType, party, false, furnished).months ?? 0),
+    ),
+  ),
+);
 
 export function addMonthsUtc(date: Date, months: number): Date {
   const d = toUtcDay(date);
@@ -195,7 +240,7 @@ function fmt(date: Date): string {
   return date.toLocaleDateString("fr-FR", { timeZone: "UTC" });
 }
 
-/** Avertissement d'un congé sur une colocation ou sous-location sans case « Logement meublé ». */
+/** Avertissement d'un congé sur une colocation sans case « Logement meublé ». */
 export const FURNISHED_MISSING_NOTICE_WARNING = `${IS_FURNISHED_MISSING_WARNING}. Préavis calculé selon la règle du logement vide (art. 15 I de la loi du 6 juillet 1989) ; en meublé (art. 25-8) : 3 mois pour le congé du bailleur, 1 mois pour celui du locataire.`;
 
 export type NoticeComputation = {
@@ -225,8 +270,12 @@ export function computeNotice(params: {
   const reduced = Boolean(params.reducedNotice) && canReduceNotice(params.leaseType, params.givenBy, params.isFurnished);
   const rule = getNoticeRule(params.leaseType, params.givenBy, reduced, params.isFurnished);
   const warnings: string[] = [];
-  // Case non renseignée : ancienne règle (logement vide), avec avertissement (décision du 16/12/2026).
-  if (isFurnishedMissing(params.leaseType, params.isFurnished)) warnings.push(FURNISHED_MISSING_NOTICE_WARNING);
+  // Colocation sans case : ancienne règle (logement vide), avec avertissement (décision du
+  // 16/12/2026). Sans objet pour une sous-location (préavis selon le contrat).
+  if (noticeDependsOnFurnished(params.leaseType) && isFurnishedMissing(params.leaseType, params.isFurnished)) {
+    warnings.push(FURNISHED_MISSING_NOTICE_WARNING);
+  }
+  if (rule.contractual) return { rule, noticeEndDate: null, exitDate: null, warnings };
   if (rule.months === null) {
     return { rule, noticeEndDate: null, exitDate: params.currentTermEnd, warnings: [...warnings, ...(rule.note ? [rule.note] : [])] };
   }
