@@ -11,7 +11,8 @@
 -- constante, ajout sans réécriture de la table depuis PostgreSQL 11) et
 -- "statusCheckNextAt" (date nullable). "statusUnavailableSince" (date nullable,
 -- décision du 17/12/2026 : début d'une panne générale de DocuSign pour la
--- demande, avis après 3 jours d'envoi incertain bloqué).
+-- demande, avis après 3 jours d'envoi incertain bloqué) et "blockedNoticeSentAt"
+-- (date nullable, relecture R15 : avis déjà émis pour la demande, une fois).
 SET lock_timeout = '5s';
 
 DO $$
@@ -55,6 +56,15 @@ BEGIN
       AND column_name = 'statusUnavailableSince'
   ) THEN
     ALTER TABLE "SignatureRequest" ADD COLUMN "statusUnavailableSince" TIMESTAMP(3);
+  END IF;
+  IF NOT EXISTS (
+    SELECT 1
+    FROM information_schema.columns
+    WHERE table_schema = current_schema()
+      AND table_name = 'SignatureRequest'
+      AND column_name = 'blockedNoticeSentAt'
+  ) THEN
+    ALTER TABLE "SignatureRequest" ADD COLUMN "blockedNoticeSentAt" TIMESTAMP(3);
   END IF;
 END $$;
 

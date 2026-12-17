@@ -680,7 +680,7 @@ describe("Décision du 17/12/2026 : envoi incertain bloqué par une panne géné
 
     for (let day = 4; day < 30; day++) await retryPendingSignatureWork(ago(-day));
     expect(blockedReports()).toHaveLength(1);
-    expect(vi.mocked(notifyRecipientsOnce).mock.results.filter((r) => r.type === "return").length).toBeGreaterThan(1);
+    expect(blockedNotices()).toHaveLength(1);
     // Toujours bloquant : ni déblocage, ni compteur d'échecs.
     expect(store.rows[0]).toMatchObject({ status: "FAILED", envelopeId: "env-r0", statusCheckFailures: 0 });
     const resend = await send();
@@ -714,5 +714,125 @@ describe("Décision du 17/12/2026 : envoi incertain bloqué par une panne géné
     });
     await retryPendingSignatureWork(now);
     expect(blockedNotices()).toHaveLength(0);
+  });
+});
+
+describe("Relecture R15 : envoi incertain bloqué", () => {
+  const down = () => new DocuSignApiError("DocuSign API GET -> 503: <html>", 503, "<html>");
+  const refusal = () => new DocuSignApiError("DocuSign API GET -> 400: x", 400, '{"errorCode":"INVALID_REQUEST_PARAMETER"}');
+  const blockedNotices = () => vi.mocked(notifyRecipientsOnce).mock.calls.filter(([arg]) => arg.title === "Envoi en signature bloqué");
+  const blockedReports = () => vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.envoi-incertain.bloque");
+  const outageReports = () => vi.mocked(reportError).mock.calls.filter(([label]) => label === "signature.docusign.indisponible");
+  const base = (extra: Row = {}) => ({
+    id: "r0", societyId: "s", status: "FAILED", sendError: "x", documentName: "Bail.pdf", leaseId: "b", documentId: "b",
+    updatedAt: ago(30), createdAt: ago(31), envelopeId: "env-r0", statusCheckFailures: 0, statusCheckNextAt: null,
+    statusUnavailableSince: null, blockedNoticeSentAt: null, ...extra,
+  });
+
+  it("envoi incertain SANS enveloppe (réponse perdue) en panne 10 jours : un avis, un signalement, toujours bloqué", async () => {
+    store.rows.push(base({ status: "CREATING", envelopeId: null, sendError: null, createdAt: ago(1) }));
+    orderedFindMany();
+    provider.findEnvelopeIdByCustomField.mockImplementation(async () => {
+      throw down();
+    });
+    for (let day = 0; day <= 10; day++) await retryPendingSignatureWork(ago(-day));
+    expect(store.rows[0]).toMatchObject({ status: "CREATING", envelopeId: null });
+    expect((store.rows[0].statusUnavailableSince as Date).getTime()).toBe(now.getTime());
+    expect(blockedNotices()).toHaveLength(1);
+    expect(blockedNotices()[0][0].link).toBe("/baux/b?signature=r0&motif=bloque");
+    expect(blockedReports()).toHaveLength(1);
+    expect(outageReports().length).toBeGreaterThan(0);
+  });
+
+  it("un refus de DocuSign au bouton efface le début de panne (l'avis attend 3 jours de la nouvelle panne)", async () => {
+    store.rows.push(base());
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    await retryPendingSignatureWork(now);
+    expect(store.rows[0].statusUnavailableSince).toBeInstanceOf(Date);
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw refusal();
+    });
+    await syncSignatureStatus("s", "r0");
+    expect(store.rows[0].statusUnavailableSince).toBeNull();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    let first: number | null = null;
+    for (let day = 2; day <= 6; day++) {
+      if ((await retryPendingSignatureWork(ago(-day))).blockedNotified && first === null) first = day;
+    }
+    expect(first).toBe(5);
+  });
+
+  it("tolérance d'une heure : un passage un peu plus tôt au 3e jour prévient quand même", async () => {
+    store.rows.push(base({ statusUnavailableSince: new Date(now.getTime() - 3 * DAY + 30 * 60 * 1000) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    expect((await retryPendingSignatureWork(now)).blockedNotified).toBe(1);
+  });
+
+  it("sans aucun gestionnaire, le support est quand même signalé, une seule fois par demande", async () => {
+    db.userSociety = { findMany: async () => [] };
+    store.rows.push(base({ statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    for (let day = 0; day < 5; day++) await retryPendingSignatureWork(ago(-day));
+    expect(blockedReports()).toHaveLength(1);
+    expect(store.rows[0].blockedNoticeSentAt).toBeInstanceOf(Date);
+  });
+
+  it("passages simultanés : un seul avis et un seul signalement (réservation atomique)", async () => {
+    store.rows.push(base({ statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    await Promise.all(Array.from({ length: 8 }, () => retryPendingSignatureWork(now)));
+    expect(blockedNotices()).toHaveLength(1);
+    expect(blockedReports()).toHaveLength(1);
+  });
+
+  it("seconde panne de la même demande (scénario S4) : un nouvel avis et un nouveau signalement (décision du 17/12/2026 « Un avis par panne »)", async () => {
+    store.rows.push(base({ statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    await retryPendingSignatureWork(now);
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw refusal();
+    });
+    store.rows[0].statusCheckNextAt = null;
+    await retryPendingSignatureWork(ago(-1));
+    expect(store.rows[0].statusUnavailableSince).toBeNull();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    store.rows[0].statusCheckNextAt = null;
+    for (let day = 10; day <= 20; day++) await retryPendingSignatureWork(ago(-day));
+    expect(blockedReports()).toHaveLength(2);
+    expect(blockedNotices()).toHaveLength(2);
+    // Fenêtre de déduplication du second avis = début de la nouvelle panne (J10).
+    const second = blockedNotices()[1][0];
+    expect(second.since.getTime()).toBe(ago(-10).getTime());
+    expect(second.since.getTime()).toBeGreaterThan(blockedNotices()[0][0].since.getTime());
+  });
+
+  it("une même panne ne donne qu'un avis, même après de nombreux passages", async () => {
+    store.rows.push(base({ statusUnavailableSince: ago(4) }));
+    orderedFindMany();
+    provider.getEnvelopeStatus.mockImplementation(async () => {
+      throw down();
+    });
+    for (let day = 0; day < 20; day++) await retryPendingSignatureWork(ago(-day));
+    expect(blockedNotices()).toHaveLength(1);
+    expect(blockedReports()).toHaveLength(1);
   });
 });
