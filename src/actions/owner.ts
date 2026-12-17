@@ -7,7 +7,7 @@ import {
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { computeClaimImpact, type ClaimImpact } from "@/lib/plan-limits";
-import { assertNoBillingChangeInProgress, BillingChangeInProgressError, lockOwnerBilling } from "@/lib/society-subscription";
+import { assertNoBillingChangeInProgress, BillingChangeInProgressError, lockOwnerBilling, lockSocietySubscriptionRow } from "@/lib/society-subscription";
 import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { revalidatePath, unstable_cache } from "next/cache";
@@ -543,8 +543,9 @@ export async function claimSociety(
       await assertNoBillingChangeInProgress(tx, context.userId);
       // Fiche d'abonnement de la société rattachée verrouillée (relecture R15, M1) : un
       // webhook qui annule sa résiliation programmée attend la fin du rattachement, et le
-      // contrôle ci-dessous lit l'état qui sera conservé.
-      await tx.$executeRaw`SELECT 1 FROM "Subscription" WHERE "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      // contrôle ci-dessous lit l'état qui sera conservé. Attente de plus de 5 s : message
+      // « changement en cours » (relecture R17).
+      await lockSocietySubscriptionRow(tx, societyId);
       const impact = await computeClaimImpact(context.userId, societyId, tx);
       if (!impact.allowed) return impact.message ?? "Rattachement impossible.";
       // Avertissement non accepté (lecture seule, ou couverture limitée à la fin de période ;

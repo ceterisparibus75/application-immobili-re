@@ -101,7 +101,8 @@ async function syncSubscription(
       stripePriceId: state.stripePriceId,
       planId: state.planId,
       status: state.status,
-      currentPeriodEnd: state.currentPeriodEnd,
+      // Fin de période absente de la réponse Stripe : la valeur connue est gardée (relecture R17).
+      currentPeriodEnd: state.currentPeriodEnd ?? existing.currentPeriodEnd,
       trialStart: stripeSub.trial_start ? new Date(stripeSub.trial_start * 1000) : existing.trialStart,
       trialEnd: state.trialEnd ?? existing.trialEnd,
       cancelAt: state.cancelAt,

@@ -16,6 +16,7 @@ import type { UserRole } from "@/generated/prisma/client";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const ROLE_OPTIONS = [
   { value: "ADMIN_SOCIETE", label: "Administrateur Société" },
@@ -62,6 +63,7 @@ function ManageUser({
   currentRole,
   onDone,
 }: ManageProps & { onDone: () => void }) {
+  const confirmEndOfPeriod = useConfirm();
   const [isPending, startTransition] = useTransition();
   const [editing, setEditing] = useState(false);
   const [role, setRole] = useState<string>(currentRole);
@@ -73,7 +75,7 @@ function ManageUser({
         societyId,
         role: role as UserRole,
       },
-        { acceptEndOfPeriodWarning }));
+        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
       if (result.success) {
         toast.success("Rôle mis à jour");
         setEditing(false);
@@ -176,6 +178,7 @@ function AddExistingUser({
   availableUsers,
   onDone,
 }: AddExistingProps & { onDone: () => void }) {
+  const confirmEndOfPeriod = useConfirm();
   const [isPending, startTransition] = useTransition();
   const [selectedUserId, setSelectedUserId] = useState("");
   const [role, setRole] = useState("GESTIONNAIRE");
@@ -193,7 +196,7 @@ function AddExistingUser({
         societyId,
         role: role as UserRole,
       },
-        { acceptEndOfPeriodWarning }));
+        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
       if (result.success) {
         toast.success("Utilisateur ajouté à la société");
         setSelectedUserId("");
@@ -248,6 +251,7 @@ function CreateUser({
   societyId,
   onDone,
 }: CreateProps & { onDone: () => void }) {
+  const confirmEndOfPeriod = useConfirm();
   const [isPending, startTransition] = useTransition();
   const [open, setOpen] = useState(false);
 
@@ -266,7 +270,7 @@ function CreateUser({
         societyId,
         role: data.role as UserRole,
       },
-        { acceptEndOfPeriodWarning }));
+        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
 
       if (!result.success || !result.data) {
         // Courriel refusé : le compte est rattaché, l'invitation reste à renvoyer (motif affiché).
@@ -294,7 +298,7 @@ function CreateUser({
         societyId,
         role: data.role as UserRole,
       },
-        { acceptEndOfPeriodWarning }));
+        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
 
       if (assignResult.success) {
         toast.success("Utilisateur existant ajouté à la société");

@@ -214,10 +214,12 @@ function creationEndOfPeriodWarning(scope: OwnerScope): string | null {
   const finalCoverage = computeOwnerCoverage(final.societies);
   if (finalCoverage.coveredIds.has(NEW_ID)) return null;
   const date = formatEndDate(final.firstEnd);
-  const planText = finalCoverage.planId
-    ? `votre formule ${PLANS[finalCoverage.planId].name} couvrira ${societyCountLabel(finalCoverage.quota)}`
-    : "aucun abonnement ne restera en cours";
-  return `Au-delà de votre formule après le ${date} : la nouvelle société est couverte d'ici là grâce à l'abonnement de ${endingNames(scope, final.endingIds)}, dont la résiliation est programmée ; elle passe après vos autres sociétés, dont ${endingNames(scope, final.endingIds)}. Après le ${date}, ${planText} : elle sera en lecture seule (données conservées) tant que vous ne passez pas à une formule supérieure.`;
+  // Seul(s) contrat(s) en cours, tous en résiliation programmée : pas de coexistence,
+  // l'abonnement prend fin pour toutes les sociétés (relecture R17).
+  if (!finalCoverage.planId) {
+    return `Votre abonnement (celui de ${endingNames(scope, final.endingIds)}) est résilié et prend fin le ${date} : la nouvelle société est couverte d'ici là, puis, comme vos autres sociétés, elle sera en lecture seule (données conservées) tant que vous ne souscrivez pas une nouvelle formule depuis Compte › Abonnement.`;
+  }
+  return `Au-delà de votre formule après le ${date} : la nouvelle société est couverte d'ici là grâce à l'abonnement de ${endingNames(scope, final.endingIds)}, dont la résiliation est programmée ; elle passe après vos autres sociétés, dont ${endingNames(scope, final.endingIds)}. Après le ${date}, votre formule ${PLANS[finalCoverage.planId].name} couvrira ${societyCountLabel(finalCoverage.quota)} : elle sera en lecture seule (données conservées) tant que vous ne passez pas à une formule supérieure.`;
 }
 
 /**
@@ -871,6 +873,31 @@ export interface ClaimImpact {
 }
 
 /**
+ * Société rattachée au-delà des plafonds de lots ou d'utilisateurs de `planId` (formule
+ * de l'état final) : avertissement, sinon null. `endDate` : date de fin de la période de
+ * coexistence (null : la formule s'applique dès le rattachement).
+ */
+async function claimedOverLimitsMessage(
+  db: ImpactDb,
+  societyId: string,
+  name: string,
+  planId: PlanId,
+  endDate: string | null
+): Promise<string | null> {
+  const limits = PLANS[planId];
+  const [lots, users] = await Promise.all([
+    limits.maxLots === -1 ? Promise.resolve(0) : db.lot.count({ where: { building: { societyId } } }),
+    limits.maxUsers === -1 ? Promise.resolve(0) : db.userSociety.count({ where: { societyId } }),
+  ]);
+  const over: string[] = [];
+  if (limits.maxLots !== -1 && (lots ?? 0) > limits.maxLots) over.push(`${lots} lots (limite : ${limits.maxLots})`);
+  if (limits.maxUsers !== -1 && (users ?? 0) > limits.maxUsers) over.push(`${users} utilisateurs (limite : ${limits.maxUsers})`);
+  if (over.length === 0) return null;
+  const when = endDate ? `après le ${endDate}, votre formule ${limits.name} s'appliquera` : `votre formule ${limits.name} s'applique`;
+  return `« ${name} » compte ${over.join(" et ")} : ${when}, avec ces plafonds par société. Rien ne sera supprimé et la société reste modifiable, mais aucun lot ni utilisateur ne pourra plus y être ajouté au-delà de ces plafonds tant que vous ne passez pas à une formule supérieure.`;
+}
+
+/**
  * Rattachement d'une société sans propriétaire — décision « Toujours en dernier » du
  * 16/12/2026 : la société rattachée reçoit une date de rattachement (`ownerAttachedAt`)
  * et passe APRÈS toutes les autres dans l'ordre de couverture ; elle ne déloge jamais
@@ -885,7 +912,7 @@ export interface ClaimImpact {
  *   rattachée n'apporte pas d'abonnement payant (règle « une seule société à l'essai »).
  * `db` : relecture sous le verrou de facturation du propriétaire.
  */
-export async function computeClaimImpact(userId: string, societyId: string, db?: CoverageDb): Promise<ClaimImpact> {
+export async function computeClaimImpact(userId: string, societyId: string, db?: ImpactDb): Promise<ClaimImpact> {
   const client = db ?? prisma;
   const scope = await loadOwnerScopeForUser(userId, db);
   const claimed = await client.society.findUnique({
@@ -945,8 +972,9 @@ export async function computeClaimImpact(userId: string, societyId: string, db?:
   // (dont le sien) — avertissement à accepter.
   if (covered) {
     const final = simulateFinalState([...scope.societies, added]);
-    if (final.endingIds.length > 0) {
-      const finalCoverage = computeOwnerCoverage(final.societies);
+    const ending = final.endingIds.length > 0;
+    const finalCoverage = ending ? computeOwnerCoverage(final.societies) : after;
+    if (ending) {
       if (!finalCoverage.coveredIds.has(societyId)) {
         const date = formatEndDate(final.firstEnd);
         const planText = finalCoverage.planId
@@ -959,6 +987,13 @@ export async function computeClaimImpact(userId: string, societyId: string, db?:
           message: `« ${name} » sera couverte jusqu'au ${date}, puis en lecture seule (données conservées) : à cette date, ${planText}. Passez à une formule supérieure pour la garder modifiable.`,
         };
       }
+    }
+    // Plafonds de lots et d'utilisateurs de la formule finale (relecture R17, important
+    // 2) : la société rattachée qui les dépasse reste couverte, rien n'est supprimé, mais
+    // aucun lot ni utilisateur ne pourra plus y être ajouté — avertissement à accepter.
+    if (finalCoverage.planId && finalCoverage.coveredIds.has(societyId)) {
+      const overMessage = await claimedOverLimitsMessage(client, societyId, name, finalCoverage.planId, ending ? formatEndDate(final.firstEnd) : null);
+      if (overMessage) return { allowed: true, covered: true, requiresAcceptance: true, message: overMessage };
     }
   }
   return { allowed: true, covered: covered || isImplicitTrialRunning(claimedSub) };

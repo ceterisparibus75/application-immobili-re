@@ -750,6 +750,34 @@ describe("état final de la coexistence (relecture R15)", () => {
     expect(await lotEndOfPeriodWarning("A")).toBeNull();
   });
 
+  it("R17-1 : rattachement couvert au-delà des plafonds de la formule finale (Pro, 80 lots, 9 utilisateurs) : accord requis", async () => {
+    societies = [
+      { id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) },
+      { id: "X", name: "SCI X", ownerId: null, createdAt: day(5) },
+    ];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A" }), sub("X", "ENTERPRISE", "ACTIVE", { stripeSubscriptionId: "sub_X", cancelAt: end(), currentPeriodEnd: end() })];
+    lots = { X: 80 };
+    members = { X: 9 };
+    const impact = await computeClaimImpact("u1", "X");
+    expect(impact).toMatchObject({ allowed: true, covered: true, requiresAcceptance: true });
+    expect(impact.message).toContain("« SCI X » compte 80 lots (limite : 50) et 9 utilisateurs (limite : 5)");
+    expect(impact.message).toMatch(/après le \d{2}\/\d{2}\/\d{4}, votre formule Pro s'appliquera/);
+    // Dans les plafonds : aucun avertissement.
+    lots = { X: 40 };
+    members = { X: 3 };
+    expect(await computeClaimImpact("u1", "X")).toEqual({ allowed: true, covered: true });
+  });
+
+  it("R17-2 : seul abonnement en résiliation programmée : texte exact (aucune coexistence, fin pour toutes les sociétés)", async () => {
+    societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
+    subs = [sub("A", "PRO", "ACTIVE", { stripeSubscriptionId: "sub_A", cancelAt: end(), currentPeriodEnd: end() })];
+    const check = await checkSocietyLimit("u1");
+    expect(check).toMatchObject({ allowed: true, coveredBySubscription: true });
+    expect(check.endOfPeriodWarning).toMatch(/^Votre abonnement \(celui de « SCI A »\) est résilié et prend fin le \d{2}\/\d{2}\/\d{4}/);
+    expect(check.endOfPeriodWarning).not.toContain("grâce à l'abonnement");
+    expect(check.endOfPeriodWarning).not.toContain("Au-delà de votre formule");
+  });
+
   it("D4 : aperçu de résiliation : le contrat de X à résiliation programmée PLUS TARD n'est pas une couverture durable", async () => {
     const aEnd = new Date(Date.now() + 10 * 86_400_000);
     societies = [

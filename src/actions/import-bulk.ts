@@ -500,23 +500,21 @@ export async function importEntities(
       if (quota.limited && quota.remaining <= 0) {
         return { success: false, error: `${limitLabel} : aucun lot importé. Passez au plan supérieur.` };
       }
-      // Au-delà de la formule de l'état final (« Additionner, prévenir », 17/12/2026) :
-      // accord requis avant tout import (compté sur le nombre de lignes du fichier).
-      if (!options?.acceptEndOfPeriodWarning) {
-        const endWarning = await lotEndOfPeriodWarning(societyId, data.length);
-        if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
-      }
       const limitRows: number[] = [];
       const seenLots = new Set<string>();
+      type LotRowData = NonNullable<ReturnType<typeof importLotRowSchema.safeParse>["data"]>;
+      type CheckedLotRow =
+        | { i: number; error: string }
+        | { i: number; building: { id: string }; lotNumber: string; data: LotRowData };
+      const checked: CheckedLotRow[] = [];
 
+      // 1. Contrôle de chaque ligne (sans rien créer) : l'avertissement de fin de période ne
+      //    compte que les lignes acceptées (relecture R17).
       for (let i = 0; i < data.length; i++) {
         const row = normalizeBulkImportRow(entityType, data[i]);
         const parsed = importLotRowSchema.safeParse(row);
         if (!parsed.success) {
-          errors.push({
-            row: rowNumber(i),
-            message: parsed.error.errors.map((e) => e.message).join(", "),
-          });
+          checked.push({ i, error: parsed.error.errors.map((e) => e.message).join(", ") });
           continue;
         }
         // Verify building belongs to this society. Prefer the technical id when present,
@@ -531,13 +529,13 @@ export async function importEntities(
         } else {
           const resolved = await resolveBuildingByName(societyId, parsed.data);
           if ("error" in resolved) {
-            errors.push({ row: rowNumber(i), message: resolved.error });
+            checked.push({ i, error: resolved.error });
             continue;
           }
           building = resolved;
         }
         if (!building) {
-          errors.push({ row: rowNumber(i), message: "Immeuble introuvable dans cette societe" });
+          checked.push({ i, error: "Immeuble introuvable dans cette societe" });
           continue;
         }
 
@@ -546,25 +544,45 @@ export async function importEntities(
         const lotNumber = cleanLotNumber(parsed.data.reference);
         const lotKey = `${building.id}::${lotNumberKey(lotNumber)}`;
         if (seenLots.has(lotKey)) {
-          errors.push({
-            row: rowNumber(i),
-            message: "Numéro de lot dupliqué dans le fichier pour cet immeuble",
-          });
+          checked.push({ i, error: "Numéro de lot dupliqué dans le fichier pour cet immeuble" });
           continue;
         }
         seenLots.add(lotKey);
 
         const existingLot = await findLotWithSameNumber(building.id, lotNumber);
         if (existingLot) {
-          errors.push({
-            row: rowNumber(i),
-            message:
+          checked.push({
+            i,
+            error:
               existingLot.number === lotNumber
                 ? `Le lot "${lotNumber}" existe déjà dans cet immeuble`
                 : `Le lot "${lotNumber}" existe déjà dans cet immeuble sous le numéro "${existingLot.number}" (casse et espaces ignorés)`,
           });
           continue;
         }
+
+        checked.push({ i, building, lotNumber, data: parsed.data });
+      }
+
+      // Au-delà de la formule de l'état final (« Additionner, prévenir », 17/12/2026) :
+      // accord requis avant tout import, compté sur les lignes acceptées (au plus les
+      // places restantes de la formule actuelle).
+      if (!options?.acceptEndOfPeriodWarning) {
+        const accepted = checked.filter((c) => !("error" in c)).length;
+        const adding = quota.limited ? Math.min(accepted, quota.remaining) : accepted;
+        const endWarning = adding > 0 ? await lotEndOfPeriodWarning(societyId, adding) : null;
+        if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
+      }
+
+      // 2. Création, ligne par ligne, dans l'ordre du fichier.
+      for (const row of checked) {
+        const i = row.i;
+        if ("error" in row) {
+          errors.push({ row: rowNumber(i), message: row.error });
+          continue;
+        }
+        const { building, lotNumber } = row;
+        const parsed = { data: row.data };
 
         if (limitRows.length > 0) {
           limitRows.push(rowNumber(i));

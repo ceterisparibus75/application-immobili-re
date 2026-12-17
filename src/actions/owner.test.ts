@@ -1417,6 +1417,20 @@ describe("claimSociety — quota de la formule du propriétaire", () => {
     expect(await claimSociety("society-x", undefined, { acceptReadOnly: true })).toEqual({ success: true });
   });
 
+  it("fiche d'abonnement verrouillée plus de 5 s (55P03, relecture R17) : message clair, pas l'erreur Prisma brute", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI X" } as never);
+    prismaMock.$executeRaw.mockImplementation(((query: TemplateStringsArray) => {
+      if (query.join("?").includes("FOR NO KEY UPDATE")) {
+        return Promise.reject(Object.assign(new Error("canceling statement due to lock timeout"), { code: "P2010", meta: { code: "55P03" } }));
+      }
+      return Promise.resolve(1);
+    }) as never);
+    expect(await claimSociety("society-x")).toEqual({ success: false, error: "Un changement d'abonnement est en cours, réessayez dans un instant." });
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+  });
+
   it("changement d'abonnement en cours : rattachement refusé avec un message clair", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE);
     prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);

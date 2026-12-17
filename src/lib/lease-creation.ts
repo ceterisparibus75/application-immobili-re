@@ -37,7 +37,7 @@ import { cleanLotNumber, findLotWithSameNumber } from "@/lib/lot-number";
 import { emitWebhookEvent } from "@/lib/webhooks/delivery";
 import { leaseSelect, serializeLease } from "@/lib/public-api/serializers";
 import { addUtcMonthsClamped } from "@/lib/date-months";
-import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
+import { checkSubscriptionActive, getLotQuota, lotEndOfPeriodWarning } from "@/lib/plan-limits";
 import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availability";
 import { createAuditLog } from "@/lib/audit";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
@@ -61,6 +61,18 @@ export class LeaseCreationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "LeaseCreationError";
+  }
+}
+
+/**
+ * Lot créé avec le bail au-delà de la formule de l'état final (décision « Prévenir
+ * aussi » du 17/12/2026) : l'écran affiche l'avertissement et relance avec
+ * `acceptEndOfPeriodWarning` (`confirmationRequired` de l'action).
+ */
+export class LeaseEndOfPeriodConfirmationError extends LeaseCreationError {
+  constructor(message: string) {
+    super(message);
+    this.name = "LeaseEndOfPeriodConfirmationError";
   }
 }
 
@@ -217,7 +229,7 @@ function toStartDate(value: string | Date): Date {
 /** Étape 1, hors transaction : abonnement, contrôles légaux, dates, plafond de lots (le numéro est attribué à l'étape 2). */
 export async function prepareLeaseCreation(
   request: LeaseCreationRequest,
-  options: { assignLeaseNumber?: boolean } = {},
+  options: { assignLeaseNumber?: boolean; acceptEndOfPeriodWarning?: boolean } = {},
 ): Promise<PreparedLeaseCreation> {
   const { societyId, terms } = request;
 
@@ -250,6 +262,12 @@ export async function prepareLeaseCreation(
       maxLots = quota.maxLots;
       planName = quota.planName;
       if (quota.remaining <= 0) throw new LeaseCreationError(lotLimitMessage(quota.maxLots, quota.planName));
+    }
+    // Lot au-delà de la formule de l'état final (contrat à résiliation programmée simulé
+    // terminé) : accord requis, comme pour les autres créations de lots (« Prévenir aussi »).
+    if (!options.acceptEndOfPeriodWarning) {
+      const warning = await lotEndOfPeriodWarning(societyId);
+      if (warning) throw new LeaseEndOfPeriodConfirmationError(warning);
     }
   }
 
@@ -542,8 +560,11 @@ export async function recordLeaseCreationAudit(
 }
 
 /** Les trois étapes dans une transaction unique (bail rapide, bail complet, import PDF). */
-export async function createLeaseWithService(request: LeaseCreationRequest): Promise<LeaseCreationResult> {
-  const prepared = await prepareLeaseCreation(request);
+export async function createLeaseWithService(
+  request: LeaseCreationRequest,
+  options: { acceptEndOfPeriodWarning?: boolean } = {},
+): Promise<LeaseCreationResult> {
+  const prepared = await prepareLeaseCreation(request, { acceptEndOfPeriodWarning: options.acceptEndOfPeriodWarning });
   const result = await prisma.$transaction((tx) => createLeaseInTransaction(tx, prepared));
   await recordLeaseCreationAudit(prepared, result);
   // Webhook « lease.created » (API publique A247, offre Enterprise) : émis pour tout bail créé
