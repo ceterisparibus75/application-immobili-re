@@ -75,7 +75,7 @@ describe("GET /api/documents/search — dernière version analysée", () => {
     expect(long.where.OR.find((c) => "fileName" in c)!.fileName.contains).toHaveLength(200);
   });
 
-  it("texte extrait : documents retenus par la recherche sur la dernière version extraite", async () => {
+  it("texte extrait : documents retenus par la recherche sur la dernière version", async () => {
     searchDocumentContent.mockResolvedValue(["d2"]);
     prismaMock.document.findMany.mockResolvedValueOnce([doc({ id: "d1", aiSummary: null, aiTags: [] }), doc({ id: "d2", aiSummary: null, aiTags: [] })] as never);
     const hits = await search("clause");
@@ -105,7 +105,7 @@ describe("GET /api/documents/search?mode=contenu — contenu seul (revue R15, d�
     return res.json() as Promise<{ ids: string[]; limited: boolean }>;
   };
 
-  it("identifiants de la recherche sur la dernière version extraite, société et locataire de la requête", async () => {
+  it("identifiants de la recherche sur la dernière version, société et locataire de la requête", async () => {
     searchDocumentContent.mockResolvedValue(["d1"]);
     expect(await contenu("50%", "&tenantId=t1")).toEqual({ ids: ["d1"], limited: false });
     expect(searchDocumentContent).toHaveBeenCalledWith({ societyId: "society-1", q: "50%", tenantId: "t1", limit: 501 });
