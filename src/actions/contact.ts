@@ -26,6 +26,7 @@ import {
   invitationNotSentMessage,
   type ContactInvitationStatus,
 } from "@/lib/contact-invitation";
+import { joinFieldLabels, tenantSyncedFieldChanges } from "@/lib/tenant-contact-sync";
 import {
   getOptionalSocietyActionContext,
   requireSocietyActionContext,
@@ -105,10 +106,27 @@ export async function updateContact(
     });
     if (!existing) return { success: false, error: "Contact introuvable" };
 
+    const emailUpdate = email !== undefined ? { email: email || null } : {};
+
+    // Fiche liée à un locataire (A590) : nom, société, courriel et téléphones
+    // viennent du locataire et y seraient rétablis par la synchronisation.
+    // Ils se modifient sur la fiche du locataire ; les renvoyer inchangés est
+    // admis (formulaire complet), les changer ici est refusé sans rien écrire.
+    if (existing.tenantId) {
+      const changes = tenantSyncedFieldChanges(existing, { ...rest, ...emailUpdate });
+      if (changes.length > 0) {
+        const fields = joinFieldLabels(changes.map((c) => c.field));
+        return {
+          success: false,
+          error: `Ce contact est la fiche d'annuaire d'un locataire : ${fields} ${changes.length > 1 ? "se modifient" : "se modifie"} sur la fiche du locataire (Locataires), qui met l'annuaire à jour. Rien n'a été enregistré.`,
+        };
+      }
+    }
+
     await prisma.contact.update({
       where: { id },
       // Absent = inchangé ; null ou vide = courriel retiré.
-      data: { ...rest, ...(email !== undefined ? { email: email || null } : {}) },
+      data: { ...rest, ...emailUpdate },
     });
 
     await createAuditLog({

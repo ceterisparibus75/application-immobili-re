@@ -10,6 +10,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { activeTenantIds, lockTenants } from "@/lib/tenant-locks";
 
 /**
  * Mandataires du locataire (comptables, gérants, assistants…) qui peuvent :
@@ -33,6 +34,9 @@ const upsertSchema = z.object({
 });
 
 export type MandataireInput = z.infer<typeof upsertSchema>;
+
+const MANDATAIRE_TENANT_GONE_MESSAGE =
+  "Ce locataire a été archivé ou fusionné avec une autre fiche entre-temps : le mandataire n'a pas été ajouté. Ouvrez la fiche du locataire conservé et ajoutez-y le mandataire.";
 
 async function ensureTenantAccess(societyId: string, tenantId: string) {
   const tenant = await prisma.tenant.findFirst({
@@ -106,29 +110,43 @@ export async function addTenantMandataire(
     }
     const data = parsed.data;
 
-    // Contrainte unique tenantId+email : detecter préemptivement pour un
-    // message d'erreur plus clair.
-    const existing = await prisma.tenantMandataire.findFirst({
-      where: { tenantId, email: data.email.toLowerCase() },
-      select: { id: true },
-    });
-    if (existing) {
-      return { success: false, error: "Un mandataire avec cette adresse email existe déjà pour ce locataire" };
-    }
+    // Concurrence avec une fusion (A588) : le locataire est verrouillé
+    // (FOR NO KEY UPDATE, même verrou que `mergeTenants`) et relu actif dans
+    // la transaction de création. Une fusion validée avant fait refuser
+    // l'ajout ; une fusion lancée pendant attend la fin de l'ajout, puis
+    // transfère le mandataire vers la fiche conservée.
+    const outcome = await prisma.$transaction(async (tx) => {
+      await lockTenants(tx, [tenantId]);
+      const active = await activeTenantIds(tx, societyId, [tenantId]);
+      if (!active.has(tenantId)) return { error: MANDATAIRE_TENANT_GONE_MESSAGE } as const;
 
-    const created = await prisma.tenantMandataire.create({
-      data: {
-        tenantId,
-        email: data.email.toLowerCase().trim(),
-        name: data.name?.trim() || null,
-        role: data.role?.trim() || null,
-        canAccessPortal: data.canAccessPortal,
-        receivesInvoices: data.receivesInvoices,
-        receivesQuittances: data.receivesQuittances,
-        receivesReminders: data.receivesReminders,
-        receivesDocuments: data.receivesDocuments,
-      },
+      // Contrainte unique tenantId+email : détecter préemptivement pour un
+      // message d'erreur plus clair.
+      const existing = await tx.tenantMandataire.findFirst({
+        where: { tenantId, email: data.email.toLowerCase().trim() },
+        select: { id: true },
+      });
+      if (existing) {
+        return { error: "Un mandataire avec cette adresse email existe déjà pour ce locataire" } as const;
+      }
+
+      const created = await tx.tenantMandataire.create({
+        data: {
+          tenantId,
+          email: data.email.toLowerCase().trim(),
+          name: data.name?.trim() || null,
+          role: data.role?.trim() || null,
+          canAccessPortal: data.canAccessPortal,
+          receivesInvoices: data.receivesInvoices,
+          receivesQuittances: data.receivesQuittances,
+          receivesReminders: data.receivesReminders,
+          receivesDocuments: data.receivesDocuments,
+        },
+      });
+      return { created } as const;
     });
+    if ("error" in outcome) return { success: false, error: outcome.error };
+    const { created } = outcome;
 
     await createAuditLog({
       societyId,

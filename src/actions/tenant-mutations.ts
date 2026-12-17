@@ -40,6 +40,11 @@ import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { emitWebhookEvent } from "@/lib/webhooks/delivery";
 import { serializeTenant } from "@/lib/public-api/serializers";
+import {
+  contactDataFromTenant,
+  tenantSyncedFieldChanges,
+  type ContactFieldChange,
+} from "@/lib/tenant-contact-sync";
 
 export async function createTenant(
   societyId: string,
@@ -120,14 +125,7 @@ export async function createTenant(
         societyId,
         tenantId: tenant.id,
         contactType: "LOCATAIRE",
-        name:
-          tenant.entityType === "PERSONNE_MORALE"
-            ? (tenant.companyName ?? "—")
-            : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—",
-        company: tenant.entityType === "PERSONNE_MORALE" ? (tenant.legalRepName ?? null) : null,
-        email: tenant.email,
-        phone: tenant.phone ?? null,
-        mobile: tenant.mobile ?? null,
+        ...contactDataFromTenant(tenant),
       },
     });
 
@@ -229,16 +227,7 @@ export async function updateTenant(
     if (updated) {
       await prisma.contact.updateMany({
         where: { tenantId: id },
-        data: {
-          name:
-            updated.entityType === "PERSONNE_MORALE"
-              ? (updated.companyName ?? "—")
-              : `${updated.firstName ?? ""} ${updated.lastName ?? ""}`.trim() || "—",
-          company: updated.entityType === "PERSONNE_MORALE" ? (updated.legalRepName ?? null) : null,
-          email: updated.email,
-          phone: updated.phone ?? null,
-          mobile: updated.mobile ?? null,
-        },
+        data: contactDataFromTenant(updated),
       });
       // Webhook « tenant.updated » (API publique, offre Enterprise) : jamais bloquant.
       await emitWebhookEvent(societyId, "tenant.updated", () => serializeTenant(updated));
@@ -417,6 +406,8 @@ export async function deleteTenant(
 
     await prisma.$transaction([
       prisma.tenantPortalAccess.updateMany({ where: { tenantId }, data: { isActive: false } }),
+      // Fiche d'annuaire conservée (historique) mais retirée de l'annuaire actif (A589).
+      prisma.contact.updateMany({ where: { tenantId, isActive: true }, data: { isActive: false } }),
       prisma.tenant.update({
         where: { id: tenantId },
         data: {
@@ -551,65 +542,107 @@ export async function inviteOrReinviteTenant(
 }
 
 // ============================================================
-// MIGRATION : Synchroniser les locataires existants vers Contacts
+// Synchroniser les locataires vers l'annuaire (Contacts)
 // ============================================================
 
+export type PendingContactOverwrite = {
+  contactId: string;
+  name: string;
+  fields: ContactFieldChange[];
+};
+
+export type SyncTenantsToContactsResult = {
+  created: number;
+  updated: number;
+  /** Fiches de locataires archivés retirées de l'annuaire actif (A589). */
+  deactivated: number;
+  /**
+   * Valeurs de fiches liées qui seraient remplacées par celles du locataire
+   * (A590). Non vide = rien n'a été écrit : relancer avec
+   * `confirmOverwrites: true` après confirmation de l'utilisateur.
+   */
+  pendingOverwrites: PendingContactOverwrite[];
+};
+
+/**
+ * Recopie les locataires actifs dans l'annuaire : crée les fiches manquantes,
+ * met à jour les fiches liées dont une valeur diffère, et retire de
+ * l'annuaire actif les fiches restées actives de locataires archivés
+ * (fusions et archivages antérieurs, A589). Une fiche liée dont un champ repris
+ * du locataire diffère (courriel retiré à la main avant le correctif A590,
+ * par exemple) n'est remplacée qu'après confirmation : sans
+ * `confirmOverwrites`, l'action n'écrit rien et liste ces remplacements.
+ */
 export async function syncTenantsToContacts(
-  societyId: string
-): Promise<ActionResult<{ created: number; updated: number }>> {
+  societyId: string,
+  options: { confirmOverwrites?: boolean } = {}
+): Promise<ActionResult<SyncTenantsToContactsResult>> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    // Récupérer tous les locataires de la société
     const tenants = await prisma.tenant.findMany({
       where: { societyId, deletedAt: null },
       include: { contact: true },
     });
 
-    let created = 0;
-    let updated = 0;
+    const toCreate: Array<{ tenantId: string; data: ReturnType<typeof contactDataFromTenant> & { isActive: boolean } }> = [];
+    const toUpdate: Array<{ contactId: string; data: ReturnType<typeof contactDataFromTenant> & { isActive: boolean } }> = [];
+    const pendingOverwrites: PendingContactOverwrite[] = [];
 
     for (const tenant of tenants) {
-      const name =
-        tenant.entityType === "PERSONNE_MORALE"
-          ? (tenant.companyName ?? "—")
-          : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—";
-
-      const contactData = {
-        contactType: "LOCATAIRE" as const,
-        name,
-        company: tenant.entityType === "PERSONNE_MORALE" ? (tenant.legalRepName ?? null) : null,
-        email: tenant.email,
-        phone: tenant.phone ?? null,
-        mobile: tenant.mobile ?? null,
-        isActive: tenant.isActive,
-      };
-
+      const data = { ...contactDataFromTenant(tenant), isActive: tenant.isActive };
       if (!tenant.contact) {
-        // Pas de fiche Contact associée → en créer une
-        await prisma.contact.create({
-          data: {
-            societyId,
-            tenantId: tenant.id,
-            ...contactData,
-          },
-        });
-        created++;
-      } else {
-        // Fiche Contact existante → mettre à jour
-        await prisma.contact.update({
-          where: { id: tenant.contact.id },
-          data: contactData,
-        });
-        updated++;
+        toCreate.push({ tenantId: tenant.id, data });
+        continue;
+      }
+      const changes = tenantSyncedFieldChanges(tenant.contact, data);
+      const typeChanged = tenant.contact.contactType !== "LOCATAIRE";
+      const activeChanged = tenant.contact.isActive !== tenant.isActive;
+      if (changes.length === 0 && !typeChanged && !activeChanged) continue;
+      toUpdate.push({ contactId: tenant.contact.id, data });
+      if (changes.length > 0) {
+        pendingOverwrites.push({ contactId: tenant.contact.id, name: tenant.contact.name, fields: changes });
       }
     }
+
+    if (pendingOverwrites.length > 0 && !options.confirmOverwrites) {
+      return { success: true, data: { created: 0, updated: 0, deactivated: 0, pendingOverwrites } };
+    }
+
+    for (const item of toCreate) {
+      await prisma.contact.create({
+        data: { societyId, tenantId: item.tenantId, contactType: "LOCATAIRE", ...item.data },
+      });
+    }
+    for (const item of toUpdate) {
+      await prisma.contact.update({
+        where: { id: item.contactId },
+        data: { contactType: "LOCATAIRE", ...item.data },
+      });
+    }
+
+    // Fiches de locataires archivés restées actives : conservées (historique)
+    // mais retirées de l'annuaire actif.
+    const archived = await prisma.tenant.findMany({
+      where: { societyId, deletedAt: { not: null } },
+      select: { id: true },
+    });
+    const archivedIds = (archived ?? []).map((t) => t.id);
+    const deactivated = archivedIds.length === 0
+      ? 0
+      : (await prisma.contact.updateMany({
+          where: { tenantId: { in: archivedIds }, isActive: true },
+          data: { isActive: false },
+        })).count;
 
     revalidatePath("/contacts");
     revalidatePath("/locataires");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: { created, updated } };
+    return {
+      success: true,
+      data: { created: toCreate.length, updated: toUpdate.length, deactivated, pendingOverwrites: [] },
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

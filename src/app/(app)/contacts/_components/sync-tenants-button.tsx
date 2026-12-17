@@ -3,30 +3,89 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { RefreshCw, Loader2, Check } from "lucide-react";
-import { syncTenantsToContacts } from "@/actions/tenant-mutations";
+import { syncTenantsToContacts, type PendingContactOverwrite } from "@/actions/tenant-mutations";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
+/** Nombre de fiches détaillées dans la confirmation (les suivantes sont comptées). */
+const MAX_LISTED = 8;
+
+function display(value: string | null): string {
+  return value === null ? "(vide)" : `« ${value} »`;
+}
+
+function OverwriteList({ items }: { items: PendingContactOverwrite[] }) {
+  const listed = items.slice(0, MAX_LISTED);
+  const rest = items.length - listed.length;
+  return (
+    <span className="block space-y-2 text-sm">
+      <span className="block">
+        Ces fiches d&apos;annuaire ont des valeurs différentes de celles du locataire. La synchronisation
+        les remplacera par celles de la fiche du locataire ; pour garder une valeur, annulez et
+        modifiez la fiche du locataire.
+      </span>
+      <span className="block space-y-1">
+        {listed.map((item) => (
+          <span key={item.contactId} className="block">
+            <span className="font-medium">{item.name}</span> :{" "}
+            {item.fields.map((f) => `${f.label} ${display(f.current)} → ${display(f.next)}`).join(" ; ")}
+          </span>
+        ))}
+      </span>
+      {rest > 0 && (
+        <span className="block">… et {rest} autre{rest > 1 ? "s" : ""} fiche{rest > 1 ? "s" : ""}.</span>
+      )}
+    </span>
+  );
+}
+
 export function SyncTenantsButton({ societyId }: { societyId: string }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [loading, setLoading] = useState(false);
   const [done, setDone] = useState(false);
 
   async function handleSync() {
     setLoading(true);
-    const result = await syncTenantsToContacts(societyId);
+    let result = await syncTenantsToContacts(societyId);
+
+    // Valeurs de fiches liées qui seraient remplacées (A590) : rien n'a été
+    // écrit, la synchronisation attend une confirmation explicite.
+    const pending = result.success ? (result.data?.pendingOverwrites ?? []) : [];
+    if (pending.length > 0) {
+      setLoading(false);
+      const ok = await confirm({
+        title: pending.length > 1
+          ? `Remplacer les valeurs de ${pending.length} fiches d'annuaire ?`
+          : "Remplacer les valeurs d'une fiche d'annuaire ?",
+        description: <OverwriteList items={pending} />,
+        confirmLabel: "Remplacer et synchroniser",
+        destructive: true,
+      });
+      if (!ok) {
+        toast.info("Synchronisation annulée : aucune fiche n'a été modifiée");
+        return;
+      }
+      setLoading(true);
+      result = await syncTenantsToContacts(societyId, { confirmOverwrites: true });
+    }
     setLoading(false);
 
     if (result.success && result.data) {
       setDone(true);
-      const { created, updated } = result.data;
-      if (created === 0 && updated === 0) {
+      const { created, updated, deactivated } = result.data;
+      if (created === 0 && updated === 0 && deactivated === 0) {
         toast.info("Tous les locataires sont déjà synchronisés");
       } else {
-        toast.success(
-          `${created} contact${created !== 1 ? "s" : ""} créé${created !== 1 ? "s" : ""}` +
-          (updated > 0 ? `, ${updated} mis à jour` : "")
-        );
+        const parts = [
+          `${created} contact${created !== 1 ? "s" : ""} créé${created !== 1 ? "s" : ""}`,
+          ...(updated > 0 ? [`${updated} mis à jour`] : []),
+          ...(deactivated > 0
+            ? [`${deactivated} retiré${deactivated !== 1 ? "s" : ""} de l'annuaire (locataire${deactivated !== 1 ? "s" : ""} archivé${deactivated !== 1 ? "s" : ""})`]
+            : []),
+        ];
+        toast.success(parts.join(", "));
       }
       router.refresh();
     } else {
