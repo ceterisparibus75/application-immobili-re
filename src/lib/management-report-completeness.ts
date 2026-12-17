@@ -50,9 +50,30 @@ export function parseReportDate(value: unknown): Date | null {
   return date;
 }
 
-/** Montant lu par l'IA : nombre fini, sinon inconnu (null). */
+/**
+ * Montant lu par l'IA : nombre fini, ou chaîne numérique au format français ou
+ * anglais (« 1 056,00 », « 1056.00 », « 1.056,00 », « 1,056.00 », « 1 056 € »).
+ * Toute autre valeur (null, « nombre ou null », « 12a », chaîne vide) est
+ * inconnue (null).
+ */
 export function parseReportAmount(value: unknown): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
+  if (typeof value === "number") return Number.isFinite(value) ? value : null;
+  if (typeof value !== "string") return null;
+  const compact = value.replace(/[\s\u00a0\u202f€]/g, "").replace(/EUR$/i, "");
+  // « 1.056 » ou « 1,056 » : millier ou décimale ? Inconnu, à saisir.
+  if (/^-?\d{1,3}[.,]\d{3}$/.test(compact)) return null;
+  let normalized: string;
+  if (/^-?\d+([.,]\d+)?$/.test(compact)) {
+    normalized = compact.replace(",", ".");
+  } else if (/^-?\d{1,3}(\.\d{3})+(,\d+)?$/.test(compact)) {
+    normalized = compact.replace(/\./g, "").replace(",", ".");
+  } else if (/^-?\d{1,3}(,\d{3})+(\.\d+)?$/.test(compact)) {
+    normalized = compact.replace(/,/g, "");
+  } else {
+    return null;
+  }
+  const amount = Number(normalized);
+  return Number.isFinite(amount) ? amount : null;
 }
 
 function manualFields(raw: Record<string, unknown>): string[] {

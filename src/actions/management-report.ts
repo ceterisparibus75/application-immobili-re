@@ -28,6 +28,7 @@ import { getNextInvoiceNumber } from "@/actions/invoice-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 import { holdersForPeriod, primaryLotIdAt, tenantHistoriesSelect } from "@/lib/lease-state-at";
+import { getParisDateParts } from "@/lib/paris-date";
 import {
   MANAGEMENT_REPORT_REQUIRED_FIELDS,
   managementReportBlockingReason,
@@ -47,6 +48,7 @@ class ManagementReportRefusal extends Error {}
 
 const ALREADY_RECONCILED = "Ce compte rendu est déjà rapproché";
 const NOT_FOUND = "Compte rendu de gestion introuvable";
+const GONE = "Ce compte rendu n'existe plus";
 
 function formatPeriodLabel(start: Date, end: Date): string {
   const fmt = (d: Date) =>
@@ -232,8 +234,9 @@ export async function uploadAndAnalyzeReport(
     // remplacement (jour du traitement, 0) mais reste « inconnu »
     // (`aiRawResponse` porte null) et bloque la confirmation tant que
     // l'utilisateur ne l'a pas saisi (A575, `management-report-completeness.ts`).
-    const today = new Date();
-    const placeholderDay = new Date(Date.UTC(today.getUTCFullYear(), today.getUTCMonth(), today.getUTCDate()));
+    // Jour du traitement à Paris (jamais affiché : « Non lu » à l'écran).
+    const today = getParisDateParts(new Date());
+    const placeholderDay = new Date(Date.UTC(today.year, today.month - 1, today.day));
     const report = await prisma.managementReport.create({
       data: {
         societyId,
@@ -297,8 +300,10 @@ export async function confirmManagementReport(
 
     const result = await prisma.$transaction(async (tx) => {
       // 1. Verrou du bail (FOR NO KEY UPDATE, ordre parent → enfant) : un
-      //    avenant ou un transfert simultané attend la fin de la confirmation,
-      //    l'historique lu plus bas reste celui de la facture émise.
+      //    avenant (FOR UPDATE) ou un transfert immédiat (mise à jour du bail)
+      //    simultané attend la fin de la confirmation. Un transfert programmé
+      //    n'écrit que l'historique des titulaires et n'attend pas : sa ligne
+      //    est prise en compte si elle est validée avant la relecture (3).
       const lockedLease = await tx.$queryRaw<Array<{ id: string }>>`
         SELECT "id" FROM "Lease" WHERE "id" = ${leaseId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
       if (!lockedLease || lockedLease.length === 0) throw new ManagementReportRefusal("Bail introuvable");
@@ -310,7 +315,14 @@ export async function confirmManagementReport(
         where: { id: reportId, societyId, isReconciled: false },
         data: { isReconciled: true, reconciledAt: new Date() },
       });
-      if (reserved.count === 0) throw new ManagementReportRefusal(ALREADY_RECONCILED);
+      if (reserved.count === 0) {
+        // Rapproché par une autre session, ou supprimé depuis la lecture préalable.
+        const still = await tx.managementReport.findFirst({
+          where: { id: reportId, societyId },
+          select: { isReconciled: true },
+        });
+        throw new ManagementReportRefusal(still ? ALREADY_RECONCILED : GONE);
+      }
 
       // 3. Relecture sous verrou : montants et dates éventuellement saisis
       //    entre-temps, historique du bail.
@@ -344,17 +356,28 @@ export async function confirmManagementReport(
         const change = holders[1]!.start.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" });
         throw new ManagementReportRefusal(
           `La période du compte rendu couvre plusieurs titulaires du bail (changement au ${change}) : ` +
-            "ventilez-la par titulaire (un compte rendu par période de titularité) avant de la confirmer."
+            "sa confirmation n'est pas encore possible dans l'application. Vous pouvez le supprimer depuis l'historique."
         );
       }
       const tenantId = holders[0]?.tenantId ?? report.lease.tenantId;
       const currentLot = report.lease.lot;
       const lotAmendments = report.lease.amendments ?? [];
+      // Lot principal au début de la période et à chaque date d'effet d'un
+      // avenant dans la période : un aller-retour A → B → A est détecté.
       const lotIdStart = primaryLotIdAt(currentLot.id, lotAmendments, report.periodStart);
-      const lotIdEnd = primaryLotIdAt(currentLot.id, lotAmendments, report.periodEnd);
-      if (lotIdStart !== lotIdEnd) {
+      const startTime = report.periodStart.getTime();
+      const endTime = report.periodEnd.getTime();
+      const lotIdsInPeriod = new Set<string>([lotIdStart]);
+      for (const amendment of lotAmendments) {
+        const t = amendment.effectiveDate.getTime();
+        if (t > startTime && t <= endTime) {
+          lotIdsInPeriod.add(primaryLotIdAt(currentLot.id, lotAmendments, amendment.effectiveDate));
+        }
+      }
+      if (lotIdsInPeriod.size > 1) {
         throw new ManagementReportRefusal(
-          "Le lot principal du bail a changé pendant la période du compte rendu : ventilez-la avant de la confirmer."
+          "Le lot principal du bail a changé pendant la période du compte rendu : " +
+            "sa confirmation n'est pas encore possible dans l'application. Vous pouvez le supprimer depuis l'historique."
         );
       }
       let lotNumber = currentLot.number;
@@ -676,7 +699,7 @@ export async function deleteManagementReport(
       });
       return {
         success: false,
-        error: still?.isReconciled ? "Impossible de supprimer un compte rendu déjà rapproché" : NOT_FOUND,
+        error: still?.isReconciled ? "Impossible de supprimer un compte rendu déjà rapproché" : GONE,
       };
     }
 

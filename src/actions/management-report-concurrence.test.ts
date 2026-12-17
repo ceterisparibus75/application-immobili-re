@@ -206,6 +206,34 @@ describe("A574 — titulaire et lot de la période", () => {
   });
 });
 
+describe("Relecture R17", () => {
+  it("un compte rendu supprimé entre la lecture et la réservation reçoit « n'existe plus »", async () => {
+    let reads = 0;
+    db.managementReport.findFirst.mockImplementation((async () => {
+      const row = report ? { ...report } : null;
+      if (++reads === 1) report = null; // supprimé juste après la lecture préalable
+      return row;
+    }) as any);
+    const result = await confirm();
+    expect(result.success).toBe(false);
+    expect(result.error).toBe("Ce compte rendu n'existe plus");
+    expect(db.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("détecte un aller-retour du lot principal A → B → A dans la période", async () => {
+    report.lease = makeLease({
+      amendments: [
+        { effectiveDate: new Date("2025-01-10"), createdAt: new Date("2025-01-05"), otherChanges: { newPrimaryLot: "lotB", previousPrimaryLot: LOT_ID } },
+        { effectiveDate: new Date("2025-01-20"), createdAt: new Date("2025-01-15"), otherChanges: { newPrimaryLot: LOT_ID, previousPrimaryLot: "lotB" } },
+      ],
+    });
+    const result = await confirm();
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/lot principal du bail a changé/);
+    expect(db.invoice.create).not.toHaveBeenCalled();
+  });
+});
+
 describe("A575 — extraction incomplète", () => {
   async function upload(ai: Record<string, unknown>) {
     db.lease.findFirst.mockResolvedValue(makeLease() as never);
