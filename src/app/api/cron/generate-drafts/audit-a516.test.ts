@@ -1207,24 +1207,27 @@ describe("generate-drafts — audit A516 à A520", () => {
     expect(deletions[0]!.noticeSentAt).toBeInstanceOf(Date);
   });
 
-  it("R18 (N3) — exception chaque jour pendant 12 jours : suppression et signalement de bail abandonnés au 9e jour, plus d'erreur ensuite", async () => {
+  it("R18 (N3), revu par R19 — exception chaque jour pendant 12 jours, aucun envoi tenté : ni borne ni abandon, erreur à chaque passage, envoi au retour", async () => {
     leases = [lease()];
     issued(d(2026, 11, 1), d(2026, 11, 30));
     await run(2026, 11, 20);
     deleteAutoDraft("2026-12-01", new Date(2026, 11, 1, 9));
     leases.push(lease({ id: "lease-2", paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) }));
+    const original = prismaMock.userSociety.findMany.getMockImplementation()!;
     prismaMock.userSociety.findMany.mockImplementation((async () => { throw new Error("base indisponible"); }) as never);
-    for (let day = 1; day <= 8; day++) await run(2026, 12, day);
-    expect(deletions[0]!.noticeSentAt ?? null).toBeNull();
-    expect(leases[1]!.rentCallNoticeKey).toMatch(/^attente:2026-12-01\|/);
-    const ninth = await run(2026, 12, 9);
-    expect(deletions[0]!.noticeSentAt).toBeInstanceOf(Date);
-    expect(leases[1]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
-    expect(ninth.errors.filter((e: string) => e.includes("abandonné après 7 jours"))).toHaveLength(2);
-    for (let day = 10; day <= 12; day++) {
+    sendDraftsReadyEmail.mockClear();
+    for (let day = 1; day <= 12; day++) {
       const body = await run(2026, 12, day);
-      expect(body.errors).toEqual([]);
+      expect(body.errors.some((e: string) => e.includes("aucun envoi tenté"))).toBe(true);
+      expect(body.errors.some((e: string) => e.includes("abandonné"))).toBe(false);
     }
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+    expect(abandons()).toBe(0);
+    expect(deletions[0]!.noticeSentAt ?? null).toBeNull();
+    expect(leases[1]!.rentCallNoticeKey).toMatch(/^attente:\|sans-appel:/);
+    prismaMock.userSociety.findMany.mockImplementation(original);
+    await run(2026, 12, 13);
+    expect(sentTo()).toEqual([["gestion@example.org", 0, 1, 1]]);
   });
 
   it("R18 (N4, « Contrôler avant renvoi ») — échec le 31/12, janvier à septembre 2026 facturés à la main : avertissement retiré sans envoi", async () => {
@@ -1297,6 +1300,143 @@ describe("generate-drafts — audit A516 à A520", () => {
     await run(2026, 11, 10);
     expect(during).toMatch(/^envoi:2026-11-10\|sans-appel:/);
     expect(leases[0]!.rentCallNoticeKey).toMatch(/^sans-appel:/);
+  });
+
+  // ── Relecture R19 et décisions du 17/12/2026 ───────────────────────────────
+
+  it("R19-3b (« Contrôler avant renvoi ») — mars à juin facturés à la main au milieu : seuls janvier-février et juillet-septembre sont renvoyés", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 12, 31);
+    for (let m = 3; m <= 6; m++) issued(d(2026, m, 1), new Date(2026, m, 0));
+    validateAll(); // le recalcul ne retrouve plus le signalement : la clé lue est contrôlée
+    sendDraftsReadyEmail.mockClear();
+    await run(2027, 1, 1);
+    expect(gapsSent()).toEqual([
+      ["sans-appel", "2026-01-01", "2026-02-28"],
+      ["sans-appel", "2026-07-01", "2026-09-30"],
+    ]);
+  });
+
+  it("R19 (avoirs et annulés, « Comportement actuel ») — appel crédité par avoir : couvre ; appel annulé : ne couvre pas", async () => {
+    leases = [lease({ startDate: d(2026, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 12, 31);
+    for (let m = 1; m <= 9; m++) issued(d(2026, m, 1), new Date(2026, m, 0), m === 4 ? { status: "ANNULEE" } : {});
+    invoices.push({
+      id: "old-avoir", leaseId: "lease-1", societyId: "society-1", tenantId: "tenant-1", invoiceType: "AVOIR", status: "VALIDEE",
+      periodStart: d(2026, 3, 1), periodEnd: d(2026, 3, 31), dueDate: d(2026, 3, 1), issueDate: d(2026, 3, 1), totalTTC: -1200,
+      draftNotificationPendingAt: null,
+    });
+    validateAll();
+    sendDraftsReadyEmail.mockClear();
+    await run(2027, 1, 1);
+    expect(gapsSent()).toEqual([["sans-appel", "2026-04-01", "2026-04-30"]]);
+  });
+
+  it("R19-2a — échecs réels du 01 au 08/12, puis exception avant tout envoi le 09/12 : aucun abandon ce jour-là ; abandon le 10/12 après un essai réel en échec", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    for (let day = 1; day <= 8; day++) await run(2026, 12, day);
+    sendDraftsReadyEmail.mockClear();
+    prismaMock.userSociety.findMany.mockImplementationOnce((async () => { throw new Error("base indisponible"); }) as never);
+    const ninth = await run(2026, 12, 9);
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+    expect(ninth.errors.some((e: string) => e.includes("aucun envoi tenté"))).toBe(true);
+    expect(ninth.errors.some((e: string) => e.includes("abandonné"))).toBe(false);
+    expect(abandons()).toBe(0);
+    expect(leases[0]!.rentCallNoticeKey).toMatch(/^attente:2026-12-01\|/);
+    const tenth = await run(2026, 12, 10);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+    expect(tenth.errors.some((e: string) => e.includes("abandonné après 7 jours"))).toBe(true);
+    expect(abandons()).toBe(1);
+  });
+
+  it("R19-2b — jour sans destinataire, borne dépassée, et l'écriture de remise en attente échoue : ni abandon ni Sentry, erreur d'écriture seulement", async () => {
+    leases = [lease({ paymentFrequency: "SEMESTRIEL", startDate: d(2025, 1, 1) })];
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    await run(2026, 12, 1);
+    prefs.refused.add("u1");
+    for (let day = 2; day <= 8; day++) await run(2026, 12, day);
+    const original = prismaMock.lease.updateMany.getMockImplementation()!;
+    let calls = 0;
+    prismaMock.lease.updateMany.mockImplementation((async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      if (String(args.where.rentCallNoticeKey ?? "").startsWith("envoi:") && String(args.data.rentCallNoticeKey ?? "").startsWith("attente:") && calls++ === 0) {
+        throw new Error("écriture refusée (base)");
+      }
+      return original(args as never);
+    }) as never);
+    const ninth = await run(2026, 12, 9);
+    expect(ninth.errors.some((e: string) => e.includes("impossible à enregistrer"))).toBe(true);
+    expect(ninth.errors.some((e: string) => e.includes("abandonné"))).toBe(false);
+    expect(abandons()).toBe(0);
+  });
+
+  it("R19-2c — envoi reçu, puis l'écriture de la clé reçue échoue : ni abandon ni Sentry, aucun renvoi le lendemain", async () => {
+    leases = [lease({ startDate: d(2026, 6, 1) })];
+    sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
+    for (let day = 1; day <= 8; day++) await run(2026, 12, day);
+    const original = prismaMock.lease.updateMany.getMockImplementation()!;
+    prismaMock.lease.updateMany.mockImplementation((async (args: { where: Record<string, unknown>; data: Record<string, unknown> }) => {
+      const to = args.data.rentCallNoticeKey;
+      if (String(args.where.rentCallNoticeKey ?? "").startsWith("envoi:") && (to === null || (typeof to === "string" && !to.startsWith("attente:") && !to.startsWith("envoi:")))) {
+        prismaMock.lease.updateMany.mockImplementation(original);
+        throw new Error("écriture refusée (base)");
+      }
+      return original(args as never);
+    }) as never);
+    sendDraftsReadyEmail.mockReset();
+    sendDraftsReadyEmail.mockResolvedValue({ success: true, error: undefined });
+    const ninth = await run(2026, 12, 9);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+    expect(ninth.errors.some((e: string) => e.includes("impossible à enregistrer"))).toBe(true);
+    expect(ninth.errors.some((e: string) => e.includes("abandonné"))).toBe(false);
+    expect(abandons()).toBe(0);
+    sendDraftsReadyEmail.mockClear();
+    await run(2026, 12, 10);
+    expect(sendDraftsReadyEmail).not.toHaveBeenCalled();
+  });
+
+  it("R19 (« Après échec réel ») — brouillons créés un jour sans destinataire, refus levé 3 jours plus tard : pas de « Le courriel précédent n'a pas pu être envoyé »", async () => {
+    leases = [lease()];
+    issued(d(2026, 11, 1), d(2026, 11, 30));
+    prefs.refused.add("u1");
+    await run(2026, 11, 20);
+    await run(2026, 11, 21);
+    prefs.refused.clear();
+    await run(2026, 11, 23);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+    expect(sendDraftsReadyEmail.mock.calls[0]![0]).toMatchObject({ resend: false });
+  });
+
+  it("R19 (« Après échec réel ») — un envoi réellement refusé, puis des jours sans destinataire : le texte de reprise apparaît", async () => {
+    leases = [lease()];
+    issued(d(2026, 11, 1), d(2026, 11, 30));
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 11, 20);
+    prefs.refused.add("u1");
+    await run(2026, 11, 21);
+    prefs.refused.clear();
+    await run(2026, 11, 22);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(2);
+    expect(sendDraftsReadyEmail.mock.calls[0]![0]).toMatchObject({ resend: false });
+    expect(sendDraftsReadyEmail.mock.calls[1]![0]).toMatchObject({ resend: true });
+  });
+
+  it("R19 (décision C) — société sans aucun gestionnaire pendant 20 jours : brouillons gardés sans abandon ni erreur, annoncés au premier gestionnaire", async () => {
+    leases = [lease()];
+    issued(d(2026, 11, 1), d(2026, 11, 30));
+    memberships = [];
+    for (let day = 20; day <= 30; day++) {
+      const body = await run(2026, 11, day);
+      expect(body.errors).toEqual([]);
+    }
+    for (let day = 1; day <= 9; day++) await run(2026, 12, day);
+    expect(created()[0]!.draftNotificationPendingAt).toBeInstanceOf(Date);
+    managers({ id: "u1", email: "gestion@example.org", digest: false });
+    await run(2026, 12, 10);
+    expect(sentTo()).toEqual([["gestion@example.org", 1, 0, 0]]);
+    expect(sendDraftsReadyEmail.mock.calls[0]![0]).toMatchObject({ resend: false });
   });
 
   it("Garde du filtre simulé : `not` sous ses différentes formes", () => {
