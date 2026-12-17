@@ -14,9 +14,9 @@ export default function CandidaturesPage() {
       title="Candidatures locataires"
       description="Gérez vos candidats locataires avec un tableau de suivi visuel, notez les dossiers et suivez chaque étape de la sélection."
     >
-      <HelpSection id="pipeline" title="Le pipeline de candidatures en 7 étapes">
+      <HelpSection id="pipeline" title="Le pipeline de candidatures en 6 étapes">
         <p>
-          Le module <strong>Candidatures</strong> fonctionne comme un tableau de suivi commercial (en colonnes, type Kanban) adapté à la location immobilière. Chaque candidat progresse à travers 7 étapes :
+          Le module <strong>Candidatures</strong> fonctionne comme un tableau de suivi commercial (en colonnes, type Kanban) adapté à la location immobilière. Le tableau présente les candidatures actives en 6 colonnes :
         </p>
         <div className="space-y-2">
           {[
@@ -26,7 +26,6 @@ export default function CandidaturesPage() {
             { step: "4. Visite effectuée", color: "bg-highlight-soft text-highlight", desc: "La visite a eu lieu, vous attendez le dossier du candidat" },
             { step: "5. Dossier reçu", color: "bg-warning-soft text-warning", desc: "Le candidat a transmis son dossier complet (pièces justificatives)" },
             { step: "6. Dossier validé", color: "bg-success-soft text-success", desc: "Le dossier est conforme et accepté après vérification" },
-            { step: "7. Accepté", color: "bg-success-soft text-success", desc: "Le candidat est retenu — vous pouvez créer le bail" },
           ].map((s) => (
             <div key={s.step} className="flex items-center gap-3">
               <span className={`text-xs font-medium px-2.5 py-0.5 rounded-full shrink-0 ${s.color}`}>{s.step}</span>
@@ -35,7 +34,7 @@ export default function CandidaturesPage() {
           ))}
         </div>
         <p className="mt-4">
-          Les candidatures refusées ou désistées sont closes : elles sortent du suivi actif mais restent consultables par leur fiche. Toutes les autres, étape « Accepté » comprise, sont des <strong>candidatures actives</strong> : le tableau Candidatures et le parcours Mise en location en affichent le même nombre.
+          Le statut d&apos;une candidature est affiché sur sa fiche et détermine sa colonne dans le tableau. L&apos;application le fixe elle-même : « Nouveau » à la création, « Accepté » quand vous créez le locataire. Aucun écran ne permet pour l&apos;instant de le modifier à la main. Les statuts « Refusé » et « Désisté » ne se rencontrent que sur des candidatures issues de données anciennes : ces dossiers sont clos, ne figurent pas dans le tableau et restent consultables par leur fiche. Une <strong>candidature active</strong> est une candidature nouvelle ou à l&apos;étude (les 6 étapes ci-dessus) dont le locataire n&apos;a pas encore été créé : les candidatures acceptées, converties en locataire, refusées ou désistées ne sont pas actives et ne figurent pas dans le tableau. Le tableau Candidatures et le parcours Mise en location affichent le même nombre de candidatures actives ; les « Dossiers validés » de Mise en location en font partie.
         </p>
       </HelpSection>
 
@@ -49,8 +48,8 @@ export default function CandidaturesPage() {
         <HelpStep number={3} title="Évaluez et notez">
           <p>Attribuez un score au dossier (revenus, stabilité professionnelle, garants). Le tableau classe automatiquement les candidats du meilleur score au plus bas.</p>
         </HelpStep>
-        <HelpStep number={4} title="Faites avancer dans le suivi">
-          <p>À chaque étape franchie, changez le statut. Quand le candidat est accepté, vous pouvez créer directement un bail depuis sa fiche.</p>
+        <HelpStep number={4} title="Créez le locataire">
+          <p>Quand le dossier vous convient, cliquez sur <strong>Créer le locataire</strong> depuis la fiche du candidat : la candidature passe à « Accepté » et quitte le tableau (elle n&apos;est plus active), puis vous préparez le bail depuis la fiche du candidat ou depuis le module Baux.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
@@ -72,8 +71,8 @@ export default function CandidaturesPage() {
       <HelpSection id="faq" title="Questions fréquentes sur les candidatures">
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
-            <p className="font-semibold text-foreground mb-1">Comment rejeter une candidature ?</p>
-            <p>Depuis la fiche du candidat, changez le statut en &laquo; Refusé &raquo;. La candidature sort du suivi actif mais reste dans l'historique. Vous pouvez ajouter un motif de rejet pour traçabilité. Pour revenir sur ce choix, utilisez <strong>Rouvrir le dossier</strong>.</p>
+            <p className="font-semibold text-foreground mb-1">Comment écarter une candidature ?</p>
+            <p>Aucun écran ne permet pour l&apos;instant de passer une candidature à « Refusé » ou « Désisté » : ne créez simplement pas de locataire à partir d&apos;elle, et notez votre décision dans les notes du dossier si besoin.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment créer le locataire depuis une candidature ?</p>
@@ -81,7 +80,7 @@ export default function CandidaturesPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Peut-on créer le locataire depuis une candidature refusée ou désistée ?</p>
-            <p>Non : un dossier clos ne se convertit pas, même ouvert par un lien direct ou un ancien onglet. Sa fiche l&apos;explique et propose <strong>Rouvrir le dossier</strong> (gestionnaire de la société) : la candidature revient à l&apos;étape qu&apos;elle avait avant d&apos;être close (« Nouveau » si l&apos;historique ne l&apos;indique pas), la réouverture est inscrite à son historique, puis <strong>Créer le locataire</strong> redevient disponible. Si le dossier est refusé au moment même où quelqu&apos;un crée le locataire, une seule des deux opérations aboutit : l&apos;autre est refusée et demande de recharger la fiche.</p>
+            <p>Non. Une candidature refusée ou désistée (statut hérité de données anciennes) est close : sa fiche indique « Cette candidature a été refusée » ou « Le candidat s&apos;est désisté » et ne propose pas <strong>Créer le locataire</strong>, même ouverte par un lien direct ou un ancien onglet. Un gestionnaire de la société peut cliquer sur <strong>Rouvrir le dossier</strong> : la candidature revient à l&apos;étape qu&apos;elle avait avant d&apos;être close (« Nouveau » si l&apos;historique ne l&apos;indique pas), la réouverture est inscrite à son historique, puis <strong>Créer le locataire</strong> redevient disponible.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment préparer le bail d&apos;un candidat ?</p>

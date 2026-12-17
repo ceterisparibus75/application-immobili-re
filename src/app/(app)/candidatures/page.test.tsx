@@ -25,11 +25,12 @@ vi.mock("@/lib/active-society", () => ({ requirePageSocietyAccess: async () => "
 import CandidaturesPage from "./page";
 import MiseEnLocationPage from "../location/mise-en-location/page";
 
-type Row = { id: string; societyId: string; status: string; score: number | null };
+type Row = { id: string; societyId: string; status: string; score: number | null; convertedAt?: Date | null };
 
 // Base simulée : applique réellement les filtres de statut transmis à Prisma.
-function matches(row: Row, where: { societyId: string; status?: unknown }) {
+function matches(row: Row, where: { societyId: string; status?: unknown; convertedAt?: null }) {
   if (row.societyId !== where.societyId) return false;
+  if ("convertedAt" in where && where.convertedAt === null && row.convertedAt) return false;
   const status = where.status;
   if (status === undefined) return true;
   if (typeof status === "string") return row.status === status;
@@ -42,7 +43,7 @@ function matches(row: Row, where: { societyId: string; status?: unknown }) {
 function seed(rows: Row[]) {
   const full = rows.map((r) => ({
     firstName: "Jean", lastName: "Test", email: null, company: null, phone: null, source: null,
-    monthlyIncome: null, tags: [], documents: [], createdAt: new Date(), convertedAt: null, convertedTenantId: null, ...r,
+    monthlyIncome: null, tags: [], documents: [], createdAt: new Date(), convertedTenantId: null, ...r, convertedAt: r.convertedAt ?? null,
   }));
   prismaMock.candidate.findMany.mockImplementation((async (q: { where: { societyId: string } }) =>
     full.filter((r) => matches(r, q.where))) as never);
@@ -56,23 +57,29 @@ const row = (id: string, status: string, score: number | null): Row => ({ id, so
 
 afterEach(cleanup);
 
-describe("compteurs de candidatures actives (A567)", () => {
+describe("compteurs de candidatures actives (A567, décision du 17/12/2026 : exclure les converties)", () => {
   beforeEach(() => {
     seed([
       row("a", "ACCEPTED", 90),
       row("b", "NEW", 60),
       row("c", "REJECTED", 10),
       row("d", "WITHDRAWN", null),
+      row("e", "DOSSIER_VALIDATED", 80),
+      // Convertie mais restée à une étape d'étude (données anciennes) : pas active.
+      { ...row("f", "DOSSIER_VALIDATED", 70), convertedAt: new Date("2026-12-01") },
     ]);
   });
 
-  it("le tableau Candidatures et le parcours Mise en location affichent le même nombre", async () => {
+  it("le tableau Candidatures et le parcours Mise en location affichent le même nombre (nouvelles ou à l'étude seulement)", async () => {
     const board = render(await CandidaturesPage());
     expect(board.container.textContent).toContain("2 candidatures actives");
+    // Plus de colonne « Accepté » : le tableau ne montre que les candidatures actives.
+    expect(board.container.textContent).not.toContain("Accepté");
     cleanup();
 
     render(await MiseEnLocationPage());
     expect(screen.getByText("Candidatures actives").previousElementSibling?.textContent).toBe("2");
+    expect(screen.getByText("Dossiers validés").previousElementSibling?.textContent).toBe("1");
   });
 });
 

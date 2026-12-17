@@ -1,16 +1,40 @@
 import { describe, expect, it } from "vitest";
 import {
+  CANDIDATE_ACTIVE_STATUSES,
   CANDIDATE_CLOSED_STATUSES,
   activeCandidateWhere,
+  isCandidateActive,
   averageCandidateScore,
   isCandidateClosed,
   reopenTargetStatus,
 } from "./candidate-status";
 
-describe("candidatures actives (A567)", () => {
-  it("une seule définition : actif = ni refusé ni désisté, ACCEPTÉ compris", () => {
+describe("candidatures actives (A567, décision du 17/12/2026 : exclure les converties)", () => {
+  it("une seule définition : nouvelle ou à l'étude, jamais convertie", () => {
     expect([...CANDIDATE_CLOSED_STATUSES].sort()).toEqual(["REJECTED", "WITHDRAWN"]);
-    expect(activeCandidateWhere("soc-1")).toEqual({ societyId: "soc-1", status: { notIn: ["REJECTED", "WITHDRAWN"] } });
+    expect([...CANDIDATE_ACTIVE_STATUSES]).toEqual([
+      "NEW", "CONTACTED", "VISIT_SCHEDULED", "VISIT_DONE", "DOSSIER_RECEIVED", "DOSSIER_VALIDATED",
+    ]);
+    expect(activeCandidateWhere("soc-1")).toEqual({
+      societyId: "soc-1",
+      convertedAt: null,
+      status: { in: ["NEW", "CONTACTED", "VISIT_SCHEDULED", "VISIT_DONE", "DOSSIER_RECEIVED", "DOSSIER_VALIDATED"] },
+    });
+  });
+
+  it.each([
+    ["NEW", null, true],
+    ["DOSSIER_VALIDATED", null, true],
+    ["ACCEPTED", null, false],
+    ["DOSSIER_VALIDATED", new Date("2026-12-01"), false],
+    ["ACCEPTED", new Date("2026-12-01"), false],
+    ["REJECTED", null, false],
+    ["WITHDRAWN", null, false],
+  ] as const)("statut %s, convertie le %s → active : %s", (status, convertedAt, expected) => {
+    expect(isCandidateActive({ status, convertedAt })).toBe(expected);
+  });
+
+  it("clos ≠ inactif : « Accepté » n'est pas clos (la conversion reste possible)", () => {
     expect(isCandidateClosed("ACCEPTED")).toBe(false);
     expect(isCandidateClosed("NEW")).toBe(false);
     expect(isCandidateClosed("REJECTED")).toBe(true);
