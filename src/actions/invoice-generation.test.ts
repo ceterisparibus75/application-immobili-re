@@ -49,7 +49,8 @@ vi.mock("./invoice-shared", async (importOriginal) => ({
 }));
 
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
-import { prismaMock } from "@/test/mocks/prisma";
+import { leaseHoldersForTests, prismaMock } from "@/test/mocks/prisma";
+import { Prisma } from "@/generated/prisma/client";
 import {
   createInvoice,
   previewInvoiceFromLease,
@@ -1461,3 +1462,83 @@ describe("génération des appels — prorata d'entrée et de sortie", () => {
     expect(lines.map((l) => l.totalHT)).toEqual([800, 100]);
   });
 });
+
+// ── Appel de loyer sous verrou du bail (revue R18, M3) ───────────
+
+describe("appel de loyer pendant une fusion de locataires (createRentCallUnderLeaseLock)", () => {
+  const OTHER_TENANT = "clh3x2z4k0009qh8g7z1y2v3t";
+  const LEASE = {
+    id: LEASE_ID,
+    tenantId: TENANT_ID,
+    startDate: new Date("2024-01-01"),
+    paymentFrequency: "MENSUEL",
+    billingTerm: "ECHU",
+    currentRentHT: 800,
+    vatApplicable: false,
+    vatRate: 0,
+    rentFreeMonths: 0,
+    progressiveRent: false,
+    isThirdPartyManaged: false,
+    managementFeeType: null,
+    managementFeeValue: null,
+    managementFeeBasis: null,
+    managementFeeVatRate: 20,
+    rentSteps: [],
+    chargeProvisions: [],
+    lot: { number: "12", building: { name: "Résidence Les Pins" } },
+  };
+  const CHANGED = "Le locataire de ce bail a changé pendant la génération (fusion de locataires ou changement de titulaire) : aucun appel n'a été créé pour ce bail. Relancez la génération.";
+
+  /** Requêtes « bail FOR SHARE à condition du titulaire » passées à $queryRaw. */
+  function leaseShareLocks(): Prisma.Sql[] {
+    return prismaMock.$queryRaw.mock.calls
+      .map((call) => {
+        const [first, ...values] = call as unknown as [unknown, ...unknown[]];
+        return Array.isArray(first) ? Prisma.sql(first as unknown as TemplateStringsArray, ...values) : (first as Prisma.Sql);
+      })
+      .filter((q) => q.sql.includes('FROM "Lease"') && q.sql.includes("FOR SHARE"));
+  }
+
+  beforeEach(() => {
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.create.mockResolvedValue({ id: INVOICE_ID } as never);
+  });
+
+  it("appel unitaire : verrouille le bail avec [bail, titulaire du bail]", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue(LEASE as never);
+    leaseHoldersForTests.set(LEASE_ID, TENANT_ID);
+    const result = await generateInvoiceFromLease(SOCIETY_ID, { leaseId: LEASE_ID, periodMonth: "2025-01" });
+    expect(result.success).toBe(true);
+    const locks = leaseShareLocks();
+    expect(locks).toHaveLength(1);
+    expect(locks[0].values).toEqual([LEASE_ID, TENANT_ID]);
+    expect(prismaMock.invoice.create).toHaveBeenCalledOnce();
+  });
+
+  it("appel unitaire : titulaire changé pendant la génération (la requête ne renvoie rien) → refus, aucune facture", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue(LEASE as never);
+    prismaMock.$queryRaw.mockResolvedValueOnce([] as never);
+    const result = await generateInvoiceFromLease(SOCIETY_ID, { leaseId: LEASE_ID, periodMonth: "2025-01" });
+    expect(result).toEqual({ success: false, error: CHANGED });
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("appel unitaire : bail passé à un autre titulaire (fusion validée) → la base simulée compare et refuse", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue(LEASE as never);
+    leaseHoldersForTests.set(LEASE_ID, OTHER_TENANT);
+    const result = await generateInvoiceFromLease(SOCIETY_ID, { leaseId: LEASE_ID, periodMonth: "2025-01" });
+    expect(result.error).toBe(CHANGED);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("génération en masse : valeurs [bail, titulaire du bail] ; titulaire changé → bail compté en erreur, aucune facture", async () => {
+    prismaMock.lease.findMany.mockResolvedValue([LEASE] as never);
+    leaseHoldersForTests.set(LEASE_ID, OTHER_TENANT);
+    const result = await generateBatchInvoices(SOCIETY_ID, { periodMonth: "2025-01" });
+    expect(result.success).toBe(true);
+    expect(result.data).toMatchObject({ created: 0, errors: [`Bail ${LEASE_ID} : ${CHANGED}`] });
+    expect(leaseShareLocks().map((q) => q.values)).toEqual([[LEASE_ID, TENANT_ID]]);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+});
+

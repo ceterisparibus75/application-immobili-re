@@ -4,8 +4,19 @@ import { beforeEach } from "vitest"
 
 export const prismaMock = mockDeep<PrismaClient>()
 
+/**
+ * Titulaire actuel des baux, pour la requête « bail FOR SHARE à condition
+ * d'avoir encore le titulaire attendu » (createRentCallUnderLeaseLock,
+ * src/lib/tenant-locks.ts). Un test y inscrit le titulaire réel d'un bail :
+ * la requête ne renvoie alors une ligne que si le titulaire attendu est le
+ * même (revue R18, M3). Bail non inscrit : titulaire supposé inchangé.
+ * Vidé avant chaque test.
+ */
+export const leaseHoldersForTests = new Map<string, string>()
+
 beforeEach(() => {
   mockReset(prismaMock)
+  leaseHoldersForTests.clear()
   prismaMock.$transaction.mockImplementation(((arg: unknown) => {
     if (typeof arg === "function") return (arg as (tx: typeof prismaMock) => unknown)(prismaMock)
     if (Array.isArray(arg)) return Promise.all(arg)
@@ -26,12 +37,15 @@ beforeEach(() => {
       return Promise.resolve([{ value: 1, leasePrefix: null, name: null }])
     }
     // Appel de loyer sous verrou du bail (src/lib/tenant-locks.ts,
-    // createRentCallUnderLeaseLock) : par défaut, titulaire inchangé.
-    // Requête balisée (tableau de chaînes + valeurs) ou objet Prisma.sql.
+    // createRentCallUnderLeaseLock), valeurs [bail, titulaire attendu] :
+    // comparé au titulaire inscrit dans leaseHoldersForTests, sinon supposé
+    // inchangé. Requête balisée (tableau de chaînes + valeurs) ou Prisma.sql.
     const tagged = Array.isArray(query) ? (query as string[]).join("?") : sql
     if (typeof tagged === "string" && tagged.includes('FROM "Lease"') && tagged.includes('"tenantId" =') && tagged.includes("FOR SHARE")) {
       const values = Array.isArray(query) ? rest : ((query as { values?: unknown[] }).values ?? [])
-      return Promise.resolve([{ id: values[0] }])
+      const [leaseId, expectedTenantId] = values as [string, string]
+      const holder = leaseHoldersForTests.get(leaseId)
+      return Promise.resolve(holder === undefined || holder === expectedTenantId ? [{ id: leaseId }] : [])
     }
     return Promise.resolve(undefined)
   }) as never)
