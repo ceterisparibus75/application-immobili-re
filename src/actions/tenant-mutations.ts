@@ -790,7 +790,14 @@ export async function syncTenantsToContacts(
     const noLongerLinked: PendingContactDeactivation[] = [];
     let replaced = 0;
     let kept = 0;
+    // Fiches relues après l'erreur d'unicité : la lecture initiale, antérieure
+    // à la fusion, les range aussi sous l'ancien locataire (archivé depuis).
+    // Elles sont déjà annoncées avec les valeurs du nouveau locataire : écartées
+    // de la boucle, sans être comptées (ni remplacées, ni gardées, ni « plus
+    // liées ») — relecture R20.
+    const relinked = new Set(linkedMeanwhile.map((c) => c.contactId));
     for (const item of divergent) {
+      if (relinked.has(item.contact.id)) continue;
       const announced = replaceById.get(item.contact.id);
       if (announced) {
         const outcome = await replaceAnnouncedContact(societyId, item.tenantId, announced);
@@ -800,10 +807,11 @@ export async function syncTenantsToContacts(
         } else if (outcome.status === "changee") {
           reannounce.push(outcome.pending);
         } else {
-          // Course théorique connue (relecture R19, documentée) : si une fusion
-          // S → T rattache cette fiche à T, créé sans fiche après la lecture,
-          // entre la lecture et le verrou, la fiche est dite ici « plus liée à
-          // un locataire actif » alors qu'elle l'est à T. Rien n'est écrit.
+          // Cas résiduel connu (documenté) : si une fusion S → T rattache
+          // cette fiche à T, créé sans fiche APRÈS la lecture, entre la lecture
+          // et le verrou, la fiche est dite ici « plus liée à un locataire
+          // actif » alors qu'elle l'est à T. Rien n'est écrit. Le cas ordinaire
+          // (T sans fiche AU MOMENT de la lecture) passe par `relinked` ci-dessus.
           noLongerLinked.push({ contactId: item.contact.id, name: item.contact.name });
         }
       } else if (keepIds.has(item.contact.id)) {
@@ -856,7 +864,9 @@ export async function syncTenantsToContacts(
         kept,
         noLongerLinked,
         deactivated,
-        pendingOverwrites: reannounce,
+        // Une fiche n'apparaît qu'une fois dans l'annonce (la première entrée,
+        // relue en dernier, est gardée).
+        pendingOverwrites: reannounce.filter((o, i) => reannounce.findIndex((x) => x.contactId === o.contactId) === i),
         pendingDeactivations: newRemovals,
         changedSinceAnnouncement: reannounce.length > 0 || newRemovals.length > 0,
       },

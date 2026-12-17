@@ -656,5 +656,58 @@ describe("relecture R19 — bilan de la synchronisation", () => {
     const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [], deactivate: [] } });
     expect(result).toEqual({ success: false, error: "Erreur lors de la synchronisation" });
   });
+
+});
+
+describe("relecture R20 — fiche relue après l'erreur d'unicité : comptée nulle part, annoncée une seule fois", () => {
+  /**
+   * « a » a une fiche divergente (courriel vide), « b » n'en a pas. Entre la
+   * lecture et la création de la fiche de « b », la fusion a → b rattache la
+   * fiche de « a » à « b » et archive « a » ; l'unicité refuse la création.
+   */
+  function raceDb() {
+    const data = db();
+    data.contact = data.contact.filter((c) => c.id !== CONTACT_B);
+    data.contact[0].email = null;
+    p.contact.create.mockImplementationOnce((async () => {
+      Object.assign(data.contact[0], { tenantId: "b" });
+      Object.assign(data.tenant[0], { deletedAt: new Date(), isActive: false });
+      throw Object.assign(new Error("Unique constraint failed on the fields: (`tenantId`)"), { code: "P2002" });
+    }) as never);
+    return data;
+  }
+  const ANNOUNCED = { contactId: CONTACT_A, fields: [{ field: "email" as const, current: null, next: "a@exemple.fr" }] };
+
+  function expectAnnouncedOnceWithNewHolder(data: Awaited<ReturnType<typeof syncTenantsToContacts>>["data"]) {
+    expect(data?.pendingOverwrites).toHaveLength(1);
+    expect(data?.pendingOverwrites[0]).toMatchObject({ contactId: CONTACT_A });
+    // Valeurs du nouveau locataire « b » (fiche relue), pas celles de « a ».
+    expect(data?.pendingOverwrites[0].fields).toEqual(expect.arrayContaining([
+      expect.objectContaining({ field: "email", current: null, next: "b@exemple.fr" }),
+    ]));
+    expect(data?.changedSinceAnnouncement).toBe(true);
+  }
+
+  it("fiche cochée : ni remplacée ni « plus liée », annoncée une fois", async () => {
+    const data = raceDb();
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [ANNOUNCED], keep: [], deactivate: [] } });
+    expect(result.data).toMatchObject({ created: 0, replaced: 0, kept: 0, noLongerLinked: [] });
+    expectAnnouncedOnceWithNewHolder(result.data);
+    expect(data.contact[0].email).toBeNull();
+  });
+
+  it("fiche gardée : pas comptée « gardée », annoncée une fois", async () => {
+    raceDb();
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [CONTACT_A], deactivate: [] } });
+    expect(result.data).toMatchObject({ created: 0, replaced: 0, kept: 0, noLongerLinked: [] });
+    expectAnnouncedOnceWithNewHolder(result.data);
+  });
+
+  it("fiche ni cochée ni gardée : une seule entrée dans l'annonce", async () => {
+    raceDb();
+    const result = await syncTenantsToContacts("s", { confirmation: { replace: [], keep: [], deactivate: [] } });
+    expect(result.data).toMatchObject({ created: 0, replaced: 0, kept: 0, noLongerLinked: [] });
+    expectAnnouncedOnceWithNewHolder(result.data);
+  });
 });
 
