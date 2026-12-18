@@ -29,6 +29,8 @@ import type {
   VerificationResult,
 } from "@/actions/third-party-statement-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+import { settleAgencyShare } from "@/lib/agency-settlement";
+import { lockBankTransaction, lockInvoices, PaymentConflictError } from "@/lib/payment-locks";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 export async function createStatement(
@@ -689,7 +691,31 @@ export async function reconcileWithStatement(
 
     const statementOutcome = { paymentIds: [] as string[], paidInvoiceIds: [] as string[] };
     await prisma.$transaction(async (tx) => {
-      // Pour chaque bail, trouver la facture d'appel de loyer non payée et créer un paiement
+      // Verrous avant tout règlement, dans l'ordre des encaissements :
+      // transaction bancaire, puis factures visées (triées). Deux rapprochements
+      // simultanés du même virement ou de la même facture s'attendent au lieu
+      // de créer deux règlements ou de s'interbloquer.
+      const lockedTx = await lockBankTransaction(tx, transactionId);
+      if (lockedTx.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
+      const targets = await Promise.all(
+        paymentInfos.map((info) =>
+          tx.invoice.findFirst({
+            where: {
+              societyId,
+              leaseId: info.leaseId,
+              status: { in: ["ENVOYEE", "PARTIELLEMENT_PAYE"] },
+              invoiceType: "APPEL_LOYER",
+            },
+            orderBy: { dueDate: "asc" },
+            select: { id: true },
+          }),
+        ),
+      );
+      const lockedInvoiceIds = new Set(targets.filter((t): t is { id: string } => Boolean(t)).map((t) => t.id));
+      await lockInvoices(tx, [...lockedInvoiceIds]);
+
+      // Pour chaque bail, trouver la facture d'appel de loyer non payée (relue
+      // sous verrou) et créer un paiement
       for (const info of paymentInfos) {
         // Chercher une facture en attente de paiement pour ce bail dans la période
         const invoice = await tx.invoice.findFirst({
@@ -701,6 +727,12 @@ export async function reconcileWithStatement(
           },
           orderBy: { dueDate: "asc" },
         });
+        // La facture relue doit être l'une de celles verrouillées : sinon (une
+        // autre facture a pris sa place entre-temps), refus plutôt qu'un
+        // règlement sur une facture non verrouillée.
+        if (invoice && !lockedInvoiceIds.has(invoice.id)) {
+          throw new PaymentConflictError("Les factures de ce relevé ont changé entre-temps : rechargez la page et recommencez.");
+        }
 
         if (invoice) {
           // Calculer le montant déjà payé
@@ -731,6 +763,11 @@ export async function reconcileWithStatement(
             where: { id: invoice.id },
             data: { status: newStatus },
           });
+          // Facture gérée par un tiers soldée par le net : la part gardée par
+          // l'agence (loyer moins net) est enregistrée comme encaissée par elle.
+          if (newStatus === "PAYE" && invoice.isThirdPartyManaged) {
+            await settleAgencyShare(tx, societyId, invoice.id, transaction.transactionDate);
+          }
           statementOutcome.paymentIds.push(payment.id);
           if (becamePaid(invoice.status, newStatus)) statementOutcome.paidInvoiceIds.push(invoice.id);
 
@@ -793,6 +830,7 @@ export async function reconcileWithStatement(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
     console.error("[reconcileWithStatement]", error);
     return { success: false, error: "Erreur lors du rapprochement bancaire" };
   }

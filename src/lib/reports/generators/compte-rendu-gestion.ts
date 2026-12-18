@@ -7,6 +7,7 @@ import { invoiceOutstanding, invoiceRecovery } from "@/lib/invoice-outstanding";
 import { signedBalance } from "@/lib/money-cents";
 import { calendarYearDateRange, parisMidnight } from "@/lib/accounting-dates";
 import { prisma } from "@/lib/prisma";
+import { agencyDueAmount, splitCollectedAmounts, toCents } from "@/lib/agency-payment";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
 import { CW } from "../constants";
 import { initPdf, drawCoverPage, pdfCur, contentStartY, minY } from "../pdf-core";
@@ -64,9 +65,14 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
       },
       select: {
         amount: true,
+        // Part gardée par l'agence de gestion (src/lib/agency-payment.ts) :
+        // encaissée pour le compte du propriétaire mais jamais virée.
+        collectedByAgency: true,
         invoice: {
           select: {
             buildingId: true,
+            // Net attendu négatif : somme due à l'agence, déduite du résultat.
+            expectedNetAmount: true,
             tenantId: true,
             tenant: true,
             lease: { select: { lot: { select: { buildingId: true, number: true } } } },
@@ -106,6 +112,12 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
     adjustment.lease?.lot?.buildingId ?? null;
 
   const paid = payments.reduce((s, p) => s + (p.amount ?? 0), 0);
+  // Deux colonnes : « Encaissé par l'agence » (honoraires et autres retenues de
+  // l'agence de gestion) et « Viré au propriétaire » (le reste). Le résultat net
+  // part du viré : les honoraires de l'agence, absents de la table des charges,
+  // ne le surévaluent pas.
+  const { owner: paidToOwner, agency: paidByAgency } = splitCollectedAmounts(payments);
+  const dueToAgency = agencyDueAmount(payments);
   const adjustmentBalance = balanceAdjustments.reduce((s, adjustment) => s + adjustment.amount, 0);
   const pend = invoices.reduce((s, i) => s + outstandingAsOf(i), 0) + adjustmentBalance;
   const totalInv = invoices.reduce((s, i) => s + i.totalTTC, 0);
@@ -136,41 +148,51 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Total facturé", pdfCur(totalInv));
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Net exigible (facturé - avoirs)", pdfCur(recovery.netDue));
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, `Loyers encaissés en ${year}`, pdfCur(paid), GREEN);
+  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "dont viré au propriétaire", pdfCur(paidToOwner));
+  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "dont encaissé par l'agence", pdfCur(paidByAgency));
+  if (dueToAgency > 0) {
+    y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Dû à l'agence (virement net négatif)", pdfCur(dueToAgency), CORAL);
+  }
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, `En attente / retard au 31/12/${year}`, pdfCur(pend), pend > 0 ? CORAL : undefined);
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Total des charges", pdfCur(tchg));
-  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Résultat net (encaissé - charges)", pdfCur(paid - tchg));
+  y = drawKpiRow(
+    p, ctx.bold, ctx.reg, y,
+    "Résultat net (viré au propriétaire - dû à l'agence - charges)",
+    pdfCur((toCents(paidToOwner) - toCents(dueToAgency) - toCents(tchg)) / 100),
+  );
   const recov = recovery.rate === null ? "N/A" : (recovery.rate * 100).toFixed(1) + "%";
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Taux de recouvrement (net des avoirs)", recov);
   y -= 16;
 
   // Per-building summary
   y = drawSectionHeader(p, ctx.serifBold, y, "Détail par immeuble");
-  const BW = [110, 40, 75, 75, 75, CW - 375];
-  const BA: ColAlign[] = ["left", "right", "right", "right", "right", "right"];
-  y = drawTableHeader(p, ctx.bold, y, ["Immeuble", "Lots", "Facturé", "Encaissé", "Charges", "En attente"], BW, BA);
+  const BW = [95, 30, 65, 70, 70, 65, CW - 395];
+  const BA: ColAlign[] = ["left", "right", "right", "right", "right", "right", "right"];
+  const buildingHeaders = ["Immeuble", "Lots", "Facturé", "Viré au propriétaire", "Encaissé par l'agence", "Charges", "En attente"];
+  y = drawTableHeader(p, ctx.bold, y, buildingHeaders, BW, BA);
 
   let ri = 0;
   for (const b of buildings) {
     if (y < minY()) {
       p = ctx.np();
       y = contentStartY();
-      y = drawTableHeader(p, ctx.bold, y, ["Immeuble", "Lots", "Facturé", "Encaissé", "Charges", "En attente"], BW, BA);
+      y = drawTableHeader(p, ctx.bold, y, buildingHeaders, BW, BA);
     }
     const bi = invoices.filter((i) => getInvoiceBuildingId(i) === b.id);
     const bp = payments.filter((payment) => getPaymentBuildingId(payment) === b.id);
     const bc = charges.filter((c) => c.buildingId === b.id);
     const ba = balanceAdjustments.filter((adjustment) => getAdjustmentBuildingId(adjustment) === b.id);
     const bF = bi.reduce((s, i) => s + i.totalTTC, 0);
-    const bP = bp.reduce((s, payment) => s + (payment.amount ?? 0), 0);
+    const bP = splitCollectedAmounts(bp);
     const bC = bc.reduce((s, c) => s + c.amount, 0);
     const bOutstanding = bi.reduce((s, i) => s + outstandingAsOf(i), 0)
       + ba.reduce((s, adjustment) => s + adjustment.amount, 0);
     y = drawTableRow(p, ctx.reg, y, [
-      b.name, String(b.lots.length), pdfCur(bF), pdfCur(bP), pdfCur(bC), pdfCur(bOutstanding),
+      b.name, String(b.lots.length), pdfCur(bF), pdfCur(bP.owner), pdfCur(bP.agency), pdfCur(bC), pdfCur(bOutstanding),
     ], BW, BA, { rowIndex: ri++ });
   }
   y = drawTotalsRow(p, ctx.bold, y, [
-    "TOTAL", "", pdfCur(totalInv), pdfCur(paid), pdfCur(tchg), pdfCur(pend),
+    "TOTAL", "", pdfCur(totalInv), pdfCur(paidToOwner), pdfCur(paidByAgency), pdfCur(tchg), pdfCur(pend),
   ], BW, BA);
 
   // Page 2+: Per-building per-tenant detail

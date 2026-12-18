@@ -31,10 +31,12 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import {
+  createAgencyShareJournalEntry,
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
   InvoiceJournalEntryError,
 } from "@/lib/accounting-automation";
+import { settleAgencyShare } from "@/lib/agency-settlement";
 import { JournalBalanceError } from "@/lib/journal-balance";
 import {
   ClosedFiscalYearError,
@@ -44,6 +46,7 @@ import { runAfterResponse } from "@/lib/after-response";
 import { computeLines, getNextInvoiceNumber, getNextCreditNoteNumber } from "./invoice-shared";
 import { invoiceTotalsFromLines } from "@/lib/invoice-rounding";
 import { generateAndSendQuittance } from "@/lib/quittance";
+import { AGENCY_QUITTANCE_REFUSAL } from "@/lib/agency-payment";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { becamePaid, emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhooks/business-events";
@@ -109,6 +112,13 @@ export async function recordPayment(
           where: { id: parsed.data.invoiceId },
           data: { status: newStatus },
         });
+        // Facture en gestion de tiers soldée par le net saisi à la main : part
+        // gardée par l'agence enregistrée (règlement agence) et passée en
+        // honoraires contre le 411, le net ayant sa propre écriture 512 / 411.
+        if (newStatus === "PAYE" && invoice.isThirdPartyManaged) {
+          const agencyPaymentId = await settleAgencyShare(tx, societyId, parsed.data.invoiceId, paidAt);
+          if (agencyPaymentId) await createAgencyShareJournalEntry(tx, societyId, agencyPaymentId);
+        }
         return { paymentId: payment.id, newStatus, previousStatus: invoice.status, tenantId: invoice.tenantId, invoiceType: invoice.invoiceType };
       });
     } catch (error) {
@@ -194,7 +204,7 @@ export async function generateQuittanceForPaidInvoice(
         id: true,
         invoiceType: true,
         status: true,
-        payments: { select: { paidAt: true } },
+        payments: { select: { paidAt: true, collectedByAgency: true } },
       },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
@@ -203,6 +213,9 @@ export async function generateQuittanceForPaidInvoice(
     }
     if (invoice.status !== "PAYE") {
       return { success: false, error: "La quittance ne peut être émise que pour un loyer entièrement payé" };
+    }
+    if (invoice.payments.some((p) => p.collectedByAgency)) {
+      return { success: false, error: AGENCY_QUITTANCE_REFUSAL };
     }
 
     const result = await generateAndSendQuittance(societyId, invoice.id, settlementDate(invoice.payments), context.userId);
@@ -242,7 +255,16 @@ export async function generateMissingQuittances(
 
     const [paidRentCalls, quittances] = await Promise.all([
       prisma.invoice.findMany({
-        where: { societyId, invoiceType: "APPEL_LOYER", status: "PAYE", payments: { some: { amount: { gt: 0 } } } },
+        // Loyers encaissés par l'agence exclus : la quittance relève de l'agence.
+        where: {
+          societyId,
+          invoiceType: "APPEL_LOYER",
+          status: "PAYE",
+          AND: [
+            { payments: { some: { amount: { gt: 0 } } } },
+            { payments: { none: { collectedByAgency: true } } },
+          ],
+        },
         select: {
           id: true,
           tenantId: true,

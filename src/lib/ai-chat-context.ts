@@ -82,7 +82,7 @@ export async function buildChatContext(
       }),
       prisma.payment.findMany({
         where: { invoice: { societyId, tenant: { deletedAt: null } } },
-        select: { amount: true, paidAt: true, invoice: { select: { tenant: { select: TENANT_NAME_SELECT } } } },
+        select: { amount: true, paidAt: true, collectedByAgency: true, invoice: { select: { tenant: { select: TENANT_NAME_SELECT } } } },
         orderBy: { paidAt: "desc" },
         take: CHAT_CONTEXT_RECENT_PAYMENTS,
       }),
@@ -118,7 +118,10 @@ export async function buildChatContext(
     .map((t) => ({ name: t.name, unpaidAmount: fromCents(t.cents) }));
 
   const recentActivity = [
-    ...payments.map((p) => `Règlement de ${euros(p.amount)} reçu le ${frDate(p.paidAt)} (${tenantName(p.invoice.tenant)})`),
+    ...payments.map((p) =>
+      p.collectedByAgency
+        ? `Règlement de ${euros(p.amount)} encaissé par l'agence de gestion le ${frDate(p.paidAt)}, non viré (${tenantName(p.invoice.tenant)})`
+        : `Règlement de ${euros(p.amount)} reçu le ${frDate(p.paidAt)} (${tenantName(p.invoice.tenant)})`),
     ...leases.map((l) => `Bail débuté le ${frDate(l.startDate)} (${tenantName(l.tenant)} — lot ${l.lot.description || l.lot.number})`),
   ];
 

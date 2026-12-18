@@ -200,7 +200,7 @@ describe("generateCompteRenduGestion", () => {
       { id: "page-1" },
       pdfCtx.bold,
       expect.any(Number),
-      ["TOTAL", "", "2000.00 EUR", "1500.00 EUR", "250.00 EUR", "500.00 EUR"],
+      ["TOTAL", "", "2000.00 EUR", "1500.00 EUR", "0.00 EUR", "250.00 EUR", "500.00 EUR"],
       expect.any(Array),
       expect.any(Array)
     );
@@ -304,7 +304,7 @@ describe("generateCompteRenduGestion", () => {
       { id: "page-1" },
       pdfCtx.bold,
       expect.any(Number),
-      ["TOTAL", "", "1000.00 EUR", "850.00 EUR", "0.00 EUR", "1000.00 EUR"],
+      ["TOTAL", "", "1000.00 EUR", "850.00 EUR", "0.00 EUR", "0.00 EUR", "1000.00 EUR"],
       expect.any(Array),
       expect.any(Array)
     );
@@ -312,7 +312,7 @@ describe("generateCompteRenduGestion", () => {
       { id: "page-1" },
       pdfCtx.reg,
       expect.any(Number),
-      ["Immeuble A", "1", "1000.00 EUR", "850.00 EUR", "0.00 EUR", "1000.00 EUR"],
+      ["Immeuble A", "1", "1000.00 EUR", "850.00 EUR", "0.00 EUR", "0.00 EUR", "1000.00 EUR"],
       expect.any(Array),
       expect.any(Array),
       expect.objectContaining({ rowIndex: 0 })
@@ -400,7 +400,7 @@ describe("generateCompteRenduGestion", () => {
       { id: "page-1" },
       pdfCtx.reg,
       expect.any(Number),
-      ["Immeuble A", "1", "0.00 EUR", "0.00 EUR", "0.00 EUR", "3544.76 EUR"],
+      ["Immeuble A", "1", "0.00 EUR", "0.00 EUR", "0.00 EUR", "0.00 EUR", "3544.76 EUR"],
       expect.any(Array),
       expect.any(Array),
       expect.objectContaining({ rowIndex: 0 })
@@ -594,7 +594,7 @@ describe("generateCompteRenduGestion", () => {
     it("A278 : une reprise de 450 € déjà rapprochée n'est en attente nulle part", async () => {
       await setup(2026, [], [adjustment()]);
       expect(kpi("En attente / retard au 31/12/2026")).toBe("0.00 EUR");
-      expect(buildingRow()?.[5]).toBe("0.00 EUR");
+      expect(buildingRow()?.[6]).toBe("0.00 EUR");
       // Synthèse, immeuble et locataire concordent : aucune ligne locataire « Impayé ».
       expect(tenantRow("Alice Durand")).toBeUndefined();
     });
@@ -602,14 +602,14 @@ describe("generateCompteRenduGestion", () => {
     it("A278 : rapprochement annulé, la reprise redevient en attente à tous les niveaux", async () => {
       await setup(2026, [], [adjustment({ isReconciled: false, reconciledAt: null })]);
       expect(kpi("En attente / retard au 31/12/2026")).toBe("450.00 EUR");
-      expect(buildingRow()?.[5]).toBe("450.00 EUR");
+      expect(buildingRow()?.[6]).toBe("450.00 EUR");
       expect(tenantRow("Alice Durand")).toEqual(["Alice Durand", "A1", "0.00 EUR", "0.00 EUR", "450.00 EUR", "Impayé"]);
     });
 
     it("A278-A279 : une reprise rapprochée après l'arrêté est encore due à l'arrêté", async () => {
       await setup(2026, [], [adjustment({ reconciledAt: new Date("2027-01-05T10:00:00.000Z") })]);
       expect(kpi("En attente / retard au 31/12/2026")).toBe("450.00 EUR");
-      expect(buildingRow()?.[5]).toBe("450.00 EUR");
+      expect(buildingRow()?.[6]).toBe("450.00 EUR");
     });
 
     it("A278 : filtre Prisma des reprises = périmètre des impayés, à la date d'arrêté", async () => {
@@ -637,7 +637,7 @@ describe("generateCompteRenduGestion", () => {
       ]);
       expect(kpi("Loyers encaissés en 2025")).toBe("0.00 EUR");
       expect(kpi("En attente / retard au 31/12/2025")).toBe("1000.00 EUR");
-      expect(buildingRow()).toEqual(["Immeuble A", "1", "1000.00 EUR", "0.00 EUR", "0.00 EUR", "1000.00 EUR"]);
+      expect(buildingRow()).toEqual(["Immeuble A", "1", "1000.00 EUR", "0.00 EUR", "0.00 EUR", "0.00 EUR", "1000.00 EUR"]);
       expect(tenantRow("Alice Durand")).toEqual(["Alice Durand", "A1", "1000.00 EUR", "0.00 EUR", "1000.00 EUR", "Impayé"]);
       expect(kpi("Taux de recouvrement (net des avoirs)")).toBe("0.0%");
       // Bornes de l'exercice en heure de Paris.
@@ -667,6 +667,46 @@ describe("generateCompteRenduGestion", () => {
       expect(kpi("Loyers encaissés en 2026")).toBe("800.00 EUR");
       expect(kpi("En attente / retard au 31/12/2026")).toBe("0.00 EUR");
       expect(kpi("Taux de recouvrement (net des avoirs)")).toBe("100.0%");
+    });
+
+    it("loyer encaissé par l'agence : deux colonnes, et le résultat net part du viré au propriétaire", async () => {
+      await setup(
+        2026,
+        [{ tenantId: "tenant-1", totalTTC: 1200, status: "PAYE", tenant, lease, payments: [
+          { amount: 1056, paidAt: new Date("2026-02-10T09:00:00.000Z") },
+          { amount: 144, paidAt: new Date("2026-02-10T09:00:00.000Z") },
+        ] }],
+        [],
+        [
+          { amount: 1056, collectedByAgency: false, invoice: { tenantId: "tenant-1", tenant, buildingId: null, lease } },
+          { amount: 144, collectedByAgency: true, invoice: { tenantId: "tenant-1", tenant, buildingId: null, lease } },
+        ],
+      );
+      expect(kpi("Loyers encaissés en 2026")).toBe("1200.00 EUR");
+      expect(kpi("dont viré au propriétaire")).toBe("1056.00 EUR");
+      expect(kpi("dont encaissé par l'agence")).toBe("144.00 EUR");
+      // Sans charge : le résultat ne compte pas les 144 € gardés par l'agence.
+      expect(kpi("Résultat net (viré au propriétaire - dû à l'agence - charges)")).toBe("1056.00 EUR");
+      expect(buildingRow()).toEqual(["Immeuble A", "1", "1200.00 EUR", "1056.00 EUR", "144.00 EUR", "0.00 EUR", "0.00 EUR"]);
+      const headers = calls(helperMocks.drawTableHeader).map((call) => call[3] as string[]);
+      expect(headers).toContainEqual(["Immeuble", "Lots", "Facturé", "Viré au propriétaire", "Encaissé par l'agence", "Charges", "En attente"]);
+    });
+
+    it("virement net négatif : la somme due à l'agence est affichée et déduite du résultat net", async () => {
+      await setup(
+        2026,
+        [{ tenantId: "tenant-1", totalTTC: 1200, status: "PAYE", tenant, lease, payments: [
+          { amount: 1200, paidAt: new Date("2026-02-10T09:00:00.000Z") },
+        ] }],
+        [],
+        [
+          { amount: 1200, collectedByAgency: true, invoice: { tenantId: "tenant-1", tenant, buildingId: null, lease, expectedNetAmount: -50 } },
+        ],
+      );
+      expect(kpi("dont viré au propriétaire")).toBe("0.00 EUR");
+      expect(kpi("dont encaissé par l'agence")).toBe("1200.00 EUR");
+      expect(kpi("Dû à l'agence (virement net négatif)")).toBe("50.00 EUR");
+      expect(kpi("Résultat net (viré au propriétaire - dû à l'agence - charges)")).toBe("-50.00 EUR");
     });
   });
 });

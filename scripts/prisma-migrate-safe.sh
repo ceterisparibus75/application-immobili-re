@@ -43,6 +43,7 @@ FAILED_CANDIDATES=(
   # catalogue, rejouable après échec (lock_timeout de 5 s dépassé).
   "20261216340000_bailleur_personne_physique"
   "20261218060000_lease_is_furnished"
+  "20261217010000_reglement_agence"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do

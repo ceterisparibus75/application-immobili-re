@@ -196,7 +196,7 @@ describe("generateSuiviMensuel", () => {
       841.89
     );
     expect(helperMocks.drawTableRow).toHaveBeenNthCalledWith(
-      4,
+      6,
       { id: "page-landscape-1" },
       pdfCtx.reg,
       expect.any(Number),
@@ -218,7 +218,7 @@ describe("generateSuiviMensuel", () => {
       ],
       expect.any(Array),
       expect.any(Array),
-      expect.objectContaining({ rowIndex: 3 }),
+      expect.objectContaining({ rowIndex: 5 }),
       841.89
     );
     expect(helperMocks.drawTotalsRow).toHaveBeenCalledWith(
@@ -369,14 +369,14 @@ describe("generateSuiviMensuel", () => {
     // annEnc = 0 (payments null → paidAmt = 0), annFact = 500 > 0 → covers annFact > 0 branch
     // annRec = 0/500 * 100 = 0 → annRec > 0 is false → "-" branch at line 110
     expect(helperMocks.drawTableRow).toHaveBeenNthCalledWith(
-      4,
+      6,
       expect.anything(),
       pdfCtx.reg,
       expect.any(Number),
       ["Taux recouvrement", ...Array(12).fill("-"), "-"],
       expect.any(Array),
       expect.any(Array),
-      expect.objectContaining({ rowIndex: 3 }),
+      expect.objectContaining({ rowIndex: 5 }),
       841.89
     );
   });
@@ -400,14 +400,14 @@ describe("generateSuiviMensuel", () => {
     expect(result.contentType).toBe("application/pdf");
     // annFact = 0 → annRec = 0 → taux annuel = "-"
     expect(helperMocks.drawTableRow).toHaveBeenNthCalledWith(
-      4,
+      6,
       expect.anything(),
       pdfCtx.reg,
       expect.any(Number),
       ["Taux recouvrement", ...Array(12).fill("-"), "-"],
       expect.any(Array),
       expect.any(Array),
-      expect.objectContaining({ rowIndex: 3 }),
+      expect.objectContaining({ rowIndex: 5 }),
       841.89
     );
   });
@@ -450,7 +450,7 @@ describe("generateSuiviMensuel", () => {
     expect(result.contentType).toBe("application/pdf");
     // monthlyRec[0] = 4550/5550 ≈ 82% → 80 <= 82 < 95 → null
     expect(helperMocks.drawTableRow).toHaveBeenNthCalledWith(
-      4,
+      6,
       expect.anything(),
       pdfCtx.reg,
       expect.any(Number),
@@ -458,7 +458,7 @@ describe("generateSuiviMensuel", () => {
       expect.any(Array),
       expect.any(Array),
       expect.objectContaining({
-        rowIndex: 3,
+        rowIndex: 5,
         cellColors: expect.arrayContaining([null]),
       }),
       841.89
@@ -497,7 +497,7 @@ describe("generateSuiviMensuel", () => {
     // Janvier : facturé 1000, encaissé 1000 → 100% >= 95 → GREEN
     // annRec = 100% >= 95 → GREEN
     expect(helperMocks.drawTableRow).toHaveBeenNthCalledWith(
-      4,
+      6,
       expect.anything(),
       pdfCtx.reg,
       expect.any(Number),
@@ -505,10 +505,59 @@ describe("generateSuiviMensuel", () => {
       expect.any(Array),
       expect.any(Array),
       expect.objectContaining({
-        rowIndex: 3,
+        rowIndex: 5,
         cellColors: expect.any(Array),
       }),
       841.89
     );
+  });
+
+  it("sépare le viré au propriétaire de la part encaissée par l'agence et ne compte que le viré dans le résultat net", async () => {
+    prismaMock.building.findMany.mockResolvedValue([{ id: "building-1", name: "Immeuble Agence" }] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { issueDate: new Date("2026-01-05T00:00:00.000Z"), totalTTC: 1200, status: "PAYE", lease: { lot: { buildingId: "building-1" } } },
+    ] as never);
+    prismaMock.payment.findMany.mockResolvedValue([
+      { paidAt: new Date("2026-01-20T00:00:00.000Z"), amount: 1056, collectedByAgency: false, invoice: { lease: { lot: { buildingId: "building-1" } } } },
+      { paidAt: new Date("2026-01-20T00:00:00.000Z"), amount: 144, collectedByAgency: true, invoice: { lease: { lot: { buildingId: "building-1" } } } },
+    ] as never);
+    prismaMock.charge.findMany.mockResolvedValue([
+      { date: new Date("2026-01-25T00:00:00.000Z"), amount: 100, buildingId: "building-1" },
+    ] as never);
+
+    await generateSuiviMensuel({ societyId: "society-1", type: "SUIVI_MENSUEL", year: 2026 });
+
+    const rows = (helperMocks.drawTableRow.mock.calls as unknown as unknown[][]).map((call) => call[3] as string[]);
+    const row = (label: string) => rows.find((r) => r[0] === label);
+    expect(row("Loyers encaissés")?.[1]).toBe("1200.00 EUR");
+    expect(row("dont viré au propriétaire")?.[1]).toBe("1056.00 EUR");
+    expect(row("dont encaissé par l'agence")?.[1]).toBe("144.00 EUR");
+    expect(row("dont encaissé par l'agence")?.[13]).toBe("144.00 EUR");
+    const net = (helperMocks.drawTotalsRow.mock.calls as unknown as unknown[][]).map((call) => call[3] as string[]).find((r) => r[0] === "Résultat net");
+    // 1 056 viré − 100 de charges : les 144 d'honoraires ne gonflent pas le résultat.
+    expect(net?.[1]).toBe("956.00 EUR");
+    expect(net?.[13]).toBe("956.00 EUR");
+  });
+
+  it("virement net négatif : la somme due à l'agence est affichée et déduite du résultat net", async () => {
+    prismaMock.building.findMany.mockResolvedValue([{ id: "building-1", name: "Immeuble Agence" }] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { issueDate: new Date("2026-01-05T00:00:00.000Z"), totalTTC: 1200, status: "PAYE", lease: { lot: { buildingId: "building-1" } } },
+    ] as never);
+    // Agence : 1 200 de loyer gardés, 1 250 de dépenses → virement de − 50, dû à l'agence.
+    prismaMock.payment.findMany.mockResolvedValue([
+      { paidAt: new Date("2026-01-20T00:00:00.000Z"), amount: 1200, collectedByAgency: true, invoice: { expectedNetAmount: -50, lease: { lot: { buildingId: "building-1" } } } },
+    ] as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+
+    await generateSuiviMensuel({ societyId: "society-1", type: "SUIVI_MENSUEL", year: 2026 });
+
+    const rows = (helperMocks.drawTableRow.mock.calls as unknown as unknown[][]).map((call) => call[3] as string[]);
+    const due = rows.find((r) => r[0] === "Dû à l'agence (virement négatif)");
+    expect(due?.[1]).toBe("50.00 EUR");
+    expect(due?.[13]).toBe("50.00 EUR");
+    const net = (helperMocks.drawTotalsRow.mock.calls as unknown as unknown[][]).map((call) => call[3] as string[]).find((r) => r[0] === "Résultat net");
+    expect(net?.[1]).toBe("-50.00 EUR");
+    expect(net?.[13]).toBe("-50.00 EUR");
   });
 });

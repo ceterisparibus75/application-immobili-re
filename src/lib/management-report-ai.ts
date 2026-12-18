@@ -3,6 +3,7 @@ import { jsonrepair } from "jsonrepair";
 import { env } from "@/lib/env";
 import { logAiCall } from "@/lib/ai-logger";
 import { withRetry } from "@/lib/retryable";
+import { parseReportAmount } from "@/lib/management-report-completeness";
 
 // Types pour les resultats d analyse IA
 
@@ -92,18 +93,19 @@ Reponds avec ce JSON (et rien d autre) :
 {
   "periodStart": "YYYY-MM-DD ou null",
   "periodEnd": "YYYY-MM-DD ou null",
-  "grossRent": 0,
-  "chargesAmount": 0,
-  "feeAmountHT": 0,
-  "feeAmountTTC": 0,
-  "netTransfer": 0,
+  "grossRent": 1234.56,
+  "chargesAmount": 12.34,
+  "feeAmountHT": 123.45,
+  "feeAmountTTC": 148.14,
+  "netTransfer": 1098.76,
   "agencyName": "nom ou null",
   "alerts": ["description de chaque anomalie detectee"],
   "confidence": 0.95
 }
 
 Pour confidence : score entre 0 et 1 indiquant la fiabilite de l extraction.
-Si une information n est pas trouvee, mets null pour les champs texte et 0 pour les nombres.
+Les montants sont des nombres JSON sans guillemets ni symbole (exemple : 1234.56) ; les valeurs ci-dessus sont fictives, elles montrent seulement le format : ne les recopie jamais, chaque montant vient du document.
+Si une information n est pas trouvee ou illisible, mets null (dates comme montants) : n ecris jamais 0 pour un montant absent, 0 signifie que le document indique explicitement zero.
 Les alertes doivent etre en francais et precises (montant attendu vs montant trouve).`;
 
   const start = Date.now();
@@ -135,16 +137,17 @@ Les alertes doivent etre en francais et precises (montant attendu vs montant tro
 
   const raw = response.content.find((b) => b.type === "text")?.text ?? "{}";
   const jsonMatch = raw.match(/\{[\s\S]*\}/);
-  const parsed = JSON.parse(jsonrepair(jsonMatch?.[0] ?? "{}")) as Partial<ManagementReportAIResult>;
+  // Montants : nombre JSON ou chaîne numérique (« 1 056,00 », « 1056.00 »), sinon null.
+  const parsed = JSON.parse(jsonrepair(jsonMatch?.[0] ?? "{}")) as Partial<Record<keyof ManagementReportAIResult, unknown>> & Partial<ManagementReportAIResult>;
 
   return {
     periodStart: parsed.periodStart ?? null,
     periodEnd: parsed.periodEnd ?? null,
-    grossRent: typeof parsed.grossRent === "number" ? parsed.grossRent : null,
-    chargesAmount: typeof parsed.chargesAmount === "number" ? parsed.chargesAmount : null,
-    feeAmountHT: typeof parsed.feeAmountHT === "number" ? parsed.feeAmountHT : null,
-    feeAmountTTC: typeof parsed.feeAmountTTC === "number" ? parsed.feeAmountTTC : null,
-    netTransfer: typeof parsed.netTransfer === "number" ? parsed.netTransfer : null,
+    grossRent: parseReportAmount(parsed.grossRent),
+    chargesAmount: parseReportAmount(parsed.chargesAmount),
+    feeAmountHT: parseReportAmount(parsed.feeAmountHT),
+    feeAmountTTC: parseReportAmount(parsed.feeAmountTTC),
+    netTransfer: parseReportAmount(parsed.netTransfer),
     agencyName: parsed.agencyName ?? null,
     alerts: Array.isArray(parsed.alerts) ? parsed.alerts : [],
     confidence: typeof parsed.confidence === "number" ? parsed.confidence : 0,

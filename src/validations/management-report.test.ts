@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { createManagementReportSchema, updateManagementReportSchema } from "./management-report";
+import { completeManagementReportSchema, createManagementReportSchema, updateManagementReportSchema } from "./management-report";
 
 const VALID_CUID = "clh3x2z4k0000qh8g7z1y2v3t";
 
@@ -64,12 +64,16 @@ describe("createManagementReportSchema", () => {
     }
   });
 
-  it("rejette netTransfer négatif", () => {
-    const result = createManagementReportSchema.safeParse({ ...validReport, netTransfer: -1 });
+  it("accepte un virement net négatif à la saisie manuelle, comme à l'import", () => {
+    const result = createManagementReportSchema.safeParse({ ...validReport, netTransfer: "-120.5" });
+    expect(result.success).toBe(true);
+    if (result.success) expect(result.data.netTransfer).toBe(-120.5);
+  });
+
+  it("rejette un virement net non numérique", () => {
+    const result = createManagementReportSchema.safeParse({ ...validReport, netTransfer: "abc" });
     expect(result.success).toBe(false);
-    if (!result.success) {
-      expect(result.error.issues[0].message).toMatch(/montant net/);
-    }
+    if (!result.success) expect(result.error.issues[0].message).toMatch(/montant net/);
   });
 
   it("coerce grossRent depuis une chaîne", () => {
@@ -105,5 +109,21 @@ describe("updateManagementReportSchema", () => {
 
   it("accepte id seul (partial)", () => {
     expect(updateManagementReportSchema.safeParse({ id: VALID_CUID }).success).toBe(true);
+  });
+});
+
+describe("completeManagementReportSchema — virement net", () => {
+  it("accepte un virement net négatif (somme due à l'agence)", () => {
+    const parsed = completeManagementReportSchema.safeParse({ netTransfer: "-50.25" });
+    expect(parsed.success).toBe(true);
+    expect(parsed.success && parsed.data.netTransfer).toBe(-50.25);
+  });
+  it("les autres montants restent positifs", () => {
+    for (const field of ["grossRent", "chargesAmount", "feeAmountHT", "feeAmountTTC"]) {
+      expect(completeManagementReportSchema.safeParse({ [field]: "-1" }).success).toBe(false);
+    }
+  });
+  it("une saisie illisible reste refusée", () => {
+    expect(completeManagementReportSchema.safeParse({ netTransfer: "abc" }).success).toBe(false);
   });
 });

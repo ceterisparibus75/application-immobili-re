@@ -12,6 +12,7 @@ import {
   autoReconcile,
   generateJournalEntry,
   manualReconcile,
+  manualReconcileGroup,
   reconcileWithJournalEntry,
   reconcileWithInvoice,
   reconcileWithLoanLine,
@@ -189,8 +190,58 @@ export default function ReconciliationClient({
     message: string;
   } | null>(null);
 
+  const [checkedPaymentIds, setCheckedPaymentIds] = useState<string[]>([]);
+
   function toggleTx(id: string) {
     setSelectedTxId((p) => (p === id ? null : id));
+    setCheckedPaymentIds([]);
+  }
+
+  function togglePaymentCheck(id: string) {
+    setCheckedPaymentIds((ids) =>
+      ids.includes(id) ? ids.filter((x) => x !== id) : [...ids, id]
+    );
+  }
+
+  const selectedTx = selectedTxId ? transactions.find((t) => t.id === selectedTxId) ?? null : null;
+  const checkedCents = payments
+    .filter((p) => checkedPaymentIds.includes(p.id))
+    .reduce((sum, p) => sum + Math.round(p.amount * 100), 0);
+  const selectedTxCents = selectedTx ? Math.round(selectedTx.amount * 100) : 0;
+  const groupMatches =
+    !!selectedTx &&
+    !selectedTx.isPartiallyAllocated &&
+    checkedPaymentIds.length >= 2 &&
+    Math.abs(checkedCents - selectedTxCents) <= 1;
+
+  function handleReconcileGroup() {
+    const transactionId = selectedTxId;
+    if (!transactionId || !groupMatches) return;
+    const paymentIds = [...checkedPaymentIds];
+    setOperationNotice({ type: "info", message: "Rapprochement en cours..." });
+    startTransition(() => {
+      void (async () => {
+        try {
+          const result = await manualReconcileGroup(societyId, { transactionId, paymentIds });
+          if (result.success) {
+            const message = `${paymentIds.length} règlements rapprochés avec le virement`;
+            toast.success(message);
+            setOperationNotice({ type: "success", message });
+            setSelectedTxId(null);
+            setCheckedPaymentIds([]);
+            router.refresh();
+          } else {
+            const message = result.error ?? "Erreur rapprochement";
+            toast.error(message);
+            setOperationNotice({ type: "error", message });
+          }
+        } catch (error) {
+          const message = error instanceof Error ? error.message : "Erreur rapprochement";
+          toast.error(message);
+          setOperationNotice({ type: "error", message });
+        }
+      })();
+    });
   }
 
   async function handleCreditSurplus(transactionId: string, tenantName: string) {
@@ -381,9 +432,6 @@ export default function ReconciliationClient({
 
   const totalRight =
     payments.length + pendingInvoices.length + loanLines.length + supplierInvoices.length + balanceAdjustments.length;
-  const selectedTx = selectedTxId
-    ? transactions.find((t) => t.id === selectedTxId)
-    : null;
   const suggestionsByTransaction = new Map(
     suggestions.map((suggestion) => [suggestion.transactionId, suggestion])
   );
@@ -717,11 +765,40 @@ const KIND_LABELS: Record<string, string> = {
                   </p>
                 ) : (
                   <div className="divide-y">
+                    {selectedTxId && (
+                      <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-muted/40 text-xs">
+                        <span className="text-muted-foreground">
+                          Un seul virement pour plusieurs règlements ? Cochez-les : le total doit être égal au montant du virement.
+                          {checkedPaymentIds.length > 0 &&
+                            ` Coché : ${formatCurrency(checkedCents / 100)} sur ${formatCurrency(selectedTxCents / 100)}.`}
+                        </span>
+                        {checkedPaymentIds.length >= 2 && (
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            className="h-7 text-xs"
+                            disabled={isPending || !groupMatches}
+                            onClick={handleReconcileGroup}
+                          >
+                            Rapprocher les {checkedPaymentIds.length} règlements cochés
+                          </Button>
+                        )}
+                      </div>
+                    )}
                     {payments.map((p) => (
                       <div
                         key={p.id}
                         className="flex items-center justify-between p-4 hover:bg-muted/50 transition-colors"
                       >
+                        {selectedTxId && (
+                          <input
+                            type="checkbox"
+                            className="mr-3 h-4 w-4 shrink-0"
+                            aria-label={`Cocher le règlement de ${formatCurrency(p.amount)} du ${formatDate(p.paidAt)}`}
+                            checked={checkedPaymentIds.includes(p.id)}
+                            onChange={() => togglePaymentCheck(p.id)}
+                          />
+                        )}
                         <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium">
                             {tenantLabel(p.invoice.tenant)}
