@@ -721,9 +721,12 @@ async function notifyPendingDrafts(
    * Réserve (ou solde) un brouillon : vrai si cette exécution a retiré la marque lue.
    * `settle` : solde définitif (brouillon validé ou annulé), échec réel effacé aussi.
    */
-  const reserve = async (id: string, read: Date, settle = false) => {
+  const reserve = async (id: string, read: Date, readFailedAt: Date | null, settle = false) => {
     const { count } = await prisma.invoice.updateMany({
-      where: { id, draftNotificationPendingAt: read },
+      // Valeur lue de l'échec réel comparée aussi (relecture R24) : après un échec, la
+      // marque est remise à l'identique mais la colonne change, un passage concurrent
+      // qui a lu avant la remise ne peut donc plus réserver ni renvoyer le même jour.
+      where: { id, draftNotificationPendingAt: read, draftNotificationFailedAt: readFailedAt },
       data: settle ? { draftNotificationPendingAt: null, draftNotificationFailedAt: null } : { draftNotificationPendingAt: null },
     });
     return count === 1;
@@ -734,10 +737,10 @@ async function notifyPendingDrafts(
     const read = inv.draftNotificationPendingAt;
     if (!read) continue;
     if (inv.status !== "BROUILLON") {
-      await reserve(inv.id, read, true);
+      await reserve(inv.id, read, inv.draftNotificationFailedAt ?? null, true);
       continue;
     }
-    if (!(await reserve(inv.id, read))) continue; // annoncé par une exécution simultanée
+    if (!(await reserve(inv.id, read, inv.draftNotificationFailedAt ?? null))) continue; // annoncé ou tenté par une exécution simultanée
     const list = bySociety.get(inv.societyId) ?? [];
     list.push({ ...inv, draftNotificationPendingAt: read });
     bySociety.set(inv.societyId, list);

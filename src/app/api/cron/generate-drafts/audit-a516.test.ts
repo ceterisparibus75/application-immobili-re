@@ -1466,18 +1466,57 @@ describe("generate-drafts — audit A516 à A520", () => {
     expect(created()[0]!.draftNotificationPendingAt ?? null).toBeNull();
   });
 
-  it("Colonne dédiée — jours sans destinataire : non posée ; abandon après un essai réel : remise à NULL", async () => {
+  it("Colonne dédiée — jours sans destinataire : non posée ; posée au premier échec réel ; abandon après un essai réel : remise à NULL", async () => {
     leases = [lease()];
     issued(d(2026, 12, 1), d(2026, 12, 31));
     prefs.refused.add("u1");
     await run(2026, 12, 17);
     expect(created()[0]!.draftNotificationFailedAt ?? null).toBeNull();
     prefs.refused.clear();
+    // Premier échec réel (relecture R24, Mineur 4) : la colonne est posée…
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 12, 18);
+    expect(created()[0]!.draftNotificationFailedAt).toBeInstanceOf(Date);
+    prefs.refused.add("u1");
+    for (let day = 19; day <= 24; day++) await run(2026, 12, day);
+    expect(created()[0]!.draftNotificationFailedAt).toBeInstanceOf(Date); // jours sans destinataire : inchangée
+    prefs.refused.clear();
     sendDraftsReadyEmail.mockResolvedValue({ success: false, error: "refus" });
     const body = await run(2026, 12, 25);
     expect(body.errors.some((e: string) => e.includes("abandonné après 7 jours"))).toBe(true);
     expect(created()[0]!.draftNotificationPendingAt ?? null).toBeNull();
     expect(created()[0]!.draftNotificationFailedAt ?? null).toBeNull();
+  });
+
+  it("R24 (ABA) — passage concurrent qui a lu les brouillons avant l'échec et la remise d'un autre passage : ne les réserve pas, aucun second essai le même jour", async () => {
+    leases = [lease()];
+    issued(d(2026, 12, 1), d(2026, 12, 31));
+    // Le passage B lit les brouillons à annoncer AVANT que le passage A ne les réserve,
+    // échoue et les remette : B reçoit l'instantané lu au début de A.
+    const original = prismaMock.invoice.findMany.getMockImplementation()!;
+    let snapshot: Array<Record<string, unknown>> | null = null;
+    prismaMock.invoice.findMany.mockImplementation((async (args: { where?: Record<string, unknown> }) => {
+      if (args?.where && "draftNotificationPendingAt" in args.where) {
+        if (!snapshot) {
+          const rows = (await original(args as never)) as unknown as Array<Record<string, unknown>>;
+          snapshot = rows.map((r) => ({ ...r }));
+          return rows;
+        }
+        return snapshot.map((r) => ({ ...r }));
+      }
+      return original(args as never);
+    }) as never);
+    sendDraftsReadyEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    await run(2026, 12, 17); // passage A : création, essai réel en échec, remise
+    expect(created()[0]!.draftNotificationFailedAt).toBeInstanceOf(Date);
+    expect(created()[0]!.draftNotificationPendingAt).toBeInstanceOf(Date);
+    await run(2026, 12, 17); // passage B : instantané d'avant l'échec
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(1);
+    expect(created()[0]!.draftNotificationPendingAt).toBeInstanceOf(Date); // toujours à annoncer
+    prismaMock.invoice.findMany.mockImplementation(original);
+    await run(2026, 12, 18);
+    expect(sendDraftsReadyEmail).toHaveBeenCalledTimes(2);
+    expect(sendDraftsReadyEmail.mock.calls[1]![0]).toMatchObject({ resend: true });
   });
 
   it("Colonne dédiée — brouillon validé pendant l'attente : marque et échec réel retirés sans annonce", async () => {
