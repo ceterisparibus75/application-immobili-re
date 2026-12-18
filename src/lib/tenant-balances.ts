@@ -1,7 +1,65 @@
 import { prisma } from "@/lib/prisma";
+import { signedBalance } from "@/lib/money-cents";
+import { echoReferences, isEchoPayment, isVirementMethod } from "@/lib/payment-echo";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
-import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
-import { loadBankTransactionShares, tenantShareOfTransaction } from "@/lib/tenant-bank-share";
+import { isInvoiceInBalance } from "@/lib/balance-invoice-scope";
+import {
+  loadBankTransactionShares,
+  tenantShareOfTransaction,
+  type BankTransactionShare,
+} from "@/lib/tenant-bank-share";
+
+/** Composantes du solde d'un locataire, dans l'ordre du calcul. */
+export type TenantBalanceComponents = {
+  /** Reprises (signe brut). */
+  adjustments: Array<{ id: string; amount: number }>;
+  /** Factures (TTC) et avoirs (négatifs). */
+  invoices: number[];
+  /** Virements comptés au crédit (ordre de prise en compte). */
+  flows: string[];
+  /** Paiements non rapprochés (référence nettoyée). */
+  payments: Array<{ amount: number; reference: string | null; virement: boolean }>;
+};
+
+/**
+ * Solde d'un locataire à partir de ses composantes, calculé en centimes
+ * entiers (donc déjà au centime, quel que soit l'ordre des additions) — seule
+ * implémentation, utilisée par `computeTenantBalanceContext` et par le calcul
+ * d'effet du nettoyage des trop-perçus (`excludedAdjustmentIds`,
+ * `removedFlows`, parts recalculées par `shareOf`).
+ */
+export function tenantBalanceFromComponents(
+  c: TenantBalanceComponents,
+  opts: {
+    tenantId: string;
+    shareOf: (txId: string) => number;
+    txReference: (txId: string) => string | null;
+    excludedAdjustmentIds?: Set<string>;
+    removedFlows?: Set<string>;
+  },
+): number {
+  // Règle unique des soldes (`signedBalance`) : chaque montant arrondi au centime
+  // avant l'addition, résultat indépendant de l'ordre des additions.
+  const amounts: number[] = [];
+  // Reprises (signe brut).
+  for (const adj of c.adjustments) {
+    if (opts.excludedAdjustmentIds?.has(adj.id)) continue;
+    amounts.push(adj.amount);
+  }
+  // Factures : totalTTC en débit, avoirs en crédit (les paiements sont soustraits
+  // via les virements et les paiements manuels — évite les Payment echo legacy).
+  for (const amount of c.invoices) amounts.push(amount);
+  // Virements en crédit (part du locataire uniquement, anomalie A02).
+  const flows = opts.removedFlows ? c.flows.filter((txId) => !opts.removedFlows!.has(txId)) : c.flows;
+  for (const txId of flows) amounts.push(-opts.shareOf(txId));
+  // Paiements manuels non-écho en crédit (règle unique `isEchoPayment`).
+  const flowRefs = echoReferences(flows.map((txId) => opts.txReference(txId)));
+  for (const p of c.payments) {
+    if (isEchoPayment(p, flowRefs)) continue; // écho d'un virement déjà compté
+    amounts.push(-p.amount);
+  }
+  return signedBalance(amounts);
+}
 
 /**
  * Calculs de solde locataire SANS contrôle d'accès.
@@ -17,12 +75,46 @@ import { loadBankTransactionShares, tenantShareOfTransaction } from "@/lib/tenan
  * Calcule les soldes de plusieurs locataires en une seule requête optimisée.
  */
 export async function computeTenantBalances(societyId: string, tenantIds: string[]): Promise<Map<string, number>> {
-  if (tenantIds.length === 0) return new Map();
+  return (await computeTenantBalanceContext(societyId, tenantIds)).balances;
+}
+
+type BalanceClient = Pick<typeof prisma, "invoice" | "tenantBalanceAdjustment" | "bankReconciliation" | "bankTransaction">;
+
+/**
+ * Détail du calcul de `computeTenantBalances`, réutilisé pour mesurer l'effet
+ * d'une reprise sur un solde sans tout recalculer (nettoyage des trop-perçus,
+ * A592) :
+ *   - `flowByTenant` : virements comptés au crédit de chaque locataire ;
+ *   - `reconFlowByTenant` : ceux qui le sont par un rapprochement de paiement
+ *     (et non par une reprise rapprochée) ;
+ *   - `txById` : montant et référence de ces virements ;
+ *   - `virementPaymentsByTenantRef` : paiements « virement » non rapprochés,
+ *     sommés par référence (écartés comme échos quand un virement compté porte
+ *     la même référence).
+ * `client` : client Prisma de la transaction appelante (lecture sous verrou).
+ */
+export async function computeTenantBalanceContext(
+  societyId: string,
+  tenantIds: string[],
+  client: BalanceClient = prisma,
+): Promise<{
+  balances: Map<string, number>;
+  rawBalances: Map<string, number>;
+  components: Map<string, TenantBalanceComponents>;
+  shares: Map<string, BankTransactionShare>;
+  flowByTenant: Map<string, Set<string>>;
+  reconFlowByTenant: Map<string, Set<string>>;
+  txById: Map<string, { id: string; amount: number; reference: string | null }>;
+  virementPaymentsByTenantRef: Map<string, Map<string, number>>;
+}> {
+  if (tenantIds.length === 0) {
+    return { balances: new Map(), rawBalances: new Map(), components: new Map(), shares: new Map(), flowByTenant: new Map(), reconFlowByTenant: new Map(), txById: new Map(), virementPaymentsByTenantRef: new Map() };
+  }
 
   // Chargement batch — invoices (avec payments détaillés pour dédup echo) et
   // adjustments (avec info réconciliation).
-  const [allInvoices, adjustments] = await Promise.all([
-    prisma.invoice.findMany({
+  const [allInvoices, adjustmentsRaw] = await Promise.all([
+    client.invoice.findMany({
       where: {
         societyId,
         tenantId: { in: tenantIds },
@@ -33,6 +125,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
         id: true,
         tenantId: true,
         totalTTC: true,
+        status: true,
         invoiceType: true,
         creditNoteFor: { select: { status: true } },
         payments: {
@@ -40,9 +133,10 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
         },
       },
     }),
-    prisma.tenantBalanceAdjustment.findMany({
+    client.tenantBalanceAdjustment.findMany({
       where: { societyId, tenantId: { in: tenantIds } },
       select: {
+        id: true,
         tenantId: true,
         amount: true,
         isReconciled: true,
@@ -50,15 +144,18 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
       },
     }),
   ]);
+  const adjustments = adjustmentsRaw ?? [];
 
-  const invoices = (allInvoices ?? []).filter((inv) => !isNeutralizedCreditNote(inv));
+  // Règle unique des pièces comptées (`balance-invoice-scope.ts`) : le filtre de la
+  // requête n'est qu'une optimisation, la règle s'applique aussi en mémoire.
+  const invoices = (allInvoices ?? []).filter(isInvoiceInBalance);
 
   // BankReconciliation → BankTransaction pour chaque tenant : on retrouve le
   // tenantId via payment.invoiceId → invoice.tenantId.
   const invoiceIdToTenantId = new Map(invoices.map((i) => [i.id, i.tenantId]));
   const invoiceIds = invoices.map((i) => i.id);
   const reconciliations = invoiceIds.length > 0
-    ? (await prisma.bankReconciliation.findMany({
+    ? (await client.bankReconciliation.findMany({
         where: { payment: { invoiceId: { in: invoiceIds } } },
         select: {
           paymentId: true,
@@ -77,7 +174,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
   const missingTxIds = [...new Set(reconciledAdjustments.map((a) => a.reconciledBankTransactionId))]
     .filter((id) => !alreadyLoadedTxIds.has(id));
   const extraTx = missingTxIds.length > 0
-    ? (await prisma.bankTransaction.findMany({
+    ? (await client.bankTransaction.findMany({
         where: { id: { in: missingTxIds } },
         select: { id: true, amount: true, reference: true },
       })) ?? []
@@ -89,6 +186,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
   for (const t of extraTx) txById.set(t.id, { ...t, amount: Number(t.amount) });
 
   const flowByTenant = new Map<string, Set<string>>();
+  const reconFlowByTenant = new Map<string, Set<string>>();
   const reconciledPaymentIdsByTenant = new Map<string, Set<string>>();
   const addFlow = (tid: string, txId: string) => {
     if (!txById.has(txId)) return;
@@ -106,71 +204,66 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
     const tid = r.payment.invoiceId ? invoiceIdToTenantId.get(r.payment.invoiceId) : null;
     if (!tid) continue;
     addFlow(tid, r.transaction.id);
+    if (txById.has(r.transaction.id)) {
+      let set = reconFlowByTenant.get(tid);
+      if (!set) { set = new Set(); reconFlowByTenant.set(tid, set); }
+      set.add(r.transaction.id);
+    }
     addReconciledPayment(tid, r.paymentId);
   }
   for (const adj of reconciledAdjustments) addFlow(adj.tenantId, adj.reconciledBankTransactionId);
 
   // Part de chaque virement revenant au locataire (anomalie A02) : jamais le
   // montant total quand le virement est réparti entre plusieurs locataires.
-  const shares = await loadBankTransactionShares([...txById.values()]);
+  const shares = await loadBankTransactionShares([...txById.values()], client);
 
-  // Calcul du solde par tenant.
-  const balances = new Map<string, number>();
-
-  // Adjustments (signe brut).
-  for (const adj of adjustments) {
-    balances.set(adj.tenantId, (balances.get(adj.tenantId) ?? 0) + Number(adj.amount));
-  }
-
-  // Factures : totalTTC en débit (les crédits sont soustraits via bankFlows/
-  // manualPayments plus bas — évite les Payment echo legacy).
+  // Composantes du solde de chaque locataire, dans l'ordre du calcul : le même
+  // calcul (`tenantBalanceFromComponents`) sert au solde et à l'effet d'une
+  // reprise (nettoyage des trop-perçus), au flottant près identique.
+  const components = new Map<string, TenantBalanceComponents>();
+  const comp = (tid: string) => {
+    let c = components.get(tid);
+    if (!c) { c = { adjustments: [], invoices: [], flows: [], payments: [] }; components.set(tid, c); }
+    return c;
+  };
+  for (const adj of adjustments) comp(adj.tenantId).adjustments.push({ id: adj.id ?? "", amount: Number(adj.amount) });
   for (const inv of invoices) {
-    const cur = balances.get(inv.tenantId) ?? 0;
-    if (inv.invoiceType === "AVOIR") {
-      balances.set(inv.tenantId, cur - getCreditNoteAmount(inv.totalTTC));
-    } else {
-      balances.set(inv.tenantId, cur + inv.totalTTC);
-    }
+    comp(inv.tenantId).invoices.push(inv.invoiceType === "AVOIR" ? -getCreditNoteAmount(inv.totalTTC) : inv.totalTTC);
   }
-
-  // BankFlows en crédit (part du locataire uniquement).
-  for (const [tid, txIds] of flowByTenant) {
-    let total = 0;
-    for (const txId of txIds) {
-      const share = shares.get(txId);
-      if (share) total += tenantShareOfTransaction(share, tid);
-    }
-    balances.set(tid, (balances.get(tid) ?? 0) - total);
-  }
-
-  // ManualPayments non-écho en crédit.
+  for (const [tid, txIds] of flowByTenant) comp(tid).flows.push(...txIds);
+  const virementPaymentsByTenantRef = new Map<string, Map<string, number>>();
   for (const inv of invoices) {
     const reconciledSet = reconciledPaymentIdsByTenant.get(inv.tenantId);
-    const tenantFlowRefs = new Set(
-      [...(flowByTenant.get(inv.tenantId) ?? [])]
-        .map((txId) => txById.get(txId)?.reference?.trim())
-        .filter((r): r is string => Boolean(r && r.length > 0)),
-    );
     for (const p of inv.payments ?? []) {
       if (reconciledSet?.has(p.id)) continue;
-      const pRef = p.reference?.trim();
-      if (
-        pRef
-        && p.method?.toLowerCase().includes("virement")
-        && tenantFlowRefs.has(pRef)
-      ) {
-        continue; // écho legacy d'un virement déjà comptabilisé
+      const pRef = p.reference?.trim() || null;
+      const virement = isVirementMethod(p.method);
+      comp(inv.tenantId).payments.push({ amount: p.amount, reference: pRef, virement });
+      if (pRef && virement) {
+        let byRef = virementPaymentsByTenantRef.get(inv.tenantId);
+        if (!byRef) { byRef = new Map(); virementPaymentsByTenantRef.set(inv.tenantId, byRef); }
+        byRef.set(pRef, (byRef.get(pRef) ?? 0) + p.amount);
       }
-      balances.set(inv.tenantId, (balances.get(inv.tenantId) ?? 0) - p.amount);
     }
   }
 
-  // Arrondir
-  for (const [id, val] of balances) {
-    balances.set(id, Math.round(val * 100) / 100);
+  const txReference = (txId: string) => txById.get(txId)?.reference ?? null;
+  const rawBalances = new Map<string, number>();
+  const balances = new Map<string, number>();
+  for (const [tid, c] of components) {
+    const raw = tenantBalanceFromComponents(c, {
+      tenantId: tid,
+      shareOf: (txId) => {
+        const share = shares.get(txId);
+        return share ? tenantShareOfTransaction(share, tid) : 0;
+      },
+      txReference,
+    });
+    rawBalances.set(tid, raw);
+    balances.set(tid, Math.round(raw * 100) / 100);
   }
 
-  return balances;
+  return { balances, rawBalances, components, shares, flowByTenant, reconFlowByTenant, txById, virementPaymentsByTenantRef };
 }
 
 /**
@@ -207,6 +300,7 @@ export async function computeInvoicePreviousBalance(
       select: {
         id: true,
         totalTTC: true,
+        status: true,
         invoiceType: true,
         creditNoteFor: { select: { status: true } },
         payments: {
@@ -223,27 +317,28 @@ export async function computeInvoicePreviousBalance(
       },
     }),
   ]);
-  const invoices = (invoicesRaw ?? []).filter((inv) => !isNeutralizedCreditNote(inv));
+  const invoices = (invoicesRaw ?? []).filter(isInvoiceInBalance);
   const adjustments = adjustmentsRaw ?? [];
 
+  // Montants signés, additionnés en centimes (règle unique `signedBalance`).
+  const amounts: number[] = [];
   // Adjustments comptés au signe brut (débits/crédits nets).
-  let balance = adjustments.reduce((sum, adj) => sum + Number(adj.amount), 0);
+  for (const adj of adjustments) amounts.push(Number(adj.amount));
 
   // Factures : totalTTC en débit (les paiements sont soustraits ci-dessous
   // via bankFlows/manualPayments, pas via inv.payments directement pour
   // éviter les echos legacy).
   for (const inv of invoices) {
     if (inv.invoiceType === "AVOIR") {
-      balance -= getCreditNoteAmount(inv.totalTTC);
+      amounts.push(-getCreditNoteAmount(inv.totalTTC));
     } else {
-      balance += inv.totalTTC;
+      amounts.push(inv.totalTTC);
     }
   }
 
   // Virements bancaires (Payment + reconciledBankTransactionId sur adj).
   const tenantInvoiceIds = invoices.map((inv) => inv.id);
   const reconciledPaymentIdSet = new Set<string>();
-  const bankFlowRefs = new Set<string>();
   const bankFlowByTx = new Map<string, { id: string; amount: number; reference: string | null }>();
 
   if (tenantInvoiceIds.length > 0) {
@@ -285,25 +380,20 @@ export async function computeInvoicePreviousBalance(
   for (const flow of bankFlowByTx.values()) {
     if (flow.amount > 0) {
       const share = shares.get(flow.id);
-      balance -= share ? tenantShareOfTransaction(share, tenantId) : 0;
-      if (flow.reference) bankFlowRefs.add(flow.reference.trim());
+      amounts.push(-(share ? tenantShareOfTransaction(share, tenantId) : 0));
     }
   }
+  // Règle d'écho de la liste (décision du 18/12/2026) : tout virement compté pour ce
+  // locataire, quels que soient son sens et sa part.
+  const bankFlowRefs = echoReferences([...bankFlowByTx.values()].map((flow) => flow.reference));
 
   // Paiements manuels non-écho (chèque, espèces, virement sans BankReconciliation
-  // et sans référence identique à un bankFlow déjà comptabilisé).
+  // et sans référence identique à un virement compté).
   for (const inv of invoices) {
     for (const p of inv.payments ?? []) {
       if (reconciledPaymentIdSet.has(p.id)) continue;
-      const pRef = p.reference?.trim();
-      if (
-        pRef
-        && p.method?.toLowerCase().includes("virement")
-        && bankFlowRefs.has(pRef)
-      ) {
-        continue;
-      }
-      balance -= p.amount;
+      if (isEchoPayment({ reference: p.reference, virement: isVirementMethod(p.method) }, bankFlowRefs)) continue;
+      amounts.push(-p.amount);
     }
   }
 
@@ -313,7 +403,8 @@ export async function computeInvoicePreviousBalance(
   const current = opts.excludeInvoiceId ? invoices.find((inv) => inv.id === opts.excludeInvoiceId) : undefined;
   if (current) {
     const signedTotal = current.invoiceType === "AVOIR" ? -getCreditNoteAmount(current.totalTTC) : current.totalTTC;
-    balance -= signedTotal - current.payments.reduce((sum, p) => sum + p.amount, 0);
+    amounts.push(-signedTotal);
+    for (const p of current.payments) amounts.push(p.amount);
   }
-  return Math.round(balance * 100) / 100;
+  return signedBalance(amounts);
 }

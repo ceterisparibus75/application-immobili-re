@@ -60,6 +60,8 @@ import {
   type ParsedLedgerLine,
 } from "@/lib/tenant-ledger-import";
 import { applyRunningBalance, countBalanceGaps } from "@/lib/tenant-statement-movements";
+import { signedBalance } from "@/lib/money-cents";
+import { BALANCE_EXCLUSION_LABELS, isInvoiceInBalance, type BalanceExclusionReason } from "@/lib/balance-invoice-scope";
 import type { TenantLedgerImportAnalysis } from "@/lib/tenant-ledger-import-server";
 import { duplicateInvoiceAsDraft, validateInvoice } from "@/actions/invoice";
 import { useRouter } from "next/navigation";
@@ -150,6 +152,23 @@ interface ManualPayment {
   invoiceNumber: string | null;
 }
 
+interface EchoPayment extends ManualPayment {
+  /** Virement compté qui écarte ce paiement (même référence). */
+  echoOf?: {
+    transactionDate: string;
+    reference: string;
+    label: string;
+    /** Faux si le virement n'apparaît pas dans les virements du compte (sortant ou part nulle). */
+    shownInFlows: boolean;
+  } | null;
+}
+
+interface ExcludedPayment extends ManualPayment {
+  invoiceStatus: string;
+  reason: BalanceExclusionReason;
+  bankTransaction: { transactionDate: string; reference: string | null; amount: number } | null;
+}
+
 interface TenantAccountProps {
   tenantId: string;
   societyId: string;
@@ -158,6 +177,10 @@ interface TenantAccountProps {
   bankOverpayments: BankOverpayment[];
   bankFlows: BankFlow[];
   manualPayments: ManualPayment[];
+  /** Paiements manuels écartés comme écho d'un virement compté (règle de la liste, 18/12/2026). */
+  echoPayments?: EchoPayment[];
+  /** Règlements de pièces hors solde : facture annulée, brouillon, quittance (décision du 18/12/2026). */
+  excludedPayments?: ExcludedPayment[];
   balance: number;
   tenantName: string;
 }
@@ -283,8 +306,7 @@ function buildMovements(
   }
 
   for (const inv of invoices) {
-    if (inv.status === "ANNULEE" || inv.status === "BROUILLON") continue;
-    if (inv.invoiceType === "QUITTANCE") continue;
+    if (!isInvoiceInBalance(inv)) continue;
 
     const typeLabel = INVOICE_TYPE_LABELS[inv.invoiceType] ?? inv.invoiceType;
     const period = formatPeriod(inv.periodStart, inv.periodEnd);
@@ -407,6 +429,8 @@ export function TenantAccount({
   bankOverpayments,
   bankFlows,
   manualPayments,
+  echoPayments = [],
+  excludedPayments = [],
   balance,
   tenantName,
 }: TenantAccountProps) {
@@ -430,21 +454,27 @@ export function TenantAccount({
 
   // Résumé — inclut les reprises de solde (TenantBalanceAdjustment) à débit
   // et leur paiement éventuel à crédit, pour rester en phase avec le tableau.
-  const totalFacture = invoices
-    .filter((i) => i.status !== "ANNULEE" && i.status !== "BROUILLON" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE")
-    .reduce((s, i) => s + i.totalTTC, 0)
-    + adjustments.filter((a) => a.amount > 0).reduce((s, a) => s + a.amount, 0);
-  const totalAvoir = invoices
-    .filter((i) => i.status !== "ANNULEE" && i.status !== "BROUILLON" && i.invoiceType === "AVOIR")
-    .reduce((s, i) => s + getCreditNoteAmount(i.totalTTC), 0)
-    + adjustments.filter((a) => a.amount < 0).reduce((s, a) => s + Math.abs(a.amount), 0);
+  // Totaux en centimes (règle unique `signedBalance`) : facturé − avoirs − paiements = solde.
+  const totalFacture = signedBalance([
+    ...invoices
+      .filter((i) => isInvoiceInBalance(i) && i.invoiceType !== "AVOIR")
+      .map((i) => i.totalTTC),
+    ...adjustments.filter((a) => a.amount > 0).map((a) => a.amount),
+  ]);
+  const totalAvoir = signedBalance([
+    ...invoices
+      .filter((i) => isInvoiceInBalance(i) && i.invoiceType === "AVOIR")
+      .map((i) => getCreditNoteAmount(i.totalTTC)),
+    ...adjustments.filter((a) => a.amount < 0).map((a) => Math.abs(a.amount)),
+  ]);
   // Total paiements = virements réels reçus + paiements manuels + reprises
   // réconciliées (elles sont incluses dans le montant du virement). Les
   // reprises réconciliées apparaissent DÉJÀ dans bankFlows.transactionAmount,
   // donc on ne les recompte pas ici.
-  const totalPaiements =
-    bankFlows.reduce((s, f) => s + f.transactionAmount, 0)
-    + manualPayments.reduce((s, p) => s + p.amount, 0);
+  const totalPaiements = signedBalance([
+    ...bankFlows.map((f) => f.transactionAmount),
+    ...manualPayments.map((p) => p.amount),
+  ]);
 
   // Import de solde précédent
   const [showDebitDialog, setShowDebitDialog] = useState(false);
@@ -1093,6 +1123,61 @@ export function TenantAccount({
                   </Dialog>
                 </div>
               </div>
+        {echoPayments.length > 0 && (
+          <div className="flex items-start gap-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+            <TriangleAlert className="h-4 w-4 shrink-0" />
+            <div>
+              <p>
+                {echoPayments.length === 1
+                  ? "1 paiement manuel n'est pas compté dans le solde : il porte la même référence qu'un virement compté pour ce locataire, dont il est l'écho, même si ce virement n'apparaît pas dans les virements du compte."
+                  : `${echoPayments.length} paiements manuels ne sont pas comptés dans le solde : ils portent la même référence qu'un virement compté pour ce locataire, dont ils sont l'écho, même si ce virement n'apparaît pas dans les virements du compte.`}
+              </p>
+              <ul className="mt-1 list-disc pl-5">
+                {echoPayments.map((p) => (
+                  <li key={p.id}>
+                    {formatDate(p.paidAt)}, {formatCurrency(p.amount)}, référence {p.reference}
+                    {p.invoiceNumber ? `, facture ${p.invoiceNumber}` : ""}
+                    {p.echoOf
+                      ? ` — écarté par le virement du ${formatDate(p.echoOf.transactionDate)}, référence ${p.echoOf.reference}${
+                          p.echoOf.shownInFlows
+                            ? ""
+                            : " (absent des virements du compte : virement sortant ou part nulle pour ce locataire)"
+                        }`
+                      : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
+        {excludedPayments.length > 0 && (
+          <div className="flex items-start gap-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+            <TriangleAlert className="h-4 w-4 shrink-0" />
+            <div>
+              <p>
+                {excludedPayments.length === 1
+                  ? "1 règlement n'est pas compté dans le solde : il est rattaché à une facture annulée, en brouillon ou à une quittance, qui n'entrent pas dans le solde. Rattachez-le à la bonne facture s'il s'agit d'un argent réellement reçu."
+                  : `${excludedPayments.length} règlements ne sont pas comptés dans le solde : ils sont rattachés à une facture annulée, en brouillon ou à une quittance, qui n'entrent pas dans le solde. Rattachez-les à la bonne facture s'il s'agit d'un argent réellement reçu.`}
+              </p>
+              <ul className="mt-1 list-disc pl-5">
+                {excludedPayments.map((p) => (
+                  <li key={p.id}>
+                    {formatDate(p.paidAt)}, {formatCurrency(p.amount)}
+                    {p.reference ? `, référence ${p.reference}` : ""}
+                    {`, ${p.invoiceNumber ? `facture ${p.invoiceNumber}` : "facture sans numéro"} (${BALANCE_EXCLUSION_LABELS[p.reason]})`}
+                    {p.bankTransaction
+                      ? ` — rapproché du virement du ${formatDate(p.bankTransaction.transactionDate)}${
+                          p.bankTransaction.reference ? `, référence ${p.bankTransaction.reference}` : ""
+                        }`
+                      : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
         {balanceGapCount > 0 && (
           <div className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft p-3 text-xs text-warning">
             <TriangleAlert className="h-4 w-4 shrink-0" />

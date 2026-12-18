@@ -25,6 +25,7 @@
  */
 
 import { startOfNextAccountingDay } from "@/lib/accounting-dates";
+import { signedBalance } from "@/lib/money-cents";
 
 export type OutstandingCreditNote = {
   totalTTC: number;
@@ -60,10 +61,6 @@ export function isInvoiceEmitted(status: string | null | undefined): boolean {
   return status == null || !(INVOICE_NOT_EMITTED_STATUSES as readonly string[]).includes(status);
 }
 
-function round2(amount: number): number {
-  return Math.round(amount * 100) / 100;
-}
-
 /** Montant attendu : TTC, ou net du mandataire en gestion de tiers (base bailleur). */
 export function invoiceExpectedAmount(
   invoice: Pick<OutstandingInvoice, "totalTTC" | "isThirdPartyManaged" | "expectedNetAmount">,
@@ -75,19 +72,18 @@ export function invoiceExpectedAmount(
   return invoice.totalTTC;
 }
 
-/** Somme des paiements imputés (arrondie au centime). */
+/** Somme des paiements imputés (chaque paiement arrondi au centime avant l'addition, `signedBalance`). */
 export function invoicePaidAmount(invoice: Pick<OutstandingInvoice, "payments">): number {
-  return round2((invoice.payments ?? []).reduce((sum, p) => sum + (p.amount ?? 0), 0));
+  return signedBalance((invoice.payments ?? []).map((p) => p.amount ?? 0));
 }
 
-/** Crédit apporté par les avoirs émis rattachés (valeur positive, arrondie au centime). */
+/** Crédit apporté par les avoirs émis rattachés (valeur positive, chaque avoir arrondi au centime avant l'addition). */
 export function invoiceCreditedAmount(invoice: Pick<OutstandingInvoice, "creditNotes">): number {
-  return round2(
-    (invoice.creditNotes ?? []).reduce((sum, cn) => {
-      if (cn.invoiceType != null && cn.invoiceType !== "AVOIR") return sum;
-      if (cn.status != null && (CREDIT_NOTE_NOT_EMITTED_STATUSES as readonly string[]).includes(cn.status)) return sum;
-      return cn.totalTTC < 0 ? sum - cn.totalTTC : sum;
-    }, 0),
+  return signedBalance(
+    (invoice.creditNotes ?? [])
+      .filter((cn) => cn.invoiceType == null || cn.invoiceType === "AVOIR")
+      .filter((cn) => cn.status == null || !(CREDIT_NOTE_NOT_EMITTED_STATUSES as readonly string[]).includes(cn.status))
+      .map((cn) => (cn.totalTTC < 0 ? -cn.totalTTC : 0)),
   );
 }
 
@@ -124,7 +120,8 @@ export function invoiceAsOf<T extends OutstandingInvoice>(invoice: T, asOf: Date
 export function invoiceOutstanding(invoice: OutstandingInvoice, options: OutstandingOptions = {}): number {
   const scoped = invoiceAsOf(invoice, options.asOf);
   const target = invoiceExpectedAmount(scoped, options.basis);
-  const remaining = round2(target - invoicePaidAmount(scoped) - invoiceCreditedAmount(scoped));
+  // Règle unique des soldes (`signedBalance`) : montants arrondis au centime avant l'addition.
+  const remaining = signedBalance([target, -invoicePaidAmount(scoped), -invoiceCreditedAmount(scoped)]);
   return Math.max(0, remaining);
 }
 
@@ -137,7 +134,7 @@ export function invoiceOutstanding(invoice: OutstandingInvoice, options: Outstan
  */
 export function invoiceNetDue(invoice: OutstandingInvoice, options: OutstandingOptions = {}): number {
   const scoped = invoiceAsOf(invoice, options.asOf);
-  return Math.max(0, round2(invoiceExpectedAmount(scoped, options.basis) - invoiceCreditedAmount(scoped)));
+  return Math.max(0, signedBalance([invoiceExpectedAmount(scoped, options.basis), -invoiceCreditedAmount(scoped)]));
 }
 
 /**

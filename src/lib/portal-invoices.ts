@@ -1,6 +1,7 @@
 import type { Prisma } from "@/generated/prisma/client";
 import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
 import { portalDisplayedInvoiceStatus, portalInvoiceRemainingDue } from "@/lib/portal-amount-due";
+import { signedBalance } from "@/lib/money-cents";
 
 /**
  * Factures et avoirs vus par le locataire sur son portail (A219, 17/12/2026).
@@ -131,5 +132,5 @@ export function buildPortalInvoiceRows(
 
 /** Somme des restes dus listés (arrondie au centime) : égale au montant dû du tableau de bord. */
 export function portalInvoiceRowsTotalDue(rows: readonly Pick<PortalInvoiceRow, "remainingDue">[]): number {
-  return Math.round(rows.reduce((sum, row) => sum + row.remainingDue, 0) * 100) / 100;
+  return signedBalance(rows.map((row) => row.remainingDue));
 }
