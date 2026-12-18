@@ -40,6 +40,18 @@ import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { emitWebhookEvent } from "@/lib/webhooks/delivery";
 import { serializeTenant } from "@/lib/public-api/serializers";
+import { activeTenantIds, lockContactsOfTenants, lockTenants, TENANT_LOCK_TX_OPTIONS } from "@/lib/tenant-locks";
+import {
+  contactDataFromTenant,
+  sameAnnouncedChanges,
+  syncTenantsConfirmationSchema,
+  tenantSyncedFieldChanges,
+  type AnnouncedContactOverwrite,
+  type ContactFieldChange,
+  type SyncTenantsConfirmation,
+  type TenantSyncedContactData,
+  type TenantSyncedContactField,
+} from "@/lib/tenant-contact-sync";
 
 export async function createTenant(
   societyId: string,
@@ -119,15 +131,7 @@ export async function createTenant(
       data: {
         societyId,
         tenantId: tenant.id,
-        contactType: "LOCATAIRE",
-        name:
-          tenant.entityType === "PERSONNE_MORALE"
-            ? (tenant.companyName ?? "—")
-            : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—",
-        company: tenant.entityType === "PERSONNE_MORALE" ? (tenant.legalRepName ?? null) : null,
-        email: tenant.email,
-        phone: tenant.phone ?? null,
-        mobile: tenant.mobile ?? null,
+        ...contactDataFromTenant(tenant),
       },
     });
 
@@ -229,16 +233,7 @@ export async function updateTenant(
     if (updated) {
       await prisma.contact.updateMany({
         where: { tenantId: id },
-        data: {
-          name:
-            updated.entityType === "PERSONNE_MORALE"
-              ? (updated.companyName ?? "—")
-              : `${updated.firstName ?? ""} ${updated.lastName ?? ""}`.trim() || "—",
-          company: updated.entityType === "PERSONNE_MORALE" ? (updated.legalRepName ?? null) : null,
-          email: updated.email,
-          phone: updated.phone ?? null,
-          mobile: updated.mobile ?? null,
-        },
+        data: contactDataFromTenant(updated),
       });
       // Webhook « tenant.updated » (API publique, offre Enterprise) : jamais bloquant.
       await emitWebhookEvent(societyId, "tenant.updated", () => serializeTenant(updated));
@@ -262,6 +257,9 @@ export async function updateTenant(
   }
 }
 
+const TENANT_GONE_MESSAGE =
+  "Ce locataire a été archivé ou fusionné avec une autre fiche entre-temps : rien n'a été modifié. Rechargez la page.";
+
 export async function deactivateTenant(
   societyId: string,
   tenantId: string
@@ -279,16 +277,26 @@ export async function deactivateTenant(
       };
     }
 
-    await prisma.tenant.update({
-      where: { id: tenantId },
-      data: { isActive: false },
-    });
-
-    // Désactiver la fiche contact associée
-    await prisma.contact.updateMany({
-      where: { tenantId },
-      data: { isActive: false },
-    });
+    // Concurrence avec une fusion (revue R17, M2) : le locataire est
+    // verrouillé en premier (même verrou et même ordre que `mergeTenants` :
+    // locataire, puis fiche d'annuaire), puis relu avec ses baux en cours.
+    // Une fusion qui vient de lui transférer un bail en cours fait refuser.
+    const refusal = await prisma.$transaction(async (tx) => {
+      await lockTenants(tx, [tenantId]);
+      const active = await activeTenantIds(tx, societyId, [tenantId]);
+      if (!active.has(tenantId)) return TENANT_GONE_MESSAGE;
+      const leasesNow = await tx.lease.count({
+        where: { societyId, tenantId, status: "EN_COURS", deletedAt: null },
+      });
+      if (leasesNow > 0) {
+        return `Impossible : ${leasesNow} bail(aux) actif(s) pour ce locataire (rattaché(s) entre-temps, par exemple par une fusion). Rechargez la page.`;
+      }
+      await tx.tenant.update({ where: { id: tenantId }, data: { isActive: false } });
+      // Désactiver la fiche contact associée
+      await tx.contact.updateMany({ where: { tenantId }, data: { isActive: false } });
+      return null;
+    }, TENANT_LOCK_TX_OPTIONS);
+    if (refusal) return { success: false, error: refusal };
 
     await createAuditLog({
       societyId,
@@ -410,14 +418,32 @@ export async function deleteTenant(
       return { success: false, error: "Impossible de supprimer un locataire ayant un bail actif. Résiliez d'abord ses baux." };
     }
 
-    // Les factures comptables restent conservees ; l'action archive le locataire.
-    const accountingInvoices = await prisma.invoice.count({
-      where: { tenantId, status: { not: "BROUILLON" } },
-    });
+    // Concurrence avec une fusion (revue R17, I1-I2) : le locataire est
+    // verrouillé EN PREMIER (même verrou et même ordre que `mergeTenants` :
+    // locataire, accès portail, fiche d'annuaire, locataire), puis relu sous
+    // verrou avec ses baux en cours. Une fusion validée entre-temps (fiche
+    // archivée, ou bail en cours reçu de la source) fait refuser ; l'ordre
+    // unique « locataire d'abord » exclut l'interblocage.
+    const refusal = await prisma.$transaction(async (tx) => {
+      await lockTenants(tx, [tenantId]);
+      const active = await activeTenantIds(tx, societyId, [tenantId]);
+      if (!active.has(tenantId)) return TENANT_GONE_MESSAGE;
+      const leasesNow = await tx.lease.count({
+        where: { tenantId, status: "EN_COURS", deletedAt: null },
+      });
+      if (leasesNow > 0) {
+        return "Impossible de supprimer un locataire ayant un bail actif : un bail lui a été rattaché entre-temps (par exemple par une fusion). Rechargez la page.";
+      }
 
-    await prisma.$transaction([
-      prisma.tenantPortalAccess.updateMany({ where: { tenantId }, data: { isActive: false } }),
-      prisma.tenant.update({
+      // Les factures comptables restent conservées ; l'action archive le locataire.
+      const accountingInvoices = await tx.invoice.count({
+        where: { tenantId, status: { not: "BROUILLON" } },
+      });
+
+      await tx.tenantPortalAccess.updateMany({ where: { tenantId }, data: { isActive: false } });
+      // Fiche d'annuaire conservée (historique) mais retirée de l'annuaire actif (A589).
+      await tx.contact.updateMany({ where: { tenantId, isActive: true }, data: { isActive: false } });
+      await tx.tenant.update({
         where: { id: tenantId },
         data: {
           isActive: false,
@@ -427,8 +453,10 @@ export async function deleteTenant(
             ? `Archivage avec ${accountingInvoices} facture(s) comptable(s) conservée(s)`
             : "Suppression utilisateur",
         },
-      }),
-    ]);
+      });
+      return null;
+    }, TENANT_LOCK_TX_OPTIONS);
+    if (refusal) return { success: false, error: refusal };
 
     await createAuditLog({
       societyId,
@@ -551,65 +579,304 @@ export async function inviteOrReinviteTenant(
 }
 
 // ============================================================
-// MIGRATION : Synchroniser les locataires existants vers Contacts
+// Synchroniser les locataires vers l'annuaire (Contacts)
 // ============================================================
 
+export type PendingContactOverwrite = {
+  contactId: string;
+  name: string;
+  fields: ContactFieldChange[];
+};
+
+export type PendingContactDeactivation = {
+  contactId: string;
+  name: string;
+};
+
+export type SyncTenantsToContactsResult = {
+  created: number;
+  /** Fiches qui seront créées, annoncées à la première étape (créées dans tous les cas après la réponse). */
+  pendingCreations: number;
+  /** Fiches liées écrites (remplacements cochés et fiches réactivées ou désactivées avec leur locataire). */
+  updated: number;
+  /** Fiches cochées dont les valeurs ont été remplacées par celles du locataire. */
+  replaced: number;
+  /**
+   * Fiches gardées telles quelles : toutes celles de `confirmation.keep` encore
+   * divergentes (le client y renvoie à chaque réponse les fiches gardées aux
+   * annonces précédentes : total, pas un incrément).
+   */
+  kept: number;
+  /**
+   * Fiches cochées non modifiées parce qu'elles ne sont plus liées à un
+   * locataire actif de la société (locataire fusionné ou archivé entre
+   * l'annonce et la réponse) — signalées dans le bilan.
+   */
+  noLongerLinked: PendingContactDeactivation[];
+  /** Fiches de locataires archivés retirées de l'annuaire actif (A589). */
+  deactivated: number;
+  /**
+   * Fiches liées dont des valeurs diffèrent de celles du locataire, à annoncer
+   * (D2) : à la première étape, toutes ; après une réponse, celles dont les
+   * valeurs ont changé depuis l'annonce ou apparues depuis (D3), non remplacées.
+   */
+  pendingOverwrites: PendingContactOverwrite[];
+  /** Fiches de locataires archivés à retirer de l'annuaire, à annoncer (revue R17, M6). */
+  pendingDeactivations: PendingContactDeactivation[];
+  /** Vrai après une réponse si des fiches ont changé depuis l'annonce : l'application redemande. */
+  changedSinceAnnouncement: boolean;
+};
+
+/** Violation d'unicité Prisma (P2002). */
+function isUniqueViolation(error: unknown): boolean {
+  return typeof error === "object" && error !== null && (error as { code?: unknown }).code === "P2002";
+}
+
+type SyncedContactRow = Record<TenantSyncedContactField, string | null> & { id: string; isActive: boolean };
+
+/**
+ * Remplace une fiche cochée (D3) : le locataire puis sa fiche sont verrouillés
+ * et relus ; les valeurs ne sont écrites que si elles sont toujours celles
+ * annoncées. Renvoie les valeurs actuelles sinon (à réannoncer), ou null si la
+ * fiche n'est plus celle d'un locataire actif de la société.
+ */
+async function replaceAnnouncedContact(
+  societyId: string,
+  tenantId: string,
+  announced: AnnouncedContactOverwrite,
+): Promise<{ status: "remplacee" } | { status: "changee"; pending: PendingContactOverwrite } | { status: "absente" }> {
+  return prisma.$transaction(async (tx) => {
+    await lockTenants(tx, [tenantId]);
+    await lockContactsOfTenants(tx, [tenantId]);
+    const tenant = await tx.tenant.findFirst({ where: { id: tenantId, societyId, deletedAt: null } });
+    const contact = await tx.contact.findUnique({ where: { id: announced.contactId } });
+    if (!tenant || !contact || contact.tenantId !== tenantId) return { status: "absente" as const };
+    const next = contactDataFromTenant(tenant);
+    const changes = tenantSyncedFieldChanges(contact, next);
+    if (!sameAnnouncedChanges(changes, announced.fields)) {
+      return {
+        status: "changee" as const,
+        pending: { contactId: contact.id, name: contact.name, fields: changes },
+      };
+    }
+    const data: Partial<TenantSyncedContactData> & { isActive: boolean } = { isActive: tenant.isActive };
+    for (const change of changes) (data as Record<string, unknown>)[change.field] = next[change.field];
+    await tx.contact.update({ where: { id: contact.id }, data });
+    return { status: "remplacee" as const };
+  }, TENANT_LOCK_TX_OPTIONS);
+}
+
+/**
+ * Recopie les locataires actifs dans l'annuaire : crée les fiches manquantes,
+ * aligne les fiches liées et retire de l'annuaire actif les fiches restées
+ * actives de locataires archivés (fusions et archivages antérieurs, A589).
+ *
+ * Deux étapes (décisions D2 et D3 de l'utilisateur, 17/12/2026) :
+ * 1. Sans `confirmation` : si une fiche liée a une valeur différente de celle
+ *    du locataire (courriel retiré à la main avant le correctif A590, par
+ *    exemple) ou si des fiches seraient retirées, rien n'est écrit et chaque
+ *    fiche est annoncée (valeurs actuelles, puis nouvelles). Sinon, les
+ *    créations et alignements se font tout de suite.
+ * 2. Avec `confirmation` (réponse de l'utilisateur) : les créations et les
+ *    retraits annoncés se font dans tous les cas ; seules les fiches cochées
+ *    sont remplacées, et seulement si leurs valeurs sont exactement celles
+ *    annoncées (le serveur compare à ce que le client renvoie). Une fiche dont
+ *    une valeur a changé depuis l'annonce, une divergence ou un retrait apparus
+ *    depuis sont réannoncés sans être appliqués (`changedSinceAnnouncement`).
+ */
 export async function syncTenantsToContacts(
-  societyId: string
-): Promise<ActionResult<{ created: number; updated: number }>> {
+  societyId: string,
+  options: { confirmation?: SyncTenantsConfirmation } = {}
+): Promise<ActionResult<SyncTenantsToContactsResult>> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    // Récupérer tous les locataires de la société
+    let confirmation: SyncTenantsConfirmation | null = null;
+    if (options.confirmation !== undefined) {
+      const parsed = syncTenantsConfirmationSchema.safeParse(options.confirmation);
+      if (!parsed.success) return { success: false, error: "Réponse de synchronisation invalide : relancez la synchronisation." };
+      confirmation = parsed.data;
+    }
+
     const tenants = await prisma.tenant.findMany({
       where: { societyId, deletedAt: null },
       include: { contact: true },
     });
 
-    let created = 0;
-    let updated = 0;
+    const toCreate: Array<{ tenantId: string; data: TenantSyncedContactData & { isActive: boolean } }> = [];
+    // Fiches sans divergence de valeur dont seul l'état actif suit le locataire.
+    const toAlign: Array<{ contactId: string; isActive: boolean }> = [];
+    const divergent: Array<{ tenantId: string; contact: SyncedContactRow & { name: string }; changes: ContactFieldChange[]; isActive: boolean }> = [];
 
     for (const tenant of tenants) {
-      const name =
-        tenant.entityType === "PERSONNE_MORALE"
-          ? (tenant.companyName ?? "—")
-          : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || "—";
-
-      const contactData = {
-        contactType: "LOCATAIRE" as const,
-        name,
-        company: tenant.entityType === "PERSONNE_MORALE" ? (tenant.legalRepName ?? null) : null,
-        email: tenant.email,
-        phone: tenant.phone ?? null,
-        mobile: tenant.mobile ?? null,
-        isActive: tenant.isActive,
-      };
-
+      const data = { ...contactDataFromTenant(tenant), isActive: tenant.isActive };
       if (!tenant.contact) {
-        // Pas de fiche Contact associée → en créer une
-        await prisma.contact.create({
-          data: {
-            societyId,
-            tenantId: tenant.id,
-            ...contactData,
-          },
-        });
-        created++;
-      } else {
-        // Fiche Contact existante → mettre à jour
-        await prisma.contact.update({
-          where: { id: tenant.contact.id },
-          data: contactData,
-        });
-        updated++;
+        toCreate.push({ tenantId: tenant.id, data });
+        continue;
+      }
+      const changes = tenantSyncedFieldChanges(tenant.contact, data);
+      const activeChanged = tenant.contact.isActive !== tenant.isActive;
+      if (changes.length > 0) {
+        divergent.push({ tenantId: tenant.id, contact: tenant.contact, changes, isActive: tenant.isActive });
+      } else if (activeChanged) {
+        toAlign.push({ contactId: tenant.contact.id, isActive: tenant.isActive });
       }
     }
+
+    // Fiches de locataires archivés restées actives : conservées (historique)
+    // mais retirées de l'annuaire actif — annoncées avant tout retrait.
+    const archived = await prisma.tenant.findMany({
+      where: { societyId, deletedAt: { not: null } },
+      select: { id: true },
+    });
+    const archivedIds = (archived ?? []).map((t) => t.id);
+    const stale = archivedIds.length === 0
+      ? []
+      : ((await prisma.contact.findMany({
+          where: { tenantId: { in: archivedIds }, isActive: true },
+          select: { id: true, name: true },
+        })) ?? []);
+    const staleAnnouncements: PendingContactDeactivation[] = stale.map((c) => ({ contactId: c.id, name: c.name }));
+    const announcementOf = (d: (typeof divergent)[number]): PendingContactOverwrite => ({
+      contactId: d.contact.id,
+      name: d.contact.name,
+      fields: d.changes,
+    });
+
+    // Étape 1 : annonce, rien n'est écrit tant qu'il y a quelque chose à confirmer.
+    if (!confirmation && (divergent.length > 0 || stale.length > 0)) {
+      return {
+        success: true,
+        data: {
+          created: 0, pendingCreations: toCreate.length, updated: 0, replaced: 0, kept: 0, noLongerLinked: [], deactivated: 0,
+          pendingOverwrites: divergent.map(announcementOf),
+          pendingDeactivations: staleAnnouncements,
+          changedSinceAnnouncement: false,
+        },
+      };
+    }
+
+    // Créations et alignements de l'état actif : dans tous les cas.
+    // Une fusion validée depuis la lecture peut avoir rattaché à ce locataire
+    // la fiche du locataire fusionné (unicité de Contact.tenantId) : la
+    // création est alors ignorée et la fiche rattachée relue — annoncée si ses
+    // valeurs diffèrent de celles du locataire —, au lieu de faire échouer
+    // toute la synchronisation (relecture R19).
+    let created = 0;
+    const linkedMeanwhile: PendingContactOverwrite[] = [];
+    // Toutes les fiches relues après l'erreur d'unicité, qu'elles diffèrent ou
+    // non du nouveau locataire (relecture R21) ; seules celles qui diffèrent
+    // sont annoncées (`linkedMeanwhile`).
+    const relinked = new Set<string>();
+    for (const item of toCreate) {
+      try {
+        await prisma.contact.create({
+          data: { societyId, tenantId: item.tenantId, ...item.data },
+        });
+        created++;
+      } catch (error) {
+        if (!isUniqueViolation(error)) throw error;
+        const linked = await prisma.contact.findUnique({ where: { tenantId: item.tenantId } });
+        if (!linked) throw error;
+        const changes = tenantSyncedFieldChanges(linked, item.data);
+        relinked.add(linked.id);
+        if (changes.length > 0) linkedMeanwhile.push({ contactId: linked.id, name: linked.name, fields: changes });
+      }
+    }
+    for (const item of toAlign) {
+      await prisma.contact.update({ where: { id: item.contactId }, data: { isActive: item.isActive } });
+    }
+    let updated = toAlign.length;
+
+    // Fiches divergentes : seules les cochées, et seulement si inchangées.
+    const replaceById = new Map((confirmation?.replace ?? []).map((r) => [r.contactId, r]));
+    const keepIds = new Set(confirmation?.keep ?? []);
+    const reannounce: PendingContactOverwrite[] = [...linkedMeanwhile];
+    const noLongerLinked: PendingContactDeactivation[] = [];
+    let replaced = 0;
+    let kept = 0;
+    // Fiches relues après l'erreur d'unicité : la lecture initiale, antérieure
+    // à la fusion, les range aussi sous l'ancien locataire (archivé depuis).
+    // Écartées de la boucle, sans être comptées (ni remplacées, ni gardées, ni
+    // « plus liées ») ; annoncées une seule fois, avec les valeurs du nouveau
+    // locataire, et seulement si elles en diffèrent (relectures R20 et R21).
+    for (const item of divergent) {
+      if (relinked.has(item.contact.id)) continue;
+      const announced = replaceById.get(item.contact.id);
+      if (announced) {
+        const outcome = await replaceAnnouncedContact(societyId, item.tenantId, announced);
+        if (outcome.status === "remplacee") {
+          replaced++;
+          updated++;
+        } else if (outcome.status === "changee") {
+          reannounce.push(outcome.pending);
+        } else {
+          // Cas résiduel connu (documenté) : si une fusion S → T rattache
+          // cette fiche à T, créé sans fiche APRÈS la lecture, entre la lecture
+          // et le verrou, la fiche est dite ici « plus liée à un locataire
+          // actif » alors qu'elle l'est à T. Rien n'est écrit. Le cas ordinaire
+          // (T sans fiche AU MOMENT de la lecture) : la fiche relue après
+          // l'erreur d'unicité est dans `relinked`, écartée ci-dessus, qu'elle
+          // diffère de T ou non.
+          noLongerLinked.push({ contactId: item.contact.id, name: item.contact.name });
+        }
+      } else if (keepIds.has(item.contact.id)) {
+        // Gardée telle quelle ; seul l'état actif suit le locataire.
+        kept++;
+        if (item.contact.isActive !== item.isActive) {
+          await prisma.contact.update({ where: { id: item.contact.id }, data: { isActive: item.isActive } });
+          updated++;
+        }
+      } else {
+        // Divergence apparue depuis l'annonce : annoncée, rien n'est remplacé.
+        reannounce.push(announcementOf(item));
+      }
+    }
+    // Fiches cochées dont le locataire a été fusionné ou archivé avant cette
+    // lecture : absentes des fiches divergentes, signalées dans le bilan
+    // (seulement celles de locataires archivés de la société).
+    const seen = new Set(divergent.map((d) => d.contact.id));
+    const unseen = [...replaceById.keys()].filter((id) => !seen.has(id));
+    if (unseen.length > 0 && archivedIds.length > 0) {
+      const gone = (await prisma.contact.findMany({
+        where: { id: { in: unseen }, tenantId: { in: archivedIds } },
+        select: { id: true, name: true },
+      })) ?? [];
+      for (const c of gone) noLongerLinked.push({ contactId: c.id, name: c.name });
+    }
+
+    // Retraits : seulement ceux annoncés ; ceux apparus depuis sont annoncés.
+    const announcedRemovals = new Set(confirmation?.deactivate ?? []);
+    const removable = stale.filter((c) => announcedRemovals.has(c.id)).map((c) => c.id);
+    const newRemovals = staleAnnouncements.filter((c) => !announcedRemovals.has(c.contactId));
+    const deactivated = removable.length === 0
+      ? 0
+      : (await prisma.contact.updateMany({
+          where: { id: { in: removable }, tenantId: { in: archivedIds }, isActive: true },
+          data: { isActive: false },
+        })).count;
 
     revalidatePath("/contacts");
     revalidatePath("/locataires");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: { created, updated } };
+    return {
+      success: true,
+      data: {
+        created,
+        pendingCreations: 0,
+        updated,
+        replaced,
+        kept,
+        noLongerLinked,
+        deactivated,
+        // Une fiche n'apparaît qu'une fois dans l'annonce (la première entrée,
+        // relue en dernier, est gardée).
+        pendingOverwrites: reannounce.filter((o, i) => reannounce.findIndex((x) => x.contactId === o.contactId) === i),
+        pendingDeactivations: newRemovals,
+        changedSinceAnnouncement: reannounce.length > 0 || newRemovals.length > 0,
+      },
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

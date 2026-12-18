@@ -41,6 +41,7 @@ import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availabi
 import { createAuditLog } from "@/lib/audit";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
 import { allocateLeaseNumber } from "@/lib/lease-numbering";
+import { shareLockTenant, TENANT_LOCK_TX_OPTIONS } from "@/lib/tenant-locks";
 import type {
   BuildingType,
   LotType,
@@ -402,6 +403,11 @@ export async function createLeaseInTransaction(
     tenantId = tenant.id;
     createdTenant = true;
   } else {
+    // Verrou partagé du locataire, après celui des lots (revue R17, M1) : une
+    // fusion en cours (locataire FOR NO KEY UPDATE) est attendue, puis la
+    // relecture ci-dessous refuse une fiche archivée par la fusion. La fusion
+    // ne verrouille jamais de lot : aucun cycle.
+    await shareLockTenant(tx, request.tenant.existingId);
     const tenant = await tx.tenant.findFirst({
       where: { id: request.tenant.existingId, societyId, isActive: true, deletedAt: null },
       select: { id: true },
@@ -533,7 +539,9 @@ export async function recordLeaseCreationAudit(
 /** Les trois étapes dans une transaction unique (bail rapide, bail complet, import PDF). */
 export async function createLeaseWithService(request: LeaseCreationRequest): Promise<LeaseCreationResult> {
   const prepared = await prepareLeaseCreation(request);
-  const result = await prisma.$transaction((tx) => createLeaseInTransaction(tx, prepared));
+  // Délai allongé (revue R18, M2) : la création attend une fusion de
+  // locataires en cours (verrou partagé du locataire), qui peut durer jusqu'à 30 s.
+  const result = await prisma.$transaction((tx) => createLeaseInTransaction(tx, prepared), TENANT_LOCK_TX_OPTIONS);
   await recordLeaseCreationAudit(prepared, result);
   // Webhook « lease.created » (API publique A247, offre Enterprise) : émis pour tout bail créé
   // par le service (bail rapide, bail complet, import PDF), jamais bloquant ; le bail n'est relu
