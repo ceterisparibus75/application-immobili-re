@@ -52,6 +52,9 @@ export default function SecuritePage() {
         <InfoBox type="warning">
           Si vous perdez l'accès à votre application d'authentification, les codes de récupération sont le seul moyen de vous reconnecter. Notez-les dans un endroit sûr.
         </InfoBox>
+        <InfoBox type="info">
+          Formule Enterprise : la double authentification est obligatoire pour les administrateurs de chaque société couverte par l'abonnement Enterprise du propriétaire, et pas seulement pour la société qui porte l'abonnement. Ces administrateurs devront l'activer pour continuer à utiliser l'application.
+        </InfoBox>
       </HelpSection>
 
       <HelpSection id="securite-web" title="Sécurité de l'application web">

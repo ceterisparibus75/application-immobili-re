@@ -27,7 +27,7 @@ vi.mock("@/lib/email", () => ({
 vi.mock("@/lib/email-delivery", () => ({ deliverEmail: vi.fn().mockResolvedValue({ ok: true }) }));
 vi.mock("@/lib/env", () => ({ env: { AUTH_URL: "https://app.example.com" } }));
 vi.mock("@/lib/non-blocking-log", () => ({ reportError: vi.fn() }));
-vi.mock("@/lib/plan-limits", () => ({ checkSubscriptionActive, checkUserLimit, getUserSeatLimit }));
+vi.mock("@/lib/plan-limits", () => ({ checkSubscriptionActive, checkUserLimit, getUserSeatLimit, userEndOfPeriodWarning: vi.fn(async () => null) }));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";

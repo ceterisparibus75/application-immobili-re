@@ -6,6 +6,8 @@ import {
 } from "@/lib/action-auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
+import { computeClaimImpact, type ClaimImpact, type ClaimWarning } from "@/lib/plan-limits";
+import { assertNoBillingChangeInProgress, BillingChangeInProgressError, lockOwnerBilling, lockSocietySubscriptionRow } from "@/lib/society-subscription";
 import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyPredicate, lotOccupancyRelationsSelect, occupancyLeaseSelect } from "@/lib/reports/lease-scope";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
@@ -500,7 +502,36 @@ export async function getClaimableSocieties(): Promise<ActionResult<{ id: string
   return { success: true, data: memberships.map((m) => m.society) };
 }
 
-export async function claimSociety(societyId: string, proprietaireId?: string): Promise<ActionResult<void>> {
+/**
+ * Conséquences du rattachement, affichées AVANT validation : société rattachée en
+ * lecture seule si le quota de la formule est plein (avertissement à accepter), ou refus
+ * (second abonnement, seconde société sans abonnement) — `computeClaimImpact`.
+ */
+export async function previewClaimSociety(societyId: string): Promise<ActionResult<ClaimImpact>> {
+  const context = await getOptionalAuthenticatedActionContext();
+  if (!context) return { success: false, error: "Non authentifie" };
+  const membership = await prisma.userSociety.findUnique({
+    where: { userId_societyId: { userId: context.userId, societyId } },
+    select: { role: true },
+  });
+  if (!membership || !["ADMIN_SOCIETE", "SUPER_ADMIN"].includes(membership.role)) {
+    return { success: false, error: "Vous devez etre administrateur de cette societe pour la rattacher" };
+  }
+  return { success: true, data: await computeClaimImpact(context.userId, societyId) };
+}
+
+/**
+ * Rattache une société sans propriétaire à l'utilisateur. Décision « Toujours en dernier »
+ * (16/12/2026) : date de rattachement enregistrée (`ownerAttachedAt`), la société passe
+ * après les autres dans l'ordre de couverture. Si elle ne sera pas couverte, le serveur
+ * exige `options.acceptedWarning` égal à l'avertissement recalculé sous verrou
+ * (`ClaimImpact.warning`, relecture R19 : l'accord ne vaut que pour ce qui a été accepté).
+ */
+export async function claimSociety(
+  societyId: string,
+  proprietaireId?: string,
+  options?: { acceptedWarning?: ClaimWarning; /** Ancienne version de l'écran (avant R19). */ acceptReadOnly?: boolean }
+): Promise<ActionResult<void>> {
   const context = await getOptionalAuthenticatedActionContext();
   if (!context) return { success: false, error: "Non authentifie" };
 
@@ -529,13 +560,54 @@ export async function claimSociety(societyId: string, proprietaireId?: string): 
     if (!prop) return { success: false, error: "Propriétaire introuvable" };
   }
 
-  await prisma.society.update({
-    where: { id: societyId },
-    data: {
-      ownerId: context.userId,
-      ...(proprietaireId ? { proprietaireId } : {}),
-    },
-  });
+  // Verrou de facturation du propriétaire (commun avec la création de société et le
+  // changement de formule) et conséquences relues sous ce verrou (relecture R12, point 6).
+  let refusal: string | null;
+  try {
+    refusal = await prisma.$transaction(async (tx) => {
+      await lockOwnerBilling(tx, context.userId);
+      await assertNoBillingChangeInProgress(tx, context.userId);
+      // Fiche d'abonnement de la société rattachée verrouillée (relecture R15, M1) : un
+      // webhook qui annule sa résiliation programmée attend la fin du rattachement, et le
+      // contrôle ci-dessous lit l'état qui sera conservé. Attente de plus de 5 s : message
+      // « changement en cours » (relecture R17).
+      await lockSocietySubscriptionRow(tx, societyId);
+      const impact = await computeClaimImpact(context.userId, societyId, tx);
+      if (!impact.allowed) return impact.message ?? "Rattachement impossible.";
+      // Avertissement non accepté (lecture seule, ou couverture limitée à la fin de période ;
+      // ex. : une création dans un autre onglet a pris la dernière place depuis l'aperçu) :
+      // rien n'est rattaché sans l'accord de l'utilisateur.
+      // L'accord ne vaut que pour l'avertissement accepté (relecture R19, I-1) : si la
+      // situation a changé sous le verrou (ex. : « couverte jusqu'au … » accepté, mais
+      // une création dans un autre onglet la fait passer en lecture seule), l'accord est
+      // redemandé.
+      // Décision « Message puis reclic » (17/12/2026) : le message invite à cliquer de
+      // nouveau sur « Rattacher » (nouvel aperçu, nouvelle question).
+      if (impact.requiresAcceptance && options?.acceptedWarning !== impact.warning) {
+        // Onglet resté sur une version précédente (envoie `acceptReadOnly`, relecture R20
+        // m-7) : rechargement demandé, sinon la question reviendrait en boucle.
+        if (options && "acceptReadOnly" in options && !options.acceptedWarning) {
+          return "Cette page date d'une version précédente de MyGestia : rechargez-la, puis cliquez de nouveau sur « Rattacher ».";
+        }
+        const changed = options?.acceptedWarning ? "La situation a changé depuis votre accord : " : "La situation a changé depuis l'aperçu : ";
+        return `${changed}${impact.message} Rien n'a été rattaché : cliquez de nouveau sur « Rattacher » pour voir la nouvelle situation et décider.`;
+      }
+      const updated = await tx.society.updateMany({
+        where: { id: societyId, ownerId: null },
+        data: {
+          ownerId: context.userId,
+          ownerAttachedAt: new Date(),
+          ...(proprietaireId ? { proprietaireId } : {}),
+        },
+      });
+      if ((updated?.count ?? 1) === 0) return "Cette societe a deja un proprietaire";
+      return null;
+    });
+  } catch (error) {
+    if (error instanceof BillingChangeInProgressError) return { success: false, error: error.message };
+    throw error;
+  }
+  if (refusal) return { success: false, error: refusal };
 
   revalidatePath("/proprietaire");
   return { success: true };

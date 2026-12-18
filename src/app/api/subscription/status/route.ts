@@ -60,7 +60,15 @@ export async function GET(request: NextRequest) {
     if (result.status === "PAST_DUE") {
       return NextResponse.json({
         type: "past_due",
-        message: "Votre paiement a échoué. Mettez à jour votre moyen de paiement pour éviter la suspension de votre compte.",
+        message: "Votre paiement a échoué. Vos sociétés sont en lecture seule tant que le paiement n'est pas régularisé : mettez à jour votre moyen de paiement depuis Compte › Abonnement.",
+      });
+    }
+    // Premier paiement non abouti (authentification bancaire en attente, carte refusée) :
+    // même lecture seule que l'échec de paiement (relecture R12, point 7).
+    if (result.status === "INCOMPLETE") {
+      return NextResponse.json({
+        type: "past_due",
+        message: "Le paiement de votre abonnement n'a pas abouti. Vos sociétés sont en lecture seule tant que le paiement n'est pas régularisé : finalisez-le depuis Compte › Abonnement.",
       });
     }
     if (result.status === "CANCELED" || result.status === "UNPAID") {

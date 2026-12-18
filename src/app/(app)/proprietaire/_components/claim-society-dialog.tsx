@@ -5,7 +5,8 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, Di
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Link2, CheckCircle2, Loader2 } from "lucide-react";
-import { claimSociety } from "@/actions/owner";
+import { claimSociety, previewClaimSociety } from "@/actions/owner";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 
@@ -28,11 +29,41 @@ export function ClaimSocietyDialog({ societies }: { societies: ClaimableSociety[
   const [claimedIds, setClaimedIds] = useState<Set<string>>(new Set());
   const [isPending, startTransition] = useTransition();
   const [loadingId, setLoadingId] = useState<string | null>(null);
+  const confirm = useConfirm();
 
   function handleClaim(societyId: string) {
     setLoadingId(societyId);
     startTransition(async () => {
-      const result = await claimSociety(societyId);
+      // Conséquences sur l'abonnement affichées AVANT validation : rattachement refusé
+      // s'il ferait perdre la couverture à une autre société, ou société rattachée en
+      // lecture seule si la formule ne la couvre pas.
+      const preview = await previewClaimSociety(societyId);
+      if (!preview.success || !preview.data) {
+        toast.error(preview.error ?? "Impossible de vérifier votre abonnement.");
+        setLoadingId(null);
+        return;
+      }
+      if (!preview.data.allowed) {
+        toast.error(preview.data.message ?? "Rattachement impossible.");
+        setLoadingId(null);
+        return;
+      }
+      // L'écran transmet l'avertissement accepté : le serveur redemande l'accord si la
+      // situation a changé depuis l'aperçu (relecture R19, I-1).
+      const acceptedWarning = preview.data.requiresAcceptance ? preview.data.warning : undefined;
+      if (preview.data.requiresAcceptance) {
+        const ok = await confirm({
+          // Couverte seulement jusqu'à la fin de la période de coexistence (relecture R15).
+          title: preview.data.covered ? "Rattacher la société ?" : "Rattacher en lecture seule ?",
+          description: preview.data.message,
+          confirmLabel: "Rattacher quand même",
+        });
+        if (!ok) {
+          setLoadingId(null);
+          return;
+        }
+      }
+      const result = await claimSociety(societyId, undefined, { acceptedWarning });
       if (result.success) {
         setClaimedIds((prev) => new Set([...prev, societyId]));
         toast.success("Société rattachée à votre compte propriétaire");

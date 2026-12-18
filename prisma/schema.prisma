@@ -647,6 +647,9 @@ model Society {
   // Proprietaire (legacy — migration progressive)
   ownerId String?
   owner   User?   @relation("SocietyOwner", fields: [ownerId], references: [id])
+  // Date de rattachement à ce propriétaire (claimSociety) : la société passe après les
+  // autres dans l'ordre de couverture. NULL = date de création (décision du 16/12/2026).
+  ownerAttachedAt DateTime?
 
   // Nouveau lien multi-proprietaire
   proprietaireId String?

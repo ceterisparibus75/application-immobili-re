@@ -166,6 +166,23 @@ function liensBoutons(): string[] {
   });
 }
 
+/**
+ * Fonctions partagées par les écrans (src/lib, relecture R17) : mêmes interdits de boîtes
+ * natives — elles reçoivent la fonction de `useConfirm` de l'écran appelant.
+ */
+const BOITES_NATIVES = REGLES.filter((r) => r.nom.startsWith("boîte native"));
+
+function boitesNativesLib(): string[] {
+  return fichiers(join(SRC, "lib")).flatMap((f) => {
+    const rel = relative(SRC, f);
+    const contenu = readFileSync(f, "utf8");
+    const trouvées = contenu.split("\n").flatMap((ligne, i) =>
+      BOITES_NATIVES.flatMap((r) => [...ligne.matchAll(r.motif)].map((m) => `${rel}:${i + 1} — boîte native du navigateur : ${m[0]}`)),
+    );
+    return confirmNatifNu(contenu) ? [...trouvées, `${rel} — confirm() natif (utiliser useConfirm)`] : trouvées;
+  });
+}
+
 function confirmsNatifs(): string[] {
   return RACINES.flatMap(fichiers)
     .filter((f) => confirmNatifNu(readFileSync(f, "utf8")))
@@ -183,6 +200,10 @@ describe("garde-fou des couleurs et tailles de texte de l'application connectée
 
   it("aucun confirm() natif (useConfirm à la place)", () => {
     expect(confirmsNatifs()).toEqual([]);
+  });
+
+  it("aucune boîte native dans les fonctions partagées de src/lib (useConfirm de l'écran)", () => {
+    expect(boitesNativesLib()).toEqual([]);
   });
 
   it("aucune couleur de jeton en style inline (classe de jeton à la place)", () => {

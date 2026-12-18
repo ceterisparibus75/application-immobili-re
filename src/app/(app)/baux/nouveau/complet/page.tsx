@@ -5,6 +5,8 @@ import { FixedRateModeField } from "@/components/revisions/fixed-rate-mode-field
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { createFullLease, type ImportInput } from "@/actions/import";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 import { pruneSecondaryLots, prunedSecondaryLotsMessage, secondaryLotChoices } from "./_lib/secondary-lots";
 import { resolveLeaseUrlPrefill } from "./_lib/url-prefill";
 import { getBuildings } from "@/actions/building";
@@ -252,6 +254,7 @@ function tenantLabel(t: TenantOption) {
 // ── Composant principal ────────────────────────────────────────────
 
 export default function BailCompletPage() {
+  const confirmEndOfPeriod = useConfirm();
   const router = useRouter();
   const { activeSociety } = useSociety();
 
@@ -657,7 +660,10 @@ export default function BailCompletPage() {
       allowMultiBuilding,
     };
 
-    const result = await createFullLease(activeSociety.id, input);
+    const result = await withEndOfPeriodConfirmation(
+      (acceptEndOfPeriodWarning) => createFullLease(activeSociety.id, input, { acceptEndOfPeriodWarning }),
+      confirmEndOfPeriod,
+    );
 
     if (result.success && result.data) {
       draft.markSaved();

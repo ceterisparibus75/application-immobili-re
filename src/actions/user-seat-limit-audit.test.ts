@@ -15,7 +15,7 @@ const { checkSubscriptionActive, checkUserLimit } = vi.hoisted(() => ({
 }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("@/lib/plan-limits", () => ({ checkSubscriptionActive, checkUserLimit, getUserSeatLimit: vi.fn() }));
+vi.mock("@/lib/plan-limits", () => ({ checkSubscriptionActive, checkUserLimit, getUserSeatLimit: vi.fn(), userEndOfPeriodWarning: vi.fn(async () => null) }));
 
 import { assignUserToSociety } from "./user";
 

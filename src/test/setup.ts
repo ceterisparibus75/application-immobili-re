@@ -54,6 +54,8 @@ vi.mock("@/lib/prisma-tenant", () => ({
 vi.mock("@/lib/plan-limits", () => ({
   checkSubscriptionActive: vi.fn().mockResolvedValue({ active: true }),
   checkLotLimit: vi.fn().mockResolvedValue({ allowed: true }),
+  lotEndOfPeriodWarning: vi.fn().mockResolvedValue(null),
+  userEndOfPeriodWarning: vi.fn().mockResolvedValue(null),
   getLotQuota: vi.fn().mockResolvedValue({ limited: false }),
   checkUserLimit: vi.fn().mockResolvedValue({ allowed: true }),
   getUserSeatLimit: vi.fn().mockResolvedValue({ limited: false }),
@@ -61,6 +63,13 @@ vi.mock("@/lib/plan-limits", () => ({
   getSocietyPlan: vi.fn().mockResolvedValue("PRO"),
   isSocietyBillingExempt: vi.fn().mockResolvedValue(false),
   checkApiAccess: vi.fn().mockResolvedValue({ allowed: true }),
+  // Abonnements (modèle « un abonnement par propriétaire », 16/12/2026) : aucune conséquence bloquante.
+  getEffectivePlan: vi.fn().mockResolvedValue("STARTER"),
+  checkUsageFitsPlan: vi.fn().mockResolvedValue({ allowed: true }),
+  computePlanChangeImpact: vi.fn().mockResolvedValue({ blocked: false, messages: [], readOnlySocieties: [], otherReadOnlyCount: 0 }),
+  computeNewSubscriptionImpact: vi.fn().mockResolvedValue({ blocked: false, messages: [], readOnlySocieties: [], otherReadOnlyCount: 0 }),
+  computeClaimImpact: vi.fn().mockResolvedValue({ allowed: true, covered: true }),
+  willSocietyBeBillingExempt: vi.fn().mockResolvedValue(false),
 }))
 
 // next/font/google n'est exécutable qu'à la compilation Next (SWC) : sous Vitest, chaque

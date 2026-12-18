@@ -25,6 +25,8 @@ const envSchema = z.object({
   NEXT_PUBLIC_APP_NAME: z.string().optional(),
   STRIPE_SECRET_KEY: z.string().optional(),
   STRIPE_WEBHOOK_SECRET: z.string().optional(),
+  // Configuration du portail client sans changement de formule (bpc_…) — relecture adverse A305
+  STRIPE_PORTAL_CONFIGURATION_ID: z.string().optional(),
   // Stripe Connect Standard — permet aux bailleurs de proposer paiement en
   // ligne aux locataires. Les fonds arrivent directement sur leur compte
   // Stripe (MyGestia = facilitateur, pas dépositaire).

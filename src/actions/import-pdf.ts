@@ -21,7 +21,7 @@ import type {
 import { z } from "zod";
 import { COMPARISON_INDEX_MODES, INDEXATION_REGIMES, getIndexationClauseIssues } from "@/validations/lease";
 import { dpeClassSchema } from "@/validations/lot";
-import { createLeaseWithService, LeaseCreationError } from "@/lib/lease-creation";
+import { createLeaseWithService, LeaseCreationError, LeaseEndOfPeriodConfirmationError } from "@/lib/lease-creation";
 import { consumeAiQuota } from "@/lib/ai-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 
@@ -46,6 +46,7 @@ async function createFromImportInput(
   societyId: string,
   input: ImportInput,
   source: "IMPORT_PDF" | "BAIL_COMPLET",
+  options?: { acceptEndOfPeriodWarning?: boolean },
 ): Promise<ActionResult<ImportResult>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -172,7 +173,7 @@ async function createFromImportInput(
         managementFeeBasis: input.lease.managementFeeBasis ?? null,
         managementFeeVatRate: input.lease.managementFeeVatRate ?? null,
       },
-    });
+    }, { acceptEndOfPeriodWarning: options?.acceptEndOfPeriodWarning });
 
     revalidatePath("/patrimoine/immeubles");
     revalidatePath("/patrimoine/lots");
@@ -193,6 +194,7 @@ async function createFromImportInput(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof LeaseEndOfPeriodConfirmationError) return { success: false, error: error.message, confirmationRequired: error.message };
     if (error instanceof LeaseCreationError) return { success: false, error: error.message };
     if (error instanceof Error) return { success: false, error: error.message };
     console.error(source === "IMPORT_PDF" ? "[importFromPdf]" : "[createFullLease]", error);
@@ -203,17 +205,19 @@ async function createFromImportInput(
 /** Import d'un bail lu dans un PDF (écran « Migration guidée par PDF »). */
 export async function importFromPdf(
   societyId: string,
-  input: ImportInput
+  input: ImportInput,
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult<ImportResult>> {
-  return createFromImportInput(societyId, input, "IMPORT_PDF");
+  return createFromImportInput(societyId, input, "IMPORT_PDF", options);
 }
 
 /** Bail complet : immeuble, lot, locataire et bail en une opération (`/baux/nouveau/complet`). */
 export async function createFullLease(
   societyId: string,
-  input: ImportInput
+  input: ImportInput,
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult<ImportResult>> {
-  return createFromImportInput(societyId, input, "BAIL_COMPLET");
+  return createFromImportInput(societyId, input, "BAIL_COMPLET", options);
 }
 
 const EXTRACTION_PROMPT = `Tu es un expert en droit immobilier commercial français. Analyse ce bail et extrais les informations structurées.

@@ -26,6 +26,8 @@ import {
   getOwnerAnalytics,
 } from "./owner";
 import { isOwnerOfSociety } from "@/lib/society-owner";
+import { computeClaimImpact } from "@/lib/plan-limits";
+import { previewClaimSociety } from "./owner";
 
 describe("owner actions", () => {
   beforeEach(() => {
@@ -181,10 +183,11 @@ describe("owner actions", () => {
     const result = await claimSociety("society-5", "prop-9");
 
     expect(result).toEqual({ success: true });
-    expect(prismaMock.society.update).toHaveBeenCalledWith({
-      where: { id: "society-5" },
+    expect(prismaMock.society.updateMany).toHaveBeenCalledWith({
+      where: { id: "society-5", ownerId: null },
       data: {
         ownerId: "user-1",
+        ownerAttachedAt: expect.any(Date),
         proprietaireId: "prop-9",
       },
     });
@@ -1269,13 +1272,13 @@ describe("claimSociety — FALSE branch lignes 453 et 465", () => {
     const result = await claimSociety("society-free");
 
     expect(result).toEqual({ success: true });
-    expect(prismaMock.society.update).toHaveBeenCalledWith(
+    expect(prismaMock.society.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ ownerId: "user-1" }),
       })
     );
     // Without proprietaireId, the update should NOT include proprietaireId
-    const callData = prismaMock.society.update.mock.calls[0][0].data as Record<string, unknown>;
+    const callData = prismaMock.society.updateMany.mock.calls[0][0].data as Record<string, unknown>;
     expect(callData.proprietaireId).toBeUndefined();
   });
 });
@@ -1439,5 +1442,130 @@ describe("getConsolidatedBuildings — bail qui n'a pas commencé (A349)", () =>
     expect(r.data![0].occupiedLots).toBe(0);
     expect(r.data![0].annualRent).toBe(0);
     expect(r.data![0].yieldRate).toBeNull();
+  });
+});
+
+// ── claimSociety — abonnement du propriétaire (relecture R12, point 6) ───────
+
+describe("claimSociety — quota de la formule du propriétaire", () => {
+  it("refuse le rattachement s'il ferait perdre la couverture à une société déjà couverte, sans rien écrire", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI Ancienne" } as never);
+    vi.mocked(computeClaimImpact).mockResolvedValueOnce({ allowed: false, covered: false, message: "Passez à la formule supérieure" });
+
+    const result = await claimSociety("society-old");
+
+    expect(result).toEqual({ success: false, error: "Passez à la formule supérieure" });
+    expect(prismaMock.$executeRaw).toHaveBeenCalled(); // verrou de facturation du propriétaire
+    expect(computeClaimImpact).toHaveBeenCalledWith("user-1", "society-old", prismaMock);
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("aperçu avant validation : rattachement en lecture seule annoncé", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    vi.mocked(computeClaimImpact).mockResolvedValueOnce({ allowed: true, covered: false, message: "rattachée en lecture seule" });
+    expect(await previewClaimSociety("society-new")).toEqual({
+      success: true,
+      data: { allowed: true, covered: false, message: "rattachée en lecture seule" },
+    });
+  });
+
+  it("lecture seule non acceptée : rien n'est rattaché ; acceptée : rattachement avec sa date (« Toujours en dernier »)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI Nouvelle" } as never);
+    vi.mocked(computeClaimImpact).mockResolvedValue({ allowed: true, covered: false, requiresAcceptance: true, warning: "readOnly", message: "« SCI Nouvelle » sera rattachée en lecture seule" });
+
+    const refused = await claimSociety("society-new");
+    expect(refused.success).toBe(false);
+    expect(refused.error).toContain("cliquez de nouveau sur « Rattacher »");
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+
+    const accepted = await claimSociety("society-new", undefined, { acceptedWarning: "readOnly" });
+    expect(accepted).toEqual({ success: true });
+    expect(prismaMock.society.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: expect.objectContaining({ ownerId: "user-1", ownerAttachedAt: expect.any(Date) }),
+    }));
+  });
+
+  it("couverte seulement jusqu'à la fin de la période (relecture R15, I1) : accord exigé ; fiche d'abonnement verrouillée (M1)", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI X" } as never);
+    vi.mocked(computeClaimImpact).mockResolvedValue({
+      allowed: true,
+      covered: true,
+      requiresAcceptance: true,
+      warning: "coveredUntil",
+      message: "« SCI X » sera couverte jusqu'au 10/01/2027, puis en lecture seule",
+    });
+
+    const refused = await claimSociety("society-x");
+    expect(refused.error).toContain("Rien n'a été rattaché : cliquez de nouveau sur « Rattacher »");
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+    const sql = prismaMock.$executeRaw.mock.calls.map((c) => (c[0] as unknown as string[]).join("?"));
+    expect(sql.some((q) => q.includes('FROM "Subscription"') && q.includes("FOR NO KEY UPDATE"))).toBe(true);
+
+    expect(await claimSociety("society-x", undefined, { acceptedWarning: "coveredUntil" })).toEqual({ success: true });
+  });
+
+  it("accord périmé (relecture R19, scénario D) : « couverte jusqu'au … » accepté, lecture seule sous verrou : accord redemandé, rien n'est rattaché", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI X" } as never);
+    // Sous le verrou, une création dans un autre onglet a pris la dernière place.
+    vi.mocked(computeClaimImpact).mockResolvedValue({
+      allowed: true,
+      covered: false,
+      requiresAcceptance: true,
+      warning: "readOnly",
+      message: "Votre formule Pro couvre 3 sociétés, toutes déjà utilisées : « SCI X » sera rattachée en lecture seule",
+    });
+    const result = await claimSociety("society-x", undefined, { acceptedWarning: "coveredUntil" });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/^La situation a changé depuis votre accord : .*lecture seule.*Rien n'a été rattaché : cliquez de nouveau sur « Rattacher » pour voir la nouvelle situation et décider\.$/);
+    expect(result.error).not.toContain("Confirmez");
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("onglet resté sur l'ancienne version (acceptReadOnly, relecture R20 m-7) : rechargement demandé, rien n'est rattaché", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI X" } as never);
+    vi.mocked(computeClaimImpact).mockResolvedValue({ allowed: true, covered: false, requiresAcceptance: true, warning: "readOnly", message: "« SCI X » sera rattachée en lecture seule" });
+    const result = await claimSociety("society-x", undefined, { acceptReadOnly: true });
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("rechargez-la");
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("fiche d'abonnement verrouillée plus de 5 s (55P03, relecture R17) : message clair, pas l'erreur Prisma brute", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI X" } as never);
+    prismaMock.$executeRaw.mockImplementation(((query: TemplateStringsArray) => {
+      if (query.join("?").includes("FOR NO KEY UPDATE")) {
+        return Promise.reject(Object.assign(new Error("canceling statement due to lock timeout"), { code: "P2010", meta: { code: "55P03" } }));
+      }
+      return Promise.resolve(1);
+    }) as never);
+    expect(await claimSociety("society-x")).toEqual({ success: false, error: "Un changement d'abonnement est en cours, réessayez dans un instant." });
+    expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("changement d'abonnement en cours : rattachement refusé avec un message clair", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "ADMIN_SOCIETE" } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: null, name: "SCI Nouvelle" } as never);
+    prismaMock.verificationToken.findFirst.mockResolvedValue({ identifier: "mygestia:owner-billing-change", token: "owner-billing-change:u#r", expires: new Date(Date.now() + 60_000) } as never);
+    expect(await claimSociety("society-new")).toEqual({ success: false, error: "Un changement d'abonnement est en cours, réessayez dans un instant." });
+  });
+
+  it("aperçu refusé à un non-administrateur", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE);
+    prismaMock.userSociety.findUnique.mockResolvedValue({ role: "LECTURE" } as never);
+    expect((await previewClaimSociety("society-new")).success).toBe(false);
   });
 });

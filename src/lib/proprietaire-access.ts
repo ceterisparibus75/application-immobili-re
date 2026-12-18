@@ -5,10 +5,11 @@ import { env } from "@/lib/env";
  * Contrôles d'accès communs aux « Proprietaire » (groupes de sociétés).
  *
  * Le Proprietaire porte des effets transverses : il donne les pleins droits à
- * son utilisateur propriétaire (`hasModulePermission`), regroupe les
- * abonnements (`getGroupSocietyIds`) et, via son SIRET, l'exemption de
+ * son utilisateur propriétaire (`hasModulePermission`) et, via son SIRET, l'exemption de
  * facturation du groupe mandataire. Le rattachement d'une société à un
- * Proprietaire est donc réservé à l'utilisateur qui le possède.
+ * Proprietaire est donc réservé à l'utilisateur qui le possède. (Il ne regroupe
+ * plus les abonnements : la couverture suit `Society.ownerId`, voir
+ * `src/lib/subscription-coverage.ts`, décision du 16/12/2026.)
  */
 
 /** Normalise un SIRET pour la comparaison (supprime espaces, tirets, points). */

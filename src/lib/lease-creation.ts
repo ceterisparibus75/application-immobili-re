@@ -7,7 +7,7 @@
 //
 // Étapes, dans cet ordre :
 //  1. `prepareLeaseCreation` (hors transaction) : abonnement actif
-//     (`checkSubscriptionActive`, couverture de groupe comprise), contrôles
+//     (`checkSubscriptionActive`, couverture par le propriétaire comprise), contrôles
 //     légaux bloquants (`getLeaseLegalIssues`, forme juridique du bailleur),
 //     dates (`computeLeaseEndDate`), plafond de lots du plan si un lot est
 //     créé (`getLotQuota`, plan effectif du groupe).
@@ -30,13 +30,14 @@
 // unique ; la démonstration appelle les étapes elle-même pour créer ses
 // autres données dans la même transaction.
 
+import { assertNoBillingChangeForSociety, BillingChangeInProgressError } from "@/lib/society-subscription";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { cleanLotNumber, findLotWithSameNumber } from "@/lib/lot-number";
 import { emitWebhookEvent } from "@/lib/webhooks/delivery";
 import { leaseSelect, serializeLease } from "@/lib/public-api/serializers";
 import { addUtcMonthsClamped } from "@/lib/date-months";
-import { checkSubscriptionActive, getLotQuota } from "@/lib/plan-limits";
+import { checkSubscriptionActive, getLotQuota, lotEndOfPeriodWarning } from "@/lib/plan-limits";
 import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availability";
 import { createAuditLog } from "@/lib/audit";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
@@ -62,6 +63,18 @@ export class LeaseCreationError extends Error {
   constructor(message: string) {
     super(message);
     this.name = "LeaseCreationError";
+  }
+}
+
+/**
+ * Lot créé avec le bail au-delà de la formule de l'état final (décision « Prévenir
+ * aussi » du 17/12/2026) : l'écran affiche l'avertissement et relance avec
+ * `acceptEndOfPeriodWarning` (`confirmationRequired` de l'action).
+ */
+export class LeaseEndOfPeriodConfirmationError extends LeaseCreationError {
+  constructor(message: string) {
+    super(message);
+    this.name = "LeaseEndOfPeriodConfirmationError";
   }
 }
 
@@ -220,7 +233,7 @@ function toStartDate(value: string | Date): Date {
 /** Étape 1, hors transaction : abonnement, contrôles légaux, dates, plafond de lots (le numéro est attribué à l'étape 2). */
 export async function prepareLeaseCreation(
   request: LeaseCreationRequest,
-  options: { assignLeaseNumber?: boolean } = {},
+  options: { assignLeaseNumber?: boolean; acceptEndOfPeriodWarning?: boolean } = {},
 ): Promise<PreparedLeaseCreation> {
   const { societyId, terms } = request;
 
@@ -258,6 +271,12 @@ export async function prepareLeaseCreation(
       maxLots = quota.maxLots;
       planName = quota.planName;
       if (quota.remaining <= 0) throw new LeaseCreationError(lotLimitMessage(quota.maxLots, quota.planName));
+    }
+    // Lot au-delà de la formule de l'état final (contrat à résiliation programmée simulé
+    // terminé) : accord requis, comme pour les autres créations de lots (« Prévenir aussi »).
+    if (!options.acceptEndOfPeriodWarning) {
+      const warning = await lotEndOfPeriodWarning(societyId);
+      if (warning) throw new LeaseEndOfPeriodConfirmationError(warning);
     }
   }
 
@@ -321,6 +340,16 @@ export async function createLeaseInTransaction(
     // A210 : plafond de lots recompté sous verrou consultatif par société (comme l'import en masse, A86).
     if (prepared.maxLots !== null) {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`lot-limit:${societyId}`}))`;
+    }
+    // Changement d'abonnement en cours (relecture R14, point 7), sous le verrou
+    // `lot-limit:` quand il est pris : refus immédiat, à réessayer.
+    try {
+      await assertNoBillingChangeForSociety(tx, societyId);
+    } catch (error) {
+      if (error instanceof BillingChangeInProgressError) throw new LeaseCreationError(error.message);
+      throw error;
+    }
+    if (prepared.maxLots !== null) {
       const count = await tx.lot.count({ where: { building: { societyId } } });
       if (count >= prepared.maxLots) throw new LeaseCreationError(lotLimitMessage(prepared.maxLots, prepared.planName));
     }
@@ -546,8 +575,11 @@ export async function recordLeaseCreationAudit(
 }
 
 /** Les trois étapes dans une transaction unique (bail rapide, bail complet, import PDF). */
-export async function createLeaseWithService(request: LeaseCreationRequest): Promise<LeaseCreationResult> {
-  const prepared = await prepareLeaseCreation(request);
+export async function createLeaseWithService(
+  request: LeaseCreationRequest,
+  options: { acceptEndOfPeriodWarning?: boolean } = {},
+): Promise<LeaseCreationResult> {
+  const prepared = await prepareLeaseCreation(request, { acceptEndOfPeriodWarning: options.acceptEndOfPeriodWarning });
   // Délai allongé (revue R18, M2) : la création attend une fusion de
   // locataires en cours (verrou partagé du locataire), qui peut durer jusqu'à 30 s.
   const result = await prisma.$transaction((tx) => createLeaseInTransaction(tx, prepared), TENANT_LOCK_TX_OPTIONS);

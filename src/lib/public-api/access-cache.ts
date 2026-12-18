@@ -4,7 +4,7 @@ import { reportError } from "@/lib/non-blocking-log";
 
 /**
  * Cache court du contrôle d'offre de l'API publique (`checkApiAccess` :
- * exemption, abonnement actif — couverture de groupe comprise —, plan
+ * exemption, abonnement actif — couverture par le propriétaire comprise —, plan
  * effectif ENTERPRISE), qui coûte plusieurs requêtes à chaque appel.
  *
  * - Clé = identifiant de la société (celle de la clé API authentifiée) ; la

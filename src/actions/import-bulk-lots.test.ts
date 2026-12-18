@@ -155,3 +155,39 @@ describe("importEntities — lots, plafond du plan (A86)", () => {
     expect(prismaMock.lot.count).not.toHaveBeenCalled();
   });
 });
+
+// ─── Relecture R17 : avertissement de fin de période compté sur les lignes acceptées ───
+
+describe("importEntities — lots, avertissement de fin de période (relecture R17)", () => {
+  beforeEach(() => {
+    prismaMock.building.findMany.mockResolvedValue([{ id: BUILDING_A, city: "Lyon", postalCode: "69003", addressLine1: "10 rue A" }] as never);
+    prismaMock.lot.create.mockResolvedValue({ id: "lot-1" } as never);
+  });
+
+  it("ne compte que les lignes acceptées (doublon et ligne invalide écartés), avant toute création", async () => {
+    const { lotEndOfPeriodWarning } = await import("@/lib/plan-limits");
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValueOnce("Au-delà de votre formule après le 10/01/2027 : …");
+    const r = await importEntities(SOCIETY_ID, "lots", [
+      { "Numéro lot": "1", "Surface m²": "40", Immeuble: "Résidence" },
+      { "Numéro lot": "1", "Surface m²": "40", Immeuble: "Résidence" },
+      { "Numéro lot": "", "Surface m²": "", Immeuble: "" },
+      { "Numéro lot": "2", "Surface m²": "45", Immeuble: "Résidence" },
+    ]);
+    expect(lotEndOfPeriodWarning).toHaveBeenCalledWith(SOCIETY_ID, 2);
+    expect(r).toMatchObject({ success: false, confirmationRequired: expect.stringContaining("Au-delà de votre formule") });
+    expect(prismaMock.lot.create).not.toHaveBeenCalled();
+  });
+
+  it("accord donné : import sans nouvelle question, erreurs rendues dans l'ordre du fichier", async () => {
+    const { lotEndOfPeriodWarning } = await import("@/lib/plan-limits");
+    vi.mocked(lotEndOfPeriodWarning).mockClear();
+    const r = await importEntities(SOCIETY_ID, "lots", [
+      { "Numéro lot": "1", "Surface m²": "40", Immeuble: "Résidence" },
+      { "Numéro lot": "1", "Surface m²": "40", Immeuble: "Résidence" },
+      { "Numéro lot": "2", "Surface m²": "45", Immeuble: "Résidence" },
+    ], undefined, { acceptEndOfPeriodWarning: true });
+    expect(lotEndOfPeriodWarning).not.toHaveBeenCalled();
+    expect(r.data?.imported).toBe(2);
+    expect(r.data?.errors.map((e) => e.message)).toEqual(["Numéro de lot dupliqué dans le fichier pour cet immeuble"]);
+  });
+});
