@@ -4,6 +4,12 @@ import { prisma } from "@/lib/prisma";
 import { holdersForPeriod, lotAmendmentsSelect, lotSegmentsForPeriod } from "@/lib/lease-state-at";
 import { addParisDays, toParisDay } from "@/lib/paris-date";
 import { computePeriodOccupancy, leaseOccupancyEnd, leaseOccupancyStart } from "@/lib/rent-period";
+import {
+  CREDIT_NOTE_NOT_EMITTED_STATUSES,
+  invoiceNetDue,
+  invoiceOutstanding,
+  type OutstandingInvoice,
+} from "@/lib/invoice-outstanding";
 import { ALLOCATION_KEY_TOLERANCE, allocationKeyTotal, distributeCents, lotsMissingFromKey, normalizedKeyShare } from "@/lib/charge-allocation";
 
 export const MS_PER_DAY = 1000 * 60 * 60 * 24;
@@ -526,6 +532,33 @@ export function consolidateLeaseRegularization(shares: BuildingRegularizationSha
   };
 }
 
+/**
+ * Charges d'un décompte imputées à UN immeuble (R17, 17/12/2026) : part de
+ * l'immeuble dans `details.buildings` pour un bail sur plusieurs immeubles
+ * (A12), sinon le total du décompte sur l'immeuble de lancement
+ * (`details.buildingId`), et à défaut sur l'immeuble du lot principal. Partagé
+ * par le budget et le détail par locataire pour qu'ils affichent les mêmes
+ * montants arrêtés.
+ */
+export function regularizationChargesForBuilding(
+  reg: { totalCharges: number; details?: unknown },
+  buildingId: string,
+  mainBuildingId: string | null | undefined,
+): number {
+  const details = reg.details && typeof reg.details === "object" ? (reg.details as Record<string, unknown>) : null;
+  const buildings = Array.isArray(details?.buildings) ? (details!.buildings as Array<Record<string, unknown>>) : null;
+  if (buildings && buildings.length > 0) {
+    const entry = buildings.find((b) => b.buildingId === buildingId);
+    return entry && typeof entry.totalCharges === "number" ? roundMoney(entry.totalCharges) : 0;
+  }
+  // Décompte antérieur au détail par immeuble (avant A12) : il ne porte que
+  // les charges de l'immeuble d'où il a été lancé (`details.buildingId`,
+  // enregistré depuis le 14/12/2026) ; à défaut, l'immeuble du lot principal
+  // (décision de l'utilisateur du 17/12/2026, « immeuble de lancement »).
+  const launchBuildingId = typeof details?.buildingId === "string" && details.buildingId ? details.buildingId : null;
+  return (launchBuildingId ?? mainBuildingId) === buildingId ? roundMoney(reg.totalCharges) : 0;
+}
+
 // ─── Provisions réellement appelées ───────────────────────────────────────────
 
 export type CalledInvoiceLike = {
@@ -579,8 +612,13 @@ export function calledProvisionInvoicesWhere(societyId: string, leaseIds: string
     societyId,
     leaseId: { in: leaseIds },
     status: { notIn: ["BROUILLON" as const, "ANNULEE" as const] },
-    periodStart: { lte: periodEnd },
-    periodEnd: { gte: periodStart },
+    // Bornes élargies d'un jour (A584, 17/12/2026) : un appel du seul 31/12
+    // enregistré à minuit UTC (31/12 01:00 à Paris) tombait après la borne
+    // « 31/12 minuit Paris » (30/12 23:00 UTC) et sortait de l'exercice. Le
+    // calcul au jour civil parisien (`sumCalledProvisions`) écarte ensuite ce
+    // qui ne chevauche pas la période (appel du 01/01 suivant, par exemple).
+    periodStart: { lte: addParisDays(periodEnd, 1) },
+    periodEnd: { gte: addParisDays(periodStart, -1) },
     OR: [
       { invoiceType: "APPEL_LOYER" as const },
       { invoiceType: "AVOIR" as const, creditNoteFor: { invoiceType: "APPEL_LOYER" as const, status: { not: "ANNULEE" as const } } },
@@ -622,6 +660,132 @@ export async function fetchCalledProvisionsByLease(
 }
 
 /**
+ * Répartit `total` (au centime) proportionnellement à `weights` (poids négatifs
+ * comptés pour 0) ; poids tous nuls → proportionnellement à `fallback` (jours),
+ * puis au dernier si `fallback` est nul aussi. Méthode des plus grands restes
+ * (`distributeCents` sur des poids normalisés) : chaque part est l'arrondi le
+ * plus proche possible et la somme des parts égale toujours `total`.
+ */
+export function allocateCents(total: number, weights: number[], fallback: number[]): number[] {
+  if (weights.length === 0) return [];
+  const positive = (list: number[]) => list.map((w) => (Number.isFinite(w) ? Math.max(0, w) : 0));
+  const w = positive(weights);
+  const base = w.some((x) => x > 0) ? w : positive(fallback);
+  const sum = base.reduce((acc, x) => acc + x, 0);
+  if (sum <= 0) return base.map((_, i) => (i === base.length - 1 ? roundMoney(total) : 0));
+  return distributeCents(roundMoney(total), base.map((x) => x / sum));
+}
+
+/**
+ * Part réglée (0..1) d'un appel de loyer, selon le lettrage existant des
+ * paiements (décision de l'utilisateur du 17/12/2026, « deux colonnes ») :
+ * montant recouvré (exigible net des avoirs émis − reste dû, règle unique
+ * `invoiceNetDue` / `invoiceOutstanding`, base bailleur) rapporté à
+ * l'exigible net. Base bailleur : pour un appel géré par un mandataire, le
+ * montant attendu est le net reversé (`expectedNetAmount`) quand il est
+ * renseigné, comme pour le passage de l'appel au statut payé — un relevé égal
+ * au net règle l'appel en entier. Paiements comptés à la date du jour (pas de
+ * date d'arrêté) : un règlement de 2027 sur un appel de 2026 est compté. Un paiement est affecté à l'appel qu'il règle et, s'il est
+ * partiel, réparti au prorata des lignes de l'appel (loyer et provisions).
+ * Exigible nul (appel entièrement crédité) → 0.
+ */
+export function invoicePaidRatio(invoice: OutstandingInvoice): number {
+  const netDue = invoiceNetDue(invoice, { basis: "bailleur" });
+  // Montant absent ou nul (données partielles) : rien n'est compté comme réglé.
+  if (!Number.isFinite(netDue) || netDue <= 0) return 0;
+  const ratio = (netDue - invoiceOutstanding(invoice, { basis: "bailleur" })) / netDue;
+  return Number.isFinite(ratio) ? Math.min(1, Math.max(0, ratio)) : 0;
+}
+
+/**
+ * Provisions appelées et réglées par bail ET par titulaire (décisions de
+ * l'utilisateur du 17/12/2026, « provisions réelles » et « deux colonnes ») :
+ * même lecture que `fetchCalledProvisionsByLease`, chaque appel ou avoir étant
+ * rattaché au titulaire à qui il a été adressé (`Invoice.tenantId`), ou, s'il
+ * n'est pas un titulaire de la période, au titulaire en vigueur au début de la
+ * période facturée (`holderOf`). Sommes NON arrondies par titulaire (`rawByTenant`,
+ * `paidRawByTenant`) : l'appelant répartit les totaux arrondis selon elles
+ * (`allocateCents`), pour que la somme des titulaires égale le total.
+ * Provisions réglées : part de chaque appel réglée (`invoicePaidRatio`) ; un
+ * avoir reprend la part réglée de l'appel qu'il annule.
+ */
+export async function fetchCalledProvisionsByHolder(
+  societyId: string,
+  leases: Array<{
+    id: string;
+    provisionLabels: string[];
+    occupancy: { start: Date; end: Date };
+    holderOf: (invoice: { tenantId: string; periodStart: Date | null }) => string;
+  }>,
+  periodStart: Date,
+  periodEnd: Date
+): Promise<Map<string, { total: number; rawByTenant: Map<string, number>; paidTotal: number; paidRawByTenant: Map<string, number> }>> {
+  const result = new Map<string, { total: number; rawByTenant: Map<string, number>; paidTotal: number; paidRawByTenant: Map<string, number> }>();
+  if (leases.length === 0) return result;
+  const invoices = await prisma.invoice.findMany({
+    where: calledProvisionInvoicesWhere(societyId, leases.map((l) => l.id), periodStart, periodEnd),
+    select: {
+      id: true,
+      leaseId: true,
+      tenantId: true,
+      invoiceType: true,
+      creditNoteForId: true,
+      periodStart: true,
+      periodEnd: true,
+      lines: { select: { label: true, totalHT: true } },
+      totalTTC: true,
+      isThirdPartyManaged: true,
+      expectedNetAmount: true,
+      payments: { select: { amount: true } },
+      creditNotes: {
+        where: { invoiceType: "AVOIR", status: { notIn: [...CREDIT_NOTE_NOT_EMITTED_STATUSES] } },
+        select: { totalTTC: true, status: true, invoiceType: true },
+      },
+    },
+  });
+  const paidRatioById = new Map((invoices ?? []).filter((inv) => inv.invoiceType !== "AVOIR").map((inv) => [inv.id, invoicePaidRatio(inv)]));
+  for (const lease of leases) {
+    const own = (invoices ?? []).filter((inv) => inv.leaseId === lease.id);
+    const rawByTenant = new Map<string, number>();
+    const paidRawByTenant = new Map<string, number>();
+    let total = 0;
+    let paidTotal = 0;
+    for (const inv of own) {
+      const amount = calledProvisionOfInvoice(inv, lease.provisionLabels, lease.occupancy.start, lease.occupancy.end);
+      if (amount === 0) continue;
+      const ratio = inv.invoiceType === "AVOIR"
+        ? (inv.creditNoteForId ? (paidRatioById.get(inv.creditNoteForId) ?? 0) : 0)
+        : (paidRatioById.get(inv.id) ?? 0);
+      const tenantId = lease.holderOf({ tenantId: inv.tenantId, periodStart: inv.periodStart });
+      rawByTenant.set(tenantId, (rawByTenant.get(tenantId) ?? 0) + amount);
+      paidRawByTenant.set(tenantId, (paidRawByTenant.get(tenantId) ?? 0) + amount * ratio);
+      total += amount;
+      paidTotal += amount * ratio;
+    }
+    result.set(lease.id, { total: roundMoney(total), rawByTenant, paidTotal: roundMoney(paidTotal), paidRawByTenant });
+  }
+  return result;
+}
+
+/** Provisions HT d'un appel ou avoir comptées sur la période (non arrondies). */
+export function calledProvisionOfInvoice(
+  invoice: CalledInvoiceLike,
+  provisionLabels: string[],
+  periodStart: Date,
+  periodEnd: Date
+): number {
+  if (!invoice.periodStart || !invoice.periodEnd) return 0;
+  const invoiceDays = inclusiveDays(invoice.periodStart, invoice.periodEnd);
+  if (invoiceDays === 0) return 0;
+  const ratio = overlapDays(invoice.periodStart, invoice.periodEnd, periodStart, periodEnd) / invoiceDays;
+  if (ratio <= 0) return 0;
+  const provisions = invoice.lines
+    .filter((line) => isProvisionLine(line.label, provisionLabels))
+    .reduce((s, line) => s + line.totalHT, 0);
+  return provisions * ratio;
+}
+
+/**
  * Somme HT des provisions appelées sur la période (factures validées, avoirs
  * d'annulation inclus en négatif). Une facture dont la période déborde de
  * l'exercice n'est retenue qu'au prorata des jours communs.
@@ -633,17 +797,7 @@ export function sumCalledProvisions(
   periodEnd: Date
 ): number {
   let total = 0;
-  for (const invoice of invoices) {
-    if (!invoice.periodStart || !invoice.periodEnd) continue;
-    const invoiceDays = inclusiveDays(invoice.periodStart, invoice.periodEnd);
-    if (invoiceDays === 0) continue;
-    const ratio = overlapDays(invoice.periodStart, invoice.periodEnd, periodStart, periodEnd) / invoiceDays;
-    if (ratio <= 0) continue;
-    const provisions = invoice.lines
-      .filter((line) => isProvisionLine(line.label, provisionLabels))
-      .reduce((s, line) => s + line.totalHT, 0);
-    total += provisions * ratio;
-  }
+  for (const invoice of invoices) total += calledProvisionOfInvoice(invoice, provisionLabels, periodStart, periodEnd);
   return roundMoney(total);
 }
 
@@ -652,11 +806,36 @@ export function sumCalledProvisions(
 /** Statuts de bail retenus : un bail en contentieux occupe toujours le lot. */
 export const REGULARIZATION_LEASE_STATUSES = ["EN_COURS", "RESILIE", "RENOUVELE", "CONTENTIEUX"] as const;
 
+/**
+ * Périmètre des baux du budget et du détail par locataire (A583, 17/12/2026),
+ * aligné sur la régularisation : baux non supprimés, de statut
+ * `REGULARIZATION_LEASE_STATUSES` (contentieux compris), commencés avant la
+ * fin de l'exercice. Un bail portant un décompte FINALISÉ de l'exercice reste
+ * retenu quel que soit son statut actuel : le statut a pu changer depuis la
+ * clôture, le décompte arrêté demeure.
+ */
+export function chargeScopeLeaseWhere(params: {
+  societyId: string;
+  fiscalYear: number;
+  /** Borne exclue : début du jour parisien qui suit la fin de l'exercice. */
+  startBefore: Date;
+}) {
+  return {
+    societyId: params.societyId,
+    deletedAt: null,
+    startDate: { lt: params.startBefore },
+    OR: [
+      { status: { in: [...REGULARIZATION_LEASE_STATUSES] } },
+      { chargeRegularizations: { some: { fiscalYear: params.fiscalYear, isFinalized: true } } },
+    ],
+  };
+}
+
 export type RunBuildingRegularizationResult =
   | { ok: true; created: number; totalBalance: number; warnings: string[] }
   | { ok: false; error: string };
 
-function regularizationChargesQuery(societyId: string, buildingId: string | { in: string[] }, periodStart: Date, periodEnd: Date) {
+export function regularizationChargesQuery(societyId: string, buildingId: string | { in: string[] }, periodStart: Date, periodEnd: Date) {
   return prisma.charge.findMany({
     where: {
       societyId,
@@ -679,10 +858,10 @@ function regularizationChargesQuery(societyId: string, buildingId: string | { in
   });
 }
 
-type RegularizationChargeRow = Awaited<ReturnType<typeof regularizationChargesQuery>>[number];
+export type RegularizationChargeRow = Awaited<ReturnType<typeof regularizationChargesQuery>>[number];
 
 /** Catégories récupérables à clé explicite (compteur, personnalisée) sans clé saisie. */
-function categoriesMissingKey(charges: RegularizationChargeRow[]): string[] {
+export function categoriesMissingKey(charges: RegularizationChargeRow[]): string[] {
   return [
     ...new Set(
       charges

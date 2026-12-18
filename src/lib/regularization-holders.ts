@@ -25,6 +25,8 @@ export type RegularizationHolderInput = {
     exitDate?: Date | null;
     status?: string | null;
     tenantHistories?: Array<TenantHistoryLike & { tenant?: HolderTenant | null }> | null;
+    /** Titulaire enregistré sur le bail : nom de repli quand aucun historique ne le décrit. */
+    tenant?: HolderTenant | null;
   };
 };
 
@@ -36,6 +38,15 @@ export type RegularizationHolderShare = {
   days: number;
   amount: number;
 };
+
+/** Nom d'un titulaire du bail : fiche de l'historique, sinon titulaire enregistré sur le bail. */
+export function holderNameOf(
+  lease: Pick<RegularizationHolderInput["lease"], "tenantId" | "tenantHistories" | "tenant">,
+  tenantId: string,
+): string {
+  const fromHistory = (lease.tenantHistories ?? []).find((h) => h.tenantId === tenantId && h.tenant)?.tenant;
+  return nameOf(fromHistory ?? (tenantId === lease.tenantId ? lease.tenant : null));
+}
 
 function nameOf(t: HolderTenant | null | undefined): string {
   if (!t) return "Locataire";
@@ -68,7 +79,7 @@ export function regularizationHolderShares(reg: RegularizationHolderInput): Regu
   const split = splitAmountByHolders(reg.balance, holders.length > 0 ? holders : [{ tenantId: reg.lease.tenantId, start, end, days: 1 }]);
   return split.map((s) => ({
     tenantId: s.tenantId,
-    tenantName: nameOf((reg.lease.tenantHistories ?? []).find((h) => h.tenantId === s.tenantId)?.tenant),
+    tenantName: holderNameOf(reg.lease, s.tenantId),
     start: s.start,
     end: s.end,
     days: s.days,
