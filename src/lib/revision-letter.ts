@@ -69,6 +69,62 @@ export interface RevisionLetterData {
   lastFixationRentHT: number | null;
   /** Révision encore en attente de validation (le courrier vaut demande) */
   isProposal: boolean;
+  /**
+   * Révision triennale AVANT la demande formelle (décision « Formule sans date » du
+   * 16/12/2026) : courrier d'information, sans date d'effet chiffrée. La version remise par
+   * lettre recommandée ou par acte, qui vaut demande, garde le titre « Demande » et sa date.
+   */
+  triennialInformation?: boolean;
+  /**
+   * Habitation : révision validée dont l'effet est passé sans demande enregistrée
+   * (décision B « Nouvelle demande datée » du 17/12/2026). Le courrier vaut demande, datée
+   * du jour du courrier, et la révision prend effet à cette date (`effectiveDate` = jour du
+   * courrier) : aucune date passée ni régularisation annoncée (art. 17-1, I de la loi du
+   * 6 juillet 1989).
+   */
+  datedDemand?: boolean;
+  /**
+   * Triennale, version « Demande » produite à la date d'effet ou après, sans demande
+   * enregistrée : l'effet est la date de la demande, encore inconnue (relecture R14,
+   * art. L. 145-38 et R. 145-20 du Code de commerce) — jamais une date antérieure.
+   */
+  effectOnDemandDate?: boolean;
+}
+
+/** Titre et phrase d'effet du courrier triennal d'information (décision du 16/12/2026). */
+export const TRIENNIAL_INFORMATION_TITLE = "Information de révision triennale";
+export const TRIENNIAL_INFORMATION_EFFECT =
+  "Le nouveau loyer sera dû à compter de la demande formée par lettre recommandée avec demande d'avis de réception ou par acte extrajudiciaire (art. R. 145-20 du Code de commerce).";
+export const TRIENNIAL_INFORMATION_EFFECT_ROW = "À compter de la demande formelle";
+
+export const DATED_DEMAND_TITLE = "Demande de révision de votre loyer";
+
+/** Habitation, nouvelle demande datée (décision B du 17/12/2026) : effet à la date de la présente demande. */
+export function datedDemandEffectRow(effectiveDate: Date): string {
+  return `${fmtDateFr(effectiveDate)} (date de la présente demande)`;
+}
+export function datedDemandEffectSentence(effectiveDate: Date): string {
+  return `En application de l'article 17-1, I de la loi du 6 juillet 1989, la révision prend effet à compter de la présente demande, soit le ${fmtDateFr(effectiveDate)}. Le nouveau loyer sera repris sur les appels de loyer correspondants.`;
+}
+
+/** Triennale, demande produite à la date d'effet ou après (relecture R14). */
+export const TRIENNIAL_DEMAND_EFFECT_ROW =
+  "À compter de la date de la demande (date de l'acte ou de la réception de la lettre recommandée)";
+export const TRIENNIAL_DEMAND_EFFECT =
+  "Le loyer révisé sera dû à compter de la date de la demande (date de l'acte ou de la réception de la lettre recommandée), en application de l'article L. 145-38 du Code de commerce.";
+
+/** Ligne « Date d'effet » et phrase d'effet du courrier, selon sa situation (source unique PDF et courriel). */
+export function revisionLetterEffect(data: RevisionLetterData): { row: string; sentence: string } {
+  if (data.regime === "REVISION_TRIENNALE" && data.triennialInformation) {
+    return { row: TRIENNIAL_INFORMATION_EFFECT_ROW, sentence: TRIENNIAL_INFORMATION_EFFECT };
+  }
+  if (data.regime === "REVISION_TRIENNALE" && data.effectOnDemandDate) {
+    return { row: TRIENNIAL_DEMAND_EFFECT_ROW, sentence: TRIENNIAL_DEMAND_EFFECT };
+  }
+  if (data.regime === "LOI_1989" && data.datedDemand) {
+    return { row: datedDemandEffectRow(data.effectiveDate), sentence: datedDemandEffectSentence(data.effectiveDate) };
+  }
+  return { row: fmtDateFr(data.effectiveDate), sentence: revisionEffectSentence(data.effectiveDate, data.letterDate) };
 }
 
 export interface RevisionLetterContent {
@@ -197,9 +253,14 @@ export function revisionLegalBasis(regime: IndexationRegime, opts: { indexType: 
       return lines;
     }
     case "REVISION_TRIENNALE":
+      // Textes vérifiés sur Légifrance le 17/12/2026 (relecture R14) : L. 145-37 (révision à la
+      // demande de l'une ou l'autre partie, sous les réserves des art. L. 145-38 et L. 145-39) ;
+      // L. 145-38 (délai de trois ans, effet à la date de la demande, plafond de l'indice sauf
+      // modification matérielle des facteurs locaux de commercialité de plus de 10 %).
       return [
-        "Articles L. 145-37 et L. 145-38 du Code de commerce : la révision du loyer peut être demandée trois ans au moins après la date d'entrée en jouissance du locataire, du point de départ du bail renouvelé ou de la précédente révision.",
-        "La majoration ne peut excéder la variation de l'indice trimestriel (ILC ou ILAT) intervenue depuis la dernière fixation amiable ou judiciaire du loyer ; le loyer révisé prend effet à la date de la demande.",
+        "Article L. 145-37 du Code de commerce : le loyer peut être révisé à la demande de l'une ou de l'autre des parties, sous les réserves prévues aux articles L. 145-38 et L. 145-39.",
+        "Article L. 145-38 du Code de commerce : la demande ne peut être formée que trois ans au moins après la date d'entrée en jouissance du locataire ou après le point de départ du bail renouvelé, puis tous les trois ans à compter du jour où le nouveau prix est applicable ; la révision prend effet à compter de la date de la demande.",
+        "Sauf preuve d'une modification matérielle des facteurs locaux de commercialité ayant entraîné par elle-même une variation de plus de 10 % de la valeur locative, la majoration ou la diminution ne peut excéder la variation de l'indice trimestriel (ILC ou ILAT) intervenue depuis la dernière fixation amiable ou judiciaire du loyer (art. L. 145-38).",
       ];
     case "CONTRACTUEL":
     default:
@@ -212,13 +273,25 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
   const variationPct = data.previousRentHT > 0 ? ((data.newRentHT - data.previousRentHT) / data.previousRentHT) * 100 : 0;
   const l145_39Alert = isL145_39Exceeded(data.regime, data.newRentHT, data.lastFixationRentHT);
   const isTriennial = data.regime === "REVISION_TRIENNALE";
+  const isInformation = isTriennial && data.triennialInformation === true;
   const isFixed = data.indexType === "POURCENTAGE_FIXE";
+  const effect = revisionLetterEffect(data);
 
-  const title = isTriennial ? "Demande de révision triennale du loyer" : "Révision de votre loyer";
+  const title = isInformation
+    ? TRIENNIAL_INFORMATION_TITLE
+    : isTriennial
+      ? "Demande de révision triennale du loyer"
+      : data.regime === "LOI_1989" && data.datedDemand
+        ? DATED_DEMAND_TITLE
+        : "Révision de votre loyer";
   const subject = `${title} — ${data.propertyLabel}`;
 
-  const intro = isTriennial
+  const intro = isInformation
+    ? `Nous vous informons de la révision du loyer que nous entendons demander pour le local situé ${data.propertyLabel}, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : isTriennial
     ? `Par la présente, nous vous notifions notre demande de révision du loyer du bail portant sur le local situé ${data.propertyLabel}, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : data.regime === "LOI_1989" && data.datedDemand
+      ? `Par la présente, nous vous demandons la révision annuelle du loyer du logement situé ${data.propertyLabel}${data.scheduledDate ? `, prévue par votre bail à l'échéance du ${fmtDateFr(data.scheduledDate)}` : ""}, en application de votre bail et de l'article 17-1 de la loi du 6 juillet 1989.`
     : data.regime === "LOI_1989"
       ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous vous informons de la révision annuelle du loyer du logement situé ${data.propertyLabel}.`
       : `Conformément à la clause d'indexation de votre bail, nous vous informons de la révision du loyer du local situé ${data.propertyLabel}.`;
@@ -240,7 +313,7 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
   }
   if (data.scheduledDate) rows.push({ label: "Échéance contractuelle", value: fmtDateFr(data.scheduledDate) });
   rows.push(
-    { label: "Date d'effet", value: fmtDateFr(data.effectiveDate) },
+    { label: "Date d'effet", value: effect.row },
     { label: "Loyer actuel (HT)", value: fmtEuro(data.previousRentHT) },
     { label: "Nouveau loyer (HT)", value: fmtEuro(data.newRentHT), bold: true },
     {
@@ -249,7 +322,9 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
     },
   );
 
-  const deliveryNotice = isTriennial
+  const deliveryNotice = isInformation
+    ? "Ce courrier vous est adressé à titre d'information : il ne vaut pas demande de révision. La demande sera formée par lettre recommandée avec demande d'avis de réception ou par acte extrajudiciaire (art. R. 145-20 du Code de commerce)."
+    : isTriennial
     ? "La demande de révision triennale doit être notifiée par lettre recommandée avec demande d'avis de réception ou par acte de commissaire de justice (art. L. 145-37 et R. 145-20 du Code de commerce). Un envoi par simple courrier électronique ne vaut pas demande."
     : null;
 
@@ -259,7 +334,7 @@ export function buildRevisionLetterContent(data: RevisionLetterData): RevisionLe
     greeting: "Madame, Monsieur,",
     intro,
     rows,
-    effectSentence: revisionEffectSentence(data.effectiveDate, data.letterDate),
+    effectSentence: effect.sentence,
     legalBasis: revisionLegalBasis(data.regime, { indexType: data.indexType, l145_39Alert }),
     deliveryNotice,
     closing: "Nous vous prions d'agréer, Madame, Monsieur, l'expression de nos salutations distinguées.",

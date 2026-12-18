@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { EMAIL_PROOF_RESERVATION_SUBJECT } from "./email-delivery-proof-filters";
 import { buildRelatedEmailDeliveryProofWhere } from "./email-delivery-proof-related";
 
 describe("email delivery proof related query", () => {
@@ -13,6 +14,7 @@ describe("email delivery proof related query", () => {
       }),
     ).toEqual({
       societyId: "soc-1",
+      NOT: { subject: EMAIL_PROOF_RESERVATION_SUBJECT },
       id: { not: "proof-1" },
       OR: [{ invoiceId: "invoice-1" }, { entityType: "INVOICE", entityId: "invoice-1" }],
     });

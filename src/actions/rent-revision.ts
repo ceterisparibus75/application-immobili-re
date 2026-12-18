@@ -22,4 +22,7 @@ export {
   createManualRevision,
   markRevisionNotified,
   sendRevisionNotification,
+  resumeRevisionNotificationRecord,
+  fileRevisionLetter,
+  previewRevisionDatedDemand,
 } from "@/actions/rent-revision-mutations";

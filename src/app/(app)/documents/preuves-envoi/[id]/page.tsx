@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { notReservationProofWhere } from "@/lib/email-delivery-proof-filters";
 import { headers } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { ArrowLeft, Download, MailCheck } from "lucide-react";
@@ -11,6 +12,7 @@ import { buildRelatedEmailDeliveryProofWhere } from "@/lib/email-delivery-proof-
 import { payloadSha256FromEventPayload } from "@/lib/email-delivery-proof-integrity";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { EmailDeliveryProofStatusBadge } from "@/components/ui/status-badge";
+import { PROOF_TO_VERIFY_LABEL, PROOF_TO_VERIFY_MESSAGE, isProofToVerify } from "@/lib/email-delivery-proof-to-verify";
 
 const ENTITY_LABELS: Record<string, string> = {
   INVOICE: "Facture",
@@ -73,7 +75,7 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
 
   const { id } = await params;
   const proof = await prisma.emailDeliveryProof.findFirst({
-    where: { id, societyId },
+    where: { id, societyId, ...notReservationProofWhere },
     include: {
       sentBy: { select: { name: true, email: true } },
       society: { select: { name: true, email: true, siret: true } },
@@ -146,7 +148,11 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center gap-2">
             Synthèse
-            <EmailDeliveryProofStatusBadge status={proof.status} />
+            {isProofToVerify(proof) ? (
+                          <Badge variant="warning" title={PROOF_TO_VERIFY_MESSAGE}>{PROOF_TO_VERIFY_LABEL}</Badge>
+                        ) : (
+                          <EmailDeliveryProofStatusBadge status={proof.status} />
+                        )}
             <Badge variant="outline">{ENTITY_LABELS[proof.entityType] ?? proof.entityType}</Badge>
           </CardTitle>
         </CardHeader>
@@ -164,6 +170,11 @@ export default async function EmailDeliveryProofDetailPage({ params }: { params:
           <Field label="Taille pièce jointe" value={proof.attachmentSizeBytes ? `${proof.attachmentSizeBytes} octets` : null} />
           <Field label="Chemin archive" value={proof.attachmentStoragePath} />
           {proof.errorMessage && <Field label="Erreur" value={proof.errorMessage} />}
+          {isProofToVerify(proof) && (
+            <p className="rounded-md border border-warning-border bg-warning-soft/50 p-3 text-sm text-warning md:col-span-2 xl:col-span-3">
+              {PROOF_TO_VERIFY_MESSAGE}
+            </p>
+          )}
         </CardContent>
       </Card>
 

@@ -1,4 +1,5 @@
 import type { Prisma } from "@/generated/prisma/client";
+import { notReservationProofWhere } from "@/lib/email-delivery-proof-filters";
 
 type RelatedEmailDeliveryProofInput = {
   societyId: string;
@@ -30,6 +31,7 @@ export function buildRelatedEmailDeliveryProofWhere(
 
   return {
     societyId: input.societyId,
+    ...notReservationProofWhere,
     id: { not: input.currentProofId },
     OR: relatedClauses,
   };

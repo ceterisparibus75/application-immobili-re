@@ -142,6 +142,9 @@ export default async function BailDetailPage({
   // Signature électronique : envoi, vérification et récupération réservés au
   // rôle GESTIONNAIRE (mêmes droits que les actions serveur).
   const canManageSignatures = hasMinRole(access.role, "GESTIONNAIRE");
+  // Droit de modification (GESTIONNAIRE et plus), indépendant de l'état du bail : « Classer le
+  // courrier » d'une révision reste possible sur un bail résilié (relecture R21).
+  const canEditRevisions = hasMinRole(access.role, "GESTIONNAIRE");
 
   const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult, arrearsResult, exitSummary] = await Promise.all([
     getLeaseById(societyId, id),
@@ -277,6 +280,7 @@ export default async function BailDetailPage({
             canManageSignatures={canManageSignatures}
             lotId={lease.lot.id}
             isActive={isActive}
+            canEdit={canEditRevisions}
             tenantId={lease.tenant.id}
             primaryLotId={primaryLotId}
             currentRentHT={lease.currentRentHT}

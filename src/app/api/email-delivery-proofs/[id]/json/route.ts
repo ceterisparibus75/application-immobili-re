@@ -1,4 +1,5 @@
 import { createHash } from "crypto";
+import { notReservationProofWhere } from "@/lib/email-delivery-proof-filters";
 import { NextRequest, NextResponse } from "next/server";
 import { createAuditLog } from "@/lib/audit";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -36,7 +37,7 @@ export async function GET(_request: NextRequest, { params }: { params: Promise<{
 
     const { id } = await params;
     const proof = await prisma.emailDeliveryProof.findFirst({
-      where: { id, societyId: routeContext.societyId },
+      where: { id, societyId: routeContext.societyId, ...notReservationProofWhere },
       include: {
         society: { select: { name: true, email: true, siret: true } },
         sentBy: { select: { name: true, email: true } },

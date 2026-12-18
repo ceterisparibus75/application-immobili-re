@@ -658,7 +658,7 @@ describe("markRevisionNotified", () => {
     expect(r.success).toBe(true)
     expect(prismaMock.rentRevision.update).toHaveBeenCalledWith({
       where: { id: VALID_CUID },
-      data: { notifiedAt: new Date("2024-07-05") },
+      data: { notifiedAt: new Date("2024-07-05"), notificationProofId: null },
     })
   })
 
@@ -671,6 +671,11 @@ describe("markRevisionNotified", () => {
 })
 
 describe("sendRevisionNotification", () => {
+  beforeEach(() => {
+    // Décision A du 17/12/2026 : réservation par la preuve d'envoi.
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never)
+    prismaMock.emailDeliveryProof.create.mockResolvedValue({ id: "reservation-1" } as never)
+  })
   const withLease = (overrides: Record<string, unknown> = {}) => ({
     ...pendingRevision(overrides),
     baseQuarter: 1,
@@ -713,11 +718,12 @@ describe("sendRevisionNotification", () => {
         proofContext: expect.objectContaining({ societyId: SOCIETY_ID, entityType: "RentRevision" }),
       }),
     )
-    // Storage non configuré en test : pas de notificationFileUrl.
-    expect(prismaMock.rentRevision.update).toHaveBeenCalledWith({
-      where: { id: VALID_CUID },
+    // Storage non configuré en test : pas de notificationFileUrl. Écriture conditionnelle (R13).
+    expect(prismaMock.rentRevision.updateMany).toHaveBeenCalledWith({
+      where: { id: VALID_CUID, notifiedAt: null },
       data: { notifiedAt: expect.any(Date), notificationProofId: "proof-1" },
     })
+    expect(prismaMock.rentRevision.update).not.toHaveBeenCalled()
   })
 
   it("renvoi : ne décale pas la date de notification", async () => {
