@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { toCents } from "@/lib/money-cents";
+import { isInvoiceInBalance } from "@/lib/balance-invoice-scope";
 
 /**
  * Part d'un virement bancaire revenant à chaque locataire (règle du 17/12/2026,
@@ -19,6 +20,23 @@ import { toCents } from "@/lib/money-cents";
  * Une reprise créditrice (montant négatif) rattachée au virement consomme son
  * montant sur la transaction mais n'entre pas dans la part bancaire : le crédit
  * est déjà porté par la reprise elle-même (comptée au signe brut dans le solde).
+ *
+ * Rapprochement vers une pièce hors solde (quittance, facture annulée ou en
+ * brouillon, avoir d'une facture annulée — `balance-invoice-scope.ts`) :
+ * décision du 18/12/2026 « Les ignorer » (relecture R25, D2). Il n'entre dans la
+ * part d'AUCUN locataire (un virement de 400 € rapproché d'une facture et de sa
+ * quittance ne compte jamais 800 €), mais il continue d'occuper son montant sur
+ * le virement : il ne crée aucun reste non affecté, donc aucune affectation
+ * automatique au seul bénéficiaire. Le locataire de cette pièce reste compté
+ * comme bénéficiaire du virement, avec une part nulle (décision du 18/12/2026
+ * « B reste bénéficiaire ») : virement de 1 500 €, 300 € rapprochés d'une facture
+ * de A, 200 € d'une facture annulée de B, 1 000 € non rapprochés → A 300 €, B 0 €,
+ * les 1 000 € ne vont à personne. Plus largement (décision du 18/12/2026
+ * « Personne d'office ») : un virement qui porte au moins un rapprochement ignoré
+ * ne donne de reste d'office à personne, même à un seul bénéficiaire ; ses
+ * reprises et rapprochements comptés gardent leur montant. La somme ignorée est
+ * signalée à régulariser sur la fiche du locataire ; rien n'est supprimé ni
+ * réaffecté en base.
  */
 
 export type ShareTransaction = { id: string; amount: number };
@@ -26,6 +44,8 @@ export type ShareReconciliation = {
   transactionId: string;
   amount: number | null;
   tenantId: string | null | undefined;
+  /** Faux si le paiement rapproché appartient à une pièce hors solde (décision D2) : montant occupé, part de personne. */
+  counted?: boolean;
 };
 export type ShareAdjustment = {
   transactionId: string;
@@ -40,6 +60,12 @@ export type BankTransactionShare = {
   consumed: number;
   /** Part affectée explicitement à chaque locataire. */
   byTenant: Map<string, number>;
+  /**
+   * Vrai si le virement porte au moins un rapprochement ignoré (pièce hors solde) :
+   * son reste non affecté n'est alors attribué d'office à personne, même à un seul
+   * bénéficiaire (décision du 18/12/2026 « Personne d'office »).
+   */
+  hasIgnored?: boolean;
 };
 
 // Calcul en centimes entiers (règle unique des soldes, `money-cents.ts`) : chaque
@@ -51,16 +77,25 @@ export function computeBankTransactionShares(
   reconciliations: ShareReconciliation[],
   adjustments: ShareAdjustment[],
 ): Map<string, BankTransactionShare> {
-  const cents = new Map<string, { amount: number; consumed: number; byTenant: Map<string, number> }>();
+  const cents = new Map<string, { amount: number; consumed: number; byTenant: Map<string, number>; hasIgnored: boolean }>();
   for (const tx of transactions) {
     if (cents.has(tx.id)) continue;
-    cents.set(tx.id, { amount: Number(tx.amount), consumed: 0, byTenant: new Map() });
+    cents.set(tx.id, { amount: Number(tx.amount), consumed: 0, byTenant: new Map(), hasIgnored: false });
   }
   for (const r of reconciliations) {
     const share = cents.get(r.transactionId);
     if (!share) continue;
     const amount = toCents(Number(r.amount ?? 0));
     share.consumed += amount;
+    if (r.counted === false) {
+      // Pièce hors solde : occupe le virement, part de personne. Le locataire reste
+      // bénéficiaire du virement avec une part nulle (décision « B reste
+      // bénéficiaire ») : le retrait d'un rapprochement invalide ne rend jamais un
+      // autre locataire « seul bénéficiaire » du reste non affecté.
+      if (r.tenantId && !share.byTenant.has(r.tenantId)) share.byTenant.set(r.tenantId, 0);
+      share.hasIgnored = true;
+      continue;
+    }
     if (r.tenantId) share.byTenant.set(r.tenantId, (share.byTenant.get(r.tenantId) ?? 0) + amount);
   }
   for (const adj of adjustments) {
@@ -78,6 +113,7 @@ export function computeBankTransactionShares(
       amount: c.amount,
       consumed: c.consumed / 100,
       byTenant: new Map([...c.byTenant].map(([tenantId, value]) => [tenantId, value / 100])),
+      hasIgnored: c.hasIgnored,
     });
   }
   return shares;
@@ -92,7 +128,9 @@ export function unallocatedAmount(share: BankTransactionShare): number {
 export function tenantShareOfTransaction(share: BankTransactionShare, tenantId: string): number {
   if (share.amount <= 0) return 0;
   const allocated = toCents(share.byTenant.get(tenantId) ?? 0);
-  const soleBeneficiary = share.byTenant.size === 1 && share.byTenant.has(tenantId);
+  // Reste d'office au seul bénéficiaire, sauf si le virement porte un rapprochement
+  // ignoré (décision « Personne d'office ») : ce reste n'est alors attribué à personne.
+  const soleBeneficiary = !share.hasIgnored && share.byTenant.size === 1 && share.byTenant.has(tenantId);
   return (allocated + (soleBeneficiary ? toCents(unallocatedAmount(share)) : 0)) / 100;
 }
 
@@ -115,7 +153,13 @@ export async function loadBankTransactionShareInputs(
       select: {
         transactionId: true,
         amount: true,
-        payment: { select: { invoice: { select: { tenantId: true } } } },
+        payment: {
+          select: {
+            invoice: {
+              select: { tenantId: true, status: true, invoiceType: true, creditNoteFor: { select: { status: true } } },
+            },
+          },
+        },
       },
     }),
     client.tenantBalanceAdjustment.findMany({
@@ -128,6 +172,7 @@ export async function loadBankTransactionShareInputs(
       transactionId: r.transactionId,
       amount: r.amount,
       tenantId: r.payment?.invoice?.tenantId,
+      counted: r.payment?.invoice ? isInvoiceInBalance(r.payment.invoice) : true,
     })),
     adjustments: (adjustments ?? [])
       .filter((a): a is typeof a & { reconciledBankTransactionId: string } => Boolean(a.reconciledBankTransactionId))
