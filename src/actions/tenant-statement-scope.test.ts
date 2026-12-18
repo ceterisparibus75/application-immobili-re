@@ -27,7 +27,8 @@ type Inv = { id: string; tenantId: string; totalTTC: number; invoiceType: string
 type Pay = { id: string; invoiceId: string; amount: number; method: string; reference: string | null };
 type Tx = { id: string; amount: number; reference: string | null };
 type Recon = { transactionId: string; paymentId: string; amount: number };
-let db: { invoices: Inv[]; payments: Pay[]; tx: Tx[]; recon: Recon[] };
+type Adj = { id: string; tenantId: string; amount: number; reconciledBankTransactionId: string | null; isReconciled: boolean };
+let db: { invoices: Inv[]; payments: Pay[]; tx: Tx[]; recon: Recon[]; adj: Adj[] };
 
 function inList(value: unknown, cond: unknown): boolean {
   if (cond === undefined) return true;
@@ -59,7 +60,25 @@ function install() {
         creditNoteFor: null,
         payments: db.payments.filter((p) => p.invoiceId === i.id).map((p) => ({ ...p, paidAt: D })),
       }))) as never);
-  prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([] as never);
+  prismaMock.tenantBalanceAdjustment.findMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
+    db.adj
+      .filter((a) => ["tenantId", "reconciledBankTransactionId", "isReconciled"].every((k) => inList(a[k as keyof Adj], where[k])))
+      .map((a) => ({
+        ...a,
+        societyId: S,
+        label: "Reprise " + a.id,
+        dueDate: D,
+        notes: null,
+        reference: null,
+        periodLabel: null,
+        periodStart: null,
+        periodEnd: null,
+        balanceAfter: null,
+        source: "MANUAL",
+        importBatchId: null,
+        createdAt: D,
+        reconciledAt: a.isReconciled ? D : null,
+      }))) as never);
   prismaMock.bankTransaction.findMany.mockImplementation((async ({ where }: { where: { id: { in: string[] } } }) =>
     db.tx.filter((t) => where.id.in.includes(t.id)).map(txRow)) as never);
   prismaMock.bankReconciliation.findMany.mockImplementation((async ({ where }: { where: Record<string, unknown> }) => {
@@ -99,7 +118,7 @@ async function fourViews() {
   const iso = (d: Date) => d.toISOString();
   const pdf = summarizeStatement(buildStatementMovements(
     st.invoices.map((i) => ({ id: i.id, invoiceNumber: i.invoiceNumber, invoiceType: i.invoiceType, status: i.status, issueDate: iso(i.issueDate), dueDate: iso(i.dueDate), periodStart: null, periodEnd: null, totalTTC: i.totalTTC })),
-    [],
+    st.adjustments.map((a) => ({ id: a.id, label: a.label, amount: a.amount, dueDate: iso(a.dueDate), reference: a.reference, periodLabel: a.periodLabel, periodStart: null, periodEnd: null, notes: a.notes, balanceAfter: a.balanceAfter })),
     st.bankFlows.map((f) => ({ id: f.id, transactionDate: iso(f.transactionDate), label: f.label, reference: f.reference, transactionAmount: f.transactionAmount, invoiceNumbers: f.invoiceNumbers, adjustmentLabels: f.adjustmentLabels })),
     st.manualPayments.map((p) => ({ id: p.id, paidAt: iso(p.paidAt), amount: p.amount, method: p.method, reference: p.reference, invoiceNumber: p.invoiceNumber })),
   ));
@@ -108,7 +127,7 @@ async function fourViews() {
 
 describe("relevé et liste : pièces hors solde (décision « Le relevé suit la liste »)", () => {
   beforeEach(() => {
-    db = { invoices: [], payments: [], tx: [], recon: [] };
+    db = { invoices: [], payments: [], tx: [], recon: [], adj: [] };
     install();
   });
 
@@ -234,6 +253,43 @@ describe("relevé et liste : pièces hors solde (décision « Le relevé suit la
       [],
     ).get("x")!;
     expect(tenantShareOfTransaction(share, "A")).toBe(1500);
+  });
+
+  it("« Personne d'office » : virement de 400 € — 200 € ignorés (facture annulée de A), reprise −100 € de A, 100 € restants à personne", async () => {
+    db.tx.push({ id: "x400", amount: 400, reference: null });
+    invoice(1000, "ENVOYEE");
+    const cancelled = invoice(200, "ANNULEE");
+    payment(cancelled, 200, "Virement", null, "x400");
+    db.adj.push({ id: "r1", tenantId: T, amount: -100, reconciledBankTransactionId: "x400", isReconciled: true });
+    const { views, st } = await fourViews();
+    // 1 000 − 100 (reprise) ; ni les 200 € ignorés, ni les 100 € restants.
+    expect(views).toEqual([900, 900, 900, 900]);
+    expect(st.bankFlows).toHaveLength(0);
+    expect(st.excludedPayments.map((p) => [p.amount, p.reason, p.bankTransaction?.amount])).toEqual([[200, "ANNULEE", 400]]);
+    // Les 100 € restants sont un reste non affecté, attribué à personne.
+    expect(st.bankOverpayments.map((o) => o.unallocated)).toEqual([100]);
+    // Après retrait de la reprise : le virement ne touche plus le solde de A.
+    db.adj = [];
+    expect((await fourViews()).views).toEqual([1000, 1000, 1000, 1000]);
+  });
+
+  it("témoin sans pièce ignorée : le seul bénéficiaire garde le reste (règle inchangée)", async () => {
+    db.tx.push({ id: "x400", amount: 400, reference: null });
+    invoice(1000, "ENVOYEE");
+    db.adj.push({ id: "r1", tenantId: T, amount: -100, reconciledBankTransactionId: "x400", isReconciled: true });
+    const { views } = await fourViews();
+    // 1 000 − 100 (reprise) − 300 (reste du virement au seul bénéficiaire).
+    expect(views).toEqual([600, 600, 600, 600]);
+  });
+
+  it("part d'un virement avec un rapprochement ignoré : pas de reste d'office, montants comptés gardés", () => {
+    const share = computeBankTransactionShares(
+      [{ id: "x", amount: 400 }],
+      [{ transactionId: "x", amount: 200, tenantId: "A", counted: false }],
+      [{ transactionId: "x", tenantId: "A", amount: 50 }],
+    ).get("x")!;
+    // Reprise débitrice de 50 € gardée ; 150 € restants à personne.
+    expect([share.hasIgnored, tenantShareOfTransaction(share, "A")]).toEqual([true, 50]);
   });
 
   it("écho d'un virement sortant : l'encadré nomme le virement qui l'écarte, absent des virements du compte", async () => {
