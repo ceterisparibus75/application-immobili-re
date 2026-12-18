@@ -116,6 +116,16 @@ export function reportPaymentGroupKey(payment: GroupablePayment): string | null 
 }
 
 /** Somme des règlements égale au virement, au centime près (en centimes entiers). */
+/**
+ * Montants égaux à un centime près, comparés en centimes entiers (jamais en
+ * flottants : 1000,01 − 1000,00 dépasse 0,01 en virgule flottante). Tolérance
+ * des rapprochements « à 0,01 € près », dont le virement d'une agence à un
+ * centime du net attendu ajusté par l'arrondi d'un compte rendu.
+ */
+export function withinOneCent(a: number, b: number): boolean {
+  return Math.abs(toCents(a) - toCents(b)) <= 1;
+}
+
 export function sumMatchesAmount(payments: Array<{ amount: number }>, amount: number): boolean {
   const sum = payments.reduce((s, p) => s + toCents(p.amount), 0);
   return Math.abs(sum - toCents(amount)) <= 1;

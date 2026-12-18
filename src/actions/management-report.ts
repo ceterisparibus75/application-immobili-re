@@ -228,14 +228,20 @@ async function createReportInvoice(
 
   const rounded = reportInvoiceLines(share, vatRate, `${lotNumber} - ${periodLabel}${partLabel}`);
   const { totalHT, totalVAT, totalTTC } = rounded.totals;
-  // Arrondis de la répartition : TTC de la part (arrondi par ligne) et net +
-  // honoraires peuvent différer d'un centime. Les honoraires TTC absorbent ce
-  // centime pour que le virement solde exactement le 467 ; au-delà, l'écart
-  // est réel (annoncé avant confirmation) et reste au 467.
+  // Arrondis (répartition, TVA par ligne) : TTC de la facture et net +
+  // honoraires du relevé peuvent différer d'un centime. Décision de
+  // l'utilisateur « Sur le net » : le net attendu absorbe ce centime, les
+  // honoraires et leur TVA restent ceux du relevé de l'agence ; le 467 revient
+  // à zéro (le rapprochement du virement réel, à un centime du net, est toléré
+  // et le centime passe en écart d'arrondi, `createBankJournalEntryForTransaction`).
+  // Au-delà d'un centime, l'écart est réel (annoncé avant confirmation) et
+  // reste au 467.
   const roundingGap = toCents(totalTTC) - toCents(share.netTransfer) - toCents(share.feeAmountTTC);
-  const feeAmountTTC = share.netTransfer > 0 && Math.abs(roundingGap) === 1
-    ? (toCents(share.feeAmountTTC) + roundingGap) / 100
-    : share.feeAmountTTC;
+  const adjustedNetCents = toCents(share.netTransfer) + roundingGap;
+  const netTransfer = share.netTransfer > 0 && Math.abs(roundingGap) === 1 && adjustedNetCents > 0
+    ? adjustedNetCents / 100
+    : share.netTransfer;
+  const feeAmountTTC = share.feeAmountTTC;
 
   const issuedAt = new Date();
   const invoiceNumber = await getNextInvoiceNumber(societyId, tx);
@@ -262,7 +268,7 @@ async function createReportInvoice(
       managementFeeHT: share.feeAmountHT,
       managementFeeVAT: round2(feeAmountTTC - share.feeAmountHT),
       managementFeeTTC: feeAmountTTC,
-      expectedNetAmount: share.netTransfer,
+      expectedNetAmount: netTransfer,
       lines: { create: rounded.lines },
     },
   });
@@ -274,11 +280,11 @@ async function createReportInvoice(
   const paidAt = documentDate;
   const reference = `${REPORT_PAYMENT_REFERENCE_PREFIX}${periodLabel}`;
   let paymentId: string | null = null;
-  if (share.netTransfer > 0) {
+  if (netTransfer > 0) {
     const payment = await tx.payment.create({
       data: {
         invoiceId: invoice.id,
-        amount: share.netTransfer,
+        amount: netTransfer,
         paidAt,
         method: "Virement agence",
         reference,
@@ -287,7 +293,7 @@ async function createReportInvoice(
     paymentId = payment.id;
   }
   let agencyPaymentId: string | null = null;
-  const retained = agencyRetainedAmount(totalTTC, share.netTransfer);
+  const retained = agencyRetainedAmount(totalTTC, netTransfer);
   if (retained > 0) {
     const agencyPayment = await tx.payment.create({
       data: {
@@ -308,7 +314,7 @@ async function createReportInvoice(
   await createCustomerInvoiceJournalEntry(tx, societyId, invoice.id, { entryDate: documentDate });
   await createAgencyCollectionJournalEntry(tx, societyId, invoice.id, {
     entryDate: documentDate,
-    netTransfer: share.netTransfer,
+    netTransfer,
     feeAmountTTC,
   });
   return { invoiceId: invoice.id, paymentId, agencyPaymentId };

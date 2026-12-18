@@ -198,6 +198,57 @@ describe("Compte rendu confirmé : le virement de l'agence solde le compte 467 d
   });
 });
 
+describe("Net d'un compte rendu ajusté d'un centime par l'arrondi", () => {
+  // Relevé 1 000,00 / 855,99 / 144,00 : net attendu 856,00, virement réel 855,99.
+  beforeEach(() => {
+    payments = { cpaynet0001: reportPayment("cpaynet0001", "cinvN", 856, 144, { paidAt: new Date("2025-01-01"), reference: "CRG janvier 2025" }) };
+    prismaMock.bankTransaction.findMany.mockResolvedValue([transaction({ amount: 855.99, reference: null })] as never);
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(transaction({ amount: 855.99, reference: null }) as never);
+    prismaMock.journalEntry.findMany.mockImplementation((async ({ where }: any) =>
+      where.reference.in.map((reference: string) => ({ reference }))) as any);
+  });
+  const bankLines = () => (prismaMock.journalEntry.create.mock.calls[0]![0] as any).data.lines.create
+    .map((l: any) => [l.accountId.replace(/^account-/, "").replace(/^512.*/, "512"), l.debit, l.credit]);
+
+  it("rapprochement automatique toléré à un centime ; 467 soldé du net ajusté + honoraires, centime manquant en 658", async () => {
+    const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
+    expect(r.success, r.error).toBe(true);
+    expect(r.data?.matched).toBe(1);
+    expect(reconciliations.map((x) => x.amount)).toEqual([856]);
+    expect(bankLines()).toEqual([
+      ["512", 855.99, 0],
+      ["622", 144, 0],
+      ["658", 0.01, 0],
+      ["467100", 0, 1000],
+    ]);
+  });
+
+  it("rapprochement manuel toléré à un centime, pas au-delà", async () => {
+    prismaMock.payment.findFirst.mockResolvedValue(payments.cpaynet0001 as never);
+    const ok = await manualReconcile(SOCIETY_ID, { transactionId: TX_ID, paymentId: "cpaynet0001" });
+    expect(ok.success, ok.error).toBe(true);
+    expect(bankLines()).toContainEqual(["467100", 0, 1000]);
+
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(transaction({ amount: 855.98, reference: null }) as never);
+    const ko = await manualReconcile(SOCIETY_ID, { transactionId: TX_ID, paymentId: "cpaynet0001" });
+    expect(ko.success).toBe(false);
+    expect(ko.error).toMatch(/ne correspond pas/);
+  });
+
+  it("virement d'un centime en trop : le centime passe au 758", async () => {
+    prismaMock.bankTransaction.findMany.mockResolvedValue([transaction({ amount: 856.01, reference: null })] as never);
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(transaction({ amount: 856.01, reference: null }) as never);
+    const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
+    expect(r.success, r.error).toBe(true);
+    expect(bankLines()).toEqual([
+      ["512", 856.01, 0],
+      ["622", 144, 0],
+      ["758", 0, 0.01],
+      ["467100", 0, 1000],
+    ]);
+  });
+});
+
 describe("Rapprochement manuel de plusieurs règlements avec un seul virement", () => {
   beforeEach(() => {
     // Un virement de l'agence pour deux baux différents (aucun groupe automatique).
