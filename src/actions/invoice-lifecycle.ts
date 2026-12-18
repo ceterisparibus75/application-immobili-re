@@ -31,7 +31,6 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import {
-  createAgencyShareJournalEntry,
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
   InvoiceJournalEntryError,
@@ -113,11 +112,11 @@ export async function recordPayment(
           data: { status: newStatus },
         });
         // Facture en gestion de tiers soldée par le net saisi à la main : part
-        // gardée par l'agence enregistrée (règlement agence) et passée en
-        // honoraires contre le 411, le net ayant sa propre écriture 512 / 411.
+        // gardée par l'agence enregistrée (règlement agence) avec son écriture
+        // d'honoraires contre le 411 (`settleAgencyShare`), le net ayant sa
+        // propre écriture 512 / 411.
         if (newStatus === "PAYE" && invoice.isThirdPartyManaged) {
-          const agencyPaymentId = await settleAgencyShare(tx, societyId, parsed.data.invoiceId, paidAt);
-          if (agencyPaymentId) await createAgencyShareJournalEntry(tx, societyId, agencyPaymentId);
+          await settleAgencyShare(tx, societyId, parsed.data.invoiceId, paidAt);
         }
         return { paymentId: payment.id, newStatus, previousStatus: invoice.status, tenantId: invoice.tenantId, invoiceType: invoice.invoiceType };
       });

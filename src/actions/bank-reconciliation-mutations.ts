@@ -53,6 +53,7 @@ import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 import { BANK_PAYMENT_WHERE, reportPaymentGroupsMatching, sumMatchesAmount, toCents, withinOneCent } from "@/lib/agency-payment";
 import { settleAgencyShare } from "@/lib/agency-settlement";
+import { legacyBankEntryWithFees } from "@/lib/accounting-automation";
 
 // Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
 // une facture en brouillon ou annulée, ni sur un avoir ou une quittance (ce ne
@@ -694,12 +695,31 @@ export async function unreconcile(
             ? invoice.expectedNetAmount
             : invoice.totalTTC) - invoiceCreditedAmount(invoice);
         if (invoice.isThirdPartyManaged && paid < target - 0.01 && (remaining ?? []).some((p) => p.collectedByAgency)) {
-          // Son écriture d'honoraires (`payment:<id>`, saisie manuelle du
-          // reste) part avec lui, dans la même transaction.
+          const agencyIds = (remaining ?? []).filter((p) => p.collectedByAgency).map((p) => p.id);
+          // Compatibilité (« Honoraires à la fin ») : règlement agence sans
+          // écriture d'honoraires parce que l'écriture de banque d'un AUTRE
+          // virement les porte (ancienne règle). Retirer la part de l'agence
+          // laisserait ces honoraires au 411 : refus, ce virement-là s'annule
+          // d'abord (ses honoraires partent avec son écriture).
+          const agencyEntries = await tx.journalEntry.count({
+            where: { societyId, reference: { in: agencyIds.map((id) => `payment:${id}`) } },
+          });
+          if (!agencyEntries) {
+            const legacy = await legacyBankEntryWithFees(tx, societyId, invoice.id, {
+              excludeBankTransactionId: reconciliation.transactionId,
+            });
+            if (legacy) {
+              throw new PaymentConflictError(
+                `Annulation impossible : les honoraires de cette facture sont portés par l'écriture du virement du ${legacy.transactionDate.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}. Annulez d'abord le rapprochement de ce virement, puis recommencez.`,
+              );
+            }
+          }
+          // Son écriture d'honoraires (`payment:<id>`, créée avec elle quand la
+          // facture a été soldée) part avec elle, dans la même transaction.
           await deleteAgencyShareEntries(
             tx,
             societyId,
-            (remaining ?? []).filter((p) => p.collectedByAgency).map((p) => p.id),
+            agencyIds,
             // Écriture de banque verrouillée dans le même appel (exercices,
             // écritures, puis lignes), avant d'être supprimée plus bas.
             locked.journalEntryId && !linkedIsOwnPaymentEntry ? [locked.journalEntryId] : [],

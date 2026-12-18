@@ -5,10 +5,11 @@
 // manuelle `recordPayment`). Règle : `src/lib/agency-payment.ts`.
 
 import type { Prisma } from "@/generated/prisma/client";
+import { createAgencyShareJournalEntry } from "@/lib/accounting-automation";
 import { AGENCY_PAYMENT_METHOD, agencyRetainedAmount, toCents } from "@/lib/agency-payment";
 import { lockInvoices } from "@/lib/payment-locks";
 
-type SettlementClient = Pick<Prisma.TransactionClient, "invoice" | "payment" | "$queryRaw">;
+type SettlementClient = Prisma.TransactionClient;
 
 /**
  * Facture en gestion de tiers dont les règlements du net (hors règlement
@@ -16,7 +17,12 @@ type SettlementClient = Pick<Prisma.TransactionClient, "invoice" | "payment" | "
  * fois, le règlement agence de la part gardée (TTC − avoirs − net reçu).
  * Idempotent : rien si la facture n'est pas en gestion de tiers, n'a pas de
  * net attendu, n'est pas soldée par le net ou porte déjà un règlement agence.
- * Renvoie l'identifiant du règlement créé, ou null.
+ * Avec le règlement agence, et dans la même transaction, l'écriture des
+ * honoraires (622, 44566 si la TVA est récupérable, contre 411 :
+ * `createAgencyShareJournalEntry`) — décision « Honoraires à la fin » : les
+ * honoraires sont passés une seule fois, quand la facture est soldée, jamais
+ * par les écritures de banque. Lève NoOpenFiscalYearError sans exercice ouvert
+ * à la date du règlement. Renvoie l'identifiant du règlement créé, ou null.
  */
 export async function settleAgencyShare(
   tx: SettlementClient,
@@ -65,5 +71,6 @@ export async function settleAgencyShare(
     },
     select: { id: true },
   });
+  await createAgencyShareJournalEntry(tx, societyId, created.id);
   return created.id;
 }
