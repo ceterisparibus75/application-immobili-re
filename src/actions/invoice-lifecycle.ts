@@ -31,10 +31,12 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import {
+  createAgencyShareJournalEntry,
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
   InvoiceJournalEntryError,
 } from "@/lib/accounting-automation";
+import { settleAgencyShare } from "@/lib/agency-settlement";
 import { JournalBalanceError } from "@/lib/journal-balance";
 import {
   ClosedFiscalYearError,
@@ -110,6 +112,13 @@ export async function recordPayment(
           where: { id: parsed.data.invoiceId },
           data: { status: newStatus },
         });
+        // Facture en gestion de tiers soldée par le net saisi à la main : part
+        // gardée par l'agence enregistrée (règlement agence) et passée en
+        // honoraires contre le 411, le net ayant sa propre écriture 512 / 411.
+        if (newStatus === "PAYE" && invoice.isThirdPartyManaged) {
+          const agencyPaymentId = await settleAgencyShare(tx, societyId, parsed.data.invoiceId, paidAt);
+          if (agencyPaymentId) await createAgencyShareJournalEntry(tx, societyId, agencyPaymentId);
+        }
         return { paymentId: payment.id, newStatus, previousStatus: invoice.status, tenantId: invoice.tenantId, invoiceType: invoice.invoiceType };
       });
     } catch (error) {

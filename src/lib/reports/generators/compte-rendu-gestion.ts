@@ -6,7 +6,7 @@ import {
 import { invoiceOutstanding, invoiceRecovery } from "@/lib/invoice-outstanding";
 import { calendarYearDateRange, parisMidnight } from "@/lib/accounting-dates";
 import { prisma } from "@/lib/prisma";
-import { splitCollectedAmounts } from "@/lib/agency-payment";
+import { agencyDueAmount, splitCollectedAmounts, toCents } from "@/lib/agency-payment";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
 import { CW } from "../constants";
 import { initPdf, drawCoverPage, pdfCur, contentStartY, minY } from "../pdf-core";
@@ -70,6 +70,8 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
         invoice: {
           select: {
             buildingId: true,
+            // Net attendu négatif : somme due à l'agence, déduite du résultat.
+            expectedNetAmount: true,
             tenantId: true,
             tenant: true,
             lease: { select: { lot: { select: { buildingId: true, number: true } } } },
@@ -114,6 +116,7 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
   // part du viré : les honoraires de l'agence, absents de la table des charges,
   // ne le surévaluent pas.
   const { owner: paidToOwner, agency: paidByAgency } = splitCollectedAmounts(payments);
+  const dueToAgency = agencyDueAmount(payments);
   const adjustmentBalance = balanceAdjustments.reduce((s, adjustment) => s + adjustment.amount, 0);
   const pend = invoices.reduce((s, i) => s + outstandingAsOf(i), 0) + adjustmentBalance;
   const totalInv = invoices.reduce((s, i) => s + i.totalTTC, 0);
@@ -146,9 +149,16 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, `Loyers encaissés en ${year}`, pdfCur(paid), GREEN);
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "dont viré au propriétaire", pdfCur(paidToOwner));
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "dont encaissé par l'agence", pdfCur(paidByAgency));
+  if (dueToAgency > 0) {
+    y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Dû à l'agence (virement net négatif)", pdfCur(dueToAgency), CORAL);
+  }
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, `En attente / retard au 31/12/${year}`, pdfCur(pend), pend > 0 ? CORAL : undefined);
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Total des charges", pdfCur(tchg));
-  y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Résultat net (viré au propriétaire - charges)", pdfCur(paidToOwner - tchg));
+  y = drawKpiRow(
+    p, ctx.bold, ctx.reg, y,
+    "Résultat net (viré au propriétaire - dû à l'agence - charges)",
+    pdfCur((toCents(paidToOwner) - toCents(dueToAgency) - toCents(tchg)) / 100),
+  );
   const recov = recovery.rate === null ? "N/A" : (recovery.rate * 100).toFixed(1) + "%";
   y = drawKpiRow(p, ctx.bold, ctx.reg, y, "Taux de recouvrement (net des avoirs)", recov);
   y -= 16;

@@ -680,10 +680,27 @@ describe("generateCompteRenduGestion", () => {
       expect(kpi("dont viré au propriétaire")).toBe("1056.00 EUR");
       expect(kpi("dont encaissé par l'agence")).toBe("144.00 EUR");
       // Sans charge : le résultat ne compte pas les 144 € gardés par l'agence.
-      expect(kpi("Résultat net (viré au propriétaire - charges)")).toBe("1056.00 EUR");
+      expect(kpi("Résultat net (viré au propriétaire - dû à l'agence - charges)")).toBe("1056.00 EUR");
       expect(buildingRow()).toEqual(["Immeuble A", "1", "1200.00 EUR", "1056.00 EUR", "144.00 EUR", "0.00 EUR", "0.00 EUR"]);
       const headers = calls(helperMocks.drawTableHeader).map((call) => call[3] as string[]);
       expect(headers).toContainEqual(["Immeuble", "Lots", "Facturé", "Viré au propriétaire", "Encaissé par l'agence", "Charges", "En attente"]);
+    });
+
+    it("virement net négatif : la somme due à l'agence est affichée et déduite du résultat net", async () => {
+      await setup(
+        2026,
+        [{ tenantId: "tenant-1", totalTTC: 1200, status: "PAYE", tenant, lease, payments: [
+          { amount: 1200, paidAt: new Date("2026-02-10T09:00:00.000Z") },
+        ] }],
+        [],
+        [
+          { amount: 1200, collectedByAgency: true, invoice: { tenantId: "tenant-1", tenant, buildingId: null, lease, expectedNetAmount: -50 } },
+        ],
+      );
+      expect(kpi("dont viré au propriétaire")).toBe("0.00 EUR");
+      expect(kpi("dont encaissé par l'agence")).toBe("1200.00 EUR");
+      expect(kpi("Dû à l'agence (virement net négatif)")).toBe("50.00 EUR");
+      expect(kpi("Résultat net (viré au propriétaire - dû à l'agence - charges)")).toBe("-50.00 EUR");
     });
   });
 });

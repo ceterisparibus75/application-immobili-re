@@ -237,6 +237,19 @@ describe("A574 — titulaire et lot de la période", () => {
     expect(agencyPayments().map((x: any) => x.amount)).toEqual([69.68, 74.32]);
   });
 
+  it("net + honoraires à un centime du TTC (arrondi) : les honoraires absorbent le centime, rien ne reste au compte de l'agence", async () => {
+    report = makeReport({ netTransfer: 1055.99 });
+    const result = await confirm();
+    expect(result.success, result.error).toBe(true);
+    const inv: any = db.invoice.create.mock.calls[0][0].data;
+    expect(inv.totalTTC).toBe(1200);
+    expect(inv.managementFeeTTC).toBe(144.01);
+    expect(inv.managementFeeVAT).toBe(24.01);
+    // Virement (net) + honoraires = TTC encaissé par l'agence : le 467 est soldé.
+    expect(Math.round((inv.expectedNetAmount + inv.managementFeeTTC) * 100)).toBe(Math.round(inv.totalTTC * 100));
+    expect(agencyPayments().map((x: any) => x.amount)).toEqual([144.01]);
+  });
+
   it("titulaire qui revient (A, B puis A) : trois factures, chacune avec sa période exacte", async () => {
     report.lease = makeLease({
       tenantId: "monsieurA",
@@ -358,19 +371,32 @@ describe("Écritures d'un compte rendu confirmé", () => {
     ]);
   });
 
-  it("facture, règlements et écritures datés du début de la période du compte rendu, pas du jour de la confirmation", async () => {
-    mockAccounting();
-    const result = await confirm();
-    expect(result.success, result.error).toBe(true);
-    const start = new Date("2025-01-01");
-    const inv: any = db.invoice.create.mock.calls[0][0].data;
-    expect([inv.issueDate, inv.dueDate]).toEqual([start, start]);
-    expect(createdPayments().map((p: any) => p.paidAt)).toEqual([start, start]);
-    expect(db.journalEntry.create.mock.calls.map((c: any) => c[0].data.entryDate)).toEqual([start, start]);
-    // Exercice cherché à cette date.
-    const where = (db.fiscalYear.findFirst.mock.calls[0]![0] as any).where;
-    expect(where.startDate.lt.getTime()).toBeGreaterThan(start.getTime());
-    expect(where.endDate.gte.getTime()).toBeLessThanOrEqual(start.getTime());
+  it("compte rendu de janvier 2025 confirmé le 18/12/2026 : facture du jour, numéro suivant de la série courante, période indiquée, règlements et écritures en janvier 2025", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    vi.setSystemTime(new Date("2026-12-18T10:00:00Z"));
+    try {
+      mockAccounting();
+      counter = 7; // dernière facture de la série : FAC-2026-0007
+      const result = await confirm();
+      expect(result.success, result.error).toBe(true);
+      const today = new Date("2026-12-18T10:00:00Z");
+      const start = new Date("2025-01-01");
+      const inv: any = db.invoice.create.mock.calls[0][0].data;
+      // Date d'émission et numéro : jour de la confirmation, série 2026 continue.
+      expect([inv.issueDate, inv.dueDate]).toEqual([today, today]);
+      expect(inv.invoiceNumber).toBe("FAC-2026-0008");
+      // Date de l'opération : la période du compte rendu.
+      expect([inv.periodStart, inv.periodEnd]).toEqual([start, new Date("2025-01-31")]);
+      // Règlements (net et agence) et écritures au début de la période.
+      expect(createdPayments().map((p: any) => p.paidAt)).toEqual([start, start]);
+      expect(db.journalEntry.create.mock.calls.map((c: any) => c[0].data.entryDate)).toEqual([start, start]);
+      // Exercice cherché à cette date, pas à celle de la facture.
+      const where = (db.fiscalYear.findFirst.mock.calls[0]![0] as any).where;
+      expect(where.startDate.lt.getTime()).toBeGreaterThan(start.getTime());
+      expect(where.endDate.gte.getTime()).toBeLessThanOrEqual(start.getTime());
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("aucun exercice ne couvre le début de la période : refus qui nomme l'exercice et la date, rien n'est émis", async () => {
@@ -390,6 +416,8 @@ describe("Écritures d'un compte rendu confirmé", () => {
     expect(result.error).toMatch(/l'exercice 2025 \(du 01\/01\/2025 au 31\/12\/2025\), qui couvre le 01\/01\/2025, début de la période du compte rendu, est clôturé/);
     expect(report.isReconciled).toBe(false);
     expect(db.invoice.create).not.toHaveBeenCalled();
+    // Aucun numéro consommé : la série n'a pas été appelée.
+    expect(counter).toBe(0);
   });
 });
 

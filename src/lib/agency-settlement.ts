@@ -2,7 +2,7 @@
 // de tiers soldée par le net de l'agence — module serveur interne, appelé
 // dans la transaction qui enregistre le règlement du net (relevé de gestion,
 // rapprochement d'une facture, ventilation, passe automatique, saisie
-// manuelle). Règle : `src/lib/agency-payment.ts`.
+// manuelle `recordPayment`). Règle : `src/lib/agency-payment.ts`.
 
 import type { Prisma } from "@/generated/prisma/client";
 import { AGENCY_PAYMENT_METHOD, agencyRetainedAmount, toCents } from "@/lib/agency-payment";
@@ -44,11 +44,13 @@ export async function settleAgencyShare(
   const payments = invoice.payments ?? [];
   if (payments.some((p) => p.collectedByAgency)) return null;
   const netCents = payments.reduce((s, p) => s + toCents(p.amount ?? 0), 0);
-  if (netCents < toCents(invoice.expectedNetAmount) - 1) return null;
   const creditedCents = (invoice.creditNotes ?? []).reduce(
     (s, cn) => s + (cn.totalTTC < 0 ? -toCents(cn.totalTTC) : 0),
     0,
   );
+  // Objectif du net déduit des avoirs émis, comme le statut de la facture
+  // (`invoiceOutstanding`, objectif bailleur) : facture soldée par le net.
+  if (netCents < toCents(invoice.expectedNetAmount) - creditedCents - 1) return null;
   const amount = agencyRetainedAmount((toCents(invoice.totalTTC) - creditedCents) / 100, netCents / 100);
   if (amount <= 0) return null;
   const reference = payments.find((p) => p.reference)?.reference ?? null;

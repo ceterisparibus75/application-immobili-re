@@ -49,6 +49,16 @@ describe("settleAgencyShare", () => {
     expect((prismaMock.payment.create.mock.calls[0]![0] as { data: { amount: number } }).data.amount).toBe(44);
   });
 
+  it("avoir émis et net réduit d'autant : la facture est soldée par le net, la part gardée est créée", async () => {
+    // TTC 1200, avoir 100, net attendu 1056 − 100 = 956 reçu : part gardée 1100 − 956 = 144.
+    prismaMock.invoice.findFirst.mockResolvedValue(invoice({
+      creditNotes: [{ totalTTC: -100 }],
+      payments: [{ amount: 956, collectedByAgency: false, reference: null }],
+    }) as never);
+    expect(await settleAgencyShare(prismaMock as never, SOCIETY_ID, INVOICE_ID, PAID_AT)).toBe("cpayagence");
+    expect((prismaMock.payment.create.mock.calls[0]![0] as { data: { amount: number } }).data.amount).toBe(144);
+  });
+
   it("idempotent : rien si un règlement agence existe, si le net n'est pas atteint ou hors gestion de tiers", async () => {
     for (const inv of [
       invoice({ payments: [{ amount: 1056, collectedByAgency: false, reference: null }, { amount: 144, collectedByAgency: true, reference: null }] }),

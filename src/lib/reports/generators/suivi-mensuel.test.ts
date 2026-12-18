@@ -523,4 +523,26 @@ describe("generateSuiviMensuel", () => {
     expect(net?.[1]).toBe("956.00 EUR");
     expect(net?.[13]).toBe("956.00 EUR");
   });
+
+  it("virement net négatif : la somme due à l'agence est affichée et déduite du résultat net", async () => {
+    prismaMock.building.findMany.mockResolvedValue([{ id: "building-1", name: "Immeuble Agence" }] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { issueDate: new Date("2026-01-05T00:00:00.000Z"), totalTTC: 1200, status: "PAYE", lease: { lot: { buildingId: "building-1" } } },
+    ] as never);
+    // Agence : 1 200 de loyer gardés, 1 250 de dépenses → virement de − 50, dû à l'agence.
+    prismaMock.payment.findMany.mockResolvedValue([
+      { paidAt: new Date("2026-01-20T00:00:00.000Z"), amount: 1200, collectedByAgency: true, invoice: { expectedNetAmount: -50, lease: { lot: { buildingId: "building-1" } } } },
+    ] as never);
+    prismaMock.charge.findMany.mockResolvedValue([] as never);
+
+    await generateSuiviMensuel({ societyId: "society-1", type: "SUIVI_MENSUEL", year: 2026 });
+
+    const rows = (helperMocks.drawTableRow.mock.calls as unknown as unknown[][]).map((call) => call[3] as string[]);
+    const due = rows.find((r) => r[0] === "Dû à l'agence (virement négatif)");
+    expect(due?.[1]).toBe("50.00 EUR");
+    expect(due?.[13]).toBe("50.00 EUR");
+    const net = (helperMocks.drawTotalsRow.mock.calls as unknown as unknown[][]).map((call) => call[3] as string[]).find((r) => r[0] === "Résultat net");
+    expect(net?.[1]).toBe("-50.00 EUR");
+    expect(net?.[13]).toBe("-50.00 EUR");
+  });
 });

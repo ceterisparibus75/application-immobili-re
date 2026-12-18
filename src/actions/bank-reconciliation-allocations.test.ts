@@ -70,7 +70,10 @@ function mockTxScope() {
       update: vi.fn().mockResolvedValue({}),
       findMany: vi.fn().mockImplementation((args) => prismaMock.invoice.findMany(args)),
     },
-    accountingAccount: { upsert: vi.fn().mockImplementation(async (args) => ({ id: `acc-${args.create.code}` })) },
+    accountingAccount: {
+      findFirst: vi.fn().mockResolvedValue(null),
+      upsert: vi.fn().mockImplementation(async (args) => ({ id: `acc-${args.create.code}` })),
+    },
     journalEntry: { create: vi.fn().mockResolvedValue({ id: "cjournal01" }) },
     fiscalYear: {
       findFirst: vi.fn().mockResolvedValue({ id: "fy-default", isClosed: false }),

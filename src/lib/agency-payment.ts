@@ -75,6 +75,23 @@ export function splitCollectedAmounts(
   return { total: (owner + agency) / 100, owner: owner / 100, agency: agency / 100 };
 }
 
+/**
+ * Somme due à l'agence (virement net négatif d'un compte rendu : l'agence a
+ * gardé plus que le loyer) : pour chaque règlement agence d'une facture dont
+ * le net attendu est négatif, la valeur absolue de ce net. À déduire du
+ * résultat, comme une charge ; en euros.
+ */
+export function agencyDueAmount(
+  payments: Array<{ collectedByAgency?: boolean | null; invoice?: { expectedNetAmount?: number | null } | null }>,
+): number {
+  let cents = 0;
+  for (const p of payments) {
+    const net = p.invoice?.expectedNetAmount;
+    if (p.collectedByAgency && typeof net === "number" && net < 0) cents += -toCents(net);
+  }
+  return cents / 100;
+}
+
 /** Préfixe de référence des règlements créés par un compte rendu confirmé. */
 export const REPORT_PAYMENT_REFERENCE_PREFIX = "CRG ";
 
@@ -110,6 +127,12 @@ export function sumMatchesAmount(payments: Array<{ amount: number }>, amount: nu
  * possibles : aucun (choix laissé à l'utilisateur).
  */
 export function findReportPaymentGroup<T extends GroupablePayment>(payments: T[], amount: number): T[] | null {
+  const matching = reportPaymentGroupsMatching(payments, amount);
+  return matching.length === 1 ? matching[0]! : null;
+}
+
+/** Tous les groupes d'un même compte rendu (au moins deux règlements) dont la somme égale le virement. */
+export function reportPaymentGroupsMatching<T extends GroupablePayment>(payments: T[], amount: number): T[][] {
   const groups = new Map<string, T[]>();
   for (const payment of payments) {
     const key = reportPaymentGroupKey(payment);
@@ -118,6 +141,5 @@ export function findReportPaymentGroup<T extends GroupablePayment>(payments: T[]
     list.push(payment);
     groups.set(key, list);
   }
-  const matching = [...groups.values()].filter((group) => group.length >= 2 && sumMatchesAmount(group, amount));
-  return matching.length === 1 ? matching[0]! : null;
+  return [...groups.values()].filter((group) => group.length >= 2 && sumMatchesAmount(group, amount));
 }

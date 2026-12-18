@@ -1,6 +1,6 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { prisma } from "@/lib/prisma";
-import { toCents } from "@/lib/agency-payment";
+import { agencyDueAmount, toCents } from "@/lib/agency-payment";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
 import { LCW, CORAL, GREEN } from "../constants";
 import { initPdf, drawCoverPage, pdfCur, contentStartY } from "../pdf-core";
@@ -70,6 +70,8 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
         invoice: {
           select: {
             buildingId: true,
+            // Net attendu négatif : somme due à l'agence, déduite du résultat.
+            expectedNetAmount: true,
             lease: {
               select: {
                 lot: { select: { buildingId: true, number: true } },
@@ -126,6 +128,8 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
     const monthlyEnc: number[] = Array(12).fill(0);
     // Centimes : « dont encaissé par l'agence » (jamais viré au propriétaire).
     const monthlyAgencyCents: number[] = Array(12).fill(0);
+    // Centimes : somme due à l'agence (virement net négatif), déduite du résultat.
+    const monthlyDueCents: number[] = Array(12).fill(0);
     const monthlyChg: number[] = Array(12).fill(0);
 
     for (const inv of bInvoices) {
@@ -136,6 +140,7 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
       const m = new Date(payment.paidAt).getMonth();
       monthlyEnc[m] += payment.amount ?? 0;
       if (payment.collectedByAgency) monthlyAgencyCents[m] += toCents(payment.amount ?? 0);
+      monthlyDueCents[m] += toCents(agencyDueAmount([payment]));
     }
     const monthlyAgency = monthlyAgencyCents.map((c) => c / 100);
     const monthlyOwner = monthlyEnc.map((e, i) => (toCents(e) - monthlyAgencyCents[i]) / 100);
@@ -206,8 +211,16 @@ export async function generateSuiviMensuel(opts: ReportOptions): Promise<ReportR
     // Résultat net = viré au propriétaire - charges (vision cash-flow). Le
     // facturé non encaissé n'entre pas dans le net du mois, ni la part gardée
     // par l'agence (ses honoraires, absents de la table des charges).
-    const monthlyNet = monthlyOwner.map((e, i) => e - monthlyChg[i]);
-    const annNet = annOwner - annChg;
+    const monthlyNet = monthlyOwner.map((e, i) => (toCents(e) - monthlyDueCents[i] - toCents(monthlyChg[i])) / 100);
+    const annDueCents = monthlyDueCents.reduce((a, b) => a + b, 0);
+    const annNet = (toCents(annOwner) - annDueCents - toCents(annChg)) / 100;
+    if (annDueCents > 0) {
+      y = drawTableRow(p, ctx.reg, y, [
+        "Dû à l'agence (virement négatif)",
+        ...monthlyDueCents.map((c) => c > 0 ? pdfCur(c / 100) : "-"),
+        pdfCur(annDueCents / 100),
+      ], WIDTHS, ALIGNS, { rowIndex: 6 }, 841.89);
+    }
     y = drawTotalsRow(p, ctx.bold, y, [
       "Résultat net",
       ...monthlyNet.map((v) => pdfCur(v)),

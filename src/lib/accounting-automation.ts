@@ -304,7 +304,13 @@ export class InvoiceJournalEntryError extends Error {
 export async function createCustomerInvoiceJournalEntry(
   tx: AccountingClient,
   societyId: string,
-  invoiceId: string
+  invoiceId: string,
+  /**
+   * Date comptable imposée (facture d'un compte rendu d'agence confirmé après
+   * sa période : facture datée du jour, vente datée du début de la période).
+   * Par défaut, date d'émission de la facture.
+   */
+  options: { entryDate?: Date } = {},
 ): Promise<string | null> {
   const reference = `invoice:${invoiceId}:validation`;
   const existing = await tx.journalEntry.findFirst({
@@ -436,13 +442,14 @@ export async function createCustomerInvoiceJournalEntry(
   // throw NoOpenFiscalYearError si aucun exercice ne couvre la date de la
   // facture — l'appelant (validateInvoice, generateAndSendQuittance, …) doit
   // catcher cette erreur et exposer un message clair à l'utilisateur.
-  const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, invoice.issueDate);
+  const entryDate = options.entryDate ?? invoice.issueDate;
+  const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, entryDate);
   const entry = await tx.journalEntry.create({
     data: {
       societyId,
       fiscalYearId,
       journalType,
-      entryDate: invoice.issueDate,
+      entryDate,
       piece,
       label,
       reference,
@@ -551,6 +558,73 @@ export async function createCustomerPaymentJournalEntry(
  * gestion (mandataire) ». Pour suivre plusieurs agences, la société ouvre ses
  * propres comptes 4671xx dans le plan comptable : le premier est retenu.
  */
+/** Compte locataire : premier 411 actif du plan, sinon 411000 (même règle que la vente). */
+export async function ensureTenantAccount(
+  tx: Pick<Prisma.TransactionClient, "accountingAccount">,
+  societyId: string,
+): Promise<AccountingAccountRef> {
+  return ensureAccount(tx as AccountingClient, societyId, ["411"], { code: "411000", label: "Locataires", type: "4" });
+}
+
+/** Honoraires de l'agence : premier 622 actif du plan, sinon 622. */
+export async function ensureFeesAccount(
+  tx: Pick<Prisma.TransactionClient, "accountingAccount">,
+  societyId: string,
+): Promise<AccountingAccountRef> {
+  return ensureAccount(tx as AccountingClient, societyId, ["622"], {
+    code: "622",
+    label: "Remunerations d'intermediaires et honoraires",
+    type: "6",
+  });
+}
+
+/** TVA déductible sur les honoraires : premier 44566 actif du plan, sinon 445660. */
+export async function ensureDeductibleVatAccount(
+  tx: Pick<Prisma.TransactionClient, "accountingAccount">,
+  societyId: string,
+): Promise<AccountingAccountRef> {
+  return ensureAccount(tx as AccountingClient, societyId, ["44566"], {
+    code: "445660",
+    label: "TVA déductible sur autres biens et services",
+    type: "4",
+  });
+}
+
+/**
+ * Lignes de débit des honoraires de l'agence : société assujettie à la TVA
+ * (`vatRegime` TVA, même règle que les factures fournisseurs) → 622 au HT et
+ * 44566 pour la TVA des honoraires ; en franchise ou sans TVA connue → 622 au
+ * TTC (TVA non déductible). Montants en euros, TVA bornée au TTC.
+ */
+export async function agencyFeeDebitLines(
+  tx: Pick<Prisma.TransactionClient, "accountingAccount">,
+  societyId: string,
+  input: { feeTTC: number; feeVAT: number; vatRecoverable: boolean; label?: string },
+): Promise<JournalLineInput[]> {
+  const ttcCents = Math.round(input.feeTTC * 100);
+  if (ttcCents <= 0) return [];
+  const vatCents = input.vatRecoverable ? Math.min(Math.max(Math.round(input.feeVAT * 100), 0), ttcCents) : 0;
+  const account622 = await ensureFeesAccount(tx, societyId);
+  const lines: JournalLineInput[] = [];
+  if (ttcCents - vatCents > 0) {
+    lines.push({ accountId: account622.id, debit: (ttcCents - vatCents) / 100, credit: 0, label: input.label ?? "Honoraires de gestion" });
+  }
+  if (vatCents > 0) {
+    const account44566 = await ensureDeductibleVatAccount(tx, societyId);
+    lines.push({ accountId: account44566.id, debit: vatCents / 100, credit: 0, label: "TVA sur honoraires de gestion" });
+  }
+  return lines;
+}
+
+/** Vrai si la société déduit la TVA (assujettie, hors franchise en base). */
+export async function societyRecoversVat(
+  tx: Pick<Prisma.TransactionClient, "society">,
+  societyId: string,
+): Promise<boolean> {
+  const society = await tx.society.findUnique({ where: { id: societyId }, select: { vatRegime: true } });
+  return society?.vatRegime === "TVA";
+}
+
 export const AGENCY_ACCOUNT_PREFIX = "4671";
 export const AGENCY_ACCOUNT_FALLBACK = { code: "467100", label: "Agence de gestion (mandataire)", type: "4" } as const;
 
@@ -580,7 +654,7 @@ export function agencyCollectionReference(invoiceId: string): string {
  * sans exercice ouvert à la date.
  */
 export async function createAgencyCollectionJournalEntry(
-  tx: AccountingClient,
+  tx: AccountingClient & Pick<Prisma.TransactionClient, "society">,
   societyId: string,
   invoiceId: string,
   input: { entryDate: Date; netTransfer: number; feeAmountTTC: number },
@@ -594,6 +668,7 @@ export async function createAgencyCollectionJournalEntry(
     select: {
       invoiceNumber: true,
       totalTTC: true,
+      managementFeeVAT: true,
       tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
     },
   });
@@ -606,7 +681,7 @@ export async function createAgencyCollectionJournalEntry(
     invoice.tenant.entityType === "PERSONNE_MORALE"
       ? invoice.tenant.companyName ?? "Locataire"
       : `${invoice.tenant.firstName ?? ""} ${invoice.tenant.lastName ?? ""}`.trim() || "Locataire";
-  const account411 = await ensureAccount(tx, societyId, ["411"], { code: "411000", label: "Locataires", type: "4" });
+  const account411 = await ensureTenantAccount(tx, societyId);
   const account467 = await ensureAgencyAccount(tx, societyId);
   const lines: JournalLineInput[] = [];
   if (totalTTC > 0) {
@@ -614,13 +689,12 @@ export async function createAgencyCollectionJournalEntry(
     lines.push({ accountId: account411.id, debit: 0, credit: totalTTC, label: tenantName });
   }
   if (fees > 0) {
-    // Même compte que l'écriture du virement de l'agence (622).
-    const account622 = await ensureAccount(tx, societyId, ["622"], {
-      code: "622",
-      label: "Remunerations d'intermediaires et honoraires",
-      type: "6",
-    });
-    lines.push({ accountId: account622.id, debit: fees, credit: 0, label: "Honoraires de gestion" });
+    // Mêmes comptes que l'écriture du virement de l'agence (622, 44566).
+    lines.push(...(await agencyFeeDebitLines(tx, societyId, {
+      feeTTC: fees,
+      feeVAT: invoice.managementFeeVAT ?? 0,
+      vatRecoverable: await societyRecoversVat(tx, societyId),
+    })));
     lines.push({ accountId: account467.id, debit: 0, credit: fees, label: "Honoraires retenus par l'agence" });
   }
 
@@ -634,6 +708,74 @@ export async function createAgencyCollectionJournalEntry(
       entryDate: input.entryDate,
       piece: invoice.invoiceNumber ?? undefined,
       label: `Encaissement par l'agence ${invoice.invoiceNumber ?? ""} - ${tenantName}`.trim(),
+      reference,
+      status: "BROUILLON",
+      lines: { create: balancedLines(lines) },
+    },
+    select: { id: true },
+  });
+  return entry.id;
+}
+
+/**
+ * Écriture de la part gardée par l'agence quand le net a été saisi à la main
+ * avec sa propre écriture d'encaissement (512 / 411 du net) : honoraires 622
+ * (et 44566 si la TVA est récupérable) au débit, 411 locataire au crédit, à la
+ * date du règlement agence (journal OD, brouillon, référence `payment:<id>`).
+ * Sans elle, les honoraires resteraient au débit du 411. Idempotente. La TVA
+ * des honoraires n'est séparée que si la part gardée égale les honoraires de
+ * la facture au centime près.
+ */
+export async function createAgencyShareJournalEntry(
+  tx: AccountingClient & Pick<Prisma.TransactionClient, "society">,
+  societyId: string,
+  agencyPaymentId: string,
+): Promise<string | null> {
+  const reference = `payment:${agencyPaymentId}`;
+  const existing = await tx.journalEntry.findFirst({ where: { societyId, reference }, select: { id: true } });
+  if (existing) return existing.id;
+  const payment = await tx.payment.findFirst({
+    where: { id: agencyPaymentId, collectedByAgency: true, invoice: { societyId } },
+    select: {
+      amount: true,
+      paidAt: true,
+      invoice: {
+        select: {
+          invoiceNumber: true,
+          managementFeeTTC: true,
+          managementFeeVAT: true,
+          tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
+        },
+      },
+    },
+  });
+  if (!payment || payment.amount <= 0) return null;
+  const { invoice } = payment;
+  const tenantName =
+    invoice.tenant.entityType === "PERSONNE_MORALE"
+      ? invoice.tenant.companyName ?? "Locataire"
+      : `${invoice.tenant.firstName ?? ""} ${invoice.tenant.lastName ?? ""}`.trim() || "Locataire";
+  const sameAsFees =
+    typeof invoice.managementFeeTTC === "number" &&
+    Math.abs(Math.round(invoice.managementFeeTTC * 100) - Math.round(payment.amount * 100)) <= 1;
+  const lines: JournalLineInput[] = [
+    ...(await agencyFeeDebitLines(tx, societyId, {
+      feeTTC: payment.amount,
+      feeVAT: sameAsFees ? invoice.managementFeeVAT ?? 0 : 0,
+      vatRecoverable: sameAsFees && (await societyRecoversVat(tx, societyId)),
+    })),
+  ];
+  const account411 = await ensureTenantAccount(tx, societyId);
+  lines.push({ accountId: account411.id, debit: 0, credit: roundCents(payment.amount), label: tenantName });
+  const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, payment.paidAt);
+  const entry = await tx.journalEntry.create({
+    data: {
+      societyId,
+      fiscalYearId,
+      journalType: "OD",
+      entryDate: payment.paidAt,
+      piece: invoice.invoiceNumber ?? undefined,
+      label: `Part gardée par l'agence ${invoice.invoiceNumber ?? ""} - ${tenantName}`.trim(),
       reference,
       status: "BROUILLON",
       lines: { create: balancedLines(lines) },
