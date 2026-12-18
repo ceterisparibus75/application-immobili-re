@@ -112,7 +112,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
 
   // Part de chaque virement revenant au locataire (anomalie A02) : jamais le
   // montant total quand le virement est réparti entre plusieurs locataires.
-  const shares = await loadBankTransactionShares([...txById.values()]);
+  const shares = await loadBankTransactionShares([...txById.values()], societyId);
 
   // Calcul du solde par tenant.
   const balances = new Map<string, number>();
@@ -281,7 +281,7 @@ export async function computeInvoicePreviousBalance(
   }
 
   // Seule la part du virement affectée à ce locataire est déduite (anomalie A02).
-  const shares = await loadBankTransactionShares([...bankFlowByTx.values()]);
+  const shares = await loadBankTransactionShares([...bankFlowByTx.values()], societyId);
   for (const flow of bankFlowByTx.values()) {
     if (flow.amount > 0) {
       const share = shares.get(flow.id);

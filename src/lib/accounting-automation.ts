@@ -642,14 +642,16 @@ export function agencyCollectionReference(invoiceId: string): string {
 
 /**
  * Écriture « encaissement par l'agence » d'une facture de compte rendu de
- * gestion confirmé (journal OD, brouillon), après l'écriture de vente :
+ * gestion confirmé (journal OD, brouillon), après l'écriture de vente, dans la
+ * transaction qui crée la part de l'agence (règlement agence) :
  *   - 467 agence débit / 411 locataire crédit du TTC : l'agence a encaissé le
  *     loyer pour le compte du propriétaire, le compte du locataire est soldé ;
- *   - virement net nul ou négatif (aucun virement à venir) : 622 honoraires
- *     débit / 467 agence crédit des honoraires TTC ; un net négatif laisse au
- *     467 la somme due à l'agence (crédit).
- * Un net positif est soldé au virement : 512 net et 622 honoraires débit,
- * 467 crédit (`createBankJournalEntryForTransaction`).
+ *   - honoraires (décision de l'utilisateur « Honoraires à la fin », 18/12/2026) :
+ *     622 (et 44566 si la TVA est récupérable) débit / 467 agence crédit des
+ *     honoraires TTC, quel que soit le net. Un net négatif laisse au 467 la
+ *     somme due à l'agence (crédit).
+ * Le virement du net solde le reste du 467 (512 / 467, sans honoraires :
+ * `createBankJournalEntryForTransaction`).
  * Idempotent (référence `invoice:<id>:agence`). Lève NoOpenFiscalYearError
  * sans exercice ouvert à la date.
  */
@@ -674,7 +676,7 @@ export async function createAgencyCollectionJournalEntry(
   });
   if (!invoice) return null;
   const totalTTC = roundCents(invoice.totalTTC);
-  const fees = input.netTransfer > 0 ? 0 : roundCents(input.feeAmountTTC);
+  const fees = roundCents(input.feeAmountTTC);
   if (totalTTC <= 0 && fees <= 0) return null;
 
   const tenantName =
@@ -718,41 +720,45 @@ export async function createAgencyCollectionJournalEntry(
 }
 
 /**
- * Vrai si une écriture de la société porte déjà les honoraires (ligne 622) de
- * la facture : écriture de banque liée à un virement rapproché avec un
- * règlement (hors part de l'agence) de la facture, ou écriture
- * `invoice:<id>:agence` d'un compte rendu.
+ * Compatibilité (données d'avant la décision « Honoraires à la fin ») :
+ * écriture de banque d'un virement rapproché avec un règlement du net
+ * (hors part de l'agence) de la facture qui porte déjà ses honoraires (ligne
+ * 622) — ancienne règle, où le virement passait les honoraires. Renvoie la
+ * transaction bancaire concernée (hors `excludeBankTransactionId`), ou null.
+ * Depuis la décision, aucune écriture de banque d'une facture ne porte de 622.
  */
-export async function invoiceFeesAlreadyBooked(
+export async function legacyBankEntryWithFees(
   tx: Pick<Prisma.TransactionClient, "journalEntry">,
   societyId: string,
   invoiceId: string,
   options: { excludeBankTransactionId?: string } = {},
-): Promise<boolean> {
-  const feeLine = { some: { account: { code: { startsWith: "622" } } } };
+): Promise<{ transactionId: string; transactionDate: Date } | null> {
   const otherTransaction = options.excludeBankTransactionId ? { id: { not: options.excludeBankTransactionId } } : {};
   const found = await tx.journalEntry.findFirst({
     where: {
       societyId,
-      lines: feeLine,
-      OR: [
-        { reference: agencyCollectionReference(invoiceId) },
-        { bankTransaction: { ...otherTransaction, reconciliations: { some: { payment: { invoiceId, collectedByAgency: false } } } } },
-      ],
+      journalType: "BQUE",
+      lines: { some: { account: { code: { startsWith: "622" } } } },
+      bankTransaction: { ...otherTransaction, reconciliations: { some: { payment: { invoiceId, collectedByAgency: false } } } },
     },
-    select: { id: true },
+    select: { bankTransaction: { select: { id: true, transactionDate: true } } },
   });
-  return Boolean(found);
+  return found?.bankTransaction ? { transactionId: found.bankTransaction.id, transactionDate: found.bankTransaction.transactionDate } : null;
 }
 
 /**
- * Écriture de la part gardée par l'agence quand le net a été saisi à la main
- * avec sa propre écriture d'encaissement (512 / 411 du net) : honoraires 622
- * (et 44566 si la TVA est récupérable) au débit, 411 locataire au crédit, à la
- * date du règlement agence (journal OD, brouillon, référence `payment:<id>`).
- * Sans elle, les honoraires resteraient au débit du 411. Idempotente. La TVA
- * des honoraires n'est séparée que si la part gardée égale les honoraires de
- * la facture au centime près.
+ * Écriture des honoraires d'une facture en gestion de tiers soldée par le net
+ * (décision de l'utilisateur « Honoraires à la fin », 18/12/2026) : créée avec
+ * la part gardée par l'agence (`settleAgencyShare`), quel que soit le chemin
+ * qui solde la facture (rapprochement d'un virement, ventilation, relevé de
+ * gestion, saisie manuelle), et retirée avec elle (`unreconcile`). Honoraires
+ * 622 (et 44566 si la TVA est récupérable) au débit, 411 locataire au crédit,
+ * à la date du règlement agence (journal OD, brouillon, référence
+ * `payment:<id>`). Les écritures de banque ne portent jamais les honoraires.
+ * Idempotente. La TVA des honoraires n'est séparée que si la part gardée égale
+ * les honoraires de la facture au centime près. Compatibilité : rien si une
+ * écriture de banque de l'ancienne règle porte déjà les honoraires de la
+ * facture (`legacyBankEntryWithFees`).
  */
 export async function createAgencyShareJournalEntry(
   tx: AccountingClient & Pick<Prisma.TransactionClient, "society">,
@@ -779,12 +785,9 @@ export async function createAgencyShareJournalEntry(
     },
   });
   if (!payment || payment.amount <= 0) return null;
-  // Honoraires d'une facture passés une seule fois : rien si une écriture les
-  // porte déjà — écriture de banque d'un virement rapproché avec un règlement
-  // de la facture (elle passe tous les honoraires, même pour un virement
-  // partiel), ou encaissement par l'agence d'un compte rendu. Appelée sous le
-  // verrou de la facture (`recordPayment`).
-  if (await invoiceFeesAlreadyBooked(tx, societyId, payment.invoiceId)) return null;
+  // Compatibilité : honoraires déjà passés par une écriture de banque de
+  // l'ancienne règle. Appelée sous le verrou de la facture (`settleAgencyShare`).
+  if (await legacyBankEntryWithFees(tx, societyId, payment.invoiceId)) return null;
   const { invoice } = payment;
   const tenantName =
     invoice.tenant.entityType === "PERSONNE_MORALE"

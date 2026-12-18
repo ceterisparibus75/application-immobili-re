@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import {
   computeBankTransactionShares,
+  reportTransactionIdsOf,
   tenantShareOfTransaction,
   unallocatedAmount,
 } from "@/lib/tenant-bank-share";
@@ -118,5 +119,22 @@ describe("centime d'arrondi d'un virement d'agence (comptes rendus)", () => {
       new Set(["v"]),
     ).get("v")!;
     expect(tenantShareOfTransaction(big, "A")).toBe(856.02);
+  });
+});
+
+describe("virements de comptes rendus seulement (reportTransactionIdsOf)", () => {
+  it("encaissements par l'agence de la société seulement ; un virement mêlé à une autre facture n'en est pas un", async () => {
+    prismaMock.journalEntry.findMany.mockResolvedValue([{ reference: "invoice:cr1:agence" }] as never);
+    const ids = await reportTransactionIdsOf(prismaMock, "society-1", [
+      { transactionId: "v1", invoiceId: "cr1" },
+      { transactionId: "v2", invoiceId: "cr1" },
+      { transactionId: "v2", invoiceId: "fac2" },
+      { transactionId: "v3", invoiceId: null },
+    ]);
+    expect([...ids]).toEqual(["v1"]);
+    expect(prismaMock.journalEntry.findMany).toHaveBeenCalledWith({
+      where: { societyId: "society-1", reference: { in: ["invoice:cr1:agence", "invoice:fac2:agence"] } },
+      select: { reference: true },
+    });
   });
 });

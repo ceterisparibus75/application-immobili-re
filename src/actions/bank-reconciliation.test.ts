@@ -780,6 +780,30 @@ describe("unreconcile", () => {
     expect(prismaMock.payment.deleteMany).not.toHaveBeenCalled();
   });
 
+  it("compatibilité « Honoraires à la fin » : honoraires portés par l'écriture de banque d'un autre virement (ancienne règle), annulation refusée", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    thirdPartyAutoPayment();
+    mockDraftEntryLocks();
+    // Part de l'agence sans écriture d'honoraires ; l'écriture de banque d'un
+    // autre virement de la facture porte la 622.
+    prismaMock.journalEntry.count.mockResolvedValue(0 as never);
+    prismaMock.journalEntry.findFirst.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
+      where.journalType === "BQUE" && where.lines
+        ? { bankTransaction: { id: "ctx-ancien", transactionDate: new Date("2025-02-05T10:00:00Z") } }
+        : null) as never);
+
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+
+    expect(r.success).toBe(false);
+    expect(r.error).toBe(
+      "Annulation impossible : les honoraires de cette facture sont portés par l'écriture du virement du 05/02/2025. Annulez d'abord le rapprochement de ce virement, puis recommencez.",
+    );
+    const legacyWhere = (prismaMock.journalEntry.findFirst.mock.calls.find((c) => (c[0] as { where: Record<string, unknown> }).where.journalType === "BQUE")![0] as { where: { bankTransaction: { id: unknown } } }).where;
+    expect(legacyWhere.bankTransaction.id).toEqual({ not: TX_ID });
+    expect(prismaMock.payment.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.deleteMany).not.toHaveBeenCalled();
+  });
+
   it("garde le paiement s'il a sa propre écriture client", async () => {
     mockAuthSession(UserRole.COMPTABLE);
     const base = buildReconciliation();

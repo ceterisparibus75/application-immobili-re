@@ -515,7 +515,7 @@ describe("écriture « encaissement par l'agence » d'une facture de compte rend
     ((prismaMock.journalEntry.create.mock.calls[0]![0] as { data: { lines: { create: Array<{ accountId: string; debit: number; credit: number }> } } }).data.lines.create)
       .map((l) => [l.accountId, l.debit, l.credit]);
 
-  it("net positif : 467 agence au débit, 411 locataire au crédit du TTC ; compte 467100 créé s'il n'existe aucun 4671", async () => {
+  it("net positif : 467 agence au débit, 411 locataire au crédit du TTC, honoraires 622 / 467 dès la confirmation (« Honoraires à la fin ») ; compte 467100 créé s'il n'existe aucun 4671", async () => {
     setupAgency(null);
     const id = await createAgencyCollectionJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID, {
       entryDate: new Date("2026-02-05"),
@@ -526,6 +526,8 @@ describe("écriture « encaissement par l'agence » d'une facture de compte rend
     expect(createdLines()).toEqual([
       ["acc-467100", 1200, 0],
       ["acc-411", 0, 1200],
+      ["acc-622", 144, 0],
+      ["acc-467100", 0, 144],
     ]);
     const data = (prismaMock.journalEntry.create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
     expect(data).toMatchObject({ journalType: "OD", reference: `invoice:${INVOICE_ID}:agence`, fiscalYearId: "fy-2026", piece: "FAC-2026-0042" });
@@ -655,15 +657,20 @@ describe("écriture de la part gardée par l'agence d'un règlement saisi à la 
     ]);
   });
 
-  it("honoraires déjà passés par l'écriture de banque d'un virement rapproché avec la facture : aucune écriture de plus", async () => {
+  it("compatibilité : honoraires déjà portés par l'écriture de banque d'un virement (ancienne règle) : aucune écriture de plus", async () => {
     setup("TVA");
     prismaMock.journalEntry.findFirst
       .mockResolvedValueOnce(null) // pas d'écriture payment:<id>
-      .mockResolvedValueOnce({ id: "bque-partiel" } as never); // écriture de banque portant le 622
+      .mockResolvedValueOnce({ bankTransaction: { id: "ctx-ancien", transactionDate: new Date("2026-02-05") } } as never);
     expect(await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID)).toBeNull();
     expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
     const where = (prismaMock.journalEntry.findFirst.mock.calls[1]![0] as { where: Record<string, unknown> }).where;
-    expect(where).toMatchObject({ societyId: SOCIETY_ID, lines: { some: { account: { code: { startsWith: "622" } } } } });
+    expect(where).toMatchObject({
+      societyId: SOCIETY_ID,
+      journalType: "BQUE",
+      lines: { some: { account: { code: { startsWith: "622" } } } },
+      bankTransaction: { reconciliations: { some: { payment: { collectedByAgency: false } } } },
+    });
   });
 
   it("franchise : 622 au TTC ; idempotente", async () => {

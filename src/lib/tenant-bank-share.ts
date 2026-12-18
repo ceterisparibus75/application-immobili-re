@@ -94,7 +94,8 @@ export function computeBankTransactionShares(
 /** Reste non affecté d'un virement (jamais négatif). */
 export function unallocatedAmount(share: BankTransactionShare): number {
   const rest = Math.max(0, round2(share.amount - share.consumed));
-  return share.reportRounding && rest <= 0.01 ? 0 : rest;
+  // Comparaison en centimes entiers (jamais en flottants).
+  return share.reportRounding && Math.round(rest * 100) <= 1 ? 0 : rest;
 }
 
 /** Part du virement à porter au crédit du compte de ce locataire. */
@@ -106,8 +107,42 @@ export function tenantShareOfTransaction(share: BankTransactionShare, tenantId: 
 }
 
 /** Charge rapprochements et reprises de toutes les transactions données (tous locataires). */
+/**
+ * Virements d'agence de comptes rendus seulement (`BankTransactionShare.reportRounding`) :
+ * transactions dont TOUS les rapprochements visent une facture encaissée par
+ * l'agence (écriture `invoice:<id>:agence` de la société). Leur reste d'un
+ * centime au plus est l'écart d'arrondi passé en 658 / 758 par l'écriture de
+ * banque, jamais un trop-perçu du locataire.
+ *
+ * Fonction isolée pour être reprise telle quelle par le chargeur des entrées
+ * du calcul des parts (lot trop-perçus : `loadBankTransactionShareInputs`),
+ * qui doit passer son résultat à chaque appel de `computeBankTransactionShares`.
+ * Le client est un paramètre : la lecture se fait dans la transaction de
+ * l'appelant quand il en a une.
+ */
+export async function reportTransactionIdsOf(
+  client: { journalEntry: { findMany: typeof prisma.journalEntry.findMany } },
+  societyId: string,
+  reconciliations: Array<{ transactionId: string; invoiceId: string | null | undefined }>,
+): Promise<Set<string>> {
+  const invoiceIds = [...new Set(reconciliations.map((r) => r.invoiceId).filter((id): id is string => Boolean(id)))];
+  if (invoiceIds.length === 0) return new Set();
+  const reportEntries = (await client.journalEntry.findMany({
+    where: { societyId, reference: { in: invoiceIds.map(agencyCollectionReference) } },
+    select: { reference: true },
+  })) ?? [];
+  const reportRefs = new Set(reportEntries.map((e) => e.reference));
+  const allReport = new Map<string, boolean>();
+  for (const r of reconciliations) {
+    const isReport = Boolean(r.invoiceId && reportRefs.has(agencyCollectionReference(r.invoiceId)));
+    allReport.set(r.transactionId, (allReport.get(r.transactionId) ?? true) && isReport);
+  }
+  return new Set([...allReport].filter(([, all]) => all).map(([id]) => id));
+}
+
 export async function loadBankTransactionShares(
   transactions: ShareTransaction[],
+  societyId: string,
 ): Promise<Map<string, BankTransactionShare>> {
   const ids = [...new Set(transactions.map((t) => t.id))];
   if (ids.length === 0) return new Map();
@@ -125,23 +160,11 @@ export async function loadBankTransactionShares(
       select: { reconciledBankTransactionId: true, tenantId: true, amount: true },
     }),
   ]);
-  // Virements dont tous les rapprochements visent des factures de compte rendu
-  // encaissées par l'agence (écriture `invoice:<id>:agence`).
-  const invoiceIds = [...new Set((reconciliations ?? []).map((r) => r.payment?.invoice?.id).filter((id): id is string => Boolean(id)))];
-  const reportEntries = invoiceIds.length > 0
-    ? (await prisma.journalEntry.findMany({
-        where: { reference: { in: invoiceIds.map(agencyCollectionReference) } },
-        select: { reference: true },
-      })) ?? []
-    : [];
-  const reportRefs = new Set(reportEntries.map((e) => e.reference));
-  const byTx = new Map<string, boolean>();
-  for (const r of reconciliations ?? []) {
-    const id = r.payment?.invoice?.id;
-    const isReport = Boolean(id && reportRefs.has(agencyCollectionReference(id)));
-    byTx.set(r.transactionId, (byTx.get(r.transactionId) ?? true) && isReport);
-  }
-  const reportTransactionIds = new Set([...byTx].filter(([, all]) => all).map(([id]) => id));
+  const reportTransactionIds = await reportTransactionIdsOf(
+    prisma,
+    societyId,
+    (reconciliations ?? []).map((r) => ({ transactionId: r.transactionId, invoiceId: r.payment?.invoice?.id })),
+  );
   return computeBankTransactionShares(
     transactions,
     (reconciliations ?? []).map((r) => ({
