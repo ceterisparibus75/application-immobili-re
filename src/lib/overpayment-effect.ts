@@ -246,6 +246,31 @@ function balanceCalculator(data: OverpaymentEffectData) {
 }
 
 /**
+ * Si chaque virement reste compté par un paiement et qu'aucune reprise visée
+ * ne participe au partage, ni les parts ni les échos ne peuvent changer.
+ * Seul le montant signé de la reprise sort du solde. Au moindre doute sur
+ * le lot entier, conserver le recalcul complet, y compris en mode cumulé.
+ */
+function fixedFlowAmounts(data: OverpaymentEffectData, lines: OverpaymentLine[]) {
+  if (lines.length < 2) return null;
+  const targets = new Map<string, string>();
+  for (const { id, tenantId, transactionId } of lines) {
+    if (!transactionId || targets.has(id) || !data.transactions.has(transactionId)
+      || !data.reconFlowByTenant.get(tenantId)?.has(transactionId)
+      || !data.txAdjustments.get(transactionId)?.some(a => a.id === id && a.tenantId === tenantId && !a.isReconciled)
+      || data.shareAdjustments.get(transactionId)?.some(a => a.id === id)) return null;
+    targets.set(id, tenantId);
+  }
+  const amounts = new Map<string, number>();
+  for (const tenantId of new Set(targets.values())) {
+    for (const adj of data.components.get(tenantId)?.adjustments ?? []) {
+      if (targets.get(adj.id) === tenantId) amounts.set(adj.id, toCents(adj.amount));
+    }
+  }
+  return amounts.size === targets.size ? amounts : null;
+}
+
+/**
  * Évalue des lignes dans l'ordre, chacune en tenant compte des lignes déjà
  * retenues (`cumulative: true`, contrôle avant suppression) ou isolément
  * (`cumulative: false`, affichage ligne par ligne).
@@ -268,25 +293,37 @@ export function evaluateOverpaymentLines(
 
   const { balanceWithout, flowRefs } = balanceCalculator(data);
 
+  const fixed = fixedFlowAmounts(data, lines);
+  const running = new Map<string, number>();
   const none = new Set<string>();
   for (const line of lines) {
     // Ensemble mutable (pas de copie par ligne) : la ligne y est ajoutée pour le calcul
     // « après », puis retirée si elle est refusée.
     const base = options.cumulative ? accepted : none;
-    const beforeCalc = balanceWithout(line.tenantId, base);
+    const beforeCalc = fixed && running.has(line.tenantId)
+      ? { raw: running.get(line.tenantId)! / 100, removedFlows: none }
+      : balanceWithout(line.tenantId, base);
+    if (fixed) running.set(line.tenantId, toCents(beforeCalc.raw));
     const before = line.transactionId ? txState(data, line.transactionId, base) : null;
     const excluded = options.cumulative ? accepted : new Set([line.id]);
     excluded.add(line.id);
-    const afterCalc = balanceWithout(line.tenantId, excluded);
+    const afterCalc = fixed
+      ? { raw: (running.get(line.tenantId)! - fixed.get(line.id)!) / 100, removedFlows: none }
+      : balanceWithout(line.tenantId, excluded);
     const after = before && line.transactionId ? txState(data, line.transactionId, excluded) : null;
     if (options.cumulative) accepted.delete(line.id);
     const rawBefore = beforeCalc.raw;
     const rawAfter = afterCalc.raw;
     const balanceBefore = round2(rawBefore);
     const balanceAfter = round2(rawAfter);
+    const retain = (status: OverpaymentEffectStatus) => {
+      if (!options.cumulative || !accept(status)) return;
+      accepted.add(line.id);
+      if (fixed) running.set(line.tenantId, toCents(rawAfter));
+    };
     const refuse = (status: OverpaymentEffectStatus) => {
       result.set(line.id, { status, deletable: false, balanceBefore, balanceAfter });
-      if (options.cumulative && accept(status)) accepted.add(line.id);
+      retain(status);
     };
 
     if (!line.transactionId || !before || !after) {
@@ -296,9 +333,11 @@ export function evaluateOverpaymentLines(
 
     // Paiement manuel écarté comme écho : réapparaît si sa référence quitte les virements comptés.
     let echo = 0;
-    const refsAfter = flowRefs(line.tenantId, afterCalc.removedFlows);
-    for (const ref of flowRefs(line.tenantId, beforeCalc.removedFlows)) {
-      if (!refsAfter.has(ref)) echo += data.virementPaymentsByTenantRef.get(line.tenantId)?.get(ref) ?? 0;
+    if (!fixed) {
+      const refsAfter = flowRefs(line.tenantId, afterCalc.removedFlows);
+      for (const ref of flowRefs(line.tenantId, beforeCalc.removedFlows)) {
+        if (!refsAfter.has(ref)) echo += data.virementPaymentsByTenantRef.get(line.tenantId)?.get(ref) ?? 0;
+      }
     }
 
     const tx = data.transactions.get(line.transactionId)!;
@@ -330,7 +369,7 @@ export function evaluateOverpaymentLines(
     else {
       const status = Math.abs(rawAfter - rawBefore) > EPS ? "DOUBLON" : "SANS_EFFET";
       result.set(line.id, { status, deletable: true, balanceBefore, balanceAfter });
-      if (options.cumulative && accept(status)) accepted.add(line.id);
+      retain(status);
     }
   }
   return result;
