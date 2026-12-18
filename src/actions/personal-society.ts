@@ -101,6 +101,7 @@ export async function createPersonalSociety(
         data: {
           name: ownerName,
           legalForm: "PERSONNE_PHYSIQUE",
+          naturalPersonLessor: true,
           siret,
           addressLine1: data.addressLine1?.trim() || user.address || "A completer",
           city: data.city?.trim() || user.ownerCity || "A completer",

@@ -38,6 +38,20 @@ export interface ValuationInput {
       leaseType: string;
       indexationType?: string;
     }>;
+    /**
+     * Baux signés qui n'ont pas commencé à la date de référence (A349) : engagements
+     * futurs, jamais comptés dans l'occupation ni dans le loyer en cours.
+     */
+    upcomingLeases?: Array<{
+      tenant: string;
+      unitDescription: string;
+      area: number;
+      annualRent: number;
+      startDate: string;
+      endDate?: string;
+      leaseType: string;
+      indexationType?: string;
+    }>;
     vacantUnits: Array<{
       description: string;
       area: number;

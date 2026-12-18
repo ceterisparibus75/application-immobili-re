@@ -26,6 +26,7 @@ import { cookies } from "next/headers";
 import { ACTIVE_SOCIETY_COOKIE, ACTIVE_SOCIETY_COOKIE_OPTIONS } from "@/lib/active-society-cookie";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { resolveTrialPlan } from "@/lib/trial-plan";
+import { defaultNaturalPersonLessor } from "@/lib/lessor-type";
 
 export type ActionResult<T = void> = {
   success: boolean;
@@ -94,6 +95,8 @@ export async function createSociety(
         data: {
           name: data.name,
           legalForm: data.legalForm,
+          // Art. 10 (décision du 16/12/2026) : défaut déduit de la forme juridique.
+          naturalPersonLessor: data.naturalPersonLessor ?? defaultNaturalPersonLessor(data.legalForm),
           siret: data.siret || null,
           vatNumber: data.vatNumber || null,
           addressLine1: data.addressLine1,

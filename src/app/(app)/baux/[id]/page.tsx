@@ -44,10 +44,17 @@ import { LeaseTimelineBar } from "./_components/lease-timeline-bar";
 import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
+import {
+  IS_FURNISHED_FILL_LINK_LABEL,
+  IS_FURNISHED_MISSING_WARNING,
+  isFurnishedFillHref,
+  showFurnishedMissingBanner,
+} from "@/lib/lease-furnished";
 import { isLeaseRevisable } from "@/lib/rent-revision-proposal";
 import { LEASE_STATUS_LABELS, LEASE_STATUS_VARIANTS } from "@/lib/labels/lease-status";
 import { getLeaseExitSummary } from "@/actions/lease-exit";
+import { exitEventDescriptionForDisplay } from "@/lib/lease-exit";
 import { LeaseExitPanel } from "./_components/lease-exit-panel";
 
 const TYPE_LABELS: Record<LeaseType, string> = {
@@ -142,7 +149,7 @@ export default async function BailDetailPage({
 
   const isActive = lease.status === "EN_COURS";
   // B11 : terme dépassé sans congé → reconduction / prolongation tacite.
-  const term = getLeaseTermStatus(lease);
+  const term = getLeaseTermStatus({ ...lease, naturalPersonLessor: naturalPersonLessorOf(lease) });
   // eslint-disable-next-line react-hooks/purity
   const nowMs = Date.now();
 
@@ -222,6 +229,16 @@ export default async function BailDetailPage({
       {term.detail && (
         <div className="rounded-md border border-info-border bg-info-soft p-3 text-sm text-info">
           {term.detail}
+        </div>
+      )}
+
+      {/* Colocation / sous-location sans « Logement meublé » : règle antérieure appliquée,
+          terme à vérifier (décision du 16/12/2026 « ancienne règle + avertissement ») ;
+          rien sur un bail résilié ou terminé (relecture R14, showFurnishedMissingBanner). */}
+      {showFurnishedMissingBanner(lease, term) && (
+        <div role="alert" className="rounded-md border border-warning-border bg-warning-soft p-3 text-sm text-warning">
+          {IS_FURNISHED_MISSING_WARNING}.{" "}
+          <Link href={isFurnishedFillHref(lease.id)} className="underline">{IS_FURNISHED_FILL_LINK_LABEL}</Link>
         </div>
       )}
 
@@ -308,7 +325,11 @@ export default async function BailDetailPage({
               currentStatus: lease.status,
               tenants: activeTenants,
               tenantHistories: lease.tenantHistories,
-              legalEvents: lease.legalEvents,
+              // Sorties de sous-location enregistrées sous l'ancienne règle : art. 22 retiré à l'affichage.
+              legalEvents: lease.legalEvents.map((event) => ({
+                ...event,
+                description: exitEventDescriptionForDisplay(lease.leaseType, event),
+              })),
               legalEventsCount: lease._count.legalEvents,
               inspections: lease.inspections,
               inspectionsCount: lease._count.inspections,
@@ -386,6 +407,7 @@ export default async function BailDetailPage({
               societyId={societyId}
               leaseId={lease.id}
               leaseType={lease.leaseType}
+              isFurnished={lease.isFurnished}
               leaseStartDate={lease.startDate.toISOString()}
               currentTermEnd={term.currentTermEnd?.toISOString() ?? null}
               summary={exitSummary}

@@ -1,4 +1,6 @@
 import { getDefaultDepositMonths, type LeaseType } from "@/validations/lease";
+import { defaultNaturalPersonLessor, NATURAL_PERSON_LESSOR_LABEL, unfurnishedLeaseTermMonths } from "@/lib/lessor-type";
+import { IS_FURNISHED_LABEL, IS_FURNISHED_MISSING_WARNING, SUBLEASE_ESTIMATE_NOTE } from "@/lib/lease-furnished";
 
 /**
  * Contrôles légaux d'un bail selon son type (B10).
@@ -26,6 +28,19 @@ export type LeaseLegalInput = {
   vatApplicable?: boolean | null;
   /** Forme juridique du bailleur (Society.legalForm). Inconnue → prudence. */
   landlordLegalForm?: string | null;
+  /**
+   * Case « Bailleur personne physique ou assimilé » de la société
+   * (`Society.naturalPersonLessor`, décision du 16/12/2026). Renseignée, elle
+   * décide seule de la durée minimale d'un bail vide (art. 10 : 3 ou 6 ans) ;
+   * absente (formulaires), la forme juridique sert d'indication.
+   */
+  landlordNaturalPerson?: boolean | null;
+  /**
+   * Colocation, sous-location : case « Logement meublé » du bail
+   * (`Lease.isFurnished`, décision du 16/12/2026). true = meublé, false = vide,
+   * null / absent = inconnu (règle antérieure + avertissement, décision du 16/12/2026).
+   */
+  isFurnished?: boolean | null;
 };
 
 export type LeaseLegalIssues = {
@@ -46,9 +61,6 @@ const PERIOD_MONTHS: Record<string, number> = {
 const UNFURNISHED_RESIDENTIAL: ReadonlySet<LeaseType> = new Set<LeaseType>(["HABITATION", "ANAH", "MIXTE"]);
 /** Baux meublés (titre I bis) hors bail mobilité. */
 const FURNISHED_RESIDENTIAL: ReadonlySet<LeaseType> = new Set<LeaseType>(["MEUBLE", "ETUDIANT"]);
-
-/** Bailleurs personnes physiques au sens de l'art. 10 (durée minimale 3 ans). */
-const NATURAL_PERSON_FORMS: ReadonlySet<string> = new Set(["PERSONNE_PHYSIQUE", "EI"]);
 
 const EPSILON = 0.005;
 
@@ -97,6 +109,11 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     errors.push(message);
   };
   const { leaseType: type, durationMonths: duration } = input;
+  // Colocation : meublé ou vide selon la case du bail (décision du 16/12/2026).
+  const furnishedColocation = type === "COLOCATION" && input.isFurnished === true;
+  const unfurnishedColocation = type === "COLOCATION" && input.isFurnished === false;
+  // Sous-location déclarée vide : même règle de TVA que l'habitation nue (relecture R14).
+  const unfurnishedSublet = type === "SOUS_LOCATION" && input.isFurnished === false;
   const monthlyRent = monthlyRentFromPeriodRent(input.baseRentHT, input.paymentFrequency);
   const deposit = input.depositAmount ?? 0;
 
@@ -106,6 +123,18 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     const max = Math.round(monthlyRent * maxMonths * 100) / 100;
     if (type === "MOBILITE") {
       fail("DEPOSIT_MOBILITE", "Bail mobilité : aucun dépôt de garantie ne peut être exigé (art. 25-13 de la loi du 6 juillet 1989).");
+    } else if (unfurnishedColocation) {
+      if (deposit > monthlyRent + EPSILON) {
+        fail("DEPOSIT_MAX",
+          `Colocation d'un logement vide : le dépôt de garantie (${formatEuros(deposit)}) dépasse 1 mois de loyer hors charges (${formatEuros(monthlyRent)}) — art. 22 de la loi du 6 juillet 1989.`,
+        );
+      }
+    } else if (furnishedColocation) {
+      if (deposit > max + EPSILON) {
+        fail("DEPOSIT_MAX",
+          `Colocation d'un logement meublé : le dépôt de garantie (${formatEuros(deposit)}) dépasse 2 mois de loyer hors charges (${formatEuros(max)}) — art. 25-6 de la loi du 6 juillet 1989.`,
+        );
+      }
     } else if (type === "COLOCATION") {
       if (deposit > max + EPSILON) {
         fail("DEPOSIT_MAX",
@@ -125,25 +154,34 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
       );
     }
   }
-  // Art. 22 al. 1 : loyer payable d'avance pour plus de deux mois → pas de dépôt.
+  // Art. 22 al. 1 : loyer payable d'avance pour plus de deux mois → pas de dépôt, SAUF si le
+  // locataire a demandé le paiement mensuel (art. 7) : le bailleur peut alors exiger un dépôt.
+  // L'application ne connaît pas cette demande → avertissement, jamais de refus (relecture R13).
   if (
-    UNFURNISHED_RESIDENTIAL.has(type) &&
+    (UNFURNISHED_RESIDENTIAL.has(type) || unfurnishedColocation) &&
     deposit > 0 &&
     input.billingTerm === "A_ECHOIR" &&
     (PERIOD_MONTHS[input.paymentFrequency ?? "MENSUEL"] ?? 1) > 2
   ) {
-    fail("DEPOSIT_ADVANCE",
-      "Loyer payable d'avance pour une période de plus de deux mois : aucun dépôt de garantie ne peut être exigé (art. 22 de la loi du 6 juillet 1989).",
+    warnings.push(
+      "Loyer payable d'avance pour une période de plus de deux mois : aucun dépôt de garantie ne peut être exigé (art. 22 de la loi du 6 juillet 1989), sauf si le locataire a demandé le paiement mensuel du loyer (art. 7). Vérifiez ce point.",
     );
   }
 
   // ── Durée minimale / maximale ────────────────────────────────────────────
-  if (UNFURNISHED_RESIDENTIAL.has(type)) {
+  if (UNFURNISHED_RESIDENTIAL.has(type) || unfurnishedColocation) {
     const form = input.landlordLegalForm ?? null;
-    if (duration < 36) {
+    const naturalPerson = input.landlordNaturalPerson;
+    if (duration < unfurnishedLeaseTermMonths(true)) {
       fail("DURATION_MIN", "Bail d'habitation vide : durée minimale de 3 ans (art. 10 de la loi du 6 juillet 1989).");
-    } else if (duration < 72) {
-      if (form === "SCI") {
+    } else if (duration < unfurnishedLeaseTermMonths(false)) {
+      if (naturalPerson === true) {
+        // Bailleur personne physique ou défini à l'article 13 : 3 ans suffisent.
+      } else if (naturalPerson === false) {
+        fail("DURATION_MIN",
+          `Bailleur personne morale : durée minimale de 6 ans pour un bail d'habitation vide (art. 10 de la loi du 6 juillet 1989). Bailleur défini à l'article 13 (ex. SCI familiale) : cochez « ${NATURAL_PERSON_LESSOR_LABEL} » sur la fiche de la société.`,
+        );
+      } else if (form === "SCI") {
         warnings.push(
           "Bailleur SCI : la durée minimale est de 6 ans, sauf SCI familiale (associés parents ou alliés jusqu'au 4e degré) où 3 ans suffisent (art. 10 et 13).",
         );
@@ -151,11 +189,11 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
         warnings.push(
           "Bailleur personne morale : la durée minimale est de 6 ans (art. 10 de la loi du 6 juillet 1989). Vérifiez la forme juridique du bailleur.",
         );
-      } else if (!NATURAL_PERSON_FORMS.has(form)) {
+      } else if (!defaultNaturalPersonLessor(form)) {
         fail("DURATION_MIN", "Bailleur personne morale : durée minimale de 6 ans pour un bail d'habitation vide (art. 10 de la loi du 6 juillet 1989).");
       }
     }
-  } else if (type === "MEUBLE") {
+  } else if (type === "MEUBLE" || furnishedColocation) {
     if (duration < 12) fail("DURATION_MIN", "Bail meublé : durée minimale d'un an (art. 25-7 de la loi du 6 juillet 1989).");
   } else if (type === "ETUDIANT") {
     if (duration < 9) {
@@ -179,11 +217,38 @@ export function getLeaseLegalIssues(input: LeaseLegalInput): LeaseLegalIssues {
     } else if (duration < 36) {
       warnings.push("Colocation vide : la durée minimale est de 3 ans (art. 10) ; un an suffit seulement si le logement est meublé.");
     }
+    warnings.push(`Colocation : ${IS_FURNISHED_MISSING_WARNING} (case « ${IS_FURNISHED_LABEL} » du bail).`);
+  } else if (type === "SOUS_LOCATION") {
+    // Sous-location : la case suit la même répartition, en avertissement seulement et
+    // présentée comme une estimation (décision du 17/12/2026, « Estimation signalée ») :
+    // l'art. 8 écarte les art. 10 et 25-7 du contrat de sous-location.
+    if (input.isFurnished === true) {
+      if (duration < 12) {
+        warnings.push(`Sous-location d'un logement meublé : durée inférieure à un an, durée de référence des meublés (art. 25-7) — ${SUBLEASE_ESTIMATE_NOTE}.`);
+      }
+    } else if (input.isFurnished === false) {
+      // Qualité du bailleur inconnue : référence la plus longue (6 ans), relecture R13.
+      const reference = unfurnishedLeaseTermMonths(input.landlordNaturalPerson === true);
+      if (duration < reference) {
+        warnings.push(
+          `Sous-location d'un logement vide : durée inférieure à ${reference / 12} ans, durée de référence des logements vides (art. 10) — ${SUBLEASE_ESTIMATE_NOTE}.`,
+        );
+      }
+    } else {
+      warnings.push(`Sous-location : ${IS_FURNISHED_MISSING_WARNING} (case « ${IS_FURNISHED_LABEL} » du bail).`);
+    }
+  }
+
+  // Colocation déclarée vide : rappel de la case qui change la règle.
+  if (unfurnishedColocation) {
+    const index = errorCodes.indexOf("DURATION_MIN");
+    if (index >= 0) errors[index] += ` Logement loué meublé : cochez « ${IS_FURNISHED_LABEL} » sur le bail (un an suffit).`;
   }
 
   // ── TVA ──────────────────────────────────────────────────────────────────
   if (input.vatApplicable) {
-    if (type === "HABITATION" || type === "ANAH") {
+    // Colocation (relecture R13) ou sous-location (relecture R14) déclarée vide : habitation nue.
+    if (type === "HABITATION" || type === "ANAH" || unfurnishedColocation || unfurnishedSublet) {
       fail("VAT", "Location d'habitation nue : exonérée de TVA (art. 261 D du CGI). Décochez « TVA applicable ».");
     } else if (type === "MIXTE") {
       warnings.push("Bail mixte : la partie habitation est exonérée de TVA (art. 261 D du CGI). Vérifiez que la TVA est bien due.");

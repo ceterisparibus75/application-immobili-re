@@ -24,6 +24,8 @@ import { BILLING_TERM_LABEL } from "@/lib/labels/lease-status";
 import { checkNumberField, numberOr, numberOrNull, type NumberFieldError, type NumberFieldRule } from "@/lib/number-input";
 import { checkIndexationClauseInput } from "@/lib/indexation-clause-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
+import { IsFurnishedField } from "@/components/baux/is-furnished-field";
+import { leaseAsksFurnished } from "@/lib/lease-furnished";
 import { IndexationSpecialClauseFields } from "@/components/revisions/indexation-clause-fields";
 import { resolveLeaseIndexationRegime, type IndexationRegimeValue } from "@/validations/lease";
 import { FormTabList, FormTabPanel, useFormTabsId } from "@/components/ui/form-tabs";
@@ -167,6 +169,8 @@ function toDateInput(val: string | null | undefined): string {
 type LeaseData = {
   id: string;
   leaseType: string;
+  /** Colocation, sous-location : logement meublé ; null = non renseigné. */
+  isFurnished?: boolean | null;
   destination?: string | null;
   status: string;
   startDate: string;
@@ -226,6 +230,10 @@ export default function ModifierBailPage() {
   const errorRef = useScrollToError(error);
   const [lease, setLease] = useState<LeaseData | null>(null);
   const [destination, setDestination] = useState("");
+  // Type de bail courant et « Logement meublé » (décision du 16/12/2026) : null = non
+  // renseigné, envoyé seulement une fois choisi (jamais converti en « vide » d'office).
+  const [leaseTypeValue, setLeaseTypeValue] = useState("");
+  const [isFurnished, setIsFurnished] = useState<boolean | null>(null);
   const [vatApplicable, setVatApplicable] = useState(false);
   const [frequency, setFrequency] = useState("MENSUEL");
   const [revisionDateBasis, setRevisionDateBasis] = useState("DATE_SIGNATURE");
@@ -248,6 +256,8 @@ export default function ModifierBailPage() {
         if (res.ok) {
           const json = (await res.json()) as { data: LeaseData };
           setLease(json.data);
+          setLeaseTypeValue(json.data.leaseType);
+          setIsFurnished(json.data.isFurnished ?? null);
           setDestination(json.data.destination ?? "");
           setVatApplicable(json.data.vatApplicable);
           setFrequency(json.data.paymentFrequency);
@@ -352,6 +362,7 @@ export default function ModifierBailPage() {
         | "DEROGATOIRE",
       destination: (destination || null) as "HABITATION" | "BUREAU" | "COMMERCE" | "ACTIVITE" | "ENTREPOT" | "INDUSTRIEL" | "PROFESSIONNEL" | "MIXTE" | "PARKING" | "TERRAIN" | "AGRICOLE" | "HOTELLERIE" | "EQUIPEMENT" | "AUTRE" | null,
       status: d.status as "EN_COURS" | "RESILIE" | "RENOUVELE",
+      ...(leaseAsksFurnished(d.leaseType) && isFurnished !== null ? { isFurnished } : {}),
       startDate: d.startDate || null,
       endDate: d.endDate || null,
       durationMonths: numberOrNull(d.durationMonths ?? "") ?? undefined,
@@ -501,6 +512,7 @@ export default function ModifierBailPage() {
                   id="leaseType"
                   name="leaseType"
                   defaultValue={lease.leaseType}
+                  onChange={(e) => setLeaseTypeValue(e.target.value)}
                   required
                   className="flex h-9 w-full rounded-md border border-input bg-background px-3 py-1 text-sm shadow-xs transition-colors focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-ring"
                 >
@@ -515,6 +527,9 @@ export default function ModifierBailPage() {
                   ))}
                 </select>
               </div>
+              {leaseAsksFurnished(leaseTypeValue) && (
+                <IsFurnishedField value={isFurnished} onChange={setIsFurnished} leaseType={leaseTypeValue} />
+              )}
               <div className="space-y-2">
                 <Label htmlFor="status">Statut *</Label>
                 <NativeSelect

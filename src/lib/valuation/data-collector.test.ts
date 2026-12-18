@@ -89,6 +89,7 @@ describe("collectBuildingData — audit du 17/12/2026", () => {
     mockBuilding({
       lots: [
         {
+          id: "lot1",
           number: "1",
           lotType: "COMMERCIAL",
           area: 100,
@@ -96,6 +97,9 @@ describe("collectBuildingData — audit du 17/12/2026", () => {
           marketRentValue: null,
           leases: [
             {
+              id: "l1",
+              lotId: "lot1",
+              status: "EN_COURS",
               currentRentHT: 1_100, // révision validée, effet au 01/01/2027
               paymentFrequency: "MENSUEL",
               startDate: new Date(2020, 0, 1),
@@ -216,5 +220,83 @@ describe("collectLeaseData — loyer en vigueur (A56)", () => {
     const args = prismaMock.lease.findFirstOrThrow.mock.calls[0]![0] as { include: Record<string, unknown> };
     expect(args.include.amendments).toBeDefined();
     expect(data.lease.currentRentHT).toBe(1_000);
+  });
+});
+
+// ─── Audit du 15/12/2026 : A349 (bail à effet futur) et A351 (charges postérieures) ───
+
+describe("collectBuildingData — date de référence (audit du 15/12/2026)", () => {
+  beforeEach(() => {
+    prismaMock.building.findFirstOrThrow.mockReset();
+  });
+
+  const tenant = { companyName: "SCI", firstName: null, lastName: null, entityType: "PERSONNE_MORALE" };
+  const lease = (id: string, startDate: Date) => ({
+    id, lotId: "lot-A", status: "EN_COURS", startDate, endDate: null, exitDate: null, deletedAt: null,
+    currentRentHT: 1000, paymentFrequency: "MENSUEL", leaseType: "COMMERCIAL_369", indexType: null,
+    rentRevisions: [], amendments: [], leaseLots: [{ lotId: "lot-A" }], tenant,
+  });
+
+  it("A349 — un bail qui commence le 01/01/2027 n'apporte au 15/12/2026 ni occupation ni loyer ; transmis à part", async () => {
+    const futureLease = lease("l-futur", new Date(2027, 0, 1));
+    mockBuilding({
+      totalArea: 100,
+      lots: [{
+        id: "lot-A", number: "A", area: 100, lotType: "COMMERCIAL", status: "OCCUPE", marketRentValue: null,
+        leases: [futureLease], leaseLots: [], _count: { leases: 1, leaseLots: 1 },
+      }],
+    });
+
+    const { occupancy } = await collectBuildingData("s1", "b1", TODAY);
+
+    expect(occupancy.occupancyRate).toBe(0);
+    expect(occupancy.totalAnnualRent).toBe(0);
+    expect(occupancy.leases).toEqual([]);
+    expect(occupancy.vacantUnits).toHaveLength(1);
+    expect(occupancy.upcomingLeases).toEqual([expect.objectContaining({ tenant: "SCI", annualRent: 12_000, startDate: expect.stringMatching(/^202[67]-/) })]);
+
+    // Requête : règle d'occupation des rapports à la date de référence, plus les baux à venir.
+    const args = prismaMock.building.findFirstOrThrow.mock.calls[0]![0] as { include: { lots: { include: { leases: { where: unknown } } } } };
+    expect(args.include.lots.include.leases.where).not.toEqual({ status: "EN_COURS" });
+    expect(JSON.stringify(args.include.lots.include.leases.where)).toContain("startDate");
+  });
+
+  it("A349 — un bail commencé occupe le lot et porte le loyer", async () => {
+    const current = lease("l-1", new Date(2020, 0, 1));
+    mockBuilding({
+      totalArea: 100,
+      lots: [{
+        id: "lot-A", number: "A", area: 100, lotType: "COMMERCIAL", status: "OCCUPE", marketRentValue: null,
+        leases: [current], leaseLots: [{ lease: current }], _count: { leases: 1, leaseLots: 1 },
+      }],
+    });
+
+    const { occupancy } = await collectBuildingData("s1", "b1", TODAY);
+
+    expect(occupancy.occupancyRate).toBe(100);
+    expect(occupancy.totalAnnualRent).toBe(12_000);
+    expect(occupancy.upcomingLeases).toBeUndefined();
+  });
+
+  it("A351 — charges bornées à la fin du jour de référence : 500 € et non 5 000 €", async () => {
+    const items = [
+      { date: new Date(2026, 1, 1), amount: 500 },
+      { date: new Date(2028, 1, 1), amount: 4500 },
+    ].map((c) => ({ ...c, category: { nature: "PROPRIETAIRE", recoverableRate: null } }));
+    mockBuilding();
+    prismaMock.building.findFirstOrThrow.mockImplementationOnce((async (args: { include: { charges: { where: { date: { gte?: Date; lt?: Date; lte?: Date } } } } }) => {
+      const { gte, lt, lte } = args.include.charges.where.date;
+      return makeBuilding({
+        charges: items.filter((i) => (!gte || i.date >= gte) && (!lt || i.date < lt) && (!lte || i.date <= lte)),
+      });
+    }) as never);
+
+    const valuation = await collectBuildingData("s1", "b1", TODAY);
+
+    expect(valuation.occupancy.totalAnnualCharges).toBe(500);
+    expect(valuation.financials.annualCharges).toBe(500);
+    const where = (prismaMock.building.findFirstOrThrow.mock.calls[0]![0] as { include: { charges: { where: { date: { lt: Date } } } } }).include.charges.where;
+    // Fin du 15/12/2026 à Paris (borne exclusive : minuit Paris du 16/12/2026).
+    expect(where.date.lt.toISOString()).toBe("2026-12-15T23:00:00.000Z");
   });
 });

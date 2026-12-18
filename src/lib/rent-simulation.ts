@@ -14,12 +14,16 @@
  *    l'entrée dans la fenêtre de préparation de 30 jours ni une date déduite
  *    de la précédente ;
  *  - taux fixe : `fixedRateFactor`, la même fonction que le moteur de révision.
+ *
+ * Audit du 16/12/2026 (A443) : seuil L. 145-39 = `exceedsL145_39Threshold`, la
+ * règle du moteur (centimes, seuil jamais arrondi avant la comparaison).
  */
 
 import type { IndexationRegime } from "@/generated/prisma/client";
 import {
   L145_39_THRESHOLD,
   addMonthsClamped,
+  exceedsL145_39Threshold,
   applyContractualIndexationClauses,
   fixedRateFactor,
   getApplicableIndexYear,
@@ -72,6 +76,16 @@ export interface RentSimulationInput {
   now: Date;
   /** Loyer gelé (DPE F/G) : aucune hausse projetée */
   frozen?: boolean;
+  /**
+   * Gel DPE à partir de cette date (`dpeFreezeStartDate`) : les échéances dont la
+   * date d'effet (échéance, au plus tôt aujourd'hui) l'atteint sont gelées.
+   */
+  freezeFrom?: Date | null;
+  /**
+   * Sortie du locataire enregistrée (A543, 16/12/2026) : aucune échéance projetée
+   * après ce jour (une échéance le jour même l'est encore).
+   */
+  exitDate?: Date | null;
   /** Valeur locative cible en cas de déplafonnement (lissage informatif) */
   uncappedTargetRentHT?: number | null;
   /** Clauses particulières du bail (mêmes règles que computeRevisionProposal) */
@@ -100,11 +114,16 @@ export interface RentSimulationResult {
   steps: RentSimulationStep[];
   finalRentHT: number;
   totalVariationPct: number;
-  /** Franchissement du seuil +25 % (L. 145-39) — échelle mobile */
-  l145_39: { date: Date; rentHT: number; thresholdRentHT: number } | null;
+  /**
+   * Franchissement du seuil +25 % (L. 145-39) — échelle mobile. `thresholdRentHT`
+   * = seuil exact (fixation × 1,25, non arrondi, A443).
+   */
+  l145_39: { date: Date; rentHT: number; thresholdRentHT: number; lastFixationRentHT: number } | null;
   /** Lissage 10 %/an (baux commerciaux, déplafonnement) — informatif */
   smoothing: Array<{ year: number; rentHT: number }> | null;
   horizonEnd: Date;
+  /** Projection arrêtée à la sortie du locataire (A543) : date de sortie, sinon null. */
+  stoppedAtExit: Date | null;
 }
 
 export function clampSimulationYears(years: number): number {
@@ -121,6 +140,19 @@ export function averageAnnualIndexVariation(
   quarter: number | null,
   years = 3,
 ): number | null {
+  return annualIndexVariationStats(indices, quarter, years)?.pct ?? null;
+}
+
+/**
+ * Moyenne des variations annuelles consécutives de l'indice (au plus `years`) ET
+ * nombre de variations réellement utilisées (A544, 16/12/2026) : deux observations
+ * (2025, 2026) ne donnent qu'une variation ; le libellé l'annonce tel quel.
+ */
+export function annualIndexVariationStats(
+  indices: Array<{ quarter: number; year: number; value: number }>,
+  quarter: number | null,
+  years = 3,
+): { pct: number; count: number } | null {
   if (indices.length === 0) return null;
   const latest = [...indices].sort((a, b) => b.year * 4 + b.quarter - (a.year * 4 + a.quarter))[0];
   const q = quarter ?? latest.quarter;
@@ -136,7 +168,7 @@ export function averageAnnualIndexVariation(
   }
   if (variations.length === 0) return null;
   const mean = variations.reduce((s, v) => s + v, 0) / variations.length;
-  return Math.round(mean * 10000) / 100;
+  return { pct: Math.round(mean * 10000) / 100, count: variations.length };
 }
 
 /** Baux commerciaux : lissage du déplafonnement applicable (informatif). */
@@ -153,6 +185,22 @@ export function computeSmoothingPath(startRentHT: number, targetRentHT: number, 
     path.push({ year, rentHT: rent });
   }
   return path;
+}
+
+/**
+ * Taux fixe : équivalent annuel (en %) d'un taux appliqué selon le mode du bail
+ * (A441). `PAR_REVISION` tous les 24 mois à 3 % → +1,49 %/an ; `PAR_AN` → le
+ * taux lui-même. Sert à n'écrire « par an » que pour un taux annualisé.
+ */
+export function annualizedFixedRatePct(
+  ratePct: number,
+  frequencyMonths: number,
+  mode: FixedRateMode | string | null | undefined,
+): number {
+  const freq = frequencyMonths > 0 ? frequencyMonths : 12;
+  const factor = fixedRateFactor({ ratePct, revisionCount: 1, frequencyMonths: freq, mode });
+  if (!(factor > 0)) return ratePct;
+  return Math.round((Math.pow(factor, 12 / freq) - 1) * 10000) / 100;
 }
 
 export type SimulationStart = {
@@ -202,7 +250,8 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
   const freq = input.frequencyMonths > 0 ? input.frequencyMonths : 12;
   const periodYears = freq / 12;
   const fixation = input.lastFixationRentHT && input.lastFixationRentHT > 0 ? input.lastFixationRentHT : null;
-  const thresholdRentHT = fixation ? round2(fixation * (1 + L145_39_THRESHOLD)) : null;
+  // Seuil exact, pour information : la décision passe par la règle unique du moteur (A443).
+  const thresholdRentHT = fixation ? fixation * (1 + L145_39_THRESHOLD) : null;
   const isFixedRate = input.indexType === "POURCENTAGE_FIXE";
 
   const steps: RentSimulationStep[] = [];
@@ -210,17 +259,27 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
   let l145: RentSimulationResult["l145_39"] = null;
   const schedule: RevisionScheduleInput = { ...input.schedule, frequencyMonths: freq };
   let k = Math.max(0, input.firstScheduleIndex);
+  // A543 : le bail s'arrête à la sortie du locataire ; rien n'est projeté au-delà.
+  const exitDay = input.exitDate ? startOfDay(input.exitDate) : null;
+  let stoppedAtExit: Date | null = null;
 
   for (let guard = 0; guard < 200; guard++, k++) {
     const date = getScheduleDate(schedule, k);
     if (date.getTime() > horizonEnd.getTime()) break;
+    if (exitDay && startOfDay(date).getTime() > exitDay.getTime()) {
+      stoppedAtExit = input.exitDate ?? null;
+      break;
+    }
     const isFirst = k === Math.max(0, input.firstScheduleIndex);
     const overdue = date.getTime() < today.getTime();
     // Échéance passée : seule la première, due et non préparée, est projetée (à sa date
     // contractuelle) ; les autres échéances passées sont ignorées.
     if (overdue && !(isFirst && input.firstStepDue)) continue;
     const revisionCount = isFirst ? Math.max(1, input.firstStepRevisionCount ?? 1) : 1;
-    let factor = input.frozen
+    const effective = overdue ? today : date;
+    const stepFrozen =
+      Boolean(input.frozen) || (input.freezeFrom != null && effective.getTime() >= startOfDay(input.freezeFrom).getTime());
+    let factor = stepFrozen
       ? 1
       : isFixedRate
         ? fixedRateFactor({
@@ -232,7 +291,7 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
         : Math.pow(1 + input.annualVariationPct / 100, periodYears * revisionCount);
     let legalCap: RentSimulationStep["legalCap"] = null;
     let legalCeiling: number | null = null;
-    if (!input.frozen && !isFixedRate && input.baseQuarter) {
+    if (!stepFrozen && !isFixedRate && input.baseQuarter) {
       const refYear = getApplicableIndexYear(input.indexType, input.baseQuarter, date);
       const cap = getLegalIndexCap(input.indexType, input.baseQuarter, refYear, {
         territory: input.territory,
@@ -245,7 +304,7 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
         legalCap = { pct: cap.maxAnnualVariationPct, legalRef: cap.legalRef };
       }
     }
-    if (!input.frozen) {
+    if (!stepFrozen) {
       factor = applyContractualIndexationClauses({
         regime: input.regime,
         factor,
@@ -258,8 +317,10 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
     }
     const rentAfter = round2(rent * factor);
     const crosses =
-      input.regime === "ECHELLE_MOBILE" && thresholdRentHT !== null && l145 === null && rentAfter > thresholdRentHT;
-    if (crosses && thresholdRentHT !== null) l145 = { date, rentHT: rentAfter, thresholdRentHT };
+      input.regime === "ECHELLE_MOBILE" && fixation !== null && l145 === null && exceedsL145_39Threshold(rentAfter, fixation);
+    if (crosses && fixation !== null && thresholdRentHT !== null) {
+      l145 = { date, rentHT: rentAfter, thresholdRentHT, lastFixationRentHT: fixation };
+    }
     steps.push({
       date,
       ...(overdue ? { overdue: true } : {}),
@@ -286,5 +347,6 @@ export function simulateRentIndexation(input: RentSimulationInput): RentSimulati
     l145_39: l145,
     smoothing,
     horizonEnd,
+    stoppedAtExit,
   };
 }

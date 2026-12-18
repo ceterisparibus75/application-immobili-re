@@ -26,12 +26,14 @@ import {
 } from "@/lib/action-society";
 import { formatTenantName } from "@/actions/lease-shared";
 import { getLeaseLegalIssues } from "@/validations/lease-legal";
+import { normalizeIsFurnished } from "@/lib/lease-furnished";
 import { LEASE_TERMINATION_VIA_EXIT_ERROR } from "@/lib/lease-exit";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { legalEventResolutionFields } from "@/lib/legal-event-status";
 
 /** Champs loyer / indexation dont l'audit trace l'avant/après (I14). */
 const TRACKED_LEASE_FIELDS = [
+  "isFurnished",
   "baseRentHT",
   "currentRentHT",
   "indexType",
@@ -73,12 +75,15 @@ function diffTrackedLeaseFields(
 }
 
 /** Forme juridique du bailleur (durée minimale des baux d'habitation, art. 10). */
-async function getLandlordLegalForm(societyId: string): Promise<string | null> {
+/** Forme juridique et qualité du bailleur (durée minimale d'un bail vide, art. 10). */
+async function getLandlordForLegalChecks(
+  societyId: string,
+): Promise<{ landlordLegalForm: string | null; landlordNaturalPerson: boolean | null }> {
   const society = await prisma.society.findFirst({
     where: { id: societyId },
-    select: { legalForm: true },
+    select: { legalForm: true, naturalPersonLessor: true },
   });
-  return society?.legalForm ?? null;
+  return { landlordLegalForm: society?.legalForm ?? null, landlordNaturalPerson: society?.naturalPersonLessor ?? null };
 }
 
 /**
@@ -144,6 +149,7 @@ export async function createLease(
         revisionCustomDay: data.revisionCustomDay ?? null,
         fixedAnnualIndexationRate: data.fixedAnnualIndexationRate ?? null,
         fixedRateMode: data.fixedRateMode ?? "PAR_REVISION",
+        isFurnished: data.isFurnished ?? null,
         billingAnchorMonth: data.billingAnchorMonth ?? null,
         billingAnchorDay: data.billingAnchorDay ?? null,
         rentFreeMonths: data.rentFreeMonths,
@@ -190,6 +196,7 @@ const LEGAL_LEASE_FIELDS = [
   "paymentFrequency",
   "billingTerm",
   "vatApplicable",
+  "isFurnished",
 ] as const;
 
 export async function updateLease(
@@ -243,7 +250,7 @@ export async function updateLease(
     // (bail ancien) n'est qu'un avertissement : elle ne bloque pas l'édition.
     let legalWarnings: string[] = [];
     if (LEGAL_LEASE_FIELDS.some((field) => data[field] !== undefined)) {
-      const landlordLegalForm = await getLandlordLegalForm(societyId);
+      const landlord = await getLandlordForLegalChecks(societyId);
       const before = getLeaseLegalIssues({
         leaseType: existing.leaseType,
         baseRentHT: existing.baseRentHT,
@@ -252,7 +259,8 @@ export async function updateLease(
         paymentFrequency: existing.paymentFrequency,
         billingTerm: existing.billingTerm,
         vatApplicable: existing.vatApplicable,
-        landlordLegalForm,
+        isFurnished: existing.isFurnished,
+        ...landlord,
       });
       const after = getLeaseLegalIssues({
         leaseType: data.leaseType ?? existing.leaseType,
@@ -262,7 +270,8 @@ export async function updateLease(
         paymentFrequency: data.paymentFrequency ?? existing.paymentFrequency,
         billingTerm: data.billingTerm ?? existing.billingTerm,
         vatApplicable: data.vatApplicable ?? existing.vatApplicable,
-        landlordLegalForm,
+        isFurnished: data.isFurnished !== undefined ? data.isFurnished : existing.isFurnished,
+        ...landlord,
       });
       // Comparaison par code : un montant modifié ne rend pas « nouvelle » une anomalie ancienne.
       const newErrors = after.errors.filter((_, i) => !before.errorCodes.includes(after.errorCodes[i]));
@@ -274,6 +283,13 @@ export async function updateLease(
     }
 
     const updateData: Record<string, unknown> = { ...data };
+    // « Logement meublé » : seulement pour une colocation ou une sous-location (null sinon).
+    if (data.isFurnished !== undefined || data.leaseType !== undefined) {
+      updateData.isFurnished = normalizeIsFurnished(
+        data.leaseType ?? existing.leaseType,
+        data.isFurnished !== undefined ? data.isFurnished : existing.isFurnished,
+      );
+    }
     if (entryDate !== undefined) updateData.entryDate = entryDate ? new Date(entryDate) : null;
     if (exitDate !== undefined) updateData.exitDate = exitDate ? new Date(exitDate) : null;
     if (startDate !== undefined && startDate) updateData.startDate = new Date(startDate);

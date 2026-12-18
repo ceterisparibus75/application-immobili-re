@@ -33,7 +33,7 @@ export default function PatrimoinePage() {
           </p>
         </div>
         <InfoBox type="tip">
-          Un indicateur d'alerte s'affiche si un bail expire dans les 90 prochains jours sur l'un de vos immeubles. Les rendements sont colorés : vert &ge; 5%, orange 3-5%, rouge &lt; 3%.
+          Le taux d'occupation et les revenus annuels sont calculés au jour de la consultation : un bail signé qui n'a pas encore commencé ne rend pas le lot occupé et son loyer ne compte qu'à partir de sa date de début. Sur la fiche de l'immeuble, le lot affiche alors « Bail à venir » et la date de début du bail. Un indicateur d'alerte s'affiche si un bail expire dans les 90 prochains jours sur l'un de vos immeubles. Les rendements sont colorés : vert &ge; 5%, orange 3-5%, rouge &lt; 3%.
         </InfoBox>
         <InfoBox type="info">
           À la création d'un immeuble, l'<strong>import intelligent</strong> lit l'acte d'acquisition (PDF) et préremplit le formulaire : nom, adresse, type, année de construction, surface, date et prix d'acquisition (repris aussi comme valeur comptable nette). Le prix alimente aussitôt le coût d'acquisition et la valeur vénale. Une valeur que l'IA n'a pas pu lire clairement (année hors bornes, montant illisible, date impossible) est laissée vide : complétez-la avant d'enregistrer. Un récapitulatif vous est présenté avant la création.
@@ -206,7 +206,7 @@ export default function PatrimoinePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Qu'est-ce que l'évaluation IA d'un immeuble ?</p>
-            <p>Il s'agit d'une estimation automatique de la valeur de votre immeuble, basée sur l'adresse, la surface, le type de bien, le taux d'occupation et les données de marché (transactions récentes DVF). Accessible depuis la fiche immeuble via le bouton <strong>Évaluation IA</strong>.</p>
+            <p>Il s'agit d'une estimation automatique de la valeur de votre immeuble, basée sur l'adresse, la surface, le type de bien, le taux d'occupation et les données de marché (transactions récentes DVF). L&apos;occupation, les loyers et les charges transmis sont ceux du jour de l&apos;évaluation : un bail qui n&apos;a pas encore commencé est signalé à part (engagement futur), sans compter dans l&apos;occupation ni dans les loyers, et une charge datée après ce jour n&apos;est pas retenue. Accessible depuis la fiche immeuble via le bouton <strong>Évaluation IA</strong>.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment ajouter des photos à un état des lieux ?</p>

@@ -4,7 +4,8 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
-import { formatLeaseRenewalAlert, getLeaseRenewalAlert } from "@/lib/lease-renewal-alert";
+import { formatLeaseRenewalAlert, getLeaseRenewalAlert, leaseRenewalAlertDedupe } from "@/lib/lease-renewal-alert";
+import { naturalPersonLessorOf } from "@/lib/lease-term";
 import { applyDueTenantTransfers } from "@/lib/lease-tenant-transfer";
 import { finalizeDueScheduledExits } from "@/lib/lease-exit-finalize";
 import { retryPendingSignatureWork } from "@/lib/signature-archive";
@@ -56,6 +57,9 @@ export async function GET(req: NextRequest) {
         endDate: true,
         durationMonths: true,
         exitDate: true,
+        isFurnished: true,
+        // Durée de reconduction d'un bail vide : 3 ou 6 ans selon le bailleur (art. 10).
+        society: { select: { naturalPersonLessor: true } },
         tenant: {
           select: {
             entityType: true,
@@ -77,11 +81,11 @@ export async function GET(req: NextRequest) {
     let expiringLeases = 0;
 
     for (const lease of runningLeases) {
-      const alert = getLeaseRenewalAlert(lease, now);
+      const alert = getLeaseRenewalAlert({ ...lease, naturalPersonLessor: naturalPersonLessorOf(lease) }, now);
       if (!alert) continue;
       expiringLeases++;
 
-      // Une notification par bail, par échéance, par étape (alerte, puis rappel
+      // Une notification par bail, par échéance annoncée, par étape (alerte, puis rappel
       // 15 jours avant la date limite du congé du bailleur) ET par destinataire
       // (A174) : un destinataire qui l'a reçue depuis le début de l'étape n'en
       // reçoit pas d'autre ; un passage interrompu est complété au suivant.
@@ -105,8 +109,12 @@ export async function GET(req: NextRequest) {
         type: "BAIL_EXPIRING",
         title,
         message,
-        link: `/baux/${lease.id}`,
-        since: alert.dedupeFrom,
+        // Case « Logement meublé » manquante : le lien affiché mène à la case (décision du
+        // 16/12/2026) ; la clé de déduplication reste la fiche du bail (relecture R14) et
+        // seule compte une alerte qui annonce la même échéance (décision du 17/12/2026,
+        // relecture R15) : cocher la case sans changer le terme ne renvoie rien, un terme
+        // corrigé part en nouvelle alerte.
+        ...leaseRenewalAlertDedupe(alert, lease.id),
       });
       if (created > 0) notificationsCreated++;
     }

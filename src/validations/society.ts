@@ -47,6 +47,9 @@ export const createSocietySchema = z.object({
   shareCapital: z.coerce.number().min(0).optional().nullable(),
   signatoryName: z.string().max(100).optional().or(z.literal("")),
   proprietaireId: z.string().cuid().optional(),
+  // Bailleur personne physique ou défini à l'article 13 (décision du 16/12/2026) ;
+  // absent à la création → déduit de la forme juridique (`defaultNaturalPersonLessor`).
+  naturalPersonLessor: z.boolean().optional(),
 });
 
 export const updateSocietySchema = createSocietySchema.partial().extend({

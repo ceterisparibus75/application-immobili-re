@@ -24,6 +24,8 @@ import { ArrowLeft, Loader2, Check, Search, Sparkles } from "lucide-react";
 import Link from "next/link";
 import { checkNumberField, numberOrNull } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
+import { NaturalPersonLessorField } from "@/components/societes/natural-person-lessor-field";
+import { defaultNaturalPersonLessor } from "@/lib/lessor-type";
 
 interface SiretResult {
   siret: string;
@@ -70,6 +72,10 @@ export default function NouvelleSocietePage() {
     city: "",
     signatoryName: "",
   });
+
+  // Bailleur personne physique ou assimilé (art. 10, décision du 16/12/2026) : pré-cochée
+  // selon la forme juridique, remise à sa valeur par défaut quand la forme change.
+  const [naturalPersonLessor, setNaturalPersonLessor] = useState(false);
 
   // Form state for personne physique
   const [physForm, setPhysForm] = useState({
@@ -122,6 +128,7 @@ export default function NouvelleSocietePage() {
       city: result.city,
       signatoryName: result.representantLegal,
     });
+    setNaturalPersonLessor(defaultNaturalPersonLessor(result.legalForm));
     setShowResults(false);
     setSiretQuery("");
   }
@@ -220,6 +227,10 @@ export default function NouvelleSocietePage() {
                   Vous pourrez aussi choisir un regime different pour chaque lot.
                 </p>
               </div>
+              <p className="rounded-md border p-3 text-xs text-muted-foreground">
+                Bailleur personne physique : vos baux d&apos;habitation vides ont une durée minimale et une reconduction
+                tacite de 3 ans (art. 10 de la loi du 6 juillet 1989).
+              </p>
               <div className="grid gap-4 md:grid-cols-2">
                 <div className="space-y-2">
                   <Label htmlFor="phys-taxRegime">Régime d&apos;imposition</Label>
@@ -348,6 +359,7 @@ export default function NouvelleSocietePage() {
       shareCapital: numberOrNull(data.shareCapital ?? "") ?? undefined,
       signatoryName: data.signatoryName,
       proprietaireId: proprietaireIdParam || undefined,
+      naturalPersonLessor,
     });
 
     setIsLoading(false);
@@ -470,10 +482,15 @@ export default function NouvelleSocietePage() {
                   options={[...LEGAL_FORMS]}
                   required
                   value={formValues.legalForm}
-                  onChange={(e) => setFormValues(prev => ({ ...prev, legalForm: e.target.value }))}
+                  onChange={(e) => {
+                    const legalForm = e.target.value;
+                    setFormValues(prev => ({ ...prev, legalForm }));
+                    setNaturalPersonLessor(defaultNaturalPersonLessor(legalForm));
+                  }}
                  />
               </div>
             </div>
+            <NaturalPersonLessorField checked={naturalPersonLessor} onCheckedChange={setNaturalPersonLessor} />
 
             <div className="grid gap-4 md:grid-cols-2">
               <div className="space-y-2">

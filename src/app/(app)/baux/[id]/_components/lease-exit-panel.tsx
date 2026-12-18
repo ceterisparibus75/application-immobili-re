@@ -18,6 +18,8 @@ import {
 import {
   canReduceNotice,
   computeDepositRefundDueDate,
+  hasDepositRefundDeadline,
+  SUBLEASE_DEPOSIT_REFUND_TEXT,
   computeNotice,
   LEASE_EXIT_HASH,
   REDUCED_NOTICE_REASONS,
@@ -70,6 +72,8 @@ interface LeaseExitPanelProps {
   societyId: string;
   leaseId: string;
   leaseType: string;
+  /** Case « Logement meublé » (null = non renseignée) : colocation meublée → art. 25-8 ; sans effet sur une sous-location (contrat, art. 8). */
+  isFurnished: boolean | null;
   leaseStartDate: string;
   /** Fin de la période en cours (après reconduction) ; null = durée indéterminée. */
   currentTermEnd: string | null;
@@ -80,6 +84,7 @@ export function LeaseExitPanel({
   societyId,
   leaseId,
   leaseType,
+  isFurnished,
   leaseStartDate,
   currentTermEnd,
   summary,
@@ -97,7 +102,7 @@ export function LeaseExitPanel({
   const [reducedNotice, setReducedNotice] = useState(false);
   const [reducedReason, setReducedReason] = useState<ReducedNoticeReason>("ZONE_TENDUE");
   const [comment, setComment] = useState("");
-  const reducible = canReduceNotice(leaseType, givenBy);
+  const reducible = canReduceNotice(leaseType, givenBy, isFurnished);
   const noticePreview = useMemo(
     () =>
       noticeDate
@@ -108,9 +113,10 @@ export function LeaseExitPanel({
             reducedNotice: reducible && reducedNotice,
             leaseStartDate: new Date(leaseStartDate),
             currentTermEnd: currentTermEnd ? new Date(currentTermEnd) : null,
+            isFurnished,
           })
         : null,
-    [leaseType, givenBy, noticeDate, reducible, reducedNotice, leaseStartDate, currentTermEnd],
+    [leaseType, isFurnished, givenBy, noticeDate, reducible, reducedNotice, leaseStartDate, currentTermEnd],
   );
 
   // ── Sortie ───────────────────────────────────────────────────────────────
@@ -324,6 +330,14 @@ export function LeaseExitPanel({
                     <div className="rounded-md border bg-muted/30 p-3 text-sm space-y-1">
                       {noticePreview.rule.months === null ? (
                         <p className="text-destructive">{noticePreview.rule.note}</p>
+                      ) : noticePreview.rule.contractual ? (
+                        // Sous-location (art. 8) : préavis selon le contrat, aucune date calculée.
+                        <>
+                          <p>
+                            Préavis : <strong>{noticePreview.rule.basis}</strong>
+                          </p>
+                          {noticePreview.rule.note && <p className="text-xs text-muted-foreground">{noticePreview.rule.note}</p>}
+                        </>
                       ) : (
                         <>
                           <p>
@@ -453,10 +467,15 @@ export function LeaseExitPanel({
                           )}
                         </>
                       )}
-                      <p>
-                        Restitution du dépôt au plus tard le <strong>{fmtDate(exitPreview.depositDue)}</strong> (
-                        {inventoryConforms ? "1 mois" : "2 mois"}, art. 22)
-                      </p>
+                      {hasDepositRefundDeadline(leaseType) ? (
+                        <p>
+                          Restitution du dépôt au plus tard le <strong>{fmtDate(exitPreview.depositDue)}</strong> (
+                          {inventoryConforms ? "1 mois" : "2 mois"}, art. 22)
+                        </p>
+                      ) : (
+                        // Sous-location (art. 8) : aucun délai légal de restitution.
+                        <p>{SUBLEASE_DEPOSIT_REFUND_TEXT}</p>
+                      )}
                     </div>
                   )}
                 </div>
@@ -501,7 +520,11 @@ export function LeaseExitPanel({
               <div className={`rounded-md border p-2 ${summary.depositOverdue ? "border-destructive/40 bg-destructive/5" : ""}`}>
                 <p className="text-muted-foreground">Restitution du dépôt</p>
                 <p className="text-sm font-medium">
-                  {summary.depositRefundDueDate ? `avant le ${fmtDate(summary.depositRefundDueDate)}` : "—"}
+                  {summary.depositRefundDueDate
+                    ? `avant le ${fmtDate(summary.depositRefundDueDate)}`
+                    : hasDepositRefundDeadline(leaseType)
+                      ? "—"
+                      : "selon le contrat de sous-location"}
                 </p>
               </div>
             </div>
@@ -646,7 +669,9 @@ export function LeaseExitPanel({
               </div>
               {s.latePenalty > 0 && (
                 <div className="flex justify-between">
-                  <span className="text-muted-foreground">Majoration de retard (art. 22)</span>
+                  <span className="text-muted-foreground">
+                    {summary.acquiredLatePenalty > 0 ? "Majoration de retard déjà versée" : "Majoration de retard (art. 22)"}
+                  </span>
                   <span className="tabular-nums">+ {eur(s.latePenalty)}</span>
                 </div>
               )}

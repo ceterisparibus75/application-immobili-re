@@ -329,7 +329,11 @@ export default async function ImmeubleDetailPage({
                 <span />
               </div>
               {building.lots.map((lot, index) => {
-                const activeLease = lot.leases[0] ?? null;
+                // Bail en vigueur (commencé), à défaut bail à venir (A349) : un bail signé qui
+                // n'a pas commencé est signalé, le lot n'est pas occupé avant sa date de début.
+                const startedLeases = lot.leases.filter((le) => le.startDate <= now);
+                const activeLease = startedLeases.at(-1) ?? lot.leases[0] ?? null;
+                const upcomingFrom = activeLease && activeLease.startDate > now ? activeLease.startDate : null;
                 const tenantName = activeLease?.tenant
                   ? activeLease.tenant.entityType === "PERSONNE_MORALE"
                     ? activeLease.tenant.companyName ?? ""
@@ -356,7 +360,10 @@ export default async function ImmeubleDetailPage({
                           {tenantName ? (
                             <div className="flex items-center gap-1.5 mt-0.5">
                               <User className="h-3 w-3 text-muted-foreground/60" />
-                              <span className="text-xs text-muted-foreground truncate">{tenantName}</span>
+                              <span className="text-xs text-muted-foreground truncate">
+                                {tenantName}
+                                {upcomingFrom && ` — bail à venir, à compter du ${upcomingFrom.toLocaleDateString("fr-FR")}`}
+                              </span>
                             </div>
                           ) : lot.status === "VACANT" ? (
                             <span className="text-xs text-muted-foreground/60 italic">Pas de locataire</span>
@@ -370,9 +377,15 @@ export default async function ImmeubleDetailPage({
                         {lot.floor ? `Ét. ${lot.floor}` : "RDC"}
                       </span>
                       <div className="flex justify-center">
-                        <Badge variant={LOT_STATUS_TONES[lot.status]} className="text-xs">
-                          {LOT_STATUS_LABELS[lot.status]}
-                        </Badge>
+                        {upcomingFrom ? (
+                          <Badge variant="outline" className="text-xs" title={`Bail à compter du ${upcomingFrom.toLocaleDateString("fr-FR")}`}>
+                            Bail à venir
+                          </Badge>
+                        ) : (
+                          <Badge variant={LOT_STATUS_TONES[lot.status]} className="text-xs">
+                            {LOT_STATUS_LABELS[lot.status]}
+                          </Badge>
+                        )}
                       </div>
                       <span className="text-sm font-semibold tabular-nums text-right">
                         {activeLease?.currentRentHT
@@ -395,6 +408,7 @@ export default async function ImmeubleDetailPage({
                           </div>
                           <div className="flex items-center gap-2 mt-0.5 text-xs text-muted-foreground">
                             {tenantName && <span className="truncate max-w-[150px]">{tenantName}</span>}
+                            {upcomingFrom && <span>à compter du {upcomingFrom.toLocaleDateString("fr-FR")}</span>}
                             {lot.area && <span>{lot.area} m²</span>}
                             {lot.floor && <span>Ét. {lot.floor}</span>}
                           </div>
@@ -402,8 +416,8 @@ export default async function ImmeubleDetailPage({
                       </div>
                       <div className="flex items-center gap-2 shrink-0 ml-2">
                         <div className="text-right">
-                          <Badge variant={LOT_STATUS_TONES[lot.status]} className="text-xs">
-                            {LOT_STATUS_LABELS[lot.status]}
+                          <Badge variant={upcomingFrom ? "outline" : LOT_STATUS_TONES[lot.status]} className="text-xs">
+                            {upcomingFrom ? "Bail à venir" : LOT_STATUS_LABELS[lot.status]}
                           </Badge>
                           {activeLease?.currentRentHT && (
                             <p className="text-xs font-semibold tabular-nums mt-0.5">

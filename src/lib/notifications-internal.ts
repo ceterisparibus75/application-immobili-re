@@ -28,11 +28,37 @@ export async function createInternalNotification(input: {
 type DedupedNotificationKey = {
   societyId: string;
   type: NotificationType;
-  /** Lien propre à l'objet alerté (ex. `/baux/<id>`) : il sert de clé de déduplication. */
+  /** Lien affiché de la notification ; clé de déduplication à défaut de `dedupeLink`. */
   link: string;
+  /**
+   * Clé de déduplication propre à l'objet alerté (ex. `/baux/<id>`), quand le lien
+   * affiché peut varier pour un même objet (relecture R14, 17/12/2026 : l'alerte
+   * d'échéance d'un bail mène à la case « Logement meublé » tant qu'elle manque).
+   * Défaut : `link`.
+   */
+  dedupeLink?: string;
+  /** Autres liens déjà employés pour le même objet, comptés comme envois antérieurs. */
+  dedupeAlsoLinks?: string[];
   /** Début de la fenêtre : une notification créée avant ne compte pas (nouvelle échéance). */
   since: Date;
+  /**
+   * Filtre optionnel d'occurrence (décision du 17/12/2026, alertes d'échéance des baux) :
+   * une notification antérieure ne compte que si elle concerne la même occurrence —
+   * lien parmi `links` (forme qui porte l'occurrence), ou lien parmi les clés
+   * (`dedupeLink`, `dedupeAlsoLinks` : notifications antérieures sans occurrence dans
+   * le lien) ET message contenant `legacyMessageContains`. Absent : toute
+   * notification des clés compte (comportement des autres appelants).
+   */
+  occurrence?: { links: string[]; legacyMessageContains: string };
 };
+
+function dedupeKeyOf(key: DedupedNotificationKey): string {
+  return key.dedupeLink ?? key.link;
+}
+
+function dedupeLinksOf(key: DedupedNotificationKey): string[] {
+  return [...new Set([dedupeKeyOf(key), ...(key.dedupeAlsoLinks ?? [])])];
+}
 
 /**
  * Destinataires qui ont déjà reçu la notification de cet objet depuis `since`
@@ -44,11 +70,20 @@ export async function alreadyNotifiedUserIds(
   db: Pick<typeof prisma, "notification"> = prisma,
 ): Promise<Set<string>> {
   if (key.userIds.length === 0) return new Set();
+  const links = dedupeLinksOf(key);
+  const linkFilter = key.occurrence
+    ? {
+        OR: [
+          { link: { in: key.occurrence.links } },
+          { link: { in: links }, message: { contains: key.occurrence.legacyMessageContains } },
+        ],
+      }
+    : { link: { in: links } };
   const rows = await db.notification.findMany({
     where: {
       societyId: key.societyId,
       type: key.type,
-      link: key.link,
+      ...linkFilter,
       userId: { in: key.userIds },
       createdAt: { gte: key.since },
     },
@@ -61,11 +96,14 @@ export async function alreadyNotifiedUserIds(
  * Notification d'un objet à chaque destinataire, une seule fois par fenêtre
  * (A173, A174, 17/12/2026). Règle unique des crons qui notifient les membres
  * d'une société :
- * - clé = `link` propre à l'objet (un diagnostic, un bail), jamais l'immeuble seul ;
+ * - clé = `dedupeLink` (à défaut `link`) propre à l'objet (un diagnostic, un bail),
+ *   jamais l'immeuble seul ; `dedupeAlsoLinks` couvre les autres formes déjà envoyées ;
+ * - `occurrence` (facultatif, cron des baux) : seule compte une notification de la
+ *   même occurrence (même échéance annoncée) ;
  * - seuls les destinataires sans notification depuis `since` en reçoivent une : un
  *   passage interrompu est complété au suivant, sans doublon ;
  * - lecture et écriture dans une transaction sous verrou consultatif
- *   (`pg_advisory_xact_lock` sur type + lien) : deux passages simultanés ne
+ *   (`pg_advisory_xact_lock` sur type + clé) : deux passages simultanés ne
  *   doublonnent pas ; l'écriture est un seul `createMany`.
  * Retourne le nombre de notifications créées.
  */
@@ -75,7 +113,7 @@ export async function notifyRecipientsOnce(
   const userIds = [...new Set(input.userIds)];
   if (userIds.length === 0) return 0;
   return prisma.$transaction(async (tx) => {
-    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`notification:${input.type}:${input.link}`}))`;
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`notification:${input.type}:${dedupeKeyOf(input)}`}))`;
     const done = await alreadyNotifiedUserIds({ ...input, userIds }, tx);
     const missing = userIds.filter((userId) => !done.has(userId));
     if (missing.length === 0) return 0;

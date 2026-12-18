@@ -1,5 +1,6 @@
 "use server";
 
+import { getSubleaseLatePenaltyCutover } from "@/lib/sublease-penalty-cutover";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -22,6 +23,8 @@ import {
 } from "@/validations/lease-exit";
 import {
   computeDepositRefundDueDate,
+  hasDepositRefundDeadline,
+  SUBLEASE_DEPOSIT_REFUND_TEXT,
   computeDepositSettlement,
   computeNotice,
   EXIT_EVENT_TITLE,
@@ -41,7 +44,7 @@ import {
 } from "@/lib/invoice-generation-exclusion";
 import { tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { toParisDayKey } from "@/lib/paris-date";
-import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import { monthlyRentFromPeriodRent } from "@/validations/lease-legal";
 import { rentAmendmentsSelect, validatedRevisionsSelect } from "@/lib/rent-period";
 import { computeTenantBalances } from "@/lib/tenant-balances";
@@ -83,13 +86,14 @@ export async function recordLeaseNotice(
       where: { id: data.leaseId, societyId, deletedAt: null },
       select: {
         id: true, tenantId: true, leaseType: true, status: true, startDate: true,
-        endDate: true, durationMonths: true, exitDate: true,
+        endDate: true, durationMonths: true, exitDate: true, isFurnished: true,
+        society: { select: { naturalPersonLessor: true } },
       },
     });
     if (!lease) return { success: false, error: "Bail introuvable" };
     if (lease.status === "RESILIE") return { success: false, error: "Ce bail est déjà résilié" };
 
-    const term = getLeaseTermStatus(lease);
+    const term = getLeaseTermStatus({ ...lease, naturalPersonLessor: naturalPersonLessorOf(lease) });
     const notice = computeNotice({
       leaseType: lease.leaseType,
       givenBy: data.givenBy as NoticeGivenBy,
@@ -97,6 +101,8 @@ export async function recordLeaseNotice(
       reducedNotice: data.reducedNotice,
       leaseStartDate: lease.startDate,
       currentTermEnd: term.currentTermEnd,
+      // Colocation meublée : art. 25-8 (relecture R15) ; sous-location : contrat (art. 8).
+      isFurnished: lease.isFurnished,
     });
     if (notice.rule.months === null) {
       return { success: false, error: notice.rule.note ?? "Congé impossible pour ce type de bail" };
@@ -107,7 +113,10 @@ export async function recordLeaseNotice(
       data.reducedNotice && data.reducedReason ? ` — préavis réduit : ${REDUCED_NOTICE_REASONS[data.reducedReason]}` : "";
     const description = [
       `Congé donné par ${by}, reçu le ${fmt(new Date(data.noticeDate))}.`,
-      `Préavis de ${notice.rule.months} mois (${notice.rule.basis})${reducedLabel}.`,
+      // Sous-location (art. 8) : aucun délai légal, préavis selon le contrat.
+      notice.rule.contractual
+        ? `Préavis : ${notice.rule.basis}.`
+        : `Préavis de ${notice.rule.months} mois (${notice.rule.basis})${reducedLabel}.`,
       notice.exitDate ? `Sortie prévue le ${fmt(notice.exitDate)}.` : null,
       ...notice.warnings,
       data.comment || null,
@@ -139,7 +148,9 @@ export async function recordLeaseNotice(
         leaseId: lease.id,
         givenBy: data.givenBy,
         noticeDate: data.noticeDate,
-        noticeMonths: notice.rule.months,
+        // Sous-location (art. 8) : délais du contrat, aucun préavis calculé.
+        noticeMonths: notice.rule.contractual ? null : notice.rule.months,
+        contractual: notice.rule.contractual === true,
         exitDate: notice.exitDate?.toISOString() ?? null,
       },
     });
@@ -288,7 +299,8 @@ export async function recordLeaseExit(
   finalInvoiceId: string | null;
   /** Une facture par titulaire de la dernière période (A275). */
   finalInvoiceIds: string[];
-  depositRefundDueDate: string;
+  /** Null pour une sous-location (aucun délai légal de restitution, art. 8). */
+  depositRefundDueDate: string | null;
   scheduled: boolean;
   warnings: string[];
 }>> {
@@ -314,7 +326,9 @@ export async function recordLeaseExit(
 
     const scheduled = isScheduledExit(exitDate);
     const warnings: string[] = [];
-    const depositRefundDueDate = computeDepositRefundDueDate(exitDate, data.inventoryConforms);
+    // Sous-location (décision du 17/12/2026, « Plus d'échéance ») : aucune date limite de restitution.
+    const refundDeadline = hasDepositRefundDeadline(lease.leaseType);
+    const depositRefundDueDate = refundDeadline ? computeDepositRefundDueDate(exitDate, data.inventoryConforms) : null;
     const today = toUtcDay(new Date(`${toParisDayKey(new Date())}T00:00:00.000Z`));
 
     // Dernière échéance : moteur habituel, bail borné à la date de sortie,
@@ -457,10 +471,19 @@ export async function recordLeaseExit(
             scheduled
               ? `Sortie programmée (remise des clés) le ${fmt(exitDate)} : le bail reste actif jusqu'à cette date.`
               : `Sortie effective (remise des clés) le ${fmt(exitDate)}.`,
-            data.inventoryConforms
-              ? "État des lieux de sortie conforme à l'état des lieux d'entrée : restitution du dépôt sous un mois."
-              : "État des lieux de sortie non conforme : restitution du dépôt sous deux mois.",
-            `Restitution du dépôt de garantie due au plus tard le ${fmt(depositRefundDueDate)} (art. 22 de la loi du 6 juillet 1989).`,
+            ...(depositRefundDueDate
+              ? [
+                  data.inventoryConforms
+                    ? "État des lieux de sortie conforme à l'état des lieux d'entrée : restitution du dépôt sous un mois."
+                    : "État des lieux de sortie non conforme : restitution du dépôt sous deux mois.",
+                  `Restitution du dépôt de garantie due au plus tard le ${fmt(depositRefundDueDate)} (art. 22 de la loi du 6 juillet 1989).`,
+                ]
+              : [
+                  data.inventoryConforms
+                    ? "État des lieux de sortie conforme à l'état des lieux d'entrée."
+                    : "État des lieux de sortie non conforme.",
+                  SUBLEASE_DEPOSIT_REFUND_TEXT,
+                ]),
           ].join("\n"),
           eventDate: exitDate,
           dueDate: depositRefundDueDate,
@@ -511,7 +534,7 @@ export async function recordLeaseExit(
         action: scheduled ? "LEASE_EXIT_SCHEDULED" : "LEASE_EXIT",
         exitDate: exitDate.toISOString(),
         inventoryConforms: data.inventoryConforms,
-        depositRefundDueDate: depositRefundDueDate.toISOString(),
+        depositRefundDueDate: depositRefundDueDate?.toISOString() ?? null,
         finalInvoiceIds: created,
         draftsUpdated: draftsToUpdate.map((plan) => plan.draft?.id),
         draftsDeleted: draftsToDelete.map((inv) => inv.id),
@@ -535,7 +558,7 @@ export async function recordLeaseExit(
       data: {
         finalInvoiceId: created[0] ?? null,
         finalInvoiceIds: created,
-        depositRefundDueDate: depositRefundDueDate.toISOString(),
+        depositRefundDueDate: depositRefundDueDate?.toISOString() ?? null,
         scheduled,
         warnings,
       },
@@ -554,8 +577,17 @@ export async function recordLeaseExit(
 async function findLeaseForDeposit(societyId: string, leaseId: string) {
   return prisma.lease.findFirst({
     where: { id: leaseId, societyId, deletedAt: null },
-    select: { id: true, tenantId: true },
+    select: { id: true, tenantId: true, leaseType: true },
   });
+}
+
+/**
+ * Mise en ligne de la règle de la majoration (sous-location), lue AVANT toute transaction
+ * interactive : `getSubleaseLatePenaltyCutover` passe par le client global et prendrait
+ * une seconde connexion du pool pendant que la transaction garde la sienne.
+ */
+async function subleaseCutoverFor(leaseType: string | null | undefined): Promise<Date | null> {
+  return leaseType === "SOUS_LOCATION" ? getSubleaseLatePenaltyCutover() : null;
 }
 
 export async function addDepositRetention(
@@ -571,12 +603,13 @@ export async function addDepositRetention(
     if (!lease) return { success: false, error: "Bail introuvable" };
 
     const tenantBalance = await loadTenantBalance(societyId, lease.tenantId);
+    const subleaseLatePenaltyCutover = await subleaseCutoverFor(lease.leaseType);
     const movement = await prisma.$transaction(async (tx) => {
       const created = await tx.depositMovement.create({
         data: { leaseId: lease.id, type: "RETENUE", amount: parsed.data.amount, reason: parsed.data.reason },
         select: { id: true },
       });
-      await reconcileDepositState(tx, { societyId, leaseId: lease.id, tenantBalance, now: new Date() });
+      await reconcileDepositState(tx, { societyId, leaseId: lease.id, tenantBalance, now: new Date(), subleaseLatePenaltyCutover });
       return created;
     });
     await createAuditLog({
@@ -602,16 +635,17 @@ export async function deleteDepositMovement(societyId: string, movementId: strin
     // Anti-IDOR : le mouvement doit appartenir à un bail de la société.
     const movement = await prisma.depositMovement.findFirst({
       where: { id: movementId, lease: { societyId, deletedAt: null } },
-      select: { id: true, leaseId: true, type: true, amount: true, lease: { select: { tenantId: true } } },
+      select: { id: true, leaseId: true, type: true, amount: true, lease: { select: { tenantId: true, leaseType: true } } },
     });
     if (!movement) return { success: false, error: "Mouvement introuvable" };
 
     // A27 (17/12/2026) : la suppression et le recalcul de l'état du dépôt (reste à restituer,
     // événement « Sortie du locataire » résolu ou rouvert, retard) forment une seule transaction.
     const tenantBalance = await loadTenantBalance(societyId, movement.lease.tenantId);
+    const subleaseLatePenaltyCutover = await subleaseCutoverFor(movement.lease.leaseType);
     await prisma.$transaction(async (tx) => {
       await tx.depositMovement.delete({ where: { id: movement.id } });
-      await reconcileDepositState(tx, { societyId, leaseId: movement.leaseId, tenantBalance, now: new Date() });
+      await reconcileDepositState(tx, { societyId, leaseId: movement.leaseId, tenantBalance, now: new Date(), subleaseLatePenaltyCutover });
     });
     await createAuditLog({
       societyId,
@@ -647,7 +681,14 @@ async function loadTenantBalance(societyId: string, tenantId: string): Promise<n
  */
 async function reconcileDepositState(
   tx: DepositTx,
-  params: { societyId: string; leaseId: string; tenantBalance: number; now: Date },
+  params: {
+    societyId: string;
+    leaseId: string;
+    tenantBalance: number;
+    now: Date;
+    /** Lue avant la transaction (`subleaseCutoverFor`), jamais dans la transaction. */
+    subleaseLatePenaltyCutover: Date | null;
+  },
 ) {
   const { societyId, leaseId } = params;
   const lease = await tx.lease.findFirst({
@@ -677,6 +718,7 @@ async function reconcileDepositState(
     tenantBalance: params.tenantBalance,
     draftInvoicesTTC: drafts.reduce((s, i) => s + i.totalTTC, 0),
     now: params.now,
+    subleaseLatePenaltyCutover: lease.leaseType === "SOUS_LOCATION" ? params.subleaseLatePenaltyCutover : null,
   });
 
   const { refunds } = settlement;
@@ -755,6 +797,7 @@ export async function recordDepositRefund(
       };
     }
     const isTotal = parsed.data.amount >= resteARestituer - 0.005;
+    const subleaseLatePenaltyCutover = await subleaseCutoverFor(summary.leaseType);
     const movement = await prisma.$transaction(async (tx) => {
       const created = await tx.depositMovement.create({
         data: {
@@ -774,6 +817,7 @@ export async function recordDepositRefund(
         leaseId: summary.leaseId,
         tenantBalance: summary.tenantBalance,
         now: refundedAt,
+        subleaseLatePenaltyCutover,
       });
       return created;
     });
@@ -812,9 +856,12 @@ export type LeaseExitSummary = {
   scheduledExit: boolean;
   monthlyRentHT: number;
   notice: { id: string; title: string; eventDate: Date; dueDate: Date | null; description: string | null } | null;
+  /** Null pour une sous-location (aucun délai légal de restitution, art. 8). */
   depositRefundDueDate: Date | null;
   depositOverdue: boolean;
   latePenalty: { monthsLate: number; amount: number };
+  /** Sous-location : majoration comprise dans une restitution datée au plus tard le jour de la mise en ligne de la nouvelle règle, réglée (dans `statement.latePenalty`). */
+  acquiredLatePenalty: number;
   movements: Array<{ id: string; type: string; amount: number; reason: string | null; createdAt: Date }>;
   draftInvoices: Array<{ id: string; totalTTC: number; periodStart: Date | null; periodEnd: Date | null }>;
   tenantBalance: number;
@@ -865,6 +912,7 @@ async function loadExitSummary(societyId: string, leaseId: string, now: Date): P
     tenantBalance,
     draftInvoicesTTC: draftInvoices.reduce((s, i) => s + i.totalTTC, 0),
     now,
+    subleaseLatePenaltyCutover: await subleaseCutoverFor(lease.leaseType),
   });
   const { latePenalty, statement } = settlement;
 
@@ -879,9 +927,11 @@ async function loadExitSummary(societyId: string, leaseId: string, now: Date): P
     notice: notice
       ? { id: notice.id, title: notice.title, eventDate: notice.eventDate, dueDate: notice.dueDate, description: notice.description }
       : null,
-    depositRefundDueDate,
+    // Échéance historique conservée pour le calcul ; jamais affichée pour une sous-location.
+    depositRefundDueDate: hasDepositRefundDeadline(lease.leaseType) ? depositRefundDueDate : null,
     depositOverdue: settlement.overdue,
     latePenalty,
+    acquiredLatePenalty: settlement.acquiredLatePenalty,
     movements,
     draftInvoices,
     tenantBalance,

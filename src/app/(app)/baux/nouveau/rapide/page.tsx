@@ -44,6 +44,8 @@ import { BILLING_TERM_LABEL, BILLING_TERM_OPTIONS } from "@/lib/labels/lease-sta
 import { checkNumberFields, numberOr, numberOrNull, type NumberFieldRule } from "@/lib/number-input";
 import { resolveLeaseVatRate, resolveManagementFeeVatRate } from "@/lib/lease-vat-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
+import { IsFurnishedField } from "@/components/baux/is-furnished-field";
+import { leaseAsksFurnished } from "@/lib/lease-furnished";
 
 // ── Options statiques ─────────────────────────────────────────────
 
@@ -206,6 +208,8 @@ export default function BailRapidePage() {
     () => typeof window !== "undefined" ? new URLSearchParams(window.location.search).get("tenantId") ?? "" : ""
   );
   const [leaseType, setLeaseType] = useState<LeaseType>("HABITATION");
+  // Colocation, sous-location : logement meublé (décision du 16/12/2026).
+  const [isFurnished, setIsFurnished] = useState(false);
   const [destination, setDestination] = useState("");
   const [startDate, setStartDate] = useState("");
   const [durationMonths, setDurationMonths] = useState("36");
@@ -290,6 +294,7 @@ export default function BailRapidePage() {
     billingTerm,
     vatApplicable,
     landlordLegalForm: "PERSONNE_PHYSIQUE",
+    isFurnished: leaseAsksFurnished(leaseType) ? isFurnished : null,
   }).errors;
 
   function handleLeaseTypeChange(type: LeaseType) {
@@ -401,6 +406,7 @@ export default function BailRapidePage() {
       baseIndexQuarter: !isFixedRate ? baseIndexQuarter || null : null,
       fixedAnnualIndexationRate: isFixedRate ? numberOrNull(fixedAnnualIndexationRate) : null,
       fixedRateMode: isFixedRate ? fixedRateMode : "PAR_REVISION",
+      isFurnished: leaseAsksFurnished(leaseType) ? isFurnished : null,
       indexationRegime: indexType ? indexationRegime || null : null,
       tenantIsSme: indexType ? tenantIsSme : false,
       comparisonIndexMode: indexType ? comparisonIndexMode || null : null,
@@ -585,6 +591,9 @@ export default function BailRapidePage() {
                   ))}
                 </select>
               </div>
+              {leaseAsksFurnished(leaseType) && (
+                <IsFurnishedField value={isFurnished} onChange={setIsFurnished} leaseType={leaseType} />
+              )}
               <div className="space-y-2">
                 <Label htmlFor="destination">Destination des locaux</Label>
                 <NativeSelect id="destination" options={DESTINATION_OPTIONS} value={destination} onChange={(e) => setDestination(e.target.value)} />

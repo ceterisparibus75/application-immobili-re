@@ -181,3 +181,49 @@ export function lotOccupancyAt<L extends OccupancyLease>(leases: readonly L[], a
   }
   return out;
 }
+
+// ─── Lots occupés à une date (écrans de synthèse) ────────────────────────────
+
+/**
+ * Relations d'un lot à charger pour `lotOccupancyPredicate` (A349, audit du
+ * 15/12/2026) : baux qui occupent le lot à `asOf` comme lot principal
+ * (`leases`) ou secondaire (`leaseLots`), et nombre de baux non supprimés
+ * rattachés (statut saisi d'un lot sans bail).
+ */
+export function lotOccupancyRelationsSelect(asOf: Date) {
+  const where = getOccupyingLeaseWhere(asOf);
+  return {
+    leases: { where, select: occupancyLeaseSelect },
+    leaseLots: { where: { lease: where }, select: { lease: { select: occupancyLeaseSelect } } },
+    _count: { select: { leases: { where: { deletedAt: null } }, leaseLots: { where: { lease: { deletedAt: null } } } } },
+  } satisfies Prisma.LotSelect;
+}
+
+export type LotOccupancyInput = {
+  id: string;
+  status?: string | null;
+  leases?: readonly OccupancyLease[] | null;
+  leaseLots?: readonly { lease: OccupancyLease }[] | null;
+  _count?: { leases?: number; leaseLots?: number } | null;
+};
+
+/**
+ * Lot occupé à `asOf` (règle unique des rapports, A349) : il porte, comme lot
+ * principal ou secondaire, un bail qui l'occupe à cette date. Un bail qui n'a
+ * pas commencé n'occupe rien, même si sa création a déjà passé le lot à
+ * `OCCUPE` (statut stocké jamais modifié ici). Lot sans aucun bail rattaché :
+ * le statut saisi fait foi (occupation déclarée).
+ */
+export function lotOccupancyPredicate(lots: readonly LotOccupancyInput[], asOf: Date): (lot: LotOccupancyInput) => boolean {
+  const candidates = new Map<string, OccupancyLease>();
+  for (const lot of lots) {
+    for (const lease of lot.leases ?? []) candidates.set(lease.id, lease);
+    for (const link of lot.leaseLots ?? []) candidates.set(link.lease.id, link.lease);
+  }
+  const occupancy = lotOccupancyAt([...candidates.values()], asOf);
+  return (lot) => {
+    if (occupancy.has(lot.id)) return true;
+    const linked = (lot._count?.leases ?? 0) + (lot._count?.leaseLots ?? 0);
+    return lot.status === "OCCUPE" && linked === 0;
+  };
+}
