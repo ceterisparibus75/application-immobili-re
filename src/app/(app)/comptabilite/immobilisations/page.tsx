@@ -4,7 +4,8 @@ import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
-import { REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
+import { isServiceStartBeforeAcquisition, REAL_ESTATE_FIXED_ASSET_PRESETS } from "@/lib/fixed-assets";
+import { isDepreciationGenerationRefused, isFixedAssetExited } from "@/lib/fixed-asset-depreciation";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -47,8 +48,13 @@ export default async function FixedAssetsPage() {
       .reduce((lineSum, line) => lineSum + line.amount, 0),
     0
   );
+  // Une immobilisation sortie (cédée, mise au rebut, archivée) n'a plus de
+  // dotation à générer (A366), ni un plan dont la mise en service précède
+  // l'acquisition (relecture R13 de l'audit A554 : génération refusée).
   const nextPlannedCount = assets.reduce(
-    (sum, asset) => sum + asset.depreciationLines.filter((line) => line.status === "PLANNED").length,
+    (sum, asset) => isDepreciationGenerationRefused(asset)
+      ? sum
+      : sum + asset.depreciationLines.filter((line) => line.status === "PLANNED").length,
     0
   );
 
@@ -119,12 +125,19 @@ export default async function FixedAssetsPage() {
                     </TableCell>
                   </TableRow>
                 ) : assets.map((asset) => {
-                  const nextLine = asset.depreciationLines.find((line) => line.status === "PLANNED");
+                  const exited = isFixedAssetExited(asset.status);
+                  const invertedPlan = !exited && isServiceStartBeforeAcquisition(asset);
+                  // Pas de bouton de génération quand elle sera refusée.
+                  const nextLine = isDepreciationGenerationRefused(asset)
+                    ? undefined
+                    : asset.depreciationLines.find((line) => line.status === "PLANNED");
                   const preset = REAL_ESTATE_FIXED_ASSET_PRESETS[asset.category];
                   return (
                     <TableRow key={asset.id}>
                       <TableCell className="min-w-72">
-                        <div className="font-medium">{asset.name}</div>
+                        <Link href={`/comptabilite/immobilisations/${asset.id}`} className="font-medium hover:underline">
+                          {asset.name}
+                        </Link>
                         <div className="mt-1 flex flex-wrap items-center gap-2">
                           <Badge variant="outline">{preset?.label ?? asset.category}</Badge>
                           <FixedAssetStatusBadge status={asset.status} />
@@ -155,10 +168,23 @@ export default async function FixedAssetsPage() {
                             <span>{nextLine.fiscalYear} · {formatCurrency(nextLine.amount)}</span>
                           </div>
                         ) : (
-                          <span className="text-sm text-muted-foreground">Plan terminé</span>
+                          <span className="text-sm text-muted-foreground">
+                            {invertedPlan
+                              ? "À régulariser : mise en service antérieure à l'acquisition (voir la fiche)"
+                              : exited
+                              ? asset.disposalDate
+                                ? `Sortie le ${formatDate(asset.disposalDate)}`
+                                : "Sortie du patrimoine : plus de dotation"
+                              : "Plan terminé"}
+                          </span>
                         )}
                       </TableCell>
                       <TableCell className="text-right">
+                        {!nextLine && !exited && (
+                          <Button variant="outline" size="sm" asChild>
+                            <Link href={`/comptabilite/immobilisations/${asset.id}`}>Fiche</Link>
+                          </Button>
+                        )}
                         {nextLine && (
                           <PostDepreciationButton
                             societyId={societyId}

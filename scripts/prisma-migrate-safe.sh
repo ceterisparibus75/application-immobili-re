@@ -39,6 +39,8 @@ FAILED_CANDIDATES=(
   "20261216120000_rattrapage_scripts_sql"
   "20261216130000_comptabilite_fec_ligne_figee"
   "20261216200000_compte_collectif_auxiliaire"
+  # Parcours de sortie d'une immobilisation (16/12/2026) : ajouts idempotents.
+  "20261216270000_immobilisation_sortie"
   # Bailleur personne physique (16/12/2026) : colonne ajoutée après contrôle du
   # catalogue, rejouable après échec (lock_timeout de 5 s dépassé).
   "20261216340000_bailleur_personne_physique"

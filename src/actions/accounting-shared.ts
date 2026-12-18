@@ -4,6 +4,7 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { isZeroAmount, linesBalanceInCents, toCents } from "@/lib/money-cents";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
+import { formatCurrency } from "@/lib/utils";
 import { findNonCompliantEntries } from "@/lib/entry-integrity";
 import { storedAccountType } from "@/lib/accounting-collective";
 import {
@@ -12,6 +13,18 @@ import {
   listAccountsWithoutOpeningRule,
   type OpeningAccountBalance,
 } from "@/lib/accounting-opening";
+
+import {
+  depreciationLinesInFiscalYearWhere,
+  isServiceStartBeforeAcquisition,
+  SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE,
+} from "@/lib/fixed-assets";
+import {
+  DEPRECIATION_LINE_TO_POST_WHERE,
+  depreciationEntryDiffers,
+  FIXED_ASSET_EXITED_STATUSES,
+  MIN_POSTABLE_DEPRECIATION_AMOUNT,
+} from "@/lib/fixed-asset-depreciation";
 import type { CloseFinalizationStatus } from "@/lib/fiscal-year-close-finalize";
 import {
   findUnbalancedLetteringGroups,
@@ -93,11 +106,14 @@ export type FiscalYearCloseCheck = {
     | "lettering"
     | "letteringBalance"
     | "depreciation"
+    | "depreciationPosting"
     | "openingRule"
     | "specialAccounts";
   label: string;
   status: "PASS" | "BLOCKING" | "WARNING";
   detail: string;
+  /** Liens vers les éléments à traiter (fiches d'immobilisation…). */
+  links?: Array<{ href: string; label: string }>;
 };
 
 export type FiscalYearCloseChecklist = {
@@ -329,12 +345,54 @@ export async function buildFiscalYearCloseChecklist(
     db
   );
 
-  // Amortissements planifiés sur l'exercice (modèle FixedAssetDepreciationLine)
+  // Amortissements de l'exercice RÉEL (A365) : dotations dont l'écriture tombe
+  // dans l'exercice, c'est-à-dire dont le jour de fin de période y appartient
+  // — la règle de la génération (`depreciationEntryDate` puis
+  // `fiscalYearCoversDateWhere`). Filtrer le début de période ignorait, pour
+  // un exercice du 01/07 au 30/06, la dotation civile qui s'y rattache.
+  const depreciationPeriodWhere = depreciationLinesInFiscalYearWhere(fy);
+  // Actifs sortis (cédés, mis au rebut, archivés) exclus des deux comptages
+  // (relecture A366) : leur génération est refusée, ils bloquaient la clôture
+  // sans issue. Ils font l'objet d'un avertissement séparé.
+  const activeAssetWhere = { societyId, status: { notIn: [...FIXED_ASSET_EXITED_STATUSES] } };
+
+  // Plans enregistrés avec une mise en service antérieure à l'acquisition
+  // (relecture R13 de l'audit A554) : la génération et la sortie sont
+  // refusées, leurs dotations « à poster » (et « POSTED » sans écriture)
+  // bloquaient la clôture sans issue. Choix prudent : elles sortent des deux
+  // comptages et font l'objet d'un avertissement « à régulariser » qui nomme
+  // les immobilisations — aucune dotation n'est passée, abandonnée ni modifiée
+  // d'office, la régularisation se fait avec l'expert-comptable. Comparaison
+  // au jour civil (`isServiceStartBeforeAcquisition`), d'où la lecture des
+  // seules immobilisations ayant une dotation à poster dans l'exercice.
+  const assetsWithLinesToPost = (await db.fixedAsset.findMany({
+    where: {
+      ...activeAssetWhere,
+      depreciationLines: { some: { ...DEPRECIATION_LINE_TO_POST_WHERE, ...depreciationPeriodWhere } },
+    },
+    select: { id: true, name: true, acquisitionDate: true, serviceStartDate: true },
+    orderBy: { name: "asc" },
+  })) ?? [];
+  const invertedPlanAssets = assetsWithLinesToPost.filter(
+    (asset) => asset.acquisitionDate instanceof Date
+      && asset.serviceStartDate instanceof Date
+      && isServiceStartBeforeAcquisition(asset)
+  );
+  const invertedPlanAssetIds = invertedPlanAssets.map((asset) => asset.id);
+  const postableAssetWhere = invertedPlanAssetIds.length > 0
+    ? { ...activeAssetWhere, id: { notIn: invertedPlanAssetIds } }
+    : activeAssetWhere;
+
+  // Montant d'au moins 1 centime (relecture R15, règle des centimes R17) : une
+  // dotation de 0 centime ou négative est refusée par la génération
+  // (écriture vide) ; elle ne peut pas être exigée. Contrôle en lecture seule :
+  // scripts/20261217_controle_dotations_montant_nul.sql.
   const unpostedDepreciations = await db.fixedAssetDepreciationLine.count({
     where: {
       status: "PLANNED",
-      fixedAsset: { societyId },
-      periodStart: fiscalYearDateRange(fy),
+      amount: { gte: MIN_POSTABLE_DEPRECIATION_AMOUNT },
+      fixedAsset: postableAssetWhere,
+      ...depreciationPeriodWhere,
     },
   }) ?? 0;
 
@@ -345,8 +403,9 @@ export async function buildFiscalYearCloseChecklist(
     where: {
       status: "POSTED",
       journalEntryId: null,
-      fixedAsset: { societyId },
-      periodStart: fiscalYearDateRange(fy),
+      amount: { gte: MIN_POSTABLE_DEPRECIATION_AMOUNT }, // régénération refusée sinon (relecture R15)
+      fixedAsset: postableAssetWhere,
+      ...depreciationPeriodWhere,
     },
   }) ?? 0;
 
@@ -392,6 +451,93 @@ export async function buildFiscalYearCloseChecklist(
   // avertissement.
   const specialAccounts = withoutRule.filter((account) => isSpecialClassAccount(account.code));
   const withoutOpeningRule = withoutRule.filter((account) => !isSpecialClassAccount(account.code));
+
+  // Deux comptages distincts (relecture R14) : dotations prévues, et
+  // dotations « POSTED » dont l'écriture n'existe plus.
+  const invertedPlanWhere = { societyId, id: { in: invertedPlanAssetIds } };
+  // Appels séquentiels (relecture R17) : la liste est relue dans la
+  // transaction de clôture, dont le client n'exécute qu'une requête à la fois.
+  let invertedPlanPlanned = 0;
+  let invertedPlanOrphans = 0;
+  if (invertedPlanAssetIds.length > 0) {
+    invertedPlanPlanned = await db.fixedAssetDepreciationLine.count({
+      where: { status: "PLANNED", fixedAsset: invertedPlanWhere, ...depreciationPeriodWhere },
+    }) ?? 0;
+    invertedPlanOrphans = await db.fixedAssetDepreciationLine.count({
+      where: { status: "POSTED", journalEntryId: null, fixedAsset: invertedPlanWhere, ...depreciationPeriodWhere },
+    }) ?? 0;
+  }
+  const invertedPlanDepreciations = (invertedPlanPlanned ?? 0) + (invertedPlanOrphans ?? 0);
+  const invertedPlanParts = [
+    (invertedPlanPlanned ?? 0) > 0 ? `${invertedPlanPlanned} dotation(s) prévue(s) non générée(s)` : null,
+    (invertedPlanOrphans ?? 0) > 0 ? `${invertedPlanOrphans} dotation(s) marquée(s) comptabilisée(s) sans écriture` : null,
+  ].filter(Boolean);
+
+  // Décision du 17/12/2026 « Bloquer la clôture » : dotations CALCULÉES de
+  // l'exercice (plans valides, actifs en service) non passées en écriture.
+  // Montant en centimes entiers, regroupé par immobilisation pour les liens.
+  const unpostedByAsset = new Map<string, { name: string; cents: number }>();
+  if (unpostedDepreciations > 0) {
+    const unpostedLines = (await db.fixedAssetDepreciationLine.findMany({
+      where: { status: "PLANNED", amount: { gte: MIN_POSTABLE_DEPRECIATION_AMOUNT }, fixedAsset: postableAssetWhere, ...depreciationPeriodWhere },
+      select: { amount: true, fixedAsset: { select: { id: true, name: true } } },
+    })) ?? [];
+    for (const line of unpostedLines) {
+      const current = unpostedByAsset.get(line.fixedAsset.id) ?? { name: line.fixedAsset.name, cents: 0 };
+      current.cents += Math.round(line.amount * 100);
+      unpostedByAsset.set(line.fixedAsset.id, current);
+    }
+  }
+  const unpostedCents = [...unpostedByAsset.values()].reduce((sum, asset) => sum + asset.cents, 0);
+
+  // Dotations de l'exercice non passées sur un actif sorti : la génération est
+  // refusée, la régularisation se fait avec l'expert-comptable. Avertissement.
+  // Une sortie enregistrée par le parcours de sortie (16/12/2026) n'en laisse
+  // aucune : la dotation de l'année est ramenée au prorata et comptabilisée,
+  // les suivantes sont abandonnées (SKIPPED) — seules restent les sorties
+  // antérieures au parcours (statut sans date de sortie).
+  const exitedAssetDepreciations = await db.fixedAssetDepreciationLine.count({
+    where: {
+      fixedAsset: { societyId, status: { in: [...FIXED_ASSET_EXITED_STATUSES] } },
+      OR: [{ status: "PLANNED" }, { status: "POSTED", journalEntryId: null }],
+      ...depreciationPeriodWhere,
+    },
+  }) ?? 0;
+
+  // Sorties enregistrées par le parcours de sortie dans l'exercice : dotation
+  // jusqu'à la sortie comptabilisée par l'application (information).
+  const regularizedDisposals = await db.fixedAsset.count({
+    where: { societyId, disposalDate: depreciationPeriodWhere.periodEnd },
+  }) ?? 0;
+
+  // Rapprochement registre ↔ journal (A363) : dotations comptabilisées dans
+  // l'exercice dont l'écriture ne porte plus le montant ou les comptes du plan
+  // (écriture modifiée au journal avant le correctif). Avertissement : une
+  // écriture validée ne se corrige que par une écriture de régularisation.
+  const postedDepreciations = (await db.fixedAssetDepreciationLine.findMany({
+    where: {
+      status: "POSTED",
+      fixedAsset: { societyId },
+      journalEntry: { societyId, fiscalYearId },
+    },
+    select: {
+      amount: true,
+      fixedAsset: { select: { name: true, expenseAccountId: true, depreciationAccountId: true } },
+      journalEntry: { select: { piece: true, lines: { select: { accountId: true, debit: true, credit: true } } } },
+    },
+  })) ?? [];
+  const mismatchedDepreciations = postedDepreciations.filter((line) =>
+    line.journalEntry && line.fixedAsset
+      ? depreciationEntryDiffers(
+          {
+            amount: line.amount,
+            expenseAccountId: line.fixedAsset.expenseAccountId,
+            depreciationAccountId: line.fixedAsset.depreciationAccountId,
+          },
+          line.journalEntry.lines ?? []
+        )
+      : false
+  );
 
   const checks: FiscalYearCloseCheck[] = [
     {
@@ -465,13 +611,58 @@ export async function buildFiscalYearCloseChecklist(
     {
       key: "depreciation",
       label: "Amortissements postés",
-      status: orphanDepreciations > 0 ? "BLOCKING" : unpostedDepreciations === 0 ? "PASS" : "WARNING",
-      detail: orphanDepreciations > 0
+      status: orphanDepreciations > 0
+        ? "BLOCKING"
+        : mismatchedDepreciations.length === 0
+            && exitedAssetDepreciations === 0
+            && invertedPlanDepreciations === 0
+          ? "PASS"
+          : "WARNING",
+      // Dotations calculées non passées : comptées par le point bloquant
+      // « Dotations de l'exercice passées en écriture » (relecture R15 : plus
+      // de redite ici).
+      detail: (orphanDepreciations > 0
         ? `${orphanDepreciations} dotation(s) marquée(s) comptabilisée(s) sans écriture : régénérez-les via Immobilisations`
-          + (unpostedDepreciations > 0 ? `, et ${unpostedDepreciations} amortissement(s) restent à poster` : "")
-        : unpostedDepreciations === 0
-          ? "Toutes les dotations d'amortissement de l'exercice sont postées"
-          : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`,
+        : "Aucune dotation marquée comptabilisée sans écriture (les dotations à passer en écriture sont suivies au point « Dotations de l'exercice passées en écriture »)")
+        + (mismatchedDepreciations.length > 0
+          ? ` ; ${mismatchedDepreciations.length} écriture(s) de dotation ne correspondent plus au plan d'amortissement (${mismatchedDepreciations
+              .slice(0, 10)
+              .map((line) => `${line.journalEntry?.piece ?? "sans pièce"} — ${line.fixedAsset?.name ?? "immobilisation"}`)
+              .join(", ")}${mismatchedDepreciations.length > 10 ? "…" : ""}) : supprimez le brouillon et régénérez la dotation, ou régularisez avec l'expert-comptable`
+          : "")
+        + (exitedAssetDepreciations > 0
+          ? ` ; ${exitedAssetDepreciations} dotation(s) d'un actif sorti : dotation à régulariser avec l'expert-comptable (sortie enregistrée sans le parcours de sortie de la fiche)`
+          : "")
+        + (invertedPlanDepreciations > 0
+          ? ` ; ${invertedPlanAssets
+              .slice(0, 10)
+              .map((asset) => asset.name)
+              .join(", ")}${invertedPlanAssets.length > 10 ? "…" : ""} : ${invertedPlanParts.join(" et ")} — plan invalide, la date de mise en service précède la date d'acquisition : la dotation n'est pas calculable et la clôture ne peut donc pas l'exiger ; l'application ne génère ni dotation ni sortie pour ce plan. Marche à suivre : ${SERVICE_START_BEFORE_ACQUISITION_PLAN_PROCEDURE}`
+          : "")
+        + (regularizedDisposals > 0
+          ? ` ; ${regularizedDisposals} sortie(s) d'immobilisation enregistrée(s) dans l'application : dotation jusqu'à la sortie comptabilisée`
+          : ""),
+      links: invertedPlanDepreciations > 0
+        ? invertedPlanAssets.map((asset) => ({ href: `/comptabilite/immobilisations/${asset.id}`, label: asset.name }))
+        : undefined,
+    },
+    // Décision du 17/12/2026 « Bloquer la clôture » (point ajouté à part).
+    {
+      key: "depreciationPosting",
+      label: "Dotations de l'exercice passées en écriture",
+      status: unpostedDepreciations > 0 ? "BLOCKING" : "PASS",
+      detail: (unpostedDepreciations > 0
+        ? `${unpostedDepreciations} dotation(s) calculée(s) de l'exercice non passée(s) en écriture (${formatCurrency(unpostedCents / 100)}) : générez-les depuis le registre des immobilisations (bouton « Générer ») avant la clôture`
+        : "Toutes les dotations calculées de l'exercice sont passées en écriture")
+        + (invertedPlanAssets.length > 0
+          ? ` ; ${invertedPlanAssets.length} immobilisation(s) au plan invalide (mise en service antérieure à l'acquisition) signalée(s) à part : leur dotation n'est pas calculable, la clôture ne peut donc pas l'exiger (marche à suivre au point « Amortissements postés » et sur la fiche)`
+          : ""),
+      links: unpostedByAsset.size > 0
+        ? [...unpostedByAsset.entries()].map(([id, asset]) => ({
+            href: `/comptabilite/immobilisations/${id}`,
+            label: `${asset.name} (${formatCurrency(asset.cents / 100)})`,
+          }))
+        : undefined,
     },
   ];
 
