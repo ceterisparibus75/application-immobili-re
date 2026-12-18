@@ -355,6 +355,15 @@ export async function bulkImportJournalEntries(
           await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${importKey}))`;
           const existing = await tx.journalEntry.findFirst({ where: duplicateWhere, select: { id: true } });
           if (existing) return false;
+          // A599 : le verrou partagé sur l’exercice exclut la génération
+          // concurrente (FOR UPDATE). Plusieurs pièces importées restent admises.
+          if (journalType === "AN") {
+            const generated = await tx.journalEntry.findFirst({
+              where: { societyId, fiscalYearId, journalType, reference: { startsWith: "opening:" } },
+              select: { id: true },
+            });
+            if (generated) throw new Error("À-nouveaux déjà générés pour cet exercice. Import de la reprise refusé.");
+          }
           await tx.journalEntry.create({
             data: {
               societyId,
