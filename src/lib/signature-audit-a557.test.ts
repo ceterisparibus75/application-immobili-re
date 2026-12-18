@@ -1292,3 +1292,37 @@ describe("Relecture R21 : refus de recherche, demandes FAILED et départ du budg
     expect(summary.skipped).toBe(1);
   });
 });
+
+describe("Relecture R22 : fenêtre des archivages comptée depuis le début de la reprise", () => {
+  const completed = (id: string) => ({
+    id, societyId: "s", status: "COMPLETED", sendError: null, documentName: "Bail.pdf", leaseId: `l-${id}`, documentId: `l-${id}`,
+    signerName: "Ancien", updatedAt: ago(1), createdAt: ago(2), envelopeId: `env-${id}`, statusCheckFailures: 0,
+    statusCheckNextAt: null, statusUnavailableSince: null, blockedNoticeSentAt: null, signedDocumentId: null, signedDocumentAttempts: 0,
+  });
+
+  it("90 s de tâches avant la reprise : le PDF signé est archivé, et tout finit avant 290 s", async () => {
+    store.rows.push(completed("d1"), completed("d2"));
+    orderedFindMany();
+    const routeStart = 5_000_000;
+    let clock = routeStart + 90_000;
+    provider.downloadSignedDocument.mockImplementation(async () => {
+      clock += 120_000; // téléchargement le plus long possible
+      return Buffer.from("signed");
+    });
+    const summary = await retryPendingSignatureWork(now, 20, { clock: () => clock, startedAt: routeStart });
+    expect(summary.archived).toBe(1);
+    expect(store.rows.find((r) => r.id === "d1")?.signedDocumentId).toBeTruthy();
+    expect(summary.skipped).toBe(1);
+    expect(clock - routeStart).toBeLessThanOrEqual(290_000);
+  });
+
+  it("reprise commencée après 150 s : aucun archivage lancé (il ne tiendrait pas avant 300 s)", async () => {
+    store.rows.push(completed("d1"));
+    orderedFindMany();
+    const routeStart = 5_000_000;
+    const clock = routeStart + 151_000;
+    const summary = await retryPendingSignatureWork(now, 20, { clock: () => clock, startedAt: routeStart });
+    expect(provider.downloadSignedDocument).not.toHaveBeenCalled();
+    expect(summary.skipped).toBe(1);
+  });
+});
