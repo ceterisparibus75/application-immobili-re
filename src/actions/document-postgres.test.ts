@@ -175,26 +175,40 @@ describe("décision « Extraire l'existant » — sélection de nuit (PostgreSQL
 });
 
 describe("décision « Relire la nuit » — script de remise à NULL des textes à repères de page (PostgreSQL)", () => {
-  it("seules les lignes « -- N of M -- » entières sont visées ; script idempotent", async () => {
+  it("seules les lignes « -- N of M -- » entières des documents que la nuit relira sont visées ; requête de contrôle alignée ; script idempotent", async () => {
     await pg.db.exec(`DELETE FROM "Document"`);
     const pdf = { mimeType: "application/pdf", storagePath: "x" };
-    await insert({ ...pdf, id: "SCAN", fullText: "-- 1 of 1 --" });
+    const marker = "-- 1 of 1 --";
+    await insert({ ...pdf, id: "SCAN", fullText: marker });
     await insert({ ...pdf, id: "MULTI", fullText: "Bail commercial\n-- 1 of 2 --\n\nLoyer annuel\n-- 2 of 2 --" });
-    await insert({ ...pdf, id: "DEBUT", fullText: "-- 1 of 3 --\nSuite" });
+    await insert({ ...pdf, id: "DEBUT", fullText: "-- 1 of 3 --\nSuite", fileSize: 50 * 1024 * 1024 });
     await insert({ ...pdf, id: "DANS_LIGNE", fullText: "Montant -- 3 of 4 -- ici" });
     await insert({ ...pdf, id: "PRESQUE", fullText: "-- 1 sur 2 --\n--1 of 2--\n-- a of b --" });
     await insert({ ...pdf, id: "PROPRE", fullText: "Bonjour loyer" });
     await insert({ ...pdf, id: "VIDE", fullText: "" });
-    await insert({ id: "NON_PDF", mimeType: "text/plain", storagePath: "x", fullText: "-- 1 of 1 --" });
+    await insert({ id: "NON_PDF", mimeType: "text/plain", storagePath: "x", fullText: marker });
+    // Jamais relus la nuit : laissés intacts.
+    await insert({ ...pdf, id: "GROS", fullText: marker, fileSize: 50 * 1024 * 1024 + 1 });
+    await insert({ ...pdf, id: "SUPPR", fullText: marker, deletedAt: new Date() });
+    await insert({ ...pdf, id: "SANS_FICHIER", fullText: marker, storagePath: null });
+    await insert({ ...pdf, id: "V1", fullText: marker });
+    await insert({ ...pdf, id: "V2", fullText: marker, versionOf: "V1", versionNumber: 2 }); // dernière : relue
+    await insert({ ...pdf, id: "O1", fullText: marker, deletedAt: new Date() });
+    await insert({ ...pdf, id: "O2", fullText: marker, versionOf: "O1", versionNumber: 2 }); // origine supprimée
     const script = readFileSync(path.join(process.cwd(), "scripts/20261217_relire_textes_reperes_pages.sql"), "utf8");
-    const control = `SELECT id FROM "Document" WHERE "mimeType" = 'application/pdf' AND "fullText" ~ '(^|\n)-- [0-9]+ of [0-9]+ --(\n|$)'`;
-    expect((await pg.db.query<{ id: string }>(control)).rows.map((r) => r.id).sort()).toEqual(["DEBUT", "MULTI", "SCAN"]);
+    // Requête de contrôle, lue dans l'en-tête du script (lignes commentées « --   »).
+    const head = script.slice(script.indexOf("-- CONTRÔLE"), script.indexOf("-- Après exécution"));
+    const control = head.split("\n").filter((l) => l.startsWith("--   ")).map((l) => l.replace(/^--\s?/, "")).join("\n").replace(/;\s*$/, "");
+    const count = async () => Number((await pg.db.query<{ textes_a_relire: number | string }>(control)).rows[0].textes_a_relire);
+    expect(await count()).toBe(4);
     await pg.db.exec(script);
     const nulls = await pg.db.query<{ id: string }>(`SELECT id FROM "Document" WHERE "fullText" IS NULL ORDER BY id`);
-    expect(nulls.rows.map((r) => r.id)).toEqual(["DEBUT", "MULTI", "SCAN"]);
-    expect((await pg.db.query(control)).rows).toEqual([]);
+    expect(nulls.rows.map((r) => r.id)).toEqual(["DEBUT", "MULTI", "SCAN", "V2"]);
+    expect(await count()).toBe(0);
     await pg.db.exec(script);
-    const left = await pg.db.query<{ id: string; fullText: string | null }>(`SELECT id, "fullText" FROM "Document" WHERE "fullText" IS NOT NULL ORDER BY id`);
-    expect(left.rows.map((r) => r.id)).toEqual(["DANS_LIGNE", "NON_PDF", "PRESQUE", "PROPRE", "VIDE"]);
+    const left = await pg.db.query<{ id: string }>(`SELECT id FROM "Document" WHERE "fullText" IS NOT NULL ORDER BY id`);
+    expect(left.rows.map((r) => r.id)).toEqual(["DANS_LIGNE", "GROS", "NON_PDF", "O1", "O2", "PRESQUE", "PROPRE", "SANS_FICHIER", "SUPPR", "V1", "VIDE"]);
+    // RESET lock_timeout : la session retrouve sa valeur par défaut.
+    expect((await pg.db.query<{ lock_timeout: string }>("SHOW lock_timeout")).rows[0].lock_timeout).toBe("0");
   });
 });
