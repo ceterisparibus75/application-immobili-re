@@ -10,7 +10,7 @@ type AccountingAccountRef = {
 
 type AccountingClient = Pick<
   Prisma.TransactionClient,
-  "accountingAccount" | "fiscalYear" | "invoice" | "journalEntry" | "payment"
+  "accountingAccount" | "fiscalYear" | "invoice" | "journalEntry" | "payment" | "$queryRaw"
 >;
 
 type JournalLineInput = {

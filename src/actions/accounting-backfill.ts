@@ -74,10 +74,10 @@ async function backfillMissingJournalEntries(
 
     for (const invoice of missing) {
       try {
-        const entryId = await createCustomerInvoiceJournalEntry(
-          prisma,
-          societyId,
-          invoice.id
+        // Une transaction par facture (relecture R5) : l'exercice est résolu et
+        // verrouillé FOR SHARE dans la transaction qui crée l'écriture.
+        const entryId = await prisma.$transaction((tx) =>
+          createCustomerInvoiceJournalEntry(tx, societyId, invoice.id)
         );
         if (entryId) {
           result.succeeded += 1;

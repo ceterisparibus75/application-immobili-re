@@ -1,6 +1,7 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
+import { mockDraftEntryLocks } from "@/test/draft-entry-locks";
 import { UserRole } from "@/generated/prisma/client";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -630,6 +631,8 @@ describe("unreconcile", () => {
       Array.isArray(fnOrQueries) ? fnOrQueries : fnOrQueries(prismaMock)
     );
 
+    mockDraftEntryLocks();
+
     const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
 
     expect(r.success).toBe(true);
@@ -637,7 +640,9 @@ describe("unreconcile", () => {
       where: { id: TX_ID },
       data: { isReconciled: false, journalEntryId: null },
     });
-    expect(prismaMock.journalEntry.delete).toHaveBeenCalledWith({ where: { id: JOURNAL_ID } });
+    expect(prismaMock.journalEntry.deleteMany).toHaveBeenCalledWith({
+      where: { id: JOURNAL_ID, societyId: SOCIETY_ID, status: "BROUILLON" },
+    });
   });
 
   it("refuse le dérapprochement si l'écriture BQUE liée est validée", async () => {
@@ -1635,6 +1640,10 @@ describe("generateMissingBankJournalEntries", () => {
       .mockResolvedValueOnce({ id: "cjournalbulk1" } as never)
       .mockResolvedValueOnce({ id: "cjournalbulk2" } as never);
     prismaMock.bankTransaction.update.mockResolvedValue({} as never);
+    // Transaction relue sous verrou dans la transaction de création (relecture R5).
+    prismaMock.bankTransaction.findFirst.mockImplementation((async (args: { where: { id: string } }) => ({
+      id: args.where.id, amount: 0, isReconciled: false, journalEntryId: null,
+    })) as never);
   });
 
   it("génère les écritures BQUE manquantes pour les transactions du compte demandé", async () => {

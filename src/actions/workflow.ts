@@ -12,9 +12,22 @@ import {
   type CreateWorkflowInput,
   type UpdateWorkflowInput,
 } from "@/validations/workflow";
-import { reservedRunData, runReservedWorkflow, WorkflowInterruption } from "@/lib/workflow-engine";
+import {
+  reserveWorkflowRun,
+  runReservedWorkflow,
+  WorkflowFinalizationError,
+  WorkflowInterruption,
+  WorkflowLeaseLostError,
+} from "@/lib/workflow-engine";
 import { reportError } from "@/lib/non-blocking-log";
-import { manualRunMessage, RUN_INTERRUPTED_MESSAGE, RUN_PENDING_MESSAGE } from "@/lib/workflow-run-progress";
+import {
+  manualRunMessage,
+  RUN_INTERRUPTED_MESSAGE,
+  RUN_PENDING_MESSAGE,
+  RUN_WORKFLOW_DELETED_DURING_MESSAGE,
+  RUN_WORKFLOW_DELETED_MESSAGE,
+  withFinalizationPendingNote,
+} from "@/lib/workflow-run-progress";
 import { newWorkflowRunProgress, workflowRunPerformedActions, type WorkflowStep } from "@/lib/workflow-run-progress";
 import {
   requireSocietyActionContext,
@@ -143,6 +156,24 @@ export async function toggleWorkflow(
   }
 }
 
+/** Journal et rafraîchissement après une exécution manuelle : jamais d'exception (A316). */
+async function afterManualRun(societyId: string, userId: string, runId: string, workflowId: string): Promise<void> {
+  try {
+    await createAuditLog({ societyId, userId, action: "CREATE", entity: "WorkflowRun", entityId: runId });
+  } catch (error) {
+    reportError("actions/workflow.audit-after-run", error, { societyId, workflowId, runId });
+  }
+  revalidateQuietly(societyId, workflowId, runId);
+}
+
+function revalidateQuietly(societyId: string, workflowId: string, runId?: string): void {
+  try {
+    revalidatePath("/workflows");
+  } catch (error) {
+    reportError("actions/workflow.revalidate-after-run", error, { societyId, workflowId, runId });
+  }
+}
+
 export async function runWorkflow(
   societyId: string,
   workflowId: string
@@ -155,50 +186,67 @@ export async function runWorkflow(
     });
     if (!workflow) return { success: false, error: "Workflow introuvable" };
 
-    // Revue A302 : une exécution en cours ou interrompue sera reprise par run-workflows ;
-    // la relancer servirait une seconde fois les destinataires déjà servis.
-    const pending = await prisma.workflowRun.findFirst({
-      where: { workflowId, status: "RUNNING" },
-      select: { id: true },
-    });
-    if (pending) return { success: false, error: RUN_PENDING_MESSAGE };
-
     // Réservation avec progression (A290) : une interruption est reprise ou clôturée
     // par la tâche run-workflows au lieu de laisser l'exécution « En cours ».
+    // Revue A302 + A315 : refusée si une exécution du workflow est RUNNING (une relance
+    // servirait une seconde fois les destinataires déjà servis) ; la lecture et la
+    // création sont faites sous le verrou du workflow, donc deux lancements simultanés
+    // (deux onglets, deux sessions) n'en créent qu'un. Le verrou est libéré avant les étapes.
     const steps = (workflow.steps as WorkflowStep[]) ?? [];
     const progress = newWorkflowRunProgress({ societyId, triggeredBy: context.userId }, steps, new Date());
-    const run = await prisma.workflowRun.create({ data: reservedRunData(workflowId, progress) });
+    const reservation = await reserveWorkflowRun(workflowId, progress, { refuseIfRunning: true });
+    if (reservation.status === "missing") return { success: false, error: RUN_WORKFLOW_DELETED_MESSAGE };
+    if (reservation.status !== "reserved") return { success: false, error: RUN_PENDING_MESSAGE };
+    const run = reservation.run;
 
-    const outcome = await runReservedWorkflow({ id: run.id, workflowId, lease: new Date(progress.firstStartedAt) }, progress);
+    let outcome: Awaited<ReturnType<typeof runReservedWorkflow>>;
+    let finalizationPending = false;
+    try {
+      outcome = await runReservedWorkflow({ id: run.id, workflowId, lease: new Date(progress.firstStartedAt) }, progress);
+    } catch (error) {
+      // A316 : étapes terminées mais clôture (exécution + compteurs) non enregistrée. Le
+      // résultat réel est annoncé ; l'exécution reste RUNNING (relance refusée) et la
+      // reprise la clôture sans rien refaire.
+      if (!(error instanceof WorkflowFinalizationError)) throw error;
+      reportError("actions/workflow.finalization-pending", error, { societyId, workflowId, runId: run.id });
+      outcome = error.outcome;
+      finalizationPending = true;
+    }
     const hasFailed = outcome.status === "FAILED";
 
-    await createAuditLog({
-      societyId,
-      userId: context.userId,
-      action: "CREATE",
-      entity: "WorkflowRun",
-      entityId: run.id,
-    });
+    // Après les effets, la journalisation et le rafraîchissement ne changent jamais l'issue
+    // annoncée (A316) : une erreur ici ferait croire à un échec et provoquerait une relance.
+    await afterManualRun(societyId, context.userId, run.id, workflowId);
 
-    revalidatePath("/workflows");
     if (hasFailed) {
-      return { success: false, error: outcome.error || "Échec du workflow" };
+      const failure = outcome.error || "Échec du workflow";
+      return { success: false, error: finalizationPending ? withFinalizationPendingNote(failure) : failure };
     }
     // A303 : une exécution sans erreur n'est un succès « avec actions » que si une action a
     // réellement eu lieu.
     const actionsPerformed = workflowRunPerformedActions(progress.plan, outcome.results);
     const triggerType = (workflow.trigger as { type?: string } | null)?.type;
+    const message = manualRunMessage(actionsPerformed, outcome.results, triggerType);
     return {
       success: true,
       data: {
         runId: run.id,
         actionsPerformed,
-        message: manualRunMessage(actionsPerformed, outcome.results, triggerType),
+        message: finalizationPending ? withFinalizationPendingNote(message) : message,
       },
     };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof WorkflowLeaseLostError) {
+      // Revue de A316 : exécution disparue = workflow supprimé pendant l'exécution (suppression
+      // en cascade) ; rien ne sera repris. Sinon, reprise par run-workflows (cas ci-dessous).
+      const stillThere = await prisma.workflow.findFirst({ where: { id: workflowId, societyId }, select: { id: true } }).catch(() => ({ id: workflowId }));
+      if (!stillThere) {
+        revalidateQuietly(societyId, workflowId);
+        return { success: false, error: RUN_WORKFLOW_DELETED_DURING_MESSAGE };
+      }
+    }
     if (error instanceof WorkflowInterruption) {
       // Exécution restée RUNNING : reprise sans doublon par run-workflows (A290/A302).
       reportError("actions/workflow.run-interrupted", error, { societyId, workflowId });

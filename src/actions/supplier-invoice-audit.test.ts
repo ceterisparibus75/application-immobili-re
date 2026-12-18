@@ -47,6 +47,7 @@ function invoice120(overrides: Record<string, unknown> = {}) {
 
 function makeTx(options: { claimed?: number; vatAccount?: { id: string } | null } = {}) {
   const tx = {
+    fiscalYear: prismaMock.fiscalYear,
     supplierInvoice: {
       updateMany: vi.fn().mockResolvedValue({ count: options.claimed ?? 1 }),
       update: vi.fn().mockResolvedValue({}),
@@ -203,6 +204,7 @@ describe("A43 — marquage « payée » concurrent", () => {
 
   function makePayTx(claimed: number) {
     const tx = {
+      fiscalYear: prismaMock.fiscalYear,
       supplierInvoice: {
         updateMany: vi.fn().mockResolvedValue({ count: claimed }),
         update: vi.fn().mockResolvedValue({}),
@@ -296,5 +298,81 @@ describe("A64 — facture validée non modifiable", () => {
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/^Facture validée/);
     expect(prismaMock.supplierInvoice.update).not.toHaveBeenCalled();
+  });
+});
+
+describe("Relecture A294 (A2) — exercice verrouillé dans la transaction qui crée l'écriture", () => {
+  function lockingTx(isClosed: boolean, extra: Record<string, unknown>) {
+    const tx = {
+      fiscalYear: prismaMock.fiscalYear,
+      $queryRaw: vi.fn().mockResolvedValue([{ isClosed }]),
+      supplierInvoice: {
+        updateMany: vi.fn().mockResolvedValue({ count: 1 }),
+        update: vi.fn().mockResolvedValue({}),
+      },
+      charge: { create: vi.fn().mockResolvedValue({ id: "charge-1" }), update: vi.fn().mockResolvedValue({}) },
+      journalEntry: { create: vi.fn().mockResolvedValue({ id: "entry-1" }) },
+      ...extra,
+    };
+    // eslint-disable-next-line @typescript-eslint/no-explicit-any
+    prismaMock.$transaction.mockImplementation(async (fn: any) => fn(tx));
+    return tx;
+  }
+
+  function lockSql(tx: { $queryRaw: ReturnType<typeof vi.fn> }) {
+    return (tx.$queryRaw.mock.calls[0]?.[0] as string[]).join("?");
+  }
+
+  it("validation : FOR SHARE pris sur le client de la transaction, avant l'écriture d'achat", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(invoice120() as never);
+    const tx = lockingTx(false, {
+      accountingAccount: {
+        findUnique: vi.fn().mockResolvedValue({ id: "acc-615", type: "6" }),
+        findFirst: vi.fn().mockResolvedValueOnce({ id: "acc-401" }).mockResolvedValueOnce({ id: "acc-44566" }),
+      },
+    });
+
+    const result = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID);
+
+    expect(result.success).toBe(true);
+    expect(lockSql(tx)).toMatch(/FOR SHARE/);
+    expect(prismaMock.$queryRaw).not.toHaveBeenCalled();
+    expect(tx.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(tx.journalEntry.create.mock.invocationCallOrder[0]);
+  });
+
+  it("validation : exercice clôturé entre-temps (relu sous verrou) → refus, ni statut ni écriture", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(invoice120() as never);
+    const tx = lockingTx(true, { accountingAccount: { findUnique: vi.fn(), findFirst: vi.fn() } });
+
+    const result = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID);
+
+    expect(result).toEqual({ success: false, error: "Impossible de créer une écriture dans un exercice clôturé" });
+    expect(tx.supplierInvoice.updateMany).not.toHaveBeenCalled();
+    expect(tx.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("paiement : FOR SHARE pris dans la transaction ; exercice clos relu sous verrou → refus", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(invoice120({ status: "VALIDATED" }) as never);
+    const paidInput = { invoiceId: INVOICE_ID, paidAt: "2026-04-01", bankAccountId: BANK_ACCOUNT_ID };
+
+    const open = lockingTx(false, {
+      accountingAccount: {
+        findFirst: vi.fn().mockResolvedValueOnce({ id: "acc-401" }).mockResolvedValueOnce({ id: "acc-512" }),
+      },
+    });
+    expect((await markSupplierInvoicePaid(SOCIETY_ID, paidInput)).success).toBe(true);
+    expect(lockSql(open)).toMatch(/FOR SHARE/);
+    expect(open.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(open.journalEntry.create.mock.invocationCallOrder[0]);
+
+    const closed = lockingTx(true, { accountingAccount: { findFirst: vi.fn() } });
+    expect(await markSupplierInvoicePaid(SOCIETY_ID, paidInput)).toEqual({
+      success: false,
+      error: "Impossible de créer une écriture dans un exercice clôturé",
+    });
+    expect(closed.supplierInvoice.updateMany).not.toHaveBeenCalled();
+    expect(closed.journalEntry.create).not.toHaveBeenCalled();
   });
 });

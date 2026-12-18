@@ -85,7 +85,7 @@ export default function BanquePage() {
           <p>Chaque montant ventilé est limité au solde de la facture après paiements et avoirs. Le surplus peut être porté au crédit du locataire.</p>
           <p>Si un écart existe entre le montant de la transaction et celui de la facture, un avertissement s'affiche. Vous pouvez créer une écriture d'ajustement.</p>
           <p>Un virement réparti entre plusieurs locataires n'est compté, dans le compte de chacun, que pour la part qui lui a été affectée. Le surplus d'un virement ne revient d'office qu'à son seul locataire ; s'ils sont plusieurs, désignez celui à qui créditer le reste : le crédit apparaît alors dans son compte.</p>
-          <p>Une transaction n'est marquée rapprochée qu'avec son écriture de banque : si l'exercice comptable est clôturé, l'opération est refusée et rien n'est enregistré. Une échéance d'emprunt n'est rapprochée que d'un débit du montant exact, au centime près.</p>
+          <p>Recatégoriser une transaction ne modifie le compte de son écriture de banque que si celle-ci est encore en brouillon dans un exercice ouvert ; sinon la catégorie est enregistrée, un avertissement l&apos;indique et l&apos;écriture reste inchangée (passez une écriture de reclassement si besoin). Une transaction n'est marquée rapprochée qu'avec son écriture de banque : si l'exercice comptable est clôturé, l'opération est refusée et rien n'est enregistré. Une échéance d'emprunt n'est rapprochée que d'un débit du montant exact, au centime près.</p>
           <p>Annuler un rapprochement ne supprime que le paiement créé par le rapprochement lui-même ; un paiement par carte, chèque ou saisi à la main est conservé et seulement détaché. Si le virement n'est plus entièrement affecté, il revient dans les opérations à traiter.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
@@ -142,6 +142,9 @@ export default function BanquePage() {
         <p>
           Chaque écriture a un statut : <strong>Brouillon</strong> (modifiable), <strong>Validée</strong> (figée, prise en compte dans les rapports) ou <strong>Clôturée</strong> (exercice fermé).
         </p>
+        <p>
+          Une écriture n'est validée que si elle est équilibrée au centime près : total des débits égal au total des crédits, chaque ligne portant un débit ou un crédit, jamais les deux, et aucun montant négatif. Un brouillon importé déséquilibré (import d'un grand livre) doit être corrigé avant sa validation ; le message cite la pièce et l'écart. À la saisie, l'indicateur « équilibrée » suit la même règle : un écart de 0,01 € doit être soldé. Seul un brouillon se supprime ou se modifie : si l&apos;écriture a été validée (ou son exercice clôturé) entre l&apos;affichage de la page et votre action, l&apos;opération est refusée et rien n&apos;est modifié. Un import qui contient une écriture déjà présente (même journal, même date, même pièce) l&apos;écarte, y compris si deux imports identiques sont lancés en même temps.
+        </p>
         <InfoBox type="warning">
           Les écritures en brouillon doivent être validées avant la clôture de l'exercice. Une alerte s'affiche si des brouillons existent au moment de la clôture.
         </InfoBox>
@@ -163,6 +166,9 @@ export default function BanquePage() {
         <p>
           Les dates sont celles du calendrier français : une écriture du 1er avril porte la date du 1er avril dans le FEC comme dans le grand livre. Chaque numéro d'écriture n'apparaît qu'une fois. Si deux écritures portent le même numéro, l'export est bloqué : exportez un seul exercice à la fois.
         </p>
+        <p>
+          Le FEC d'un exercice clôturé est figé à la clôture : numéros d'écriture, libellés des comptes, noms des locataires et des propriétaires, lettrage. Renommer un locataire ou un compte ensuite ne modifie pas ce fichier : deux exports du même exercice clos sont identiques. Une écriture déséquilibrée, même d'un centime, est signalée et bloque l'export.
+        </p>
       </HelpSection>
 
       <HelpSection id="exercices" title="Exercices comptables">
@@ -170,13 +176,16 @@ export default function BanquePage() {
           Un exercice comptable correspond généralement à une année civile (du 1er janvier au 31 décembre). Vous pouvez créer, ouvrir et clôturer des exercices.
         </p>
         <p>
-          Le dernier jour de l'exercice est inclus en entier : une écriture du 31 décembre, quelle que soit son heure, appartient à l'exercice clos le 31 décembre, dans le FEC, le grand livre, la balance et les états annuels.
+          Le dernier jour de l'exercice est inclus en entier : une écriture du 31 décembre, quelle que soit son heure, appartient à l'exercice clos le 31 décembre, dans le FEC, le grand livre, la balance et les états annuels. La date d&apos;une écriture doit être comprise dans son exercice : à la saisie, un exercice qui ne contient pas la date est refusé ; à la modification, l&apos;exercice est déduit de la nouvelle date. Une écriture datée hors de son exercice bloque la clôture (« Écritures hors exercice ») et l&apos;export FEC de cet exercice.
         </p>
         <p>
           La clôture d'un exercice fige toutes les écritures et génère les à-nouveaux pour l'exercice suivant. Cette opération est irréversible : vérifiez bien que tous les brouillons sont validés avant de clôturer.
         </p>
         <p>
-          Un exercice commence au plus tard le jour où il se termine, dure 24 mois au plus et ne peut pas chevaucher un autre exercice de la société : le message d'erreur cite l'exercice en conflit. La balance doit être équilibrée au centime près pour clôturer. Si une clôture a été interrompue et que des écritures sont restées modifiables, relancez la clôture : elle les fige.
+          Un exercice commence au plus tard le jour où il se termine, dure 24 mois au plus et ne peut pas chevaucher un autre exercice de la société : le message d'erreur cite l'exercice en conflit. La balance doit être équilibrée au centime près pour clôturer, et chaque écriture aussi : deux écritures déséquilibrées qui se compensent bloquent la clôture, et le contrôle cite les écritures à corriger.
+        </p>
+        <p>
+          La clôture se fait en une seule opération : verrouillage des écritures, numérotation définitive du FEC et figement des libellés. Si elle échoue, rien n'est modifié et l'exercice reste ouvert : relancez-la. Un exercice clôturé dont la clôture est restée incomplète affiche « Clôture à reprendre » : le bouton <strong>Reprendre la clôture</strong> la termine sans modifier les montants ni renuméroter les écritures déjà numérotées. La clôture et sa reprise sont refusées tant qu&apos;une écriture de l&apos;exercice n&apos;est pas validée : le message cite les écritures à faire valider ou régulariser par l&apos;expert-comptable. Les numéros d&apos;écriture du FEC sont attribués d&apos;abord aux à-nouveaux, puis aux autres écritures dans l&apos;ordre où elles ont été validées. Une écriture créée pendant une clôture attend sa fin, puis est refusée si l&apos;exercice est clôturé.
         </p>
       </HelpSection>
 

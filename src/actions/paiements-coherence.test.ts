@@ -22,6 +22,7 @@ vi.mock("@/lib/gocardless-sepa", () => ({
 
 import { UserRole } from "@/generated/prisma/client";
 import { prismaMock } from "@/test/mocks/prisma";
+import { mockDraftEntryLocks } from "@/test/draft-entry-locks";
 import { mockAuthSession } from "@/test/helpers";
 import { createPayment } from "@/lib/gocardless-sepa";
 import { triggerSepaPayment } from "./sepa";
@@ -374,6 +375,7 @@ function mockReconciliation(options: { notes: string | null; otherReconciliation
   prismaMock.journalEntry.findFirst.mockResolvedValue(null);
   prismaMock.payment.findMany.mockResolvedValue([] as never);
   prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([] as never);
+  mockDraftEntryLocks();
 }
 
 describe("A09 — annuler un rapprochement ne supprime jamais un vrai paiement", () => {
@@ -419,7 +421,9 @@ describe("A10 — retirer une affectation d'un virement ventilé le remet dans l
       where: { id: TX_ID },
       data: { isReconciled: false, journalEntryId: null },
     });
-    expect(prismaMock.journalEntry.delete).toHaveBeenCalledWith({ where: { id: "cjournal01" } });
+    expect(prismaMock.journalEntry.deleteMany).toHaveBeenCalledWith({
+      where: { id: "cjournal01", societyId: SOCIETY_ID, status: "BROUILLON" },
+    });
   });
 
   it("le virement reste rapproché si ce qui reste affecté couvre encore tout le montant", async () => {
