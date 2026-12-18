@@ -1466,3 +1466,5 @@ A598. Appliquer la migration 20261218060000_lease_is_furnished ou son miroir SQL
 A600. L’écran et la confirmation sous verrou refusent un loyer brut, des charges ou des honoraires négatifs. Un net négatif dû à l’agence reste possible.
 
 L’intégration conserve le choix du plan d’essai et l’attribut de bailleur personne physique dans la même transaction. Les rapports mensuels distinguent le titulaire de la facture et la part encaissée par l’agence. Le scénario de base complète installe l’index partiel FEC avant la comparaison du catalogue, car le schéma Prisma seul ne le reproduit pas. La création sur base vierge et la mise à niveau depuis la version précédente restent vérifiées séparément.
+
+A592. Pour les lots de reprises non rapprochées dont les virements restent comptés par paiement et les parts inchangées, le nettoyage calcule un solde initial par locataire puis déduit en centimes les seules reprises retenues en mode cumulé. Le moindre cas incertain impose le recalcul complet du lot. Les contrôles par virement restent actifs dans les deux cas.

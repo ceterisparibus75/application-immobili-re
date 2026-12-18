@@ -1,5 +1,6 @@
 import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
+import { evaluateOverpaymentLines, loadOverpaymentEffectData } from "@/lib/overpayment-effect";
 import { prismaMock } from "@/test/mocks/prisma";
 import { createAuditLog } from "@/lib/audit";
 import { computeInvoicePreviousBalance, computeTenantBalances } from "@/lib/tenant-balances";
@@ -536,6 +537,22 @@ describe("nettoyage des trop-perçus : périmètre et journal", () => {
     }
     return d;
   }
+
+  it("A592 : les soldes à flux constants concordent au centime avec le recalcul intégral", async () => {
+    const d = soleDuplicates(3);
+    d.adj![0].amount = -9.93;
+    installDb(d);
+    const lines = d.adj!.map(({ id, tenantId, amount, reconciledBankTransactionId }) =>
+      ({ id, tenantId, amount, transactionId: reconciledBankTransactionId }));
+    const data = await loadOverpaymentEffectData(S, lines);
+    // Une ligne sans virement en fin de lot impose le calcul général.
+    const extra = { ...lines[0], id: "absente", transactionId: null };
+    for (const options of [{ cumulative: false }, { cumulative: true }, { cumulative: true, accept: () => false }]) {
+      const expected = evaluateOverpaymentLines(data, [...lines, extra], options);
+      expected.delete(extra.id);
+      expect(evaluateOverpaymentLines(data, lines, options)).toEqual(expected);
+    }
+  });
 
   it("A592 : la liste annonce le total réel et la suppression ne retire que les lignes confirmées", async () => {
     installDb(soleDuplicates(5001));
