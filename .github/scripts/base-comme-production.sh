@@ -22,6 +22,10 @@ TMP="$(mktemp -d)"
 DERNIERE_ANTERIEURE="20261216119999"   # migrations antérieures au rattrapage
 sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -c1-64; else shasum -a 256 | cut -c1-64; fi; }
 
+# La production a l’extension pg_trgm (schéma public) : l’index de recherche plein texte
+# des documents (Document_fullText_trgm_idx, gin_trgm_ops) en dépend.
+$PSQL -c "CREATE EXTENSION IF NOT EXISTS pg_trgm"
+
 echo "1. Structure complète depuis prisma/schema.prisma"
 npx prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script -o "$TMP/schema.sql"
 $PSQL -f "$TMP/schema.sql"
