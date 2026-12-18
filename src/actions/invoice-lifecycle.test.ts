@@ -230,6 +230,50 @@ describe("recordPayment", () => {
     const result = await recordPayment(SOCIETY_ID, validPaymentInput);
     expect(result.success).toBe(true);
   });
+
+  it("facture en gestion de tiers soldée par le net saisi à la main : règlement agence de la part gardée et écriture 622 / 411", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const thirdParty = makeInvoice({ totalTTC: 1200, isThirdPartyManaged: true, expectedNetAmount: 1056, payments: [] });
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce(thirdParty as never) // lecture sous verrou du règlement
+      .mockResolvedValueOnce({ ...thirdParty, payments: [{ amount: 1056, collectedByAgency: false, reference: null }], creditNotes: [] } as never);
+    prismaMock.payment.create.mockImplementation((async ({ data }: { data: { collectedByAgency?: boolean } }) =>
+      ({ id: data.collectedByAgency ? "payment-agence" : "payment-net" })) as never);
+    prismaMock.invoice.update.mockResolvedValue({} as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.payment.findFirst.mockImplementation((async ({ where }: { where: { id: string } }) =>
+      where.id === "payment-agence"
+        ? {
+            amount: 144,
+            paidAt: new Date("2025-01-10"),
+            invoice: {
+              invoiceNumber: "FAC-2025-001",
+              managementFeeTTC: 144,
+              managementFeeVAT: 0,
+              tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+            },
+          }
+        : null) as never);
+    prismaMock.accountingAccount.findFirst.mockImplementation((async ({ where }: { where: { code: { startsWith: string } } }) =>
+      ({ id: `acc-${where.code.startsWith}`, code: where.code.startsWith.padEnd(6, "0"), label: "Compte" })) as never);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: "fy-2025", isClosed: false } as never);
+    prismaMock.fiscalYear.count.mockResolvedValue(1 as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-part" } as never);
+
+    const result = await recordPayment(SOCIETY_ID, { ...validPaymentInput, amount: 1056 });
+
+    expect(result.success, result.error).toBe(true);
+    const created = prismaMock.payment.create.mock.calls.map((c) => (c[0] as { data: Record<string, unknown> }).data);
+    expect(created.map((p) => [p.amount, p.collectedByAgency ?? false])).toEqual([[1056, false], [144, true]]);
+    const share = prismaMock.journalEntry.create.mock.calls
+      .map((c) => (c[0] as { data: { reference?: string; lines: { create: Array<{ accountId: string; debit: number; credit: number }> } } }).data)
+      .find((d) => d.reference === "payment:payment-agence");
+    expect(share?.lines.create.map((l) => [l.accountId, l.debit, l.credit])).toEqual([
+      ["acc-622", 144, 0],
+      ["acc-411", 0, 144],
+    ]);
+  });
 });
 
 // ── sendInvoiceToTenant ────────────────────────────────────────

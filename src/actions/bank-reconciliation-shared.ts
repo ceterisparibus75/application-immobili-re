@@ -21,7 +21,13 @@ import { getCategoryLabel } from "@/lib/cashflow-categories";
 import { bankTransactionConsumed, lockBankTransaction, PaymentConflictError } from "@/lib/payment-locks";
 import { sumMatchesAmount, toCents } from "@/lib/agency-payment";
 import { settleAgencyShare } from "@/lib/agency-settlement";
-import { agencyCollectionReference, ensureAgencyAccount } from "@/lib/accounting-automation";
+import {
+  agencyCollectionReference,
+  agencyFeeDebitLines,
+  ensureAgencyAccount,
+  ensureTenantAccount,
+  societyRecoversVat,
+} from "@/lib/accounting-automation";
 
 // ============================================================
 // TYPES
@@ -40,7 +46,7 @@ export type AccountFallback = AccountingAccountFallback;
 
 export type AccountingJournalClient = Pick<
   Prisma.TransactionClient,
-  "accountingAccount" | "bankTransaction" | "fiscalYear" | "journalEntry"
+  "accountingAccount" | "bankTransaction" | "fiscalYear" | "journalEntry" | "invoice" | "society"
 >;
 
 export type PaymentReconciliationJournalClient = AccountingJournalClient &
@@ -132,6 +138,26 @@ function agencyCreditCents(
   if (agencyRecs.some((r) => typeof r.amount !== "number")) return 0;
   const amounts = agencyRecs.reduce((s, r) => s + toCents(r.amount as number), 0);
   return amounts + toCents(thirdPartyManagementFees(agencyRecs));
+}
+
+/** TVA des honoraires des factures distinctes rapprochées (montants en base). */
+async function managementFeeVat(
+  client: Pick<Prisma.TransactionClient, "invoice">,
+  societyId: string,
+  reconciliations: BankJournalTransaction["reconciliations"],
+): Promise<number> {
+  const ids = [...new Set(
+    reconciliations
+      .filter((r) => r.payment?.invoice?.isThirdPartyManaged && r.payment.invoice.managementFeeTTC)
+      .map((r) => r.payment?.invoice?.id)
+      .filter((id): id is string => Boolean(id)),
+  )];
+  if (ids.length === 0) return 0;
+  const invoices = await client.invoice.findMany({
+    where: { id: { in: ids }, societyId },
+    select: { managementFeeVAT: true },
+  });
+  return (invoices ?? []).reduce((sum, i) => sum + toCents(i.managementFeeVAT ?? 0), 0) / 100;
 }
 
 export function thirdPartyManagementFees(reconciliations: BankJournalTransaction["reconciliations"]): number {
@@ -442,11 +468,13 @@ export async function createBankJournalEntryForTransaction(
     ? buildBankAccountFallback(transaction.bankAccount)
     : { code: "512000", label: "Banques", type: "5" };
 
-  const [compte512, compte411, compte658, compte622, categoryContraAccount] = await Promise.all([
+  // Compte locataire pris avec la même règle que la vente et les
+  // encaissements (premier 411 du plan, sinon 411000) : un « 411 » à part
+  // laissait deux comptes locataires non soldés.
+  const [compte512, compte411, compte658, categoryContraAccount] = await Promise.all([
     upsertAccountingAccount(client, societyId, bankAccountFallback),
-    upsertAccountingAccount(client, societyId, { code: "411", label: "Clients", type: "4" }),
+    ensureTenantAccount(client, societyId),
     upsertAccountingAccount(client, societyId, { code: "658", label: "Charges diverses de gestion", type: "6" }),
-    upsertAccountingAccount(client, societyId, { code: "622", label: "Remunerations d'intermediaires et honoraires", type: "6" }),
     categoryContraFallback
       ? upsertAccountingAccount(client, societyId, categoryContraFallback)
       : Promise.resolve(null),
@@ -467,7 +495,11 @@ export async function createBankJournalEntryForTransaction(
     journalLines = [
       { accountId: compte512.id, debit: amount, credit: 0, label: "Virement agence (net)" },
       ...(feeAmount > 0
-        ? [{ accountId: compte622.id, debit: roundCents(feeAmount), credit: 0, label: "Honoraires de gestion" }]
+        ? await agencyFeeDebitLines(client, societyId, {
+            feeTTC: feeAmount,
+            feeVAT: await managementFeeVat(client, societyId, transaction.reconciliations),
+            vatRecoverable: await societyRecoversVat(client, societyId),
+          })
         : []),
     ];
     if (agencyCents > 0) {

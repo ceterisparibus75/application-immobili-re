@@ -36,6 +36,18 @@ export type InvoicePdfData = {
 
 export { shouldPrintLatePaymentPenalties };
 
+/**
+ * Période entièrement écoulée avant l'émission (facture d'un compte rendu
+ * d'agence confirmé après sa période) : la période est imprimée comme date de
+ * l'opération, distincte de la date d'émission (art. 242 nonies A, 10°,
+ * annexe II du CGI). Un jour d'écart au moins, pour ignorer les fuseaux.
+ */
+export function operationPeriodBeforeIssue(periodEnd: string, issueDate: string): boolean {
+  const end = new Date(periodEnd).getTime();
+  const issue = new Date(issueDate).getTime();
+  return Number.isFinite(end) && Number.isFinite(issue) && issue - end >= 24 * 60 * 60 * 1000;
+}
+
 function splitAddress(addr: string): [string, string] | null {
   const m = addr.match(/^(.*?)\s+(\d{5}\s*.+)$/);
   return m ? [m[1].trim(), m[2].trim()] : null;
@@ -183,7 +195,11 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
         <Text style={s.infoRow}>{data.isAvoir ? "Avoir" : "Facture"} n° {data.invoiceNumber}   {issueDateLabel(data.isAvoir)} : {fmtDate(data.issueDate)}</Text>
         {data.isAvoir ? null : <Text style={s.infoRow}>{"Date d'échéance : "}{fmtDate(data.dueDate)}</Text>}
         {data.periodStart && data.periodEnd
-          ? <Text style={s.infoRow}>Période du {fmtDate(data.periodStart)} au {fmtDate(data.periodEnd)}.</Text>
+          ? <Text style={s.infoRow}>
+              {operationPeriodBeforeIssue(data.periodEnd, data.issueDate)
+                ? `Date de l'opération : période du ${fmtDate(data.periodStart)} au ${fmtDate(data.periodEnd)}.`
+                : `Période du ${fmtDate(data.periodStart)} au ${fmtDate(data.periodEnd)}.`}
+            </Text>
           : null}
         {mentions.originInvoice ? <Text style={s.infoRow}>{mentions.originInvoice}</Text> : null}
         {mentions.operationCategory ? <Text style={s.infoRow}>{"Catégorie de l'opération : "}{mentions.operationCategory.toLowerCase()}</Text> : null}

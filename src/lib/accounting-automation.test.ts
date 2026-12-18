@@ -2,7 +2,9 @@ import { describe, expect, it } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import {
   classifyInvoiceLine,
+  agencyFeeDebitLines,
   createAgencyCollectionJournalEntry,
+  createAgencyShareJournalEntry,
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
   InvoiceJournalEntryError,
@@ -560,6 +562,109 @@ describe("écriture « encaissement par l'agence » d'une facture de compte rend
     await expect(createAgencyCollectionJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID, {
       entryDate: new Date("2026-02-05"), netTransfer: 1056, feeAmountTTC: 144,
     })).rejects.toThrow(NoOpenFiscalYearError);
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("société assujettie à la TVA, net négatif : 622 au HT et 44566 pour la TVA des honoraires", async () => {
+    setupAgency({ id: "acc-467150", code: "467150", label: "Agence Foncia" });
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      invoiceNumber: "FAC-2026-0042",
+      totalTTC: 1200,
+      managementFeeVAT: 24,
+      tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+    } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ vatRegime: "TVA" } as never);
+    await createAgencyCollectionJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID, {
+      entryDate: new Date("2026-02-05"),
+      netTransfer: -50,
+      feeAmountTTC: 144,
+    });
+    expect(createdLines()).toEqual([
+      ["acc-467150", 1200, 0],
+      ["acc-411", 0, 1200],
+      ["acc-622", 120, 0],
+      ["acc-445660", 24, 0],
+      ["acc-467150", 0, 144],
+    ]);
+  });
+});
+
+describe("lignes des honoraires de l'agence selon le régime de TVA", () => {
+  const setup = () => {
+    prismaMock.accountingAccount.findFirst.mockImplementation((async ({ where }: { where: { code: { startsWith: string } } }) =>
+      where.code.startsWith === "44566" ? { id: "acc-445662", code: "445662", label: "TVA déductible" } : null) as never);
+    prismaMock.accountingAccount.upsert.mockImplementation((async ({ create }: { create: { code: string; label: string } }) => ({
+      id: `acc-${create.code}`, code: create.code, label: create.label,
+    })) as never);
+  };
+  const pairs = (lines: Array<{ accountId: string; debit: number }>) => lines.map((l) => [l.accountId, l.debit]);
+
+  it("TVA récupérable : 622 au HT, TVA sur le premier 44566 du plan", async () => {
+    setup();
+    expect(pairs(await agencyFeeDebitLines(prismaMock as never, SOCIETY_ID, { feeTTC: 144, feeVAT: 24, vatRecoverable: true })))
+      .toEqual([["acc-622", 120], ["acc-445662", 24]]);
+  });
+
+  it("franchise en base ou TVA non récupérable : 622 au TTC, aucun 44566", async () => {
+    setup();
+    expect(pairs(await agencyFeeDebitLines(prismaMock as never, SOCIETY_ID, { feeTTC: 144, feeVAT: 24, vatRecoverable: false })))
+      .toEqual([["acc-622", 144]]);
+  });
+
+  it("aucune ligne sans honoraires", async () => {
+    setup();
+    expect(await agencyFeeDebitLines(prismaMock as never, SOCIETY_ID, { feeTTC: 0, feeVAT: 0, vatRecoverable: true })).toEqual([]);
+  });
+});
+
+describe("écriture de la part gardée par l'agence d'un règlement saisi à la main", () => {
+  const AGENCY_PAYMENT_ID = "clh3x2z4k0009qh8g7z1y2v3t";
+  const setup = (vatRegime: string) => {
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.payment.findFirst.mockResolvedValue({
+      amount: 144,
+      paidAt: new Date("2026-03-05"),
+      invoice: {
+        invoiceNumber: "FAC-2026-0042",
+        managementFeeTTC: 144,
+        managementFeeVAT: 24,
+        tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+      },
+    } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ vatRegime } as never);
+    prismaMock.accountingAccount.findFirst.mockImplementation((async ({ where }: { where: { code: { startsWith: string } } }) =>
+      where.code.startsWith === "411" ? { id: "acc-411", code: "411000", label: "Locataires" } : null) as never);
+    prismaMock.accountingAccount.upsert.mockImplementation((async ({ create }: { create: { code: string; label: string } }) => ({
+      id: `acc-${create.code}`, code: create.code, label: create.label,
+    })) as never);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: "fy-2026", isClosed: false } as never);
+    prismaMock.fiscalYear.count.mockResolvedValue(1 as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-part" } as never);
+  };
+  const data = () => (prismaMock.journalEntry.create.mock.calls[0]![0] as { data: { entryDate: Date; reference: string; journalType: string; lines: { create: Array<{ accountId: string; debit: number; credit: number }> } } }).data;
+
+  it("622 (et 44566 si la TVA est récupérable) au débit, 411 au crédit, à la date du règlement", async () => {
+    setup("TVA");
+    expect(await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID)).toBe("entry-part");
+    expect(data()).toMatchObject({ journalType: "OD", reference: `payment:${AGENCY_PAYMENT_ID}`, entryDate: new Date("2026-03-05") });
+    expect(data().lines.create.map((l) => [l.accountId, l.debit, l.credit])).toEqual([
+      ["acc-622", 120, 0],
+      ["acc-445660", 24, 0],
+      ["acc-411", 0, 144],
+    ]);
+  });
+
+  it("franchise : 622 au TTC ; idempotente", async () => {
+    setup("FRANCHISE");
+    await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID);
+    expect(data().lines.create.map((l) => [l.accountId, l.debit, l.credit])).toEqual([
+      ["acc-622", 144, 0],
+      ["acc-411", 0, 144],
+    ]);
+    prismaMock.journalEntry.create.mockClear();
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "deja-la" } as never);
+    expect(await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID)).toBe("deja-la");
     expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
   });
 });

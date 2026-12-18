@@ -50,7 +50,7 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
-import { BANK_PAYMENT_WHERE, findReportPaymentGroup, sumMatchesAmount } from "@/lib/agency-payment";
+import { BANK_PAYMENT_WHERE, reportPaymentGroupsMatching, sumMatchesAmount } from "@/lib/agency-payment";
 import { settleAgencyShare } from "@/lib/agency-settlement";
 
 // Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
@@ -205,6 +205,12 @@ export async function autoReconcile(
         if (usedPaymentIds.has(p.id)) return false;
         return Math.abs(p.amount - tx.amount) < 0.01;
       });
+      // Groupes d'un même compte rendu de même somme (passe 5), cherchés
+      // avant : un virement qui correspond à la fois à un règlement seul et à
+      // un groupe est ambigu, rien n'est rapproché d'office.
+      const remaining = payments.filter((p) => !usedPaymentIds.has(p.id));
+      const matchingGroups = reportPaymentGroupsMatching(remaining, tx.amount);
+      if (sameAmountMatches.length >= 1 && matchingGroups.length >= 1) continue;
       if (sameAmountMatches.length === 1) {
         const uniqueMatch = sameAmountMatches[0];
         if (!(await reconcileOrSkipConflict(() => createReconciliationRecord(tx.id, uniqueMatch.id, uniqueMatch.amount, true, undefined, context.userId, {
@@ -224,10 +230,7 @@ export async function autoReconcile(
       // virement sont rapprochés ensemble, tout ou rien. Un seul groupe
       // possible, sinon la main est laissée à l'utilisateur. Les règlements
       // agence sont déjà exclus de la liste.
-      const group = findReportPaymentGroup(
-        payments.filter((p) => !usedPaymentIds.has(p.id)),
-        tx.amount,
-      );
+      const group = matchingGroups.length === 1 ? matchingGroups[0]! : null;
       if (group) {
         if (!(await reconcileOrSkipConflict(
           () => createGroupedReconciliation(societyId, tx, group, context.userId),
