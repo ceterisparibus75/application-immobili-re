@@ -159,14 +159,27 @@ export async function GET(req: NextRequest) {
         const entityId = `${schedule.id}:${periodKey}`;
         const proofs = await prisma.emailDeliveryProof.findMany({
           where: { entityType: REPORT_SCHEDULE_PROOF_ENTITY, entityId, provider: "resend" },
-          select: { recipientEmail: true, status: true },
+          select: { recipientEmail: true, status: true, evidence: true },
         });
         const known = classifyRecipientProofs(schedule.recipients, proofs);
         const uncertain = [...known.uncertain];
         let delivered = known.delivered.length + known.uncertain.length;
         let failed = 0;
         let sentNow = 0;
-        let missingSections: string[] = [];
+        // A565 : l’envoi peut avoir abouti avant une panne d’avancement.
+        // Relire les omissions des envois déjà acceptés ou incertains.
+        const served = new Set([...known.delivered, ...known.uncertain]);
+        const omissions = new Set<string>();
+        for (const proof of proofs) {
+          if (!served.has(normalizeRecipient(proof.recipientEmail)) || proof.status === "FAILED" || proof.status === "BOUNCED") continue;
+          const evidence = proof.evidence;
+          if (!evidence || typeof evidence !== "object" || Array.isArray(evidence)) continue;
+          const types = evidence.missingSections;
+          if (Array.isArray(types)) {
+            for (const type of types) if (typeof type === "string") omissions.add(type);
+          }
+        }
+        let missingSections = [...omissions];
         let societyGone = false;
         let emptyReport: string[] | null = null;
         emailsAlreadySent += delivered;
@@ -185,7 +198,7 @@ export async function GET(req: NextRequest) {
           const result = await generateConsolidatedReport(schedule.societyId, schedule.reportTypes, year, {
             periodLabel: reportScheduleFileLabel(schedule.frequency, dueDate),
           });
-          missingSections = result.failedTypes;
+          missingSections = [...new Set([...omissions, ...result.failedTypes])];
 
           // Décision du 17/12/2026 : rapport vide → non envoyé. Seulement si personne ne
           // l'a encore reçu pour cette échéance (une reprise complète l'envoi déjà commencé).
@@ -217,7 +230,12 @@ export async function GET(req: NextRequest) {
                   failedReportLabels,
                   societyName: schedule.society.name,
                   attachment: { filename: result.filename, content: result.buffer },
-                  proofContext: { societyId: schedule.societyId, entityType: REPORT_SCHEDULE_PROOF_ENTITY, entityId },
+                  proofContext: {
+                    societyId: schedule.societyId,
+                    entityType: REPORT_SCHEDULE_PROOF_ENTITY,
+                    entityId,
+                    ...(result.failedTypes.length ? { evidence: { missingSections: result.failedTypes } } : {}),
+                  },
                   // Clé stable : une reprise du même envoi n'est pas réexpédiée par Resend (24 h).
                   idempotencyKey: `report:${schedule.id}:${periodKey}:${normalized}`,
                 }),
