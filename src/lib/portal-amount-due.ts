@@ -6,6 +6,7 @@ import {
   unpaidInvoiceWhere,
   type UnpaidCandidate,
 } from "@/lib/invoice-unpaid";
+import { signedBalance } from "@/lib/money-cents";
 
 /**
  * Montant dû affiché au locataire sur son portail (audit du 17/12/2026, A99) :
@@ -49,7 +50,7 @@ export function portalAmountDue<T extends PortalUnpaidRow>(invoices: readonly T[
     .map((invoice) => ({ invoice, remaining: portalInvoiceRemainingDue(invoice) }))
     .filter((row) => row.remaining > 0)
     .sort((a, b) => new Date(a.invoice.dueDate).getTime() - new Date(b.invoice.dueDate).getTime());
-  const amountDue = Math.round(due.reduce((sum, row) => sum + row.remaining, 0) * 100) / 100;
+  const amountDue = signedBalance(due.map((row) => row.remaining));
   return {
     amountDue,
     invoiceCount: due.length,

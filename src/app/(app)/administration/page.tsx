@@ -43,7 +43,7 @@ const modules = [
   },
   {
     title: "Nettoyage trop-perçu",
-    description: "Supprimer les reprises « Avoir — trop-perçu sur virement » créées à tort (double crédit sur les fiches locataires)",
+    description: "Examiner les reprises « Avoir — trop-perçu sur virement » de l'ancien rapprochement et supprimer celles qui doublent le crédit des locataires",
     href: "/administration/trop-percu",
     icon: Eraser,
   },

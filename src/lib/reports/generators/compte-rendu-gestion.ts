@@ -4,6 +4,7 @@ import {
   openBalanceAdjustmentAsOfWhere,
 } from "@/lib/invoice-unpaid";
 import { invoiceOutstanding, invoiceRecovery } from "@/lib/invoice-outstanding";
+import { signedBalance } from "@/lib/money-cents";
 import { calendarYearDateRange, parisMidnight } from "@/lib/accounting-dates";
 import { prisma } from "@/lib/prisma";
 import type { ReportOptions, ReportResult, ColAlign } from "../types";
@@ -221,10 +222,13 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
       // Une reprise rapprochée est soldée par un virement hors Payment : elle est
       // déjà écartée de `balanceAdjustments` (périmètre unique, A278 ; incident
       // APRIS 62 : solde affiché 7 971,50 € au lieu de 3 696,21 €).
-      const quittance = tInvoices.reduce((s, i) => s + i.totalTTC, 0);
-      const regle = tPayments.reduce((s, payment) => s + (payment.amount ?? 0), 0);
-      const solde = tInvoices.reduce((s, i) => s + outstandingAsOf(i), 0)
-        + tAdjustments.reduce((s, a) => s + a.amount, 0);
+      // Centimes (règle unique `signedBalance`) : chaque montant arrondi au centime.
+      const quittance = signedBalance(tInvoices.map((i) => i.totalTTC));
+      const regle = signedBalance(tPayments.map((payment) => payment.amount ?? 0));
+      const solde = signedBalance([
+        ...tInvoices.map((i) => outstandingAsOf(i)),
+        ...tAdjustments.map((a) => a.amount),
+      ]);
       bTotal += quittance;
       bPaid += regle;
       bOutstanding += solde;

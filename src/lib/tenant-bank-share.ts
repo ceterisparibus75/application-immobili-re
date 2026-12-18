@@ -1,4 +1,5 @@
 import { prisma } from "@/lib/prisma";
+import { toCents } from "@/lib/money-cents";
 
 /**
  * Part d'un virement bancaire revenant à chaque locataire (règle du 17/12/2026,
@@ -41,63 +42,75 @@ export type BankTransactionShare = {
   byTenant: Map<string, number>;
 };
 
-function round2(value: number): number {
-  return Math.round(value * 100) / 100;
-}
+// Calcul en centimes entiers (règle unique des soldes, `money-cents.ts`) : chaque
+// montant est arrondi au centime avant d'être additionné.
+export { toCents };
 
 export function computeBankTransactionShares(
   transactions: ShareTransaction[],
   reconciliations: ShareReconciliation[],
   adjustments: ShareAdjustment[],
 ): Map<string, BankTransactionShare> {
-  const shares = new Map<string, BankTransactionShare>();
+  const cents = new Map<string, { amount: number; consumed: number; byTenant: Map<string, number> }>();
   for (const tx of transactions) {
-    if (shares.has(tx.id)) continue;
-    shares.set(tx.id, { transactionId: tx.id, amount: Number(tx.amount), consumed: 0, byTenant: new Map() });
+    if (cents.has(tx.id)) continue;
+    cents.set(tx.id, { amount: Number(tx.amount), consumed: 0, byTenant: new Map() });
   }
   for (const r of reconciliations) {
-    const share = shares.get(r.transactionId);
+    const share = cents.get(r.transactionId);
     if (!share) continue;
-    const amount = Number(r.amount ?? 0);
+    const amount = toCents(Number(r.amount ?? 0));
     share.consumed += amount;
     if (r.tenantId) share.byTenant.set(r.tenantId, (share.byTenant.get(r.tenantId) ?? 0) + amount);
   }
   for (const adj of adjustments) {
-    const share = shares.get(adj.transactionId);
+    const share = cents.get(adj.transactionId);
     if (!share) continue;
-    const amount = Number(adj.amount);
+    const amount = toCents(Number(adj.amount));
     share.consumed += Math.abs(amount);
     const prev = share.byTenant.get(adj.tenantId) ?? 0;
     share.byTenant.set(adj.tenantId, prev + (amount > 0 ? amount : 0));
   }
-  for (const share of shares.values()) {
-    share.consumed = round2(share.consumed);
-    for (const [tenantId, value] of share.byTenant) share.byTenant.set(tenantId, round2(value));
+  const shares = new Map<string, BankTransactionShare>();
+  for (const [id, c] of cents) {
+    shares.set(id, {
+      transactionId: id,
+      amount: c.amount,
+      consumed: c.consumed / 100,
+      byTenant: new Map([...c.byTenant].map(([tenantId, value]) => [tenantId, value / 100])),
+    });
   }
   return shares;
 }
 
-/** Reste non affecté d'un virement (jamais négatif). */
+/** Reste non affecté d'un virement (jamais négatif), au centime. */
 export function unallocatedAmount(share: BankTransactionShare): number {
-  return Math.max(0, round2(share.amount - share.consumed));
+  return Math.max(0, toCents(share.amount) - toCents(share.consumed)) / 100;
 }
 
-/** Part du virement à porter au crédit du compte de ce locataire. */
+/** Part du virement à porter au crédit du compte de ce locataire, au centime. */
 export function tenantShareOfTransaction(share: BankTransactionShare, tenantId: string): number {
   if (share.amount <= 0) return 0;
-  const allocated = share.byTenant.get(tenantId) ?? 0;
+  const allocated = toCents(share.byTenant.get(tenantId) ?? 0);
   const soleBeneficiary = share.byTenant.size === 1 && share.byTenant.has(tenantId);
-  return round2(allocated + (soleBeneficiary ? unallocatedAmount(share) : 0));
+  return (allocated + (soleBeneficiary ? toCents(unallocatedAmount(share)) : 0)) / 100;
 }
 
-/** Charge rapprochements et reprises de toutes les transactions données (tous locataires). */
-export async function loadBankTransactionShares(
-  transactions: ShareTransaction[],
-): Promise<Map<string, BankTransactionShare>> {
-  const ids = [...new Set(transactions.map((t) => t.id))];
-  if (ids.length === 0) return new Map();
+type ShareClient = Pick<typeof prisma, "bankReconciliation" | "tenantBalanceAdjustment">;
+
+/**
+ * Charge les données brutes des parts de virement (rapprochements et reprises
+ * rapprochées, tous locataires). Exposé pour recalculer une part sans une
+ * reprise donnée (nettoyage des trop-perçus, A592).
+ */
+export async function loadBankTransactionShareInputs(
+  transactionIds: string[],
+  client: ShareClient = prisma,
+): Promise<{ reconciliations: ShareReconciliation[]; adjustments: Array<ShareAdjustment & { id: string }> }> {
+  const ids = [...new Set(transactionIds)];
+  if (ids.length === 0) return { reconciliations: [], adjustments: [] };
   const [reconciliations, adjustments] = await Promise.all([
-    prisma.bankReconciliation.findMany({
+    client.bankReconciliation.findMany({
       where: { transactionId: { in: ids } },
       select: {
         transactionId: true,
@@ -105,20 +118,30 @@ export async function loadBankTransactionShares(
         payment: { select: { invoice: { select: { tenantId: true } } } },
       },
     }),
-    prisma.tenantBalanceAdjustment.findMany({
+    client.tenantBalanceAdjustment.findMany({
       where: { reconciledBankTransactionId: { in: ids }, isReconciled: true },
-      select: { reconciledBankTransactionId: true, tenantId: true, amount: true },
+      select: { id: true, reconciledBankTransactionId: true, tenantId: true, amount: true },
     }),
   ]);
-  return computeBankTransactionShares(
-    transactions,
-    (reconciliations ?? []).map((r) => ({
+  return {
+    reconciliations: (reconciliations ?? []).map((r) => ({
       transactionId: r.transactionId,
       amount: r.amount,
       tenantId: r.payment?.invoice?.tenantId,
     })),
-    (adjustments ?? [])
+    adjustments: (adjustments ?? [])
       .filter((a): a is typeof a & { reconciledBankTransactionId: string } => Boolean(a.reconciledBankTransactionId))
-      .map((a) => ({ transactionId: a.reconciledBankTransactionId, tenantId: a.tenantId, amount: Number(a.amount) })),
-  );
+      .map((a) => ({ id: a.id, transactionId: a.reconciledBankTransactionId, tenantId: a.tenantId, amount: Number(a.amount) })),
+  };
+}
+
+/** Charge rapprochements et reprises de toutes les transactions données (tous locataires). */
+export async function loadBankTransactionShares(
+  transactions: ShareTransaction[],
+  client: ShareClient = prisma,
+): Promise<Map<string, BankTransactionShare>> {
+  const ids = [...new Set(transactions.map((t) => t.id))];
+  if (ids.length === 0) return new Map();
+  const inputs = await loadBankTransactionShareInputs(ids, client);
+  return computeBankTransactionShares(transactions, inputs.reconciliations, inputs.adjustments);
 }
