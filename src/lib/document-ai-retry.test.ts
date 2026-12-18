@@ -5,35 +5,14 @@ import {
   aiReadingErrorLabel,
   aiReadingFailureData,
   aiReadingResetData,
-  aiRetryCandidatesQuery,
   isAiReadingExhausted,
   isAiReadingStalled,
 } from "./document-ai-retry";
 
 describe("relance des lectures IA en erreur", () => {
-  it("la tâche ne prend que les documents en erreur essayés moins de 3 fois, les moins essayés d'abord", () => {
-    const query = aiRetryCandidatesQuery();
+  // Sélection de la tâche horaire : src/lib/document-ai-retry-candidates.test.ts.
+  it("plafond de 3 essais", () => {
     expect(DOCUMENT_AI_MAX_ATTEMPTS).toBe(3);
-    expect(query.where.OR[0]).toEqual({ aiStatus: "error" });
-    expect(query.where).toMatchObject({
-      aiRetryCount: { lt: 3 },
-      storagePath: { not: null },
-      deletedAt: null,
-    });
-    expect(query.where.mimeType.in).toContain("application/pdf");
-    expect(query.orderBy[0]).toEqual({ aiRetryCount: "asc" });
-    expect(query.take).toBe(20);
-  });
-
-  it("A66 — la tâche reprend aussi les documents « pending » bloqués depuis plus de 30 minutes", () => {
-    const now = new Date("2026-12-16T10:00:00Z");
-    const cutoff = new Date("2026-12-16T09:30:00Z");
-    const query = aiRetryCandidatesQuery(now);
-    expect(query.where.OR).toContainEqual({
-      aiStatus: "pending",
-      createdAt: { lt: cutoff },
-      OR: [{ aiLastErrorAt: null }, { aiLastErrorAt: { lt: cutoff } }],
-    });
   });
 
   it("A66 — « pending » ancien = lecture bloquée (bouton réactivé), « pending » récent = en cours", () => {

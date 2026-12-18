@@ -54,6 +54,8 @@ FAILED_CANDIDATES=(
   "20261216380000_brouillons_notification_a_reprendre"
   "20261216460000_societe_date_rattachement"
   "20261217010000_reglement_agence"
+  # Index trigramme GED (17/12/2026) : idempotente (catalogue testé d'abord).
+  "20261217070000_index_recherche_documents"
   # Historique des budgets de copropriété (17/12/2026) : idempotente.
   "20261217080000_historique_budgets_copro"
   # Appels de loyer automatiques (« Colonne dédiée », décision du 17/12/2026) :

@@ -18,15 +18,15 @@ import {
   History, Upload, Sparkles,
 } from "lucide-react";
 import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_GROUPS } from "@/lib/document-categories";
-import { updateDocument, deleteDocument, bulkUpdateCategory } from "@/actions/document";
+import { reloadDocuments, updateDocument, deleteDocument, bulkUpdateCategory } from "@/actions/document";
 import { addDocumentToDataroom, addDocumentsToDataroom } from "@/actions/dataroom";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { AiBadge } from "./ai-badge";
 import { AiReadingError } from "./ai-reading-error";
-import { isAiReadingStalled } from "@/lib/document-ai-retry";
+import { aiReadingErrorLabel, isAiReadingStalled } from "@/lib/document-ai-retry";
 import { DocumentChat } from "./document-chat";
-import { currentDocumentFile, documentFileHref } from "@/lib/document-current-version";
+import { currentDocumentAiReading, currentDocumentFile, documentFileHref, latestDocumentAiReading } from "@/lib/document-current-version";
 import { Checkbox } from "@/components/ui/checkbox";
 import { formatFileSize } from "@/lib/file-size";
 
@@ -39,6 +39,11 @@ type DocumentVersion = {
   fileUrl: string;
   storagePath: string | null;
   mimeType?: string | null;
+  aiSummary?: string | null;
+  aiTags?: string[];
+  aiStatus?: string | null;
+  aiRetryCount?: number;
+  fileSize?: number | null;
 };
 
 type DocumentItem = {
@@ -53,7 +58,6 @@ type DocumentItem = {
   storagePath: string | null;
   aiSummary: string | null;
   aiTags: string[];
-  aiMetadata: unknown;
   aiStatus: string | null;
   /** Lectures IA échouées d'affilée (src/lib/document-ai-retry.ts). */
   aiRetryCount?: number;
@@ -67,7 +71,7 @@ type DocumentItem = {
   versionOf: string | null;
   versionNumber: number;
   versions: DocumentVersion[];
-  fullText?: string | null;
+  // fullText et aiMetadata ne sont plus envoyés à la page (recherche sur serveur, 16/12/2026).
   aiCategory?: string | null;
   building: { id: string; name: string; city: string } | null;
   lot: { id: string; number: string; building: { name: string } | null } | null;
@@ -78,6 +82,8 @@ type DocumentItem = {
   } | null;
   tenant: { id: string; firstName: string | null; lastName: string | null; companyName: string | null; entityType: string } | null;
 };
+/** `quiet` : relecture de fond (suivi d'une lecture IA), échec signalé par l'appelant. */
+type RefreshOptions = { quiet?: boolean };
 type SortKey = "fileName" | "fileSize" | "expiresAt" | "createdAt";
 type ExpirationFilter = "all" | "expired" | "expiring";
 
@@ -384,17 +390,28 @@ function SortHeader({ label, sortKey, current, dir, onSort }: {
   );
 }
 
+/**
+ * Clic dans la zone de la case (A549) : la case gère elle-même son clic
+ * (`onCheckedChange`, valeur reçue) ; la zone autour ne fait que l'imiter. Avant,
+ * le clic sur la case passait aussi par la zone et inversait deux fois la sélection.
+ */
+function selectionZoneClick(e: React.MouseEvent, selected: boolean, onChange: (checked: boolean) => void) {
+  e.stopPropagation();
+  if ((e.target as HTMLElement).closest('[role="checkbox"]')) return;
+  onChange(!selected);
+}
+
 function FileRow({ doc, selected, onSelect, onOpen }: {
   doc: DocumentItem; selected: boolean;
-  onSelect: (id: string) => void; onOpen: (doc: DocumentItem) => void;
+  onSelect: (id: string, checked: boolean) => void; onOpen: (doc: DocumentItem) => void;
 }) {
   const exp = isExpired(doc.expiresAt);
   const soon = isExpiringSoon(doc.expiresAt);
   return (
     <tr className={cn("border-b last:border-0 hover:bg-muted/40 transition-colors cursor-pointer text-sm",
       selected && "bg-info-soft/60")} onClick={() => onOpen(doc)}>
-      <td className="w-8 px-3 py-2.5" onClick={e => { e.stopPropagation(); onSelect(doc.id); }}>
-        <Checkbox checked={selected} onCheckedChange={() => onSelect(doc.id)} />
+      <td className="w-8 px-3 py-2.5" onClick={e => selectionZoneClick(e, selected, checked => onSelect(doc.id, checked))}>
+        <Checkbox checked={selected} aria-label={`Sélectionner ${doc.fileName}`} onCheckedChange={checked => onSelect(doc.id, checked === true)} />
       </td>
       <td className="py-2.5 pr-3">
         <div className="flex items-center gap-2">
@@ -432,7 +449,7 @@ function FileRow({ doc, selected, onSelect, onOpen }: {
 
 function FileGridCard({ doc, selected, onSelect, onOpen }: {
   doc: DocumentItem; selected: boolean;
-  onSelect: (id: string) => void; onOpen: (doc: DocumentItem) => void;
+  onSelect: (id: string, checked: boolean) => void; onOpen: (doc: DocumentItem) => void;
 }) {
   const exp = isExpired(doc.expiresAt);
   const soon = isExpiringSoon(doc.expiresAt);
@@ -442,8 +459,8 @@ function FileGridCard({ doc, selected, onSelect, onOpen }: {
       onClick={() => onOpen(doc)}>
       <div className="flex items-start justify-between gap-2">
         <div className="flex items-center gap-2 min-w-0">
-          <div className="relative" onClick={e => { e.stopPropagation(); onSelect(doc.id); }}>
-            <Checkbox checked={selected} onCheckedChange={() => onSelect(doc.id)} />
+          <div className="relative" onClick={e => selectionZoneClick(e, selected, checked => onSelect(doc.id, checked))}>
+            <Checkbox checked={selected} aria-label={`Sélectionner ${doc.fileName}`} onCheckedChange={checked => onSelect(doc.id, checked === true)} />
           </div>
           <FileTypeIcon mimeType={doc.mimeType} className="flex-shrink-0 text-muted-foreground" />
         </div>
@@ -508,15 +525,74 @@ function FullscreenPreviewDialog({ doc, open, onClose }: { doc: DocumentItem; op
   );
 }
 
-function EditForm({ doc, societyId, onSuccess }: { doc: DocumentItem; societyId: string; onSuccess: () => void }) {
-  const [category, setCategory] = useState(doc.category ?? "autre");
-  const [description, setDescription] = useState(doc.description ?? "");
-  const [expiresAt, setExpiresAt] = useState(doc.expiresAt ? new Date(doc.expiresAt).toISOString().split("T")[0] : "");
-  const [userTags, setUserTags] = useState<string[]>(doc.userTags ?? []);
+type EditValues = { category: string; description: string; expiresAt: string; userTags: string[] };
+
+function editValuesOf(doc: DocumentItem): EditValues {
+  return {
+    category: doc.category ?? "autre",
+    description: doc.description ?? "",
+    expiresAt: doc.expiresAt ? new Date(doc.expiresAt).toISOString().split("T")[0] : "",
+    userTags: doc.userTags ?? [],
+  };
+}
+
+function sameEditValues(x: EditValues, y: EditValues): boolean {
+  return x.category === y.category && x.description === y.description && x.expiresAt === y.expiresAt
+    && x.userTags.length === y.userTags.length && x.userTags.every((t, i) => t === y.userTags[i]);
+}
+
+/**
+ * Formulaire d'édition d'UN document (A545, audit du 16/12/2026) : l'identifiant
+ * est figé au montage (le panneau est remonté à chaque changement de fiche, clé
+ * `doc.id`), l'écriture vise toujours ce document, et une réponse arrivée après
+ * le démontage (fiche changée) n'affiche rien. `onDirtyChange` signale une saisie
+ * non enregistrée, pour proposer de l'abandonner avant d'ouvrir une autre fiche.
+ */
+function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
+  doc: DocumentItem; societyId: string; onSuccess: () => void; onDirtyChange?: (dirty: boolean) => void;
+}) {
+  const [documentId] = useState(doc.id);
+  const [baseline, setBaseline] = useState<EditValues>(() => editValuesOf(doc));
+  const [category, setCategory] = useState(baseline.category);
+  const [description, setDescription] = useState(baseline.description);
+  const [expiresAt, setExpiresAt] = useState(baseline.expiresAt);
+  const [userTags, setUserTags] = useState<string[]>(baseline.userTags);
   const [tagInput, setTagInput] = useState("");
   const tagInputRef = useRef<HTMLInputElement>(null);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
+
+  const dirty = saving || tagInput.trim() !== "" || !sameEditValues(baseline, { category, description, expiresAt, userTags });
+
+  // Revue R13 : le formulaire reste monté (masqué) entre les onglets. Quand la
+  // fiche est relue (recatégorisation groupée, dépôt de version…), un formulaire
+  // non modifié reprend les valeurs à jour ; un formulaire modifié garde la saisie,
+  // l'écran le signale et seuls les champs changés par l'utilisateur sont envoyés.
+  // Revue R15 : `reference` = dernières valeurs connues du serveur (fiche relue OU
+  // enregistrement réussi, même si la relecture qui suit échoue) ; seuls les champs
+  // modifiés partent, avec leur valeur de référence pour le contrôle de concurrence.
+  const docValues = editValuesOf(doc);
+  const [syncedValues, setSyncedValues] = useState<EditValues>(docValues);
+  const [reference, setReference] = useState<EditValues>(docValues);
+  if (!sameEditValues(syncedValues, docValues)) {
+    setSyncedValues(docValues);
+    setReference(docValues);
+    if (!dirty) {
+      setBaseline(docValues);
+      setCategory(docValues.category);
+      setDescription(docValues.description);
+      setExpiresAt(docValues.expiresAt);
+      setUserTags(docValues.userTags);
+    }
+  }
+  const changedUnderneath = dirty && !sameEditValues(baseline, reference);
+  useEffect(() => { onDirtyChange?.(dirty); }, [dirty, onDirtyChange]);
+  useEffect(() => () => onDirtyChange?.(false), [onDirtyChange]);
 
   const addTag = useCallback(() => {
     const t = tagInput.trim().toLowerCase().replace(/[^a-z0-9à-ɏ\-_]/g, "");
@@ -530,15 +606,48 @@ function EditForm({ doc, societyId, onSuccess }: { doc: DocumentItem; societyId:
   const removeTag = useCallback((tag: string) => setUserTags(prev => prev.filter(t => t !== tag)), []);
 
   const handleSave = async () => {
+    // Champs modifiés par l'utilisateur (par rapport à sa base de saisie) : eux seuls partent.
+    const changes: Partial<EditValues> = {};
+    if (category !== baseline.category) changes.category = category;
+    if (description !== baseline.description) changes.description = description;
+    if (expiresAt !== baseline.expiresAt) changes.expiresAt = expiresAt;
+    if (!sameEditValues({ ...baseline, userTags }, baseline)) changes.userTags = userTags;
+    const keys = Object.keys(changes) as Array<keyof EditValues>;
+    if (keys.length === 0) { setError(null); return; }
+    const toInput = (v: Partial<EditValues>) => ({
+      ...(v.category !== undefined ? { category: v.category } : {}),
+      ...(v.description !== undefined ? { description: v.description || null } : {}),
+      ...(v.expiresAt !== undefined ? { expiresAt: v.expiresAt || null } : {}),
+      ...(v.userTags !== undefined ? { userTags: v.userTags } : {}),
+    });
+    const expected = Object.fromEntries(keys.map(k => [k, reference[k]])) as Partial<EditValues>;
     setSaving(true); setError(null);
-    const result = await updateDocument(societyId, doc.id, { category, description: description || null, expiresAt: expiresAt || null, userTags });
+    const result = await updateDocument(societyId, documentId, { ...toInput(changes), expected: toInput(expected) })
+      .catch(() => ({ success: false as const, error: "Erreur lors de la mise à jour" }));
+    const values: EditValues = { ...reference, ...changes };
+    // Réponse tardive : la fiche a changé entre-temps, rien à afficher ici.
+    if (!mounted.current) {
+      if (result.success) onSuccess();
+      return;
+    }
     setSaving(false);
-    if (result.success) onSuccess();
+    if (result.success) {
+      // Valeurs enregistrées = valeurs à jour, même si la relecture qui suit échoue.
+      setReference(values);
+      setBaseline(values);
+      setCategory(values.category); setDescription(values.description); setExpiresAt(values.expiresAt); setUserTags(values.userTags);
+      onSuccess();
+    }
     else setError(result.error ?? "Erreur");
   };
   return (
     <div className="space-y-4 p-4">
       {error && <p className="text-xs text-destructive bg-destructive/10 rounded px-2 py-1.5">{error}</p>}
+      {changedUnderneath && (
+        <p role="alert" className="text-xs text-warning bg-warning-soft border border-warning-border rounded px-2 py-1.5">
+          Ce document a été modifié pendant votre saisie. Seuls les champs que vous avez changés seront enregistrés ; les autres prendront les valeurs à jour.
+        </p>
+      )}
       <div className="space-y-1.5">
         <Label className="text-xs">Catégorie</Label>
         <NativeSelect options={CATEGORIES_OPTIONS} value={category} onChange={e => setCategory(e.target.value)} />
@@ -576,15 +685,30 @@ function EditForm({ doc, societyId, onSuccess }: { doc: DocumentItem; societyId:
   );
 }
 
-function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; societyId: string; onRefresh: () => void }) {
+/**
+ * Onglet Versions. Après un dépôt réussi, la liste est relue (`onRefresh` →
+ * `reloadDocuments`, A548) : l'aperçu passe à la nouvelle version. Si la relecture
+ * échoue, le dépôt reste acquis : message et bouton « Actualiser », sans
+ * second dépôt.
+ */
+function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; societyId: string; onRefresh: (options?: RefreshOptions) => Promise<boolean> }) {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refreshFailed, setRefreshFailed] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
+
+  const reload = async () => {
+    setRefreshing(true);
+    const ok = await onRefresh();
+    setRefreshing(false);
+    setRefreshFailed(!ok);
+  };
 
   const handleUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
-    setUploading(true); setError(null);
+    setUploading(true); setError(null); setRefreshFailed(false);
     const fd = new FormData();
     fd.append("file", file);
     fd.append("societyId", societyId);
@@ -596,7 +720,8 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
       setError(body?.error ?? "Erreur lors du dépôt de la version");
       return;
     }
-    onRefresh();
+    if (fileRef.current) fileRef.current.value = "";
+    await reload();
   };
 
   const allVersions = [
@@ -607,6 +732,14 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
   return (
     <div className="p-4 space-y-3">
       {error && <p className="text-xs text-destructive bg-destructive/10 rounded px-2 py-1.5">{error}</p>}
+      {refreshFailed && (
+        <div role="alert" className="flex items-center justify-between gap-2 text-xs text-destructive bg-destructive/10 rounded px-2 py-1.5">
+          <span>La version est déposée, mais la fiche n&apos;a pas pu être actualisée.</span>
+          <Button size="sm" variant="outline" onClick={reload} disabled={refreshing} className="h-6 px-2 text-xs">
+            {refreshing ? <Loader2 className="h-3 w-3 animate-spin" /> : null}Actualiser
+          </Button>
+        </div>
+      )}
       <div className="flex justify-end">
         <input type="file" ref={fileRef} className="hidden" onChange={handleUpload} />
         <Button size="sm" variant="outline" onClick={() => fileRef.current?.click()} disabled={uploading} className="gap-1.5">
@@ -757,41 +890,109 @@ function BulkDataroomPickerDialog({ open, onOpenChange, docIds, societyId, datar
   );
 }
 
-function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
+/**
+ * Fiche d'un document. Montée avec la clé `doc.id` (A545, A546) : changer de
+ * fiche repart d'un panneau neuf (onglet, saisie, résultat d'analyse) et une
+ * réponse tardive de l'ancienne fiche n'est plus affichée. La lecture IA porte
+ * sur le fichier présenté par l'aperçu (`currentDocumentAiReading`, A547) ; un
+ * résultat d'analyse est rattaché au fichier qui l'a demandé.
+ */
+function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDirtyChange }: {
   doc: DocumentItem; societyId: string;
   datarooms: { id: string; name: string }[];
-  onClose: () => void; onRefresh: () => void;
+  onClose: () => void; onRefresh: (options?: RefreshOptions) => Promise<boolean>;
+  onEditDirtyChange?: (dirty: boolean) => void;
 }) {
   const [tab, setTab] = useState<"preview" | "versions" | "ai" | "chat" | "info" | "edit">("preview");
   const [fullscreen, setFullscreen] = useState(false);
   const [deleting, setDeleting] = useState(false);
   const [dataroomOpen, setDataroomOpen] = useState(false);
-  const [analysisResult, setAnalysisResult] = useState<{ summary?: string; tags?: string[]; category?: string } | null>(null);
+  const [analysisResult, setAnalysisResult] = useState<{ fileId: string; summary?: string; tags?: string[] } | null>(null);
   const [analyzing, setAnalyzing] = useState(false);
+  // Le formulaire d'édition, une fois ouvert, reste monté (masqué) quand on passe
+  // à un autre onglet de la même fiche : la saisie est conservée.
+  const [editOpened, setEditOpened] = useState(false);
+  const mounted = useRef(true);
+  useEffect(() => {
+    mounted.current = true;
+    return () => { mounted.current = false; };
+  }, []);
 
-  const display = analysisResult
-    ? { ...doc, aiSummary: analysisResult.summary ?? doc.aiSummary, aiTags: analysisResult.tags ?? doc.aiTags, aiCategory: analysisResult.category ?? doc.aiCategory, aiStatus: "done" as const }
-    : doc;
-  const hasAnalysis = display.aiStatus === "done" && (display.aiTags?.length ?? 0) > 0;
-  // En erreur, la relance passe par « Relancer la lecture » (AiReadingError).
-  const readingFailed = !analyzing && display.aiStatus === "error";
+  const reading = currentDocumentAiReading(doc);
+  const analyzedFile = reading.file;
+  const isOriginalFile = analyzedFile.id === doc.id;
+  const analyzedCreatedAt = isOriginalFile ? doc.createdAt : (doc.versions.find(v => v.id === analyzedFile.id)?.createdAt ?? doc.createdAt);
+  const displayedFileSize = isOriginalFile ? doc.fileSize : (doc.versions.find(v => v.id === analyzedFile.id)?.fileSize ?? null);
+  const result = analysisResult?.fileId === analyzedFile.id ? analysisResult : null;
+  const display = {
+    aiSummary: result?.summary ?? reading.aiSummary,
+    aiTags: result?.tags ?? reading.aiTags,
+    aiCategory: isOriginalFile ? (doc.aiCategory ?? null) : null,
+    aiStatus: result ? "done" : reading.aiStatus,
+  };
+  // A597 : un résumé sans étiquette est une lecture valable, affichée telle quelle.
+  const hasAnalysis = display.aiStatus === "done" && (Boolean(display.aiSummary) || display.aiTags.length > 0);
+  // Document d'origine en erreur : la relance passe par « Relancer la lecture » (AiReadingError).
+  const readingFailed = !analyzing && display.aiStatus === "error" && isOriginalFile;
+  // Version en erreur (lecture automatique échouée, quota atteint…) : message, et le
+  // bouton « Analyser la version N » reste disponible (décision du 16/12/2026).
+  const versionReadingFailed = !analyzing && display.aiStatus === "error" && !isOriginalFile;
   // « pending » depuis plus de 30 minutes : lecture bloquée, bouton réactivé (audit A66).
-  const readingStalled = !analyzing && isAiReadingStalled(display.aiStatus, doc.createdAt);
-  const canAnalyze = !analyzing && (display.aiStatus !== "pending" || readingStalled) && !readingFailed;
+  const readingStalled = !analyzing && isAiReadingStalled(display.aiStatus, analyzedCreatedAt);
+  const readingPending = display.aiStatus === "pending" && !readingStalled;
+  const canAnalyze = !analyzing && !readingPending && !readingFailed;
+  const earlierReading = !hasAnalysis && !result ? reading.earlierReading : null;
+  const [analysisError, setAnalysisError] = useState<string | null>(null);
+
+  // Lecture automatique en cours : la fiche se relit toutes les 15 s (8 fois au
+  // plus) pour afficher le résultat ou l'échec sans recharger la page.
+  // Revue R15 : le compteur repart à zéro pour chaque nouvelle version affichée, et
+  // un échec de relecture n'est signalé qu'une fois par suivi.
+  const pendingPolls = useRef({ fileId: analyzedFile.id, count: 0, failureShown: false });
+  useEffect(() => {
+    if (!readingPending || analyzing) return;
+    if (pendingPolls.current.fileId !== analyzedFile.id) {
+      pendingPolls.current = { fileId: analyzedFile.id, count: 0, failureShown: false };
+    }
+    const timer = setInterval(async () => {
+      const poll = pendingPolls.current;
+      if (poll.count >= 8) { clearInterval(timer); return; }
+      poll.count += 1;
+      const ok = await onRefresh({ quiet: true });
+      if (!ok && !poll.failureShown && mounted.current) {
+        poll.failureShown = true;
+        toast.error("La fiche n'a pas pu être actualisée pendant la lecture automatique. Rechargez la page pour voir le résultat.");
+      }
+    }, 15_000);
+    return () => clearInterval(timer);
+  }, [readingPending, analyzing, analyzedFile.id, onRefresh]);
 
   const triggerAnalysis = async () => {
+    // Cible figée au clic : le fichier affiché à cet instant.
+    const fileId = analyzedFile.id;
     setAnalyzing(true);
+    setAnalysisError(null);
     try {
-      const res = await fetch(`/api/documents/${doc.id}/analyze`, { method: "POST" });
+      const res = await fetch(`/api/documents/${fileId}/analyze`, { method: "POST" });
+      // Fiche changée entre-temps : rien à afficher ici, mais la liste est relue.
+      if (!mounted.current) { void onRefresh(); return; }
       if (res.ok) {
-        const data = await res.json() as { summary?: string; tags?: string[]; category?: string };
-        setAnalysisResult(data);
+        const data = await res.json() as { summary?: string; tags?: string[] };
+        if (!mounted.current) { void onRefresh(); return; }
+        setAnalysisResult({ fileId, summary: data.summary, tags: data.tags });
       } else {
-        // Échec : le document est passé en erreur, la fiche affiche l'encadré de relance.
-        onRefresh();
+        // Quota IA atteint (429), fichier illisible… : motif affiché, bouton conservé.
+        const body = await res.json().catch(() => null) as { error?: string } | null;
+        if (!mounted.current) { void onRefresh(); return; }
+        setAnalysisError(`L'analyse n'a pas abouti : ${body?.error ?? "erreur inconnue"}.`);
       }
+      // Succès : la liste reprend la lecture enregistrée ; échec : le document est
+      // passé en erreur, la fiche affiche l'encadré de relance.
+      void onRefresh();
+    } catch {
+      if (mounted.current) toast.error("L'analyse n'a pas pu être lancée. Vérifiez la connexion puis réessayez.");
     } finally {
-      setAnalyzing(false);
+      if (mounted.current) setAnalyzing(false);
     }
   };
 
@@ -799,9 +1000,12 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
   const handleDelete = async () => {
     if (!(await confirm({ title: "Supprimer ce document ?", description: "Le document sera retiré de la liste et archivé.", confirmLabel: "Supprimer", destructive: true }))) return;
     setDeleting(true);
-    await deleteDocument(societyId, doc.id);
-    setDeleting(false);
-    onRefresh(); onClose();
+    const res = await deleteDocument(societyId, doc.id).catch(() => ({ success: false as const, error: "Erreur lors de la suppression" }));
+    if (mounted.current) setDeleting(false);
+    if (!res.success) { toast.error(`Suppression refusée : ${res.error ?? "erreur inconnue"}`); return; }
+    // Document supprimé : sa saisie éventuelle n'a plus d'objet, pas de seconde confirmation (revue R13).
+    onEditDirtyChange?.(false);
+    void onRefresh(); onClose();
   };
 
   const tabs = [
@@ -833,7 +1037,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
       </div>
       <div className="flex border-b flex-shrink-0 overflow-x-auto">
         {tabs.map(t => (
-          <button key={t.key} onClick={() => setTab(t.key)}
+          <button key={t.key} onClick={() => { setTab(t.key); if (t.key === "edit") setEditOpened(true); }}
             className={cn("px-3 py-2 text-xs font-medium whitespace-nowrap flex items-center gap-1 border-b-2 transition-colors",
               tab === t.key ? "border-[var(--color-brand-blue)] text-[var(--color-brand-blue)]" : "border-transparent text-muted-foreground hover:text-foreground")}>
             {t.label}
@@ -858,27 +1062,42 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
               <p className="text-xs font-semibold text-muted-foreground uppercase tracking-wide flex items-center gap-1.5">
                 <Sparkles className="h-3.5 w-3.5 text-highlight" />Analyse IA
               </p>
-              <AiBadge status={display.aiStatus} id={doc.id} retryCount={doc.aiRetryCount ?? 0} />
+              <AiBadge status={display.aiStatus} id={analyzedFile.id} retryCount={reading.aiRetryCount} />
             </div>
+            {doc.versions.length > 0 && (
+              <p className="text-xs text-muted-foreground">Version analysée : v{analyzedFile.versionNumber} · {analyzedFile.fileName}</p>
+            )}
             {readingFailed && (
               <AiReadingError
                 societyId={societyId}
-                documentId={doc.id}
-                retryCount={doc.aiRetryCount ?? 0}
-                onSuccess={(data) => setAnalysisResult(data)}
-                onSettled={onRefresh}
+                documentId={analyzedFile.id}
+                retryCount={reading.aiRetryCount}
+                onSuccess={(data) => setAnalysisResult({ fileId: analyzedFile.id, ...data })}
+                onSettled={() => { void onRefresh(); }}
               />
             )}
-            {readingStalled ? (
+            {versionReadingFailed && (
+              <div role="alert" className="rounded border border-warning-border bg-warning-soft p-2 space-y-1 text-xs text-warning">
+                <p>La lecture de la version {analyzedFile.versionNumber} n&apos;a pas abouti : {aiReadingErrorLabel(reading.aiRetryCount)}.</p>
+                {reading.aiRetryCount === 0 && (
+                  <p>Cause probable : quota mensuel d&apos;analyses IA atteint ou stockage momentanément indisponible.</p>
+                )}
+                <p>Vous pouvez lancer la lecture ci-dessous.</p>
+              </div>
+            )}
+            {analysisError && <p role="alert" className="text-xs text-destructive bg-destructive/10 rounded px-2 py-1.5">{analysisError}</p>}
+            {readingStalled && (
               <p className="text-sm text-muted-foreground py-2">
                 La lecture n&apos;a pas abouti. Un nouvel essai automatique aura lieu dans l&apos;heure, ou relancez-la ci-dessous.
               </p>
-            ) : (display.aiStatus === "pending" || analyzing) ? (
+            )}
+            {(analyzing || readingPending) && (
               <div className="flex items-center gap-2 text-sm text-muted-foreground py-4">
                 <Loader2 className="h-4 w-4 animate-spin" />
-                {analyzing ? "Analyse en cours…" : "Analyse planifiée…"}
+                {analyzing ? "Analyse en cours…" : isOriginalFile ? "Analyse planifiée…" : `Lecture automatique de la version ${analyzedFile.versionNumber} en cours…`}
               </div>
-            ) : hasAnalysis ? (
+            )}
+            {hasAnalysis && !analyzing && !readingPending && !readingStalled ? (
               <>
                 {display.aiSummary && (
                   <div className="space-y-1">
@@ -903,23 +1122,37 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
                   </div>
                 )}
               </>
-            ) : readingFailed ? null : (
-              <div className="py-4 text-center space-y-3">
-                <p className="text-sm text-muted-foreground">Aucune analyse IA pour ce document.</p>
+            ) : earlierReading && !analyzing ? (
+              // Dernière version analysée, présentée comme telle.
+              <div className="rounded border border-warning-border bg-warning-soft p-2 space-y-1.5">
+                <p className="text-xs text-warning">
+                  Aucune analyse pour la version affichée (v{analyzedFile.versionNumber}). L&apos;analyse ci-dessous porte sur la version {earlierReading.versionNumber} ({earlierReading.fileName}).
+                </p>
+                {earlierReading.aiSummary && <p className="text-sm leading-relaxed">{earlierReading.aiSummary}</p>}
               </div>
-            )}
+            ) : (!analyzing && !readingPending && !readingStalled && !readingFailed && !versionReadingFailed && !hasAnalysis) ? (
+              <div className="py-4 text-center space-y-3">
+                <p className="text-sm text-muted-foreground">
+                  {isOriginalFile ? "Aucune analyse IA pour ce document." : `Aucune analyse IA pour la version ${analyzedFile.versionNumber}.`}
+                </p>
+              </div>
+            ) : null}
             {canAnalyze && (
               <Button size="sm" variant="outline" onClick={triggerAnalysis} disabled={analyzing}
                 className="w-full gap-1.5 mt-2">
                 <Sparkles className="h-3.5 w-3.5 text-highlight" />
-                {hasAnalysis ? "Relancer l\'analyse" : "Analyser ce document"}
+                {hasAnalysis ? "Relancer l\'analyse" : isOriginalFile ? "Analyser ce document" : `Analyser la version ${analyzedFile.versionNumber}`}
               </Button>
             )}
           </div>
         )}
         {tab === "chat" && (
           <div className="h-full">
-            <DocumentChat documentId={doc.id} />
+            {/* L'assistant lit le fichier affiché (version « Actuel »). */}
+            {doc.versions.length > 0 && (
+              <p className="px-4 pt-2 text-xs text-muted-foreground">Questions posées sur la version affichée : v{analyzedFile.versionNumber} · {analyzedFile.fileName}</p>
+            )}
+            <DocumentChat key={analyzedFile.id} documentId={analyzedFile.id} />
           </div>
         )}
         {tab === "info" && (
@@ -928,9 +1161,14 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
             <InfoRow label="Immeuble" value={doc.building?.name ?? "—"} />
             <InfoRow label="Lot" value={doc.lot?.number ?? "—"} />
             <InfoRow label="Locataire" value={getTenantLabel(doc) ?? "—"} />
-            <InfoRow label="Taille" value={doc.fileSize ? formatFileSize(doc.fileSize) : "—"} />
+            {/* Taille et date : celles du fichier affiché (version « Actuel »), comme l'aperçu et l'analyse. */}
+            {doc.versions.length > 0 && (
+              <InfoRow label="Version affichée" value={`v${analyzedFile.versionNumber} · ${analyzedFile.fileName}`} />
+            )}
+            <InfoRow label="Taille" value={displayedFileSize ? formatFileSize(displayedFileSize) : "—"} />
             <InfoRow label="Expiration" value={doc.expiresAt ? new Date(doc.expiresAt).toLocaleDateString("fr-FR") : "—"} />
-            <InfoRow label="Ajouté le" value={new Date(doc.createdAt).toLocaleDateString("fr-FR")} />
+            <InfoRow label={isOriginalFile ? "Ajouté le" : "Version déposée le"} value={new Date(analyzedCreatedAt).toLocaleDateString("fr-FR")} />
+            {!isOriginalFile && <InfoRow label="Document créé le" value={new Date(doc.createdAt).toLocaleDateString("fr-FR")} />}
             {doc.userTags && doc.userTags.length > 0 && (
               <div className="flex items-start gap-2 py-1">
                 <span className="text-muted-foreground w-28 flex-shrink-0">Tags</span>
@@ -939,7 +1177,11 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh }: {
             )}
           </div>
         )}
-        {tab === "edit" && <EditForm doc={doc} societyId={societyId} onSuccess={onRefresh} />}
+        {editOpened && (
+          <div hidden={tab !== "edit"}>
+            <EditForm key={doc.id} doc={doc} societyId={societyId} onSuccess={() => { void onRefresh(); }} onDirtyChange={onEditDirtyChange} />
+          </div>
+        )}
       </div>
       <div className="flex items-center gap-2 px-4 py-2 border-t flex-shrink-0 flex-wrap">
         <Button asChild size="sm" variant="outline" className="gap-1.5 h-7 text-xs">
@@ -974,7 +1216,7 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function DocumentsClient({ initialDocuments, initialDocumentId, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId: _initTenantId }: {
+export function DocumentsClient({ initialDocuments, initialDocumentId, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId }: {
   initialDocuments: DocumentItem[];
   /** Document ouvert à l'arrivée : lien de la recherche globale (A206) ou d'une notification, ex. dépôt d'un locataire (A217). */
   initialDocumentId?: string;
@@ -996,25 +1238,96 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
   const [tagFilter, setTagFilter] = useState("");
   const [bulkRecatOpen, setBulkRecatOpen] = useState(false);
   const [bulkDataroomOpen, setBulkDataroomOpen] = useState(false);
+  // Recherche dans le contenu (texte extrait) : sur le serveur, après 300 ms sans
+  // frappe ; une réponse dépassée par une nouvelle saisie est ignorée.
+  const [contentResult, setContentResult] = useState<{ q: string; ids: Set<string> | null; limited: boolean; error: string | null } | null>(null);
+  const contentQuery = search.trim();
+  const contentActive = contentQuery.length >= 2;
+  const contentDone = contentActive && contentResult?.q === contentQuery;
+  const contentLoading = contentActive && !contentDone;
+  const contentIds = contentDone ? contentResult!.ids : null;
+  const contentError = contentDone ? contentResult!.error : null;
+  const contentLimited = contentDone && contentResult!.limited;
+  useEffect(() => {
+    if (!contentActive) return;
+    const controller = new AbortController();
+    const timer = setTimeout(async () => {
+      try {
+        // Mode « contenu seul » (revue R15) : identifiants des documents dont le texte extrait correspond.
+        const params = new URLSearchParams({ q: contentQuery, mode: "contenu" });
+        if (tenantId) params.set("tenantId", tenantId);
+        const res = await fetch(`/api/documents/search?${params.toString()}`, { signal: controller.signal });
+        const body = await res.json().catch(() => null) as { ids?: string[]; limited?: boolean; error?: string } | null;
+        if (controller.signal.aborted) return;
+        if (!res.ok || !Array.isArray(body?.ids)) throw new Error(body?.error ?? `erreur ${res.status}`);
+        setContentResult({ q: contentQuery, ids: new Set(body.ids), limited: body.limited === true, error: null });
+      } catch (error) {
+        if (controller.signal.aborted) return;
+        setContentResult({ q: contentQuery, ids: null, limited: false, error: error instanceof Error ? error.message : "erreur inconnue" });
+      }
+    }, 300);
+    return () => { clearTimeout(timer); controller.abort(); };
+  }, [contentActive, contentQuery, tenantId]);
+  const [bulkDeleteReport, setBulkDeleteReport] = useState<{ deleted: number; refused: { fileName: string; reason: string }[] } | null>(null);
   const { widths: colWidths, startResize } = useColResize();
+  const editDirty = useRef(false);
+  const handleEditDirtyChange = useCallback((dirty: boolean) => { editDirty.current = dirty; }, []);
 
   const tree = useMemo(() => buildTree(documents), [documents]);
 
-  const refresh = useCallback(async () => {
-    const res = await fetch(`/api/documents?societyId=${societyId}`).catch(() => null);
-    if (res?.ok) {
-      const data = await res.json();
-      if (Array.isArray(data?.data)) setDocuments(data.data);
-      else if (Array.isArray(data)) setDocuments(data);
+  /**
+   * Relit la liste par l'action `reloadDocuments` (requête de `getDocuments`, échec
+   * explicite sans accès — revue R13), avec le même filtre que la page
+   * (A548 : l'ancien appel visait `GET /api/documents`, route inexistante, et
+   * l'échec passait inaperçu). Renvoie false en cas d'échec, signalé à l'écran.
+   */
+  const refresh = useCallback(async (options: RefreshOptions = {}): Promise<boolean> => {
+    try {
+      const res = await reloadDocuments(societyId, tenantId ? { tenantId } : undefined);
+      if (!res.success || !Array.isArray(res.data)) {
+        if (!options.quiet) toast.error(`La liste des documents n'a pas pu être actualisée : ${res.error ?? "réponse inattendue"}`);
+        return false;
+      }
+      setDocuments(res.data as DocumentItem[]);
+      return true;
+    } catch {
+      if (!options.quiet) toast.error("La liste des documents n'a pas pu être actualisée. Rechargez la page.");
+      return false;
     }
-  }, [societyId]);
+  }, [societyId, tenantId]);
+
+  /**
+   * Ouverture d'une fiche (A545) : une saisie non enregistrée de la fiche ouverte
+   * n'est jamais reportée sur une autre ; on propose de l'abandonner, sinon on
+   * reste sur la fiche en cours.
+   */
+  const confirm = useConfirm();
+  const openDocument = useCallback(async (next: DocumentItem | null) => {
+    if (editDirty.current && activeDoc && next?.id !== activeDoc.id) {
+      const ok = await confirm({
+        title: "Abandonner la saisie en cours ?",
+        description: `Les modifications de « ${activeDoc.fileName} » ne sont pas enregistrées.${next ? ` Ouvrir « ${next.fileName} » les abandonne.` : " Fermer la fiche les abandonne."}`,
+        confirmLabel: next ? "Abandonner et ouvrir" : "Abandonner et fermer",
+        destructive: true,
+      });
+      if (!ok) return;
+    }
+    editDirty.current = false;
+    setActiveDoc(next);
+  }, [activeDoc, confirm]);
   const handleSort = useCallback((key: SortKey) => {
     if (key === sortKey) setSortDir(d => d === "asc" ? "desc" : "asc");
     else { setSortKey(key); setSortDir("asc"); }
   }, [sortKey]);
 
-  const toggleSelect = useCallback((id: string) => {
-    setSelectedIds(prev => { const n = new Set(prev); if (n.has(id)) n.delete(id); else n.add(id); return n; });
+  // Valeur explicite reçue de la case (A549), jamais une inversion.
+  const setSelected = useCallback((id: string, checked: boolean) => {
+    setSelectedIds(prev => {
+      if (prev.has(id) === checked) return prev;
+      const n = new Set(prev);
+      if (checked) n.add(id); else n.delete(id);
+      return n;
+    });
   }, []);
 
   const selectAll = useCallback((docs: DocumentItem[]) => {
@@ -1040,8 +1353,11 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
         const inName = d.fileName.toLowerCase().includes(q);
         const inDesc = d.description?.toLowerCase().includes(q) ?? false;
         const inTags = (d.userTags ?? []).some(t => t.includes(q));
-        const inFull = d.fullText?.toLowerCase().includes(q) ?? false;
-        if (!inName && !inDesc && !inTags && !inFull) return false;
+        // Texte extrait : résultat de la recherche sur serveur.
+        const inFull = contentIds?.has(d.id) ?? false;
+        // Résumé IA de la dernière version analysée (jamais celui d'une version remplacée).
+        const inAi = latestDocumentAiReading(d)?.aiSummary?.toLowerCase().includes(q) ?? false;
+        if (!inName && !inDesc && !inTags && !inFull && !inAi) return false;
       }
       return true;
     });
@@ -1054,12 +1370,36 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
       return sortDir === "asc" ? v : -v;
     });
     return filtered;
-  }, [documents, building, category, themeFilter, search, sortKey, sortDir, expirationFilter, tagFilter]);
-  const confirm = useConfirm();
+  }, [documents, building, category, themeFilter, search, sortKey, sortDir, expirationFilter, tagFilter, contentIds]);
+  /**
+   * Suppression groupée (A550) : le résultat de chaque suppression est lu ; le
+   * bilan annonce supprimés et refusés (avec la raison) et seuls les refusés
+   * restent sélectionnés.
+   */
   const handleBulkDelete = async () => {
-    if (!(await confirm({ title: `Supprimer ${selectedIds.size} document${selectedIds.size > 1 ? "s" : ""} ?`, description: "Les documents seront retirés de la liste et archivés.", confirmLabel: "Supprimer", destructive: true }))) return;
-    await Promise.all([...selectedIds].map(id => deleteDocument(societyId, id)));
-    setSelectedIds(new Set());
+    const ids = [...selectedIds];
+    if (!(await confirm({ title: `Supprimer ${ids.length} document${ids.length > 1 ? "s" : ""} ?`, description: "Les documents seront retirés de la liste et archivés.", confirmLabel: "Supprimer", destructive: true }))) return;
+    setBulkDeleteReport(null);
+    const results = await Promise.all(ids.map(async (id) => {
+      try {
+        const res = await deleteDocument(societyId, id);
+        return { id, ok: res.success, reason: res.success ? "" : (res.error ?? "erreur inconnue") };
+      } catch {
+        return { id, ok: false, reason: "erreur réseau ou serveur" };
+      }
+    }));
+    const refused = results.filter(r => !r.ok);
+    const deleted = results.length - refused.length;
+    setSelectedIds(new Set(refused.map(r => r.id)));
+    if (refused.length === 0) {
+      toast.success(`${deleted} document${deleted > 1 ? "s" : ""} supprimé${deleted > 1 ? "s" : ""}`);
+    } else {
+      setBulkDeleteReport({
+        deleted,
+        refused: refused.map(r => ({ fileName: findDocumentById(documents, r.id)?.fileName ?? "Document", reason: r.reason })),
+      });
+    }
+    if (deleted > 0 && activeDoc && results.some(r => r.ok && r.id === activeDoc.id)) setActiveDoc(null);
     await refresh();
   };
 
@@ -1108,7 +1448,12 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
           <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
             <Input value={search} onChange={e => setSearch(e.target.value)}
-              placeholder="Rechercher dans les documents…" className="pl-8 h-8 text-sm" />
+              placeholder="Rechercher dans les documents…" className="pl-8 pr-8 h-8 text-sm" />
+            {contentLoading && (
+              <span role="status" aria-label="Recherche dans le contenu des documents en cours" className="absolute right-2.5 top-2.5">
+                <Loader2 className="h-3.5 w-3.5 animate-spin text-muted-foreground" />
+              </span>
+            )}
           </div>
           <NativeSelect options={[{ value: "all", label: "Toutes catégories" }, ...CATEGORIES_OPTIONS]}
             value={category} onChange={e => setCategory(e.target.value)} className="w-44 h-8 text-sm" />
@@ -1132,6 +1477,31 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
           </div>
         )}
 
+        {contentLimited && (
+          <p role="status" className="px-4 py-2 border-b text-xs text-warning bg-warning-soft">
+            Résultats limités dans le contenu des documents : affinez la recherche.
+          </p>
+        )}
+        {contentError && (
+          <p role="alert" className="px-4 py-2 border-b text-xs text-destructive bg-destructive/10">
+            La recherche dans le contenu des documents n&apos;a pas abouti ({contentError}). Les résultats affichés portent seulement sur le nom, la description, les étiquettes et le résumé IA.
+          </p>
+        )}
+        {bulkDeleteReport && (
+          <div role="alert" className="flex items-start gap-2 px-4 py-2 bg-destructive/10 border-b text-sm text-destructive">
+            <AlertTriangle className="h-4 w-4 mt-0.5 flex-shrink-0" />
+            <div className="flex-1 space-y-0.5">
+              <p className="font-medium">
+                {bulkDeleteReport.deleted} document{bulkDeleteReport.deleted > 1 ? "s" : ""} supprimé{bulkDeleteReport.deleted > 1 ? "s" : ""}, {bulkDeleteReport.refused.length} refusé{bulkDeleteReport.refused.length > 1 ? "s" : ""} (restés sélectionnés)
+              </p>
+              <ul className="text-xs">
+                {bulkDeleteReport.refused.map((r, i) => <li key={i}>{r.fileName} : {r.reason}</li>)}
+              </ul>
+            </div>
+            <button aria-label="Fermer le bilan" onClick={() => setBulkDeleteReport(null)} className="flex-shrink-0 hover:opacity-70"><X className="h-4 w-4" /></button>
+          </div>
+        )}
+
         {/* Content */}
         <div className="flex-1 overflow-auto">
           {sorted.length === 0 ? (
@@ -1143,7 +1513,7 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
             <div className="p-4 grid gap-3 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {sorted.map(doc => (
                 <FileGridCard key={doc.id} doc={doc} selected={selectedIds.has(doc.id)}
-                  onSelect={toggleSelect} onOpen={setActiveDoc} />
+                  onSelect={setSelected} onOpen={openDocument} />
               ))}
             </div>
           ) : (
@@ -1191,7 +1561,7 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
               <tbody>
                 {sorted.map(doc => (
                   <FileRow key={doc.id} doc={doc} selected={selectedIds.has(doc.id)}
-                    onSelect={toggleSelect} onOpen={setActiveDoc} />
+                    onSelect={setSelected} onOpen={openDocument} />
                 ))}
               </tbody>
             </table>
@@ -1203,11 +1573,13 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
       {activeDoc && (
         <div className="w-[360px] flex-shrink-0 border-l flex flex-col overflow-hidden">
           <DetailsPanel
+            key={activeDoc.id}
             doc={findDocumentById(documents, activeDoc.id) ?? activeDoc}
             societyId={societyId}
             datarooms={datarooms}
-            onClose={() => setActiveDoc(null)}
-            onRefresh={async () => { await refresh(); if (activeDoc) { const updated = findDocumentById(documents, activeDoc.id); if (updated) setActiveDoc(updated); } }}
+            onClose={() => { void openDocument(null); }}
+            onRefresh={refresh}
+            onEditDirtyChange={handleEditDirtyChange}
           />
         </div>
       )}

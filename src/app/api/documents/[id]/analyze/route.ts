@@ -35,13 +35,15 @@ export async function POST(
     const { id } = await params;
     documentId = id;
 
-    const result = await runDocumentAiReading(id, societyId);
+    const result = await runDocumentAiReading(id, societyId, { skipIfRead: isInternal, skipIfSuperseded: isInternal });
     if (!result.ok) {
       return NextResponse.json(
         result.code ? { error: result.error, code: result.code } : { error: result.error },
         { status: result.status }
       );
     }
+    // Appel interne : rien à renvoyer d'autre que l'issue (revue R15).
+    if (isInternal) return NextResponse.json({ success: true });
     return NextResponse.json({ success: true, summary: result.summary, tags: result.tags, metadata: result.metadata });
   } catch (error) {
     if (error instanceof ForbiddenError)

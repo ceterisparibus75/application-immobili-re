@@ -64,3 +64,27 @@ describe("document AI routes", () => {
     expect(chatWithDocument).not.toHaveBeenCalled();
   });
 });
+
+describe("revue R15 — appel interne de lecture", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    process.env.CRON_SECRET = "secret-de-test-interne-0123456789";
+  });
+
+  it("document déjà lu : 409 sans lecture, et rien d'autre que l'issue", async () => {
+    prismaMock.document.findFirst.mockResolvedValue({
+      id: "doc-1", societyId: "soc-1", storagePath: "documents/soc-1/a.pdf", mimeType: "application/pdf", category: "bail", aiStatus: "done",
+    } as never);
+    const response = await analyzeRoute(
+      new Request("http://localhost/api/documents/doc-1/analyze", {
+        method: "POST",
+        headers: { "x-cron-secret": "secret-de-test-interne-0123456789" },
+      }) as never,
+      params
+    );
+    expect(response.status).toBe(409);
+    expect(await response.json()).toEqual({ error: "Document déjà lu", code: "ALREADY_READ" });
+    expect(requireActiveSocietyRouteContext).not.toHaveBeenCalled();
+    expect(analyzeDocument).not.toHaveBeenCalled();
+  });
+});
