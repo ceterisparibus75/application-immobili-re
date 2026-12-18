@@ -79,6 +79,10 @@
     {
       "path": "/api/cron/webhook-deliveries",
       "schedule": "*/5 * * * *"
+    },
+    {
+      "path": "/api/cron/extract-document-text",
+      "schedule": "30 2 * * *"
     }
   ]
 }

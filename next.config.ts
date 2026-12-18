@@ -10,6 +10,17 @@ const enableSentryBuildUploads =
 // régulière ancrée par Next.js, d'où les points échappés.
 const APP_HOST_PATTERN = "app\\.mygestia\\.immo";
 
+// Worker d'analyse des PDF et ses dépendances (pdf-parse → pdfjs-dist, canevas natif).
+const PDF_TEXT_WORKER_FILES = [
+  "./src/lib/pdf-text-worker.mjs",
+  "./node_modules/pdf-parse/package.json",
+  "./node_modules/pdf-parse/dist/pdf-parse/esm/**/*.js",
+  "./node_modules/pdfjs-dist/package.json",
+  "./node_modules/pdfjs-dist/legacy/build/pdf.mjs",
+  "./node_modules/pdfjs-dist/legacy/build/pdf.worker.mjs",
+  "./node_modules/@napi-rs/canvas*/**/*",
+];
+
 const NOINDEX_PATHS = [
   "/login",
   "/login/:path*",
@@ -39,6 +50,16 @@ const nextConfig: NextConfig = {
   // require facultatif de « @aws-sdk/client-s3 » que Turbopack ne sait pas résoudre :
   // chargé par Node à l'exécution plutôt qu'empaqueté.
   serverExternalPackages: ["unzipper"],
+  // Analyse des PDF dans un worker_threads (src/lib/pdf-text-worker.mjs, lancé par
+  // readPdfText de src/lib/document-fulltext.ts) : le fichier est chargé par Node à
+  // l'exécution, pas par le bundler, donc ni lui ni ses dépendances ne sont tracés
+  // d'office. Ajoutés au paquet des routes qui extraient le texte des PDF.
+  outputFileTracingIncludes: Object.fromEntries(
+    ["/api/documents/register", "/api/documents/upload-version", "/api/cron/extract-document-text"].map((route) => [
+      route,
+      PDF_TEXT_WORKER_FILES,
+    ]),
+  ),
   images: {
     formats: ["image/avif", "image/webp"],
     remotePatterns: [

@@ -9,10 +9,23 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
-import { aiRetryCandidatesQuery, aiTransportFailureUpdate } from "@/lib/document-ai-retry";
+import { aiTransportFailureUpdate } from "@/lib/document-ai-retry";
+import { aiRetryCandidatesSql } from "@/lib/document-ai-retry-candidates";
 import { cronJsonResponse } from "@/lib/cron-result";
 
 export const maxDuration = 300; // 5 minutes max
+
+/** Refus de la route d'analyse qui ne sont pas des échecs (`runDocumentAiReading`). */
+const SKIP_CODES = new Set<string | null>(["SUPERSEDED", "ALREADY_READ"]);
+
+async function responseCode(res: Response): Promise<string | null> {
+  try {
+    const body = (await res.json()) as { code?: unknown };
+    return typeof body.code === "string" ? body.code : null;
+  } catch {
+    return null;
+  }
+}
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -34,7 +47,9 @@ export async function GET(req: NextRequest) {
     // supprimés) essayés moins de 3 fois,
     // les moins essayés d'abord ; 20 par passage. Chaque échec de la route
     // d'analyse incrémente le compteur : au 3e, la tâche abandonne le document.
-    const failedDocs = await prisma.document.findMany(aiRetryCandidatesQuery());
+    // Version remplacée par une plus récente : plus reprise (décision du 17/12/2026,
+    // `src/lib/document-ai-retry-candidates.ts`).
+    const failedDocs = await prisma.$queryRaw<Array<{ id: string }>>(aiRetryCandidatesSql());
 
     if (failedDocs.length === 0) {
       return NextResponse.json({ success: true, retried: 0, message: "Aucun document à retraiter" });
@@ -43,6 +58,7 @@ export async function GET(req: NextRequest) {
     const appUrl = env.AUTH_URL ?? "http://localhost:3000";
     let retried = 0;
     let failed = 0;
+    let skipped = 0;
 
     for (const doc of failedDocs) {
       const attemptStartedAt = new Date();
@@ -58,6 +74,11 @@ export async function GET(req: NextRequest) {
         if (res.ok) {
           reachedRoute = true;
           retried++;
+        } else if (res.status === 409 && SKIP_CODES.has(await responseCode(res))) {
+          // Revue R17 (M3) : version remplacée ou document déjà lu entre la sélection
+          // et l'appel — la route a répondu, rien à faire : ni échec ni essai compté.
+          reachedRoute = true;
+          skipped++;
         } else {
           failed++;
           console.error(`[cron/ai-retry] Doc ${doc.id} failed:`, res.status);
@@ -83,7 +104,7 @@ export async function GET(req: NextRequest) {
     }
 
     // A248 : tout en échec → HTTP 500, échec partiel → HTTP 207.
-    return cronJsonResponse({ total: failedDocs.length, retried, failed }, { succeeded: retried, failed });
+    return cronJsonResponse({ total: failedDocs.length, retried, failed, skipped }, { succeeded: retried, failed });
   } catch (error) {
     console.error("[cron/ai-retry]", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

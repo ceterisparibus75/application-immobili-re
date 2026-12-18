@@ -12,6 +12,7 @@ import {
 import { resolveDocumentLeaseAssociation } from "@/lib/document-lease-association";
 import { findForeignDocumentEntity } from "@/lib/document-entity-scope";
 import { extractAndStoreFullText } from "@/lib/document-fulltext";
+import { runAfterResponse } from "@/lib/after-response";
 
 export async function POST(req: NextRequest) {
   try {
@@ -129,9 +130,11 @@ export async function POST(req: NextRequest) {
       }).catch(() => null);
     }
 
-    // Extraction plein texte PDF en arrière-plan
+    // Extraction plein texte PDF après la réponse : `runAfterResponse` (after() de
+    // Next) prolonge la fonction jusqu'à la fin de l'analyse ; une promesse lancée
+    // sans attente pouvait être gelée sur Vercel avec le worker en cours.
     if (metadataValidation.mimeType === "application/pdf") {
-      void extractAndStoreFullText(doc.id, storagePath);
+      runAfterResponse("documents/register.fulltext", () => extractAndStoreFullText(doc.id, storagePath));
     }
 
     return NextResponse.json({ success: true, document: { id: doc.id, fileUrl } });

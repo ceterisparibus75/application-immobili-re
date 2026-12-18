@@ -1,7 +1,10 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
-const { requireActiveSocietyRouteContext, createAuditLog, createClient, upload, remove } = vi.hoisted(() => ({
+const { requireActiveSocietyRouteContext, createAuditLog, createClient, upload, remove, scheduleDocumentAiReading, extractAndStoreFullText, runAfterResponse } = vi.hoisted(() => ({
+  scheduleDocumentAiReading: vi.fn(),
+  extractAndStoreFullText: vi.fn(),
+  runAfterResponse: vi.fn((_label: string, task: () => Promise<unknown>) => { void task(); }),
   requireActiveSocietyRouteContext: vi.fn(),
   createAuditLog: vi.fn(),
   createClient: vi.fn(),
@@ -13,6 +16,9 @@ vi.mock("@/lib/api-society", () => ({ requireActiveSocietyRouteContext }));
 vi.mock("@/lib/audit", () => ({ createAuditLog }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 vi.mock("@supabase/supabase-js", () => ({ createClient }));
+vi.mock("@/lib/document-ai-trigger", () => ({ scheduleDocumentAiReading }));
+vi.mock("@/lib/document-fulltext", () => ({ extractAndStoreFullText }));
+vi.mock("@/lib/after-response", () => ({ runAfterResponse }));
 
 import { POST } from "./route";
 
@@ -29,9 +35,9 @@ const PARENT = {
   tenantId: null,
 };
 
-function makeRequest(name = "bail-v2.pdf") {
+function makeRequest(name = "bail-v2.pdf", type = "application/pdf") {
   // Requête minimale : seul formData() est lu par la route.
-  const file = { name, size: 8, type: "application/pdf", arrayBuffer: async () => new ArrayBuffer(8) };
+  const file = { name, size: 8, type, arrayBuffer: async () => new ArrayBuffer(8) };
   const fields = new Map<string, unknown>([["file", file], ["parentDocumentId", PARENT.id]]);
   return { formData: async () => ({ get: (key: string) => fields.get(key) ?? null }) };
 }
@@ -119,5 +125,46 @@ describe("POST /api/documents/upload-version — numéro de version (audit A67)"
     expect(res.status).toBe(404);
     expect(prismaMock.document.create).not.toHaveBeenCalled();
     expect(remove).toHaveBeenCalledTimes(1);
+  });
+
+  it("analyse automatique : version PDF créée « pending » et lecture IA lancée par le circuit du dépôt", async () => {
+    const res = await POST(makeRequest() as never);
+    const body = await res.json();
+
+    expect(res.status).toBe(200);
+    const data = (prismaMock.document.create.mock.calls[0][0] as { data: { aiStatus: string | null } }).data;
+    expect(data.aiStatus).toBe("pending");
+    expect(scheduleDocumentAiReading).toHaveBeenCalledTimes(1);
+    expect(scheduleDocumentAiReading).toHaveBeenCalledWith(body.version.id, "documents/upload-version.analyze");
+    expect(body.version.aiStatus).toBe("pending");
+  });
+
+  it("format non lisible par l'IA : aucune lecture lancée", async () => {
+    const res = await POST(makeRequest("notes.doc", "application/msword") as never);
+    expect(res.status).toBe(200);
+    const data = (prismaMock.document.create.mock.calls[0][0] as { data: { aiStatus: string | null } }).data;
+    expect(data.aiStatus).toBeNull();
+    expect(scheduleDocumentAiReading).not.toHaveBeenCalled();
+  });
+
+  it("version non créée (parent supprimé) : aucune lecture lancée", async () => {
+    prismaMock.$queryRaw.mockResolvedValue([] as never);
+    await POST(makeRequest() as never);
+    expect(scheduleDocumentAiReading).not.toHaveBeenCalled();
+    expect(extractAndStoreFullText).not.toHaveBeenCalled();
+  });
+
+  it("décision du 17/12/2026 : le texte d'une version PDF est extrait après la réponse", async () => {
+    extractAndStoreFullText.mockClear();
+    const res = await POST(makeRequest() as never);
+    const body = await res.json();
+    expect(runAfterResponse).toHaveBeenCalledWith("documents/upload-version.fulltext", expect.any(Function));
+    expect(extractAndStoreFullText).toHaveBeenCalledWith(body.version.id, expect.stringMatching(/^documents\/society-1\/versions\//));
+  });
+
+  it("version d'un autre format : pas d'extraction de texte", async () => {
+    extractAndStoreFullText.mockClear();
+    await POST(makeRequest("photo.png", "image/png") as never);
+    expect(extractAndStoreFullText).not.toHaveBeenCalled();
   });
 });

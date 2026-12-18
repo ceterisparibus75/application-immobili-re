@@ -27,7 +27,7 @@ export async function POST(
     const { id } = await params;
 
     const doc = await prisma.document.findFirst({
-      where: { id, societyId: context.societyId },
+      where: { id, societyId: context.societyId, deletedAt: null },
       select: { storagePath: true, mimeType: true },
     });
     if (!doc || !doc.storagePath)
