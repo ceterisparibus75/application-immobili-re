@@ -2612,6 +2612,12 @@ model AccountingAccount {
   accountType AccountType?
   sensNormal  SensNormal?
   refContrat  String? // Référence emprunt ou contrat lié
+  // Compte collectif d'un compte auxiliaire au code alphanumérique (ex. LOC001 →
+  // 411000), choisi à l'import ou dans le plan comptable (décision du
+  // 16/12/2026, audit A390). Code simple, sans clé étrangère : le collectif peut
+  // ne pas (encore) exister dans le plan ; seule sa classe sert au bilan.
+  // Script : scripts/20261216_compte_collectif_auxiliaire.sql (migration-gated).
+  collectiveAccountCode String?
   isActive    Boolean      @default(true)
 
   society                        Society            @relation(fields: [societyId], references: [id], onDelete: Cascade)

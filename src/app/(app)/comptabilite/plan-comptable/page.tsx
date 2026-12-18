@@ -23,12 +23,16 @@ import Link from "next/link";
 import { toast } from "sonner";
 import { useSociety } from "@/providers/society-provider";
 import { initDefaultChartOfAccounts } from "@/actions/accounting";
+import { setAccountCollective } from "@/actions/accounting-collective";
+import { collectiveAccountOptions, isAuxiliaryAccountCode, suggestCollectiveAccount } from "@/lib/accounting-collective";
+import { CollectiveAccountSelect } from "../_components/collective-account-select";
 
 type Account = {
   id: string;
   code: string;
   label: string;
   type: string;
+  collectiveAccountCode?: string | null;
 };
 
 const CLASS_LABELS: Record<string, string> = {
@@ -39,6 +43,7 @@ const CLASS_LABELS: Record<string, string> = {
   "5": "Classe 5 — Comptes financiers",
   "6": "Classe 6 — Comptes de charges",
   "7": "Classe 7 — Comptes de produits",
+  AUX: "Comptes auxiliaires — classe donnée par leur compte collectif",
 };
 
 export default function PlanComptablePage() {
@@ -51,6 +56,10 @@ export default function PlanComptablePage() {
   const [search, setSearch] = useState("");
   const [showInitDialog, setShowInitDialog] = useState(false);
   const [isInitializing, setIsInitializing] = useState(false);
+  // Compte collectif d'un compte auxiliaire (décision du 16/12/2026, A390).
+  const [collectiveTarget, setCollectiveTarget] = useState<Account | null>(null);
+  const [collectiveValue, setCollectiveValue] = useState("");
+  const [isSavingCollective, setIsSavingCollective] = useState(false);
 
   useEffect(() => {
     fetch("/api/comptabilite/accounts")
@@ -75,6 +84,36 @@ export default function PlanComptablePage() {
       toast.error(result.error ?? "Erreur lors de l'initialisation");
     }
     setIsInitializing(false);
+  }
+
+  function openCollective(account: Account) {
+    setCollectiveTarget(account);
+    setCollectiveValue(
+      account.collectiveAccountCode ??
+        suggestCollectiveAccount(account.code, account.label, accounts.map((a) => a.code)) ??
+        ""
+    );
+  }
+
+  async function handleSaveCollective() {
+    if (!activeSociety || !collectiveTarget) return;
+    setIsSavingCollective(true);
+    const result = await setAccountCollective(activeSociety.id, collectiveTarget.id, collectiveValue || null);
+    if (result.success && result.data) {
+      const saved = result.data;
+      setAccounts((prev) =>
+        prev.map((a) => (a.id === saved.id ? { ...a, type: saved.type, collectiveAccountCode: saved.collectiveAccountCode } : a))
+      );
+      toast.success(
+        saved.collectiveAccountCode
+          ? `Compte ${saved.code} rattaché au collectif ${saved.collectiveAccountCode}`
+          : `Compte ${saved.code} non rattaché`
+      );
+      setCollectiveTarget(null);
+    } else {
+      toast.error(result.error ?? "Erreur lors de l'enregistrement");
+    }
+    setIsSavingCollective(false);
   }
 
   async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
@@ -112,7 +151,7 @@ export default function PlanComptablePage() {
   );
 
   const grouped = filtered.reduce<Record<string, Account[]>>((acc, a) => {
-    const cls = a.code[0] ?? "?";
+    const cls = isAuxiliaryAccountCode(a.code) ? "AUX" : a.code[0] ?? "?";
     if (!acc[cls]) acc[cls] = [];
     acc[cls].push(a);
     return acc;
@@ -267,6 +306,16 @@ export default function PlanComptablePage() {
                             {a.code}
                           </td>
                           <td className="py-1.5">{a.label}</td>
+                          {cls === "AUX" && (
+                            <td className="py-1.5 text-right whitespace-nowrap">
+                              <span className={"mr-2 text-xs " + (a.collectiveAccountCode ? "text-muted-foreground" : "text-warning")}>
+                                {a.collectiveAccountCode ? `Collectif ${a.collectiveAccountCode}` : "Sans collectif"}
+                              </span>
+                              <Button size="sm" variant="outline" className="h-7" onClick={() => openCollective(a)}>
+                                Compte collectif
+                              </Button>
+                            </td>
+                          )}
                         </tr>
                       ))}
                     </tbody>
@@ -276,6 +325,38 @@ export default function PlanComptablePage() {
             ))}
         </div>
       )}
+
+      <Dialog open={collectiveTarget !== null} onOpenChange={(open) => !open && setCollectiveTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Compte collectif de {collectiveTarget?.code}</DialogTitle>
+            <DialogDescription>
+              Le compte collectif donne sa classe au compte auxiliaire dans le bilan de gestion (411000 pour un
+              locataire, 401000 pour un fournisseur). Aucune écriture n&apos;est modifiée.
+            </DialogDescription>
+          </DialogHeader>
+          <div className="space-y-1">
+            <Label htmlFor="collective-account" className="text-xs">Compte collectif</Label>
+            <CollectiveAccountSelect
+              id="collective-account"
+              value={collectiveValue}
+              options={collectiveAccountOptions(accounts)}
+              onChange={setCollectiveValue}
+              disabled={isSavingCollective}
+              className="w-full"
+            />
+          </div>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setCollectiveTarget(null)} disabled={isSavingCollective}>
+              Annuler
+            </Button>
+            <Button onClick={handleSaveCollective} disabled={isSavingCollective}>
+              {isSavingCollective ? <Loader2 className="h-4 w-4 animate-spin" /> : <Check className="h-4 w-4" />}
+              Enregistrer
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
 
       <Dialog open={showInitDialog} onOpenChange={setShowInitDialog}>
         <DialogContent>
