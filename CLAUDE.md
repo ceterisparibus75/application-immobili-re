@@ -1463,3 +1463,4 @@ A604. Une modification de coordonnées ne réécrit jamais le statut inchangé. 
 ## Suivi Codex du 18 décembre 2026
 
 A598. Appliquer la migration 20261218060000_lease_is_furnished ou son miroir SQL avant de déployer le code des baux. La colonne doit être booléenne et nullable. Les valeurs existantes restent intactes.
+A600. L’écran et la confirmation sous verrou refusent un loyer brut, des charges ou des honoraires négatifs. Un net négatif dû à l’agence reste possible.

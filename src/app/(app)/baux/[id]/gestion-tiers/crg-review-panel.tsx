@@ -148,8 +148,7 @@ export function CRGReviewPanel({
     return formatCurrency(value);
   };
   const blocking = managementReportBlockingReason({
-    aiAnalyzed: analysis.report.aiAnalyzed,
-    aiRawResponse: analysis.report.aiRawResponse,
+    ...analysis.report,
     periodStart: new Date(analysis.report.periodStart),
     periodEnd: new Date(analysis.report.periodEnd),
     netTransfer: analysis.report.netTransfer,
