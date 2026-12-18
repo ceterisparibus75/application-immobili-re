@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { toCents } from "@/lib/money-cents";
+import { isInvoiceInBalance } from "@/lib/balance-invoice-scope";
 
 /**
  * Part d'un virement bancaire revenant à chaque locataire (règle du 17/12/2026,
@@ -19,6 +20,15 @@ import { toCents } from "@/lib/money-cents";
  * Une reprise créditrice (montant négatif) rattachée au virement consomme son
  * montant sur la transaction mais n'entre pas dans la part bancaire : le crédit
  * est déjà porté par la reprise elle-même (comptée au signe brut dans le solde).
+ *
+ * Rapprochement vers une pièce hors solde (quittance, facture annulée ou en
+ * brouillon, avoir d'une facture annulée — `balance-invoice-scope.ts`) :
+ * décision du 18/12/2026 « Les ignorer » (relecture R25, D2). Il n'entre dans la
+ * part d'AUCUN locataire (un virement de 400 € rapproché d'une facture et de sa
+ * quittance ne compte jamais 800 €), mais il continue d'occuper son montant sur
+ * le virement : il ne crée aucun reste non affecté, donc aucune affectation
+ * automatique au seul bénéficiaire. La somme est signalée à régulariser sur la
+ * fiche du locataire ; rien n'est supprimé ni réaffecté en base.
  */
 
 export type ShareTransaction = { id: string; amount: number };
@@ -26,6 +36,8 @@ export type ShareReconciliation = {
   transactionId: string;
   amount: number | null;
   tenantId: string | null | undefined;
+  /** Faux si le paiement rapproché appartient à une pièce hors solde (décision D2) : montant occupé, part de personne. */
+  counted?: boolean;
 };
 export type ShareAdjustment = {
   transactionId: string;
@@ -61,6 +73,7 @@ export function computeBankTransactionShares(
     if (!share) continue;
     const amount = toCents(Number(r.amount ?? 0));
     share.consumed += amount;
+    if (r.counted === false) continue; // pièce hors solde : occupe le virement, part de personne
     if (r.tenantId) share.byTenant.set(r.tenantId, (share.byTenant.get(r.tenantId) ?? 0) + amount);
   }
   for (const adj of adjustments) {
@@ -115,7 +128,13 @@ export async function loadBankTransactionShareInputs(
       select: {
         transactionId: true,
         amount: true,
-        payment: { select: { invoice: { select: { tenantId: true } } } },
+        payment: {
+          select: {
+            invoice: {
+              select: { tenantId: true, status: true, invoiceType: true, creditNoteFor: { select: { status: true } } },
+            },
+          },
+        },
       },
     }),
     client.tenantBalanceAdjustment.findMany({
@@ -128,6 +147,7 @@ export async function loadBankTransactionShareInputs(
       transactionId: r.transactionId,
       amount: r.amount,
       tenantId: r.payment?.invoice?.tenantId,
+      counted: r.payment?.invoice ? isInvoiceInBalance(r.payment.invoice) : true,
     })),
     adjustments: (adjustments ?? [])
       .filter((a): a is typeof a & { reconciledBankTransactionId: string } => Boolean(a.reconciledBankTransactionId))

@@ -1157,8 +1157,8 @@ export function TenantAccount({
             <div>
               <p>
                 {excludedPayments.length === 1
-                  ? "1 règlement n'est pas compté dans le solde : il est rattaché à une facture annulée, en brouillon ou à une quittance, qui n'entrent pas dans le solde. Rattachez-le à la bonne facture s'il s'agit d'un argent réellement reçu."
-                  : `${excludedPayments.length} règlements ne sont pas comptés dans le solde : ils sont rattachés à une facture annulée, en brouillon ou à une quittance, qui n'entrent pas dans le solde. Rattachez-les à la bonne facture s'il s'agit d'un argent réellement reçu.`}
+                  ? "1 règlement est à régulariser : il est rattaché à une facture annulée, en brouillon ou à une quittance, qui n'entrent pas dans le solde, et il n'est compté ni dans le solde ni dans la part d'un virement. Rattachez-le à la bonne facture s'il s'agit d'un argent réellement reçu."
+                  : `${excludedPayments.length} règlements sont à régulariser : ils sont rattachés à une facture annulée, en brouillon ou à une quittance, qui n'entrent pas dans le solde, et ils ne sont comptés ni dans le solde ni dans la part d'un virement. Rattachez-les à la bonne facture s'il s'agit d'un argent réellement reçu.`}
               </p>
               <ul className="mt-1 list-disc pl-5">
                 {excludedPayments.map((p) => (
@@ -1167,7 +1167,7 @@ export function TenantAccount({
                     {p.reference ? `, référence ${p.reference}` : ""}
                     {`, ${p.invoiceNumber ? `facture ${p.invoiceNumber}` : "facture sans numéro"} (${BALANCE_EXCLUSION_LABELS[p.reason]})`}
                     {p.bankTransaction
-                      ? ` — rapproché du virement du ${formatDate(p.bankTransaction.transactionDate)}${
+                      ? ` — rapproché du virement de ${formatCurrency(p.bankTransaction.amount)} du ${formatDate(p.bankTransaction.transactionDate)}${
                           p.bankTransaction.reference ? `, référence ${p.bankTransaction.reference}` : ""
                         }`
                       : ""}

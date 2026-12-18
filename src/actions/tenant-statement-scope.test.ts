@@ -5,6 +5,7 @@ import { computeInvoicePreviousBalance, computeTenantBalances } from "@/lib/tena
 import { getTenantAccountStatement } from "@/actions/tenant-queries";
 import { buildStatementMovements, summarizeStatement } from "@/lib/tenant-statement-movements";
 import { balanceExclusionReason, isInvoiceInBalance } from "@/lib/balance-invoice-scope";
+import { computeBankTransactionShares, tenantShareOfTransaction } from "@/lib/tenant-bank-share";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/action-society", () => ({
@@ -69,7 +70,10 @@ function install() {
       .map((r) => ({
         ...r,
         transaction: txRow(db.tx.find((t) => t.id === r.transactionId)!),
-        payment: { invoiceId: invoiceOf(r.paymentId), invoice: { tenantId: T } },
+        payment: (() => {
+          const inv = db.invoices.find((i) => i.id === invoiceOf(r.paymentId))!;
+          return { invoiceId: inv.id, invoice: { tenantId: inv.tenantId, status: inv.status, invoiceType: inv.invoiceType, creditNoteFor: null } };
+        })(),
       }));
   }) as never);
 }
@@ -156,6 +160,58 @@ describe("relevé et liste : pièces hors solde (décision « Le relevé suit la
     expect(views).toEqual([1725.37, 1725.37, 1725.37, 1725.37]);
     expect(st.bankFlows).toHaveLength(0);
     expect(st.excludedPayments.map((p) => [p.amount, p.reason, p.bankTransaction?.reference])).toEqual([[312.49, "QUITTANCE", "QREF"]]);
+  });
+
+  it("S2 (décision « Les ignorer ») : virement de 500 € dont 200 € vers une facture annulée — seuls 300 € comptent, les 200 € sont à régulariser", async () => {
+    db.tx.push({ id: "x5", amount: 500, reference: "V500" });
+    const valid = invoice(1000, "PARTIELLEMENT_PAYE");
+    payment(valid, 300, "Virement", "V500", "x5");
+    const cancelled = invoice(400, "ANNULEE");
+    payment(cancelled, 200, "Virement", "V500", "x5");
+    const { views, st, pdf } = await fourViews();
+    // Aucune affectation automatique des 200 € : ni dans la part, ni comme reste du virement.
+    expect(views).toEqual([700, 700, 700, 700]);
+    expect(st.bankFlows.map((f) => [f.transactionAmount, f.fullTransactionAmount])).toEqual([[300, 500]]);
+    expect(pdf.totalCredit).toBe(300);
+    expect(st.bankOverpayments).toHaveLength(0);
+    // La ligne de l'encadré est réellement hors solde : 1 000 − 300 = 700, les 200 € n'y sont pas.
+    expect(st.excludedPayments.map((p) => [p.amount, p.reason, p.bankTransaction?.amount])).toEqual([[200, "ANNULEE", 500]]);
+  });
+
+  it("S4 (décision « Les ignorer ») : virement de 400 € rapproché d'une facture et de sa quittance — compté 400 €, jamais 800 €", async () => {
+    db.tx.push({ id: "x4", amount: 400, reference: "V400" });
+    const inv = invoice(400, "PAYE");
+    payment(inv, 400, "Virement", "V400", "x4");
+    const receipt = invoice(400, "PAYE", "QUITTANCE");
+    payment(receipt, 400, "Virement", "V400", "x4");
+    const { views, st } = await fourViews();
+    expect(views).toEqual([0, 0, 0, 0]);
+    expect(st.bankFlows.map((f) => f.transactionAmount)).toEqual([400]);
+    expect(st.excludedPayments.map((p) => [p.amount, p.reason])).toEqual([[400, "QUITTANCE"]]);
+  });
+
+  it("S3 : virement de 500 € rapproché pour 200 € d'une facture annulée seulement — rien ne compte, montant du virement signalé", async () => {
+    db.tx.push({ id: "x3", amount: 500, reference: null });
+    invoice(1000, "ENVOYEE");
+    const cancelled = invoice(200, "ANNULEE");
+    payment(cancelled, 200, "Virement", null, "x3");
+    const { views, st } = await fourViews();
+    expect(views).toEqual([1000, 1000, 1000, 1000]);
+    expect(st.excludedPayments.map((p) => [p.amount, p.bankTransaction?.amount])).toEqual([[200, 500]]);
+  });
+
+  it("part d'un virement : un rapprochement hors solde occupe le virement sans être la part de personne", () => {
+    const shares = computeBankTransactionShares(
+      [{ id: "x", amount: 500 }],
+      [
+        { transactionId: "x", amount: 300, tenantId: "a" },
+        { transactionId: "x", amount: 200, tenantId: "a", counted: false },
+      ],
+      [],
+    );
+    const share = shares.get("x")!;
+    expect([share.consumed, share.byTenant.get("a")]).toEqual([500, 300]);
+    expect(tenantShareOfTransaction(share, "a")).toBe(300);
   });
 
   it("écho d'un virement sortant : l'encadré nomme le virement qui l'écarte, absent des virements du compte", async () => {
