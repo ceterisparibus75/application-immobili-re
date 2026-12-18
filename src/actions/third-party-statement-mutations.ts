@@ -711,7 +711,8 @@ export async function reconcileWithStatement(
           }),
         ),
       );
-      await lockInvoices(tx, targets.filter((t): t is { id: string } => Boolean(t)).map((t) => t.id));
+      const lockedInvoiceIds = new Set(targets.filter((t): t is { id: string } => Boolean(t)).map((t) => t.id));
+      await lockInvoices(tx, [...lockedInvoiceIds]);
 
       // Pour chaque bail, trouver la facture d'appel de loyer non payée (relue
       // sous verrou) et créer un paiement
@@ -726,6 +727,12 @@ export async function reconcileWithStatement(
           },
           orderBy: { dueDate: "asc" },
         });
+        // La facture relue doit être l'une de celles verrouillées : sinon (une
+        // autre facture a pris sa place entre-temps), refus plutôt qu'un
+        // règlement sur une facture non verrouillée.
+        if (invoice && !lockedInvoiceIds.has(invoice.id)) {
+          throw new PaymentConflictError("Les factures de ce relevé ont changé entre-temps : rechargez la page et recommencez.");
+        }
 
         if (invoice) {
           // Calculer le montant déjà payé

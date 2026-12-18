@@ -718,6 +718,32 @@ export async function createAgencyCollectionJournalEntry(
 }
 
 /**
+ * Vrai si une écriture de la société porte déjà les honoraires (ligne 622) de
+ * la facture : écriture de banque liée à un virement rapproché avec un
+ * règlement (hors part de l'agence) de la facture, ou écriture
+ * `invoice:<id>:agence` d'un compte rendu.
+ */
+export async function invoiceFeesAlreadyBooked(
+  tx: Pick<Prisma.TransactionClient, "journalEntry">,
+  societyId: string,
+  invoiceId: string,
+): Promise<boolean> {
+  const feeLine = { some: { account: { code: { startsWith: "622" } } } };
+  const found = await tx.journalEntry.findFirst({
+    where: {
+      societyId,
+      lines: feeLine,
+      OR: [
+        { reference: agencyCollectionReference(invoiceId) },
+        { bankTransaction: { reconciliations: { some: { payment: { invoiceId, collectedByAgency: false } } } } },
+      ],
+    },
+    select: { id: true },
+  });
+  return Boolean(found);
+}
+
+/**
  * Écriture de la part gardée par l'agence quand le net a été saisi à la main
  * avec sa propre écriture d'encaissement (512 / 411 du net) : honoraires 622
  * (et 44566 si la TVA est récupérable) au débit, 411 locataire au crédit, à la
@@ -739,6 +765,7 @@ export async function createAgencyShareJournalEntry(
     select: {
       amount: true,
       paidAt: true,
+      invoiceId: true,
       invoice: {
         select: {
           invoiceNumber: true,
@@ -750,6 +777,12 @@ export async function createAgencyShareJournalEntry(
     },
   });
   if (!payment || payment.amount <= 0) return null;
+  // Honoraires d'une facture passés une seule fois : rien si une écriture les
+  // porte déjà — écriture de banque d'un virement rapproché avec un règlement
+  // de la facture (elle passe tous les honoraires, même pour un virement
+  // partiel), ou encaissement par l'agence d'un compte rendu. Appelée sous le
+  // verrou de la facture (`recordPayment`).
+  if (await invoiceFeesAlreadyBooked(tx, societyId, payment.invoiceId)) return null;
   const { invoice } = payment;
   const tenantName =
     invoice.tenant.entityType === "PERSONNE_MORALE"
