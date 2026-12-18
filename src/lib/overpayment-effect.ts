@@ -77,6 +77,12 @@ export type OverpaymentEffectData = {
   /** Entrées de `computeBankTransactionShares`, par virement. */
   shareReconciliations: Map<string, ShareReconciliation[]>;
   shareAdjustments: Map<string, Array<ShareAdjustment & { id: string }>>;
+  /**
+   * Virements de comptes rendus seulement (`reportTransactionIdsOf`, lot agence) : passés à
+   * chaque `computeBankTransactionShares`, pour que l'écart d'arrondi d'un centime ne soit
+   * jamais compté comme reste non affecté ni comme part du locataire.
+   */
+  reportTransactionIds: Set<string>;
   /** Toutes les reprises de la société rattachées au virement. */
   txAdjustments: Map<string, TxAdjustment[]>;
   /** Locataires comptant le virement par un rapprochement de paiement (index inverse). */
@@ -108,13 +114,13 @@ export async function loadOverpaymentEffectData(
           where: { id: { in: txIds } },
           select: { id: true, amount: true, reference: true },
         }),
-        loadBankTransactionShareInputs(txIds, client),
+        loadBankTransactionShareInputs(txIds, societyId, client),
         client.tenantBalanceAdjustment.findMany({
           where: { societyId, reconciledBankTransactionId: { in: txIds } },
           select: { id: true, tenantId: true, amount: true, isReconciled: true, reconciledBankTransactionId: true },
         }),
       ])
-    : [[], { reconciliations: [], adjustments: [] }, []];
+    : [[], { reconciliations: [], adjustments: [], reportTransactionIds: new Set<string>() }, []];
 
   const transactions = new Map((txs ?? []).map((t) => [t.id, { id: t.id, amount: Number(t.amount), reference: t.reference }]));
   const shareReconciliations = new Map<string, ShareReconciliation[]>();
@@ -141,7 +147,7 @@ export async function loadOverpaymentEffectData(
   for (const [tenantId, set] of ctx.reconFlowByTenant) {
     for (const txId of set) if (transactions.has(txId)) push(reconTenantsByTx, txId, tenantId);
   }
-  return { ...ctx, transactions, shareReconciliations, shareAdjustments, txAdjustments, reconTenantsByTx };
+  return { ...ctx, transactions, shareReconciliations, shareAdjustments, reportTransactionIds: inputs.reportTransactionIds, txAdjustments, reconTenantsByTx };
 }
 
 type TxState = {
@@ -158,7 +164,7 @@ function txState(data: OverpaymentEffectData, txId: string, excluded: Set<string
   const tx = data.transactions.get(txId);
   if (!tx) return null;
   const adjs = (data.shareAdjustments.get(txId) ?? []).filter((a) => !excluded.has(a.id));
-  const share = computeBankTransactionShares([tx], data.shareReconciliations.get(txId) ?? [], adjs).get(txId)!;
+  const share = computeBankTransactionShares([tx], data.shareReconciliations.get(txId) ?? [], adjs, data.reportTransactionIds).get(txId)!;
   const txAdjs = (data.txAdjustments.get(txId) ?? []).filter((a) => !excluded.has(a.id));
 
   // Locataires dont le solde compte ce virement (même règle que computeTenantBalances).
@@ -200,6 +206,7 @@ function balanceCalculator(data: OverpaymentEffectData) {
         [tx],
         data.shareReconciliations.get(txId) ?? [],
         adjs.filter((a) => !excluded.has(a.id)),
+        data.reportTransactionIds,
       ).get(txId)!;
       return tenantShareOfTransaction(share, tenantId);
     }

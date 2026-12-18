@@ -1,6 +1,7 @@
 import { prisma } from "@/lib/prisma";
 import { toCents } from "@/lib/money-cents";
 import { isInvoiceInBalance } from "@/lib/balance-invoice-scope";
+import { agencyCollectionReference } from "@/lib/accounting-automation";
 
 /**
  * Part d'un virement bancaire revenant à chaque locataire (règle du 17/12/2026,
@@ -66,6 +67,12 @@ export type BankTransactionShare = {
    * bénéficiaire (décision du 18/12/2026 « Personne d'office »).
    */
   hasIgnored?: boolean;
+  /**
+   * Virement d'agence pour des comptes rendus uniquement : un reste d'un
+   * centime au plus est l'écart d'arrondi passé en 658 / 758 par l'écriture de
+   * banque (net ajusté « Sur le net »), jamais un trop-perçu du locataire.
+   */
+  reportRounding?: boolean;
 };
 
 // Calcul en centimes entiers (règle unique des soldes, `money-cents.ts`) : chaque
@@ -76,11 +83,18 @@ export function computeBankTransactionShares(
   transactions: ShareTransaction[],
   reconciliations: ShareReconciliation[],
   adjustments: ShareAdjustment[],
+  reportTransactionIds: Set<string> = new Set(),
 ): Map<string, BankTransactionShare> {
-  const cents = new Map<string, { amount: number; consumed: number; byTenant: Map<string, number>; hasIgnored: boolean }>();
+  const cents = new Map<string, { amount: number; consumed: number; byTenant: Map<string, number>; hasIgnored: boolean; reportRounding: boolean }>();
   for (const tx of transactions) {
     if (cents.has(tx.id)) continue;
-    cents.set(tx.id, { amount: Number(tx.amount), consumed: 0, byTenant: new Map(), hasIgnored: false });
+    cents.set(tx.id, {
+      amount: Number(tx.amount),
+      consumed: 0,
+      byTenant: new Map(),
+      hasIgnored: false,
+      reportRounding: reportTransactionIds.has(tx.id),
+    });
   }
   for (const r of reconciliations) {
     const share = cents.get(r.transactionId);
@@ -114,6 +128,7 @@ export function computeBankTransactionShares(
       consumed: c.consumed / 100,
       byTenant: new Map([...c.byTenant].map(([tenantId, value]) => [tenantId, value / 100])),
       hasIgnored: c.hasIgnored,
+      reportRounding: c.reportRounding,
     });
   }
   return shares;
@@ -121,7 +136,10 @@ export function computeBankTransactionShares(
 
 /** Reste non affecté d'un virement (jamais négatif), au centime. */
 export function unallocatedAmount(share: BankTransactionShare): number {
-  return Math.max(0, toCents(share.amount) - toCents(share.consumed)) / 100;
+  const restCents = Math.max(0, toCents(share.amount) - toCents(share.consumed));
+  // Virement de comptes rendus seulement : un centime au plus est l'écart d'arrondi
+  // (658 / 758), jamais un reste. Comparaison en centimes entiers.
+  return share.reportRounding && restCents <= 1 ? 0 : restCents / 100;
 }
 
 /** Part du virement à porter au crédit du compte de ce locataire, au centime. */
@@ -134,7 +152,7 @@ export function tenantShareOfTransaction(share: BankTransactionShare, tenantId: 
   return (allocated + (soleBeneficiary ? toCents(unallocatedAmount(share)) : 0)) / 100;
 }
 
-type ShareClient = Pick<typeof prisma, "bankReconciliation" | "tenantBalanceAdjustment">;
+type ShareClient = Pick<typeof prisma, "bankReconciliation" | "tenantBalanceAdjustment" | "journalEntry">;
 
 /**
  * Charge les données brutes des parts de virement (rapprochements et reprises
@@ -143,10 +161,16 @@ type ShareClient = Pick<typeof prisma, "bankReconciliation" | "tenantBalanceAdju
  */
 export async function loadBankTransactionShareInputs(
   transactionIds: string[],
+  societyId: string,
   client: ShareClient = prisma,
-): Promise<{ reconciliations: ShareReconciliation[]; adjustments: Array<ShareAdjustment & { id: string }> }> {
+): Promise<{
+  reconciliations: ShareReconciliation[];
+  adjustments: Array<ShareAdjustment & { id: string }>;
+  /** Virements de comptes rendus seulement (`reportTransactionIdsOf`), à passer à `computeBankTransactionShares`. */
+  reportTransactionIds: Set<string>;
+}> {
   const ids = [...new Set(transactionIds)];
-  if (ids.length === 0) return { reconciliations: [], adjustments: [] };
+  if (ids.length === 0) return { reconciliations: [], adjustments: [], reportTransactionIds: new Set() };
   const [reconciliations, adjustments] = await Promise.all([
     client.bankReconciliation.findMany({
       where: { transactionId: { in: ids } },
@@ -156,7 +180,7 @@ export async function loadBankTransactionShareInputs(
         payment: {
           select: {
             invoice: {
-              select: { tenantId: true, status: true, invoiceType: true, creditNoteFor: { select: { status: true } } },
+              select: { id: true, tenantId: true, status: true, invoiceType: true, creditNoteFor: { select: { status: true } } },
             },
           },
         },
@@ -167,7 +191,15 @@ export async function loadBankTransactionShareInputs(
       select: { id: true, reconciledBankTransactionId: true, tenantId: true, amount: true },
     }),
   ]);
+  // Lecture faite avec le client de l'appelant (dans la transaction verrouillée du
+  // nettoyage des trop-perçus quand il en a une).
+  const reportTransactionIds = await reportTransactionIdsOf(
+    client,
+    societyId,
+    (reconciliations ?? []).map((r) => ({ transactionId: r.transactionId, invoiceId: r.payment?.invoice?.id })),
+  );
   return {
+    reportTransactionIds,
     reconciliations: (reconciliations ?? []).map((r) => ({
       transactionId: r.transactionId,
       amount: r.amount,
@@ -180,13 +212,47 @@ export async function loadBankTransactionShareInputs(
   };
 }
 
+/**
+ * Virements d'agence de comptes rendus seulement (`BankTransactionShare.reportRounding`) :
+ * transactions dont TOUS les rapprochements visent une facture encaissée par
+ * l'agence (écriture `invoice:<id>:agence` de la société). Leur reste d'un
+ * centime au plus est l'écart d'arrondi passé en 658 / 758 par l'écriture de
+ * banque, jamais un trop-perçu du locataire.
+ *
+ * Fonction isolée pour être reprise telle quelle par le chargeur des entrées
+ * du calcul des parts (lot trop-perçus : `loadBankTransactionShareInputs`),
+ * qui doit passer son résultat à chaque appel de `computeBankTransactionShares`.
+ * Le client est un paramètre : la lecture se fait dans la transaction de
+ * l'appelant quand il en a une.
+ */
+export async function reportTransactionIdsOf(
+  client: { journalEntry: { findMany: typeof prisma.journalEntry.findMany } },
+  societyId: string,
+  reconciliations: Array<{ transactionId: string; invoiceId: string | null | undefined }>,
+): Promise<Set<string>> {
+  const invoiceIds = [...new Set(reconciliations.map((r) => r.invoiceId).filter((id): id is string => Boolean(id)))];
+  if (invoiceIds.length === 0) return new Set();
+  const reportEntries = (await client.journalEntry.findMany({
+    where: { societyId, reference: { in: invoiceIds.map(agencyCollectionReference) } },
+    select: { reference: true },
+  })) ?? [];
+  const reportRefs = new Set(reportEntries.map((e) => e.reference));
+  const allReport = new Map<string, boolean>();
+  for (const r of reconciliations) {
+    const isReport = Boolean(r.invoiceId && reportRefs.has(agencyCollectionReference(r.invoiceId)));
+    allReport.set(r.transactionId, (allReport.get(r.transactionId) ?? true) && isReport);
+  }
+  return new Set([...allReport].filter(([, all]) => all).map(([id]) => id));
+}
+
 /** Charge rapprochements et reprises de toutes les transactions données (tous locataires). */
 export async function loadBankTransactionShares(
   transactions: ShareTransaction[],
+  societyId: string,
   client: ShareClient = prisma,
 ): Promise<Map<string, BankTransactionShare>> {
   const ids = [...new Set(transactions.map((t) => t.id))];
   if (ids.length === 0) return new Map();
-  const inputs = await loadBankTransactionShareInputs(ids, client);
-  return computeBankTransactionShares(transactions, inputs.reconciliations, inputs.adjustments);
+  const inputs = await loadBankTransactionShareInputs(ids, societyId, client);
+  return computeBankTransactionShares(transactions, inputs.reconciliations, inputs.adjustments, inputs.reportTransactionIds);
 }

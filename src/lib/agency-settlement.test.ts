@@ -1,8 +1,12 @@
 // Règlement « encaissé par l'agence » créé quand une facture en gestion de
 // tiers est soldée par le net (relevé de gestion, passe automatique,
 // ventilation, rapprochement d'une facture). Prisma simulé.
-import { describe, it, expect, beforeEach } from "vitest";
+import { describe, it, expect, beforeEach, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
+
+const shareEntry = vi.hoisted(() => vi.fn(async () => "entry-part"));
+vi.mock("@/lib/accounting-automation", () => ({ createAgencyShareJournalEntry: shareEntry }));
+
 import { settleAgencyShare } from "./agency-settlement";
 
 const SOCIETY_ID = "society-1";
@@ -21,6 +25,7 @@ const invoice = (overrides: Record<string, unknown> = {}) => ({
 });
 
 beforeEach(() => {
+  shareEntry.mockClear();
   prismaMock.$queryRaw.mockResolvedValue([] as never);
   prismaMock.payment.create.mockResolvedValue({ id: "cpayagence" } as never);
 });
@@ -41,6 +46,10 @@ describe("settleAgencyShare", () => {
       },
       select: { id: true },
     });
+    // « Honoraires à la fin » : l'écriture des honoraires est créée avec la
+    // part de l'agence, dans la même transaction, après le règlement.
+    expect(shareEntry).toHaveBeenCalledWith(prismaMock, SOCIETY_ID, "cpayagence");
+    expect(prismaMock.payment.create.mock.invocationCallOrder[0]!).toBeLessThan(shareEntry.mock.invocationCallOrder[0]!);
   });
 
   it("avoir émis : la part gardée est calculée sur le TTC net de l'avoir", async () => {
@@ -71,5 +80,6 @@ describe("settleAgencyShare", () => {
       expect(await settleAgencyShare(prismaMock as never, SOCIETY_ID, INVOICE_ID, PAID_AT)).toBeNull();
     }
     expect(prismaMock.payment.create).not.toHaveBeenCalled();
+    expect(shareEntry).not.toHaveBeenCalled();
   });
 });

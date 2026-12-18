@@ -30,6 +30,8 @@ import type {
 } from "@/actions/third-party-statement-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { settleAgencyShare } from "@/lib/agency-settlement";
+import { ClosedFiscalYearError, NoOpenFiscalYearError } from "@/lib/accounting-period";
+import { JournalBalanceError } from "@/lib/journal-balance";
 import { lockBankTransaction, lockInvoices, PaymentConflictError } from "@/lib/payment-locks";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
@@ -831,6 +833,10 @@ export async function reconcileWithStatement(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    // Écriture des honoraires créée avec la part de l'agence (facture soldée).
+    if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
     console.error("[reconcileWithStatement]", error);
     return { success: false, error: "Erreur lors du rapprochement bancaire" };
   }
