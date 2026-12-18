@@ -114,24 +114,38 @@ function normalizeMatchText(value: string | null | undefined): string {
     .trim();
 }
 
+type ReferenceParts = { refs: string[]; label: string; entryLabel: string };
+
+function referenceParts(line: {
+  label: string | null;
+  journalEntry: { piece: string | null; reference: string | null; label: string };
+}): ReferenceParts {
+  return {
+    refs: [line.journalEntry.reference, line.journalEntry.piece].map(normalizeMatchText).filter(Boolean),
+    label: normalizeMatchText(line.label),
+    entryLabel: normalizeMatchText(line.journalEntry.label),
+  };
+}
+
+// A580 : les séparateurs sont déjà normalisés. FAC10 ne doit pas
+// correspondre à FAC100, même si le libellé mentionne la seconde pièce.
+function containsReference(label: string, ref: string): boolean {
+  return ` ${label} `.includes(` ${ref} `);
+}
+
+function sharesReference(debit: ReferenceParts, credit: ReferenceParts): boolean {
+  return debit.refs.some((debitRef) =>
+    credit.refs.includes(debitRef) ||
+    containsReference(credit.label, debitRef) ||
+    containsReference(credit.entryLabel, debitRef)
+  );
+}
+
 function hasSharedReference(
   debitLine: { label: string | null; journalEntry: { piece: string | null; reference: string | null; label: string } },
   creditLine: { label: string | null; journalEntry: { piece: string | null; reference: string | null; label: string } }
 ): boolean {
-  const debitRefs = [
-    debitLine.journalEntry.reference,
-    debitLine.journalEntry.piece,
-  ].map(normalizeMatchText).filter(Boolean);
-  const creditRefs = [
-    creditLine.journalEntry.reference,
-    creditLine.journalEntry.piece,
-  ].map(normalizeMatchText).filter(Boolean);
-
-  return debitRefs.some((debitRef) =>
-    creditRefs.includes(debitRef) ||
-    normalizeMatchText(creditLine.label).includes(debitRef) ||
-    normalizeMatchText(creditLine.journalEntry.label).includes(debitRef)
-  );
+  return sharesReference(referenceParts(debitLine), referenceParts(creditLine));
 }
 
 function labelsLookRelated(
@@ -139,7 +153,7 @@ function labelsLookRelated(
   creditLine: { label: string | null; journalEntry: { label: string } }
 ): boolean {
   const debitPiece = normalizeMatchText(debitLine.journalEntry.piece);
-  if (debitPiece && (normalizeMatchText(creditLine.label).includes(debitPiece) || normalizeMatchText(creditLine.journalEntry.label).includes(debitPiece))) {
+  if (debitPiece && (containsReference(normalizeMatchText(creditLine.label), debitPiece) || containsReference(normalizeMatchText(creditLine.journalEntry.label), debitPiece))) {
     return true;
   }
 
@@ -1146,7 +1160,7 @@ function computeLetteringSuggestions(
   const suggestions: LetteringSuggestion[] = [];
 
   // 1. Rapprochements exacts un pour un, sur toutes les lignes (index par
-  // montant en centimes : coût linéaire).
+  // montant en centimes : coût linéaire hors groupes de montants égaux).
   const creditsByCents = new Map<number, CreditCandidate[]>();
   for (const candidate of availableCredits) {
     const cents = toCents(candidate.line.credit);
@@ -1154,7 +1168,61 @@ function computeLetteringSuggestions(
     bucket.push(candidate);
     creditsByCents.set(cents, bucket);
   }
+  const debitsByCents = new Map<number, DebitCandidate[]>();
+  for (const candidate of availableDebits) {
+    const cents = toCents(candidate.line.debit);
+    const bucket = debitsByCents.get(cents) ?? [];
+    bucket.push(candidate);
+    debitsByCents.set(cents, bucket);
+  }
+
+  // 1a. Référence commune réservée d'abord, sur TOUT le groupe de montants
+  // égaux (A580, audit du 17/12/2026) : un débit et un crédit qui ne partagent
+  // une référence (pièce, référence d'écriture) qu'entre eux sont associés
+  // avant tout départage. Avant, le premier débit chronologique prenait le
+  // seul paiement du montant, même référencé à une autre facture.
+  const matchByDebitId = new Map<string, ScoredCreditCandidate>();
+  for (const [cents, debitBucket] of debitsByCents) {
+    const creditBucket = creditsByCents.get(cents);
+    if (!creditBucket) continue;
+    const creditsByDebit = new Map<string, CreditCandidate[]>();
+    const debitsByCredit = new Map<string, DebitCandidate[]>();
+    // Textes normalisés une fois par ligne : le groupe peut compter des
+    // centaines de loyers du même montant.
+    const creditParts = creditBucket.map((candidate) => referenceParts(candidate.line));
+    for (const debitCandidate of debitBucket) {
+      const debitParts = referenceParts(debitCandidate.line);
+      if (debitParts.refs.length === 0) continue;
+      for (const [index, creditCandidate] of creditBucket.entries()) {
+        if (!sharesReference(debitParts, creditParts[index])) continue;
+        creditsByDebit.set(debitCandidate.line.id, [
+          ...(creditsByDebit.get(debitCandidate.line.id) ?? []),
+          creditCandidate,
+        ]);
+        debitsByCredit.set(creditCandidate.line.id, [
+          ...(debitsByCredit.get(creditCandidate.line.id) ?? []),
+          debitCandidate,
+        ]);
+      }
+    }
+    for (const debitCandidate of debitBucket) {
+      const credits = creditsByDebit.get(debitCandidate.line.id);
+      if (!credits || credits.length !== 1) continue;
+      const creditCandidate = credits[0];
+      if (creditCandidate.used || (debitsByCredit.get(creditCandidate.line.id)?.length ?? 0) !== 1) continue;
+      debitCandidate.used = true;
+      creditCandidate.used = true;
+      matchByDebitId.set(debitCandidate.line.id, {
+        ...creditCandidate,
+        ...scoreCreditCandidate(debitCandidate.line, creditCandidate.line),
+      });
+    }
+  }
+
+  // 1b. Départage des autres candidats : chaque débit, dans l'ordre
+  // chronologique, prend le crédit restant le mieux noté.
   for (const debitCandidate of availableDebits) {
+    if (debitCandidate.used) continue;
     const debitLine = debitCandidate.line;
     const bucket = creditsByCents.get(toCents(debitLine.debit));
     if (!bucket) continue;
@@ -1165,6 +1233,14 @@ function computeLetteringSuggestions(
     if (!match) continue;
     debitCandidate.used = true;
     markLineUsed(availableCredits, match.line.id);
+    matchByDebitId.set(debitLine.id, match);
+  }
+
+  // Suggestions dans l'ordre chronologique des débits.
+  for (const debitCandidate of availableDebits) {
+    const match = matchByDebitId.get(debitCandidate.line.id);
+    if (!match) continue;
+    const debitLine = debitCandidate.line;
     const suggestionLines = [debitLine, match.line].map(toSuggestionLine);
     suggestions.push({
       lineIds: suggestionLines.map((line) => line.id),

@@ -90,7 +90,7 @@ describe("detectAccountAnomalies", () => {
     expect(result.find((a) => a.type === "BALANCE_MISMATCH")).toBeUndefined();
   });
 
-  it("flagge BALANCE_MISMATCH en CRITICAL sur un compte de bilan non équilibré", async () => {
+  it("flagge BALANCE_MISMATCH en CRITICAL si une écriture touchant le compte est déséquilibrée", async () => {
     mockAccount({ code: "411000" });
     mockFiscalYear();
     prismaMock.journalEntryLine.aggregate.mockResolvedValue({
@@ -98,6 +98,9 @@ describe("detectAccountAnomalies", () => {
     } as never);
     prismaMock.journalEntryLine.count.mockResolvedValue(0 as never);
     prismaMock.journalEntry.findMany.mockResolvedValue([] as never);
+    prismaMock.$queryRaw.mockResolvedValue([
+      { accountId: ACCOUNT_ID, id: "e1", piece: "F1", entryDate: new Date("2026-02-01T10:00:00Z"), gapCents: 20000 },
+    ] as never);
 
     const result = await detectAccountAnomalies(SOCIETY_ID, ACCOUNT_ID, FISCAL_YEAR_ID);
 

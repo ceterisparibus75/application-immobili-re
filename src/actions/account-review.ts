@@ -14,6 +14,7 @@ import {
 import { Prisma } from "@/generated/prisma/client";
 import {
   detectAccountAnomalies,
+  findUnbalancedEntriesByAccount,
   type AccountAnomaly,
 } from "@/lib/account-anomalies";
 import {
@@ -354,12 +355,22 @@ export async function getAccountsAnomalyCounts(
       return { success: true, data: { counts: {} } };
     }
 
+    // Écritures déséquilibrées calculées UNE fois pour l'exercice (relecture
+    // R17, M1), puis réparties par compte.
+    const fiscalYear = await prisma.fiscalYear.findFirst({
+      where: { id: parsed.data.fiscalYearId, societyId },
+      select: { startDate: true, endDate: true },
+    });
+    if (!fiscalYear) return { success: true, data: { counts: {} } };
+    const unbalancedByAccount = await findUnbalancedEntriesByAccount(societyId, fiscalYear);
+
     const results = await Promise.all(
       parsed.data.accountIds.map(async (accountId) => {
         const anomalies = await detectAccountAnomalies(
           societyId,
           accountId,
-          parsed.data.fiscalYearId
+          parsed.data.fiscalYearId,
+          unbalancedByAccount
         );
         return [accountId, anomalies.length] as const;
       })

@@ -145,6 +145,9 @@ export default function BanquePage() {
         <p>
           Une écriture n'est validée que si elle est équilibrée au centime près : total des débits égal au total des crédits, chaque ligne portant un débit ou un crédit, jamais les deux, et aucun montant négatif. Un brouillon importé déséquilibré (import d'un grand livre) doit être corrigé avant sa validation ; le message cite la pièce et l'écart. À la saisie, l'indicateur « équilibrée » suit la même règle : un écart de 0,01 € doit être soldé. Seul un brouillon se supprime ou se modifie : si l&apos;écriture a été validée (ou son exercice clôturé) entre l&apos;affichage de la page et votre action, l&apos;opération est refusée et rien n&apos;est modifié. Un import qui contient une écriture déjà présente (même journal, même date, même pièce) l&apos;écarte, y compris si deux imports identiques sont lancés en même temps.
         </p>
+        <p>
+          Le reclassement des produits par nature (outils de la page Comptabilité) déplace chaque ligne de facture avec son signe : une remise de 100 € sur un loyer commercial de 1 000 € fait reclasser 900 €, et rien ne reste sur le compte 706100. Les suggestions de lettrage associent d&apos;abord un règlement à la facture dont il porte la référence (numéro de pièce), même si une facture plus ancienne a le même montant ; chaque suggestion reste à valider.
+        </p>
         <InfoBox type="warning">
           Les écritures en brouillon doivent être validées avant la clôture de l'exercice. Une alerte s'affiche si des brouillons existent au moment de la clôture.
         </InfoBox>
@@ -185,6 +188,9 @@ export default function BanquePage() {
           Un exercice commence au plus tard le jour où il se termine, dure 24 mois au plus et ne peut pas chevaucher un autre exercice de la société : le message d'erreur cite l'exercice en conflit. La balance doit être équilibrée au centime près pour clôturer, et chaque écriture aussi : deux écritures déséquilibrées qui se compensent bloquent la clôture, et le contrôle cite les écritures à corriger.
         </p>
         <p>
+          Les écritures sans exercice (<strong>Comptabilité &gt; Écritures orphelines</strong>) se rattachent à un exercice existant ou à un exercice créé pour elles. L&apos;écran indique, pour chaque société, le nombre total d&apos;écritures et leurs dates exactes, même quand seul le détail des plus anciennes est affiché, ainsi que l&apos;exercice qui serait créé : années lues en heure de Paris (une écriture du 1er janvier à 0 h 30 appartient à l&apos;année qui commence). Si ces écritures ont changé entre l&apos;affichage et votre confirmation, rien n&apos;est créé : actualisez la page et vérifiez le périmètre. Si un autre administrateur rattache ou crée un exercice au même moment, l&apos;une des deux opérations peut être refusée sans rien modifier : recommencez-la.
+        </p>
+        <p>
           La clôture se fait en une seule opération : verrouillage des écritures, numérotation définitive du FEC et figement des libellés. Si elle échoue, rien n'est modifié et l'exercice reste ouvert : relancez-la. Un exercice clôturé dont la clôture est restée incomplète affiche « Clôture à reprendre » : le bouton <strong>Reprendre la clôture</strong> la termine sans modifier les montants ni renuméroter les écritures déjà numérotées. La clôture et sa reprise sont refusées tant qu&apos;une écriture de l&apos;exercice n&apos;est pas validée : le message cite les écritures à faire valider ou régulariser par l&apos;expert-comptable. Les numéros d&apos;écriture du FEC sont attribués d&apos;abord aux à-nouveaux, puis aux autres écritures dans l&apos;ordre où elles ont été validées. Une écriture créée pendant une clôture attend sa fin, puis est refusée si l&apos;exercice est clôturé.
         </p>
         <p>
@@ -207,6 +213,9 @@ export default function BanquePage() {
         </p>
         <p>
           Une fois l&apos;exercice clôturé, la révision reste consultable mais n&apos;est plus modifiable : statuts, notes et validations sont figés.
+        </p>
+        <p>
+          La pastille <strong>anomalies</strong> d&apos;un compte signale notamment, en critique, les écritures déséquilibrées (débits différents des crédits) qui touchent ce compte, avec leur pièce et leur écart. Le solde d&apos;un compte n&apos;est pas une anomalie : une banque débitrice et un capital créditeur passés par la même écriture équilibrée ne déclenchent aucune alerte.
         </p>
         <InfoBox type="warning">
           Si les mouvements d'un compte changent entre l'affichage du tableau et votre validation, la validation est refusée : actualisez le tableau et contrôlez les nouveaux mouvements avant de valider.

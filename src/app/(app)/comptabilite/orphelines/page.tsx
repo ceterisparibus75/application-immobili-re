@@ -5,7 +5,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle, ArrowLeft } from "lucide-react";
 import { listOrphanJournalEntries } from "@/actions/orphan-journal-entries";
-import { formatDate } from "@/lib/utils";
+import { formatAccountingDate } from "@/lib/accounting-dates";
 import { OrphanGroupCard } from "./_components/orphan-group-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
@@ -89,8 +89,11 @@ export default async function OrphelinesPage() {
                   piece: e.piece,
                   label: e.label,
                 }))}
-                formattedMinDate={formatDate(group.minDate)}
-                formattedMaxDate={formatDate(group.maxDate)}
+                formattedMinDate={formatAccountingDate(group.minDate)}
+                formattedMaxDate={formatAccountingDate(group.maxDate)}
+                coveringYear={group.coveringYear}
+                formattedCoveringStart={formatAccountingDate(group.coveringStartDate)}
+                formattedCoveringEnd={formatAccountingDate(group.coveringEndDate)}
               />
             ))}
           </div>
