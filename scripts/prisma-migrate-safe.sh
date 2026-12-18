@@ -37,6 +37,7 @@ FAILED_CANDIDATES=(
   # Rattrapage A293 (16/12/2026) : entièrement idempotente, un rejeu après
   # échec (ex. lock_timeout de 5 s dépassé) est sûr.
   "20261216120000_rattrapage_scripts_sql"
+  "20261216130000_comptabilite_fec_ligne_figee"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do

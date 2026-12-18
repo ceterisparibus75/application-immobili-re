@@ -60,3 +60,13 @@ describe("buildSupplierInvoicePurchaseLines", () => {
     ]);
   });
 });
+
+describe("Relecture R1 — facture de TVA seule (HT 0)", () => {
+  it("acceptée : aucune ligne de charge à 0, TVA 20 / fournisseur 20", () => {
+    const lines = buildSupplierInvoicePurchaseLines({ ...base, amounts: { ht: 0, vat: 20, ttc: 20 } });
+    expect(lines).toEqual([
+      expect.objectContaining({ accountId: "acc-44566", debit: 20, credit: 0 }),
+      expect.objectContaining({ accountId: "acc-401", debit: 0, credit: 20 }),
+    ]);
+  });
+});

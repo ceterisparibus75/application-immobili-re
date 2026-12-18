@@ -6,9 +6,6 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
-vi.mock("@/actions/accounting-fec-numbering", () => ({
-  assignFecNumbersToFiscalYear: vi.fn().mockResolvedValue({ success: true }),
-}));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";

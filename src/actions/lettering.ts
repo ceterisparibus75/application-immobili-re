@@ -30,6 +30,7 @@ import {
 } from "@/lib/lettering-balance";
 import {
   ClosedFiscalYearError,
+  lockSocietyFiscalYearsForWrite,
   NoOpenFiscalYearError,
   requireOpenFiscalYearIdForDate,
 } from "@/lib/accounting-period";
@@ -482,7 +483,9 @@ async function letterLinesInTransaction(
   totalCreditCents: number;
   imbalanceCents: number;
 }> {
-  // 1. Verrou puis relecture SOUS verrou.
+  // 1. Verrou puis relecture SOUS verrou. Exercices d'abord (FOR SHARE),
+  // lignes ensuite : même ordre que la clôture (relecture, point 8).
+  await lockSocietyFiscalYearsForWrite(tx, societyId);
   await lockLinesByIds(tx, societyId, input.lineIds);
   const lines = await tx.journalEntryLine.findMany({
     where: {
@@ -658,6 +661,15 @@ export async function unletterEntries(
     const code = parsed.data.letteringCode;
 
     const outcome = await prisma.$transaction(async (tx) => {
+      // Ordre unique des verrous (relecture, point 8 ; audit A313) : exercices
+      // (FOR SHARE), écritures d'écart du groupe (FOR UPDATE, par id), lignes.
+      // Le statut de l'écriture d'écart est ensuite relu sous ces verrous.
+      await lockSocietyFiscalYearsForWrite(tx, societyId);
+      await tx.$queryRaw`
+        SELECT "id" FROM "JournalEntry"
+        WHERE "societyId" = ${societyId} AND "reference" = ${letteringAdjustmentReference(code)}
+        ORDER BY "id"
+        FOR UPDATE`;
       await lockLinesByCode(tx, societyId, code);
       const existingLines = await tx.journalEntryLine.findMany({
         where: {
@@ -742,6 +754,7 @@ async function undoLetteringAdjustment(
       select: {
         id: true,
         status: true,
+        isValidated: true,
         piece: true,
         fiscalYear: { select: { isClosed: true } },
         lines: {
@@ -764,9 +777,16 @@ async function undoLetteringAdjustment(
   });
 
   for (const adjustment of adjustments) {
-    const isDraft = adjustment.status === "BROUILLON" && !adjustment.fiscalYear?.isClosed;
+    // Statut et exercice lus sous les verrous pris par unletterEntries ;
+    // suppression conditionnelle au brouillon (relecture R4, audit A313).
+    const isDraft = adjustment.status === "BROUILLON" && !adjustment.isValidated && !adjustment.fiscalYear?.isClosed;
     if (isDraft) {
-      await tx.journalEntry.delete({ where: { id: adjustment.id } });
+      const deleted = await tx.journalEntry.deleteMany({
+        where: { id: adjustment.id, societyId, status: "BROUILLON", isValidated: false },
+      });
+      if (deleted.count !== 1) {
+        throw new LetteringRefusal("L'écriture d'écart du groupe a changé entre-temps : rechargez la page.");
+      }
       result.deletedEntryIds.push(adjustment.id);
       continue;
     }

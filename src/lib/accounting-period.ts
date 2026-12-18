@@ -1,7 +1,127 @@
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { fiscalYearCoversDateWhere, formatAccountingDate } from "@/lib/accounting-dates";
 
-type FiscalYearClient = Pick<Prisma.TransactionClient, "fiscalYear">;
+type FiscalYearClient = Pick<Prisma.TransactionClient, "fiscalYear"> &
+  Partial<Pick<Prisma.TransactionClient, "$queryRaw">>;
+
+/**
+ * Verrou PARTAGÉ de l'exercice et relecture de `isClosed` (relecture adverse
+ * du 16/12/2026, A2) : toute création ou modification d'écriture dans une
+ * transaction prend ce verrou (`FOR SHARE`) avant d'écrire, la clôture prend
+ * le verrou EXCLUSIF (`FOR UPDATE`). Une écriture commencée avant la clôture
+ * la fait attendre (et la clôture la voit) ; une écriture commencée pendant la
+ * clôture attend sa fin puis relit l'exercice clôturé et est refusée. Sans
+ * transaction (client global), le verrou est relâché aussitôt : seule la
+ * relecture subsiste. Renvoie `isClosed` relu, ou null si la ligne est
+ * introuvable ou si le client ne permet pas de requête brute.
+ */
+export async function lockFiscalYearForWrite(
+  client: Partial<Pick<Prisma.TransactionClient, "$queryRaw">>,
+  fiscalYearId: string
+): Promise<boolean | null> {
+  if (typeof client.$queryRaw !== "function") return null;
+  const rows = await client.$queryRaw<Array<{ isClosed: boolean }>>`
+    SELECT "isClosed" FROM "FiscalYear" WHERE "id" = ${fiscalYearId} FOR SHARE`;
+  const value = Array.isArray(rows) ? rows[0]?.isClosed : undefined;
+  return typeof value === "boolean" ? value : null;
+}
+
+/**
+ * Verrou PARTAGÉ de tous les exercices de la société (triés par id), pris en
+ * PREMIER par les opérations qui verrouillent ensuite des lignes ou des
+ * écritures sans connaître d'avance l'exercice concerné (lettrage,
+ * délettrage) : même ordre que la clôture (exercice, puis écritures, puis
+ * lignes), sans risque d'interblocage avec elle (relecture, point 8).
+ */
+export async function lockSocietyFiscalYearsForWrite(
+  client: Partial<Pick<Prisma.TransactionClient, "$queryRaw">>,
+  societyId: string
+): Promise<void> {
+  if (typeof client.$queryRaw !== "function") return;
+  await client.$queryRaw`
+    SELECT "id" FROM "FiscalYear" WHERE "societyId" = ${societyId} ORDER BY "id" FOR SHARE`;
+}
+
+/** Écriture qui n'est plus un brouillon modifiable au moment de l'écriture (relue sous verrou). */
+export class JournalEntryNotEditableError extends Error {
+  constructor(message: string) {
+    super(message);
+    this.name = "JournalEntryNotEditableError";
+  }
+}
+
+type DraftLockClient = Pick<Prisma.TransactionClient, "journalEntry"> &
+  Partial<Pick<Prisma.TransactionClient, "$queryRaw">>;
+
+/**
+ * Verrouille des écritures brouillon avant de les supprimer ou de les modifier
+ * (relecture R4 / audit A313) : à appeler DANS la transaction qui écrit.
+ * Ordre unique des verrous, le même que la clôture : 1) exercices (FOR SHARE,
+ * triés), 2) écritures (FOR UPDATE, triées par id), 3) lignes éventuelles par
+ * l'appelant. Statut, validation et exercice sont relus sous ces verrous :
+ * une écriture validée, clôturée, déplacée ou supprimée entre la lecture de
+ * l'écran et la transaction est refusée (`JournalEntryNotEditableError`).
+ * Les écritures doivent appartenir à la société. Les appelants écrivent
+ * ensuite par deleteMany / updateMany conditionnels (`status: "BROUILLON"`).
+ */
+export async function lockDraftJournalEntries(
+  tx: DraftLockClient,
+  societyId: string,
+  entryIds: string[],
+  action: "supprimer" | "modifier"
+): Promise<void> {
+  const ids = [...new Set(entryIds)].sort();
+  if (ids.length === 0) return;
+  const before = (await tx.journalEntry.findMany({
+    where: { id: { in: ids }, societyId },
+    select: { fiscalYearId: true },
+  })) ?? [];
+  const fiscalYearIds = [...new Set(before.map((e) => e.fiscalYearId).filter((id): id is string => Boolean(id)))].sort();
+  const closedByLock = new Map<string, boolean | null>();
+  for (const fiscalYearId of fiscalYearIds) {
+    closedByLock.set(fiscalYearId, await lockFiscalYearForWrite(tx, fiscalYearId));
+  }
+  if (typeof tx.$queryRaw === "function") {
+    await tx.$queryRaw`
+      SELECT "id" FROM "JournalEntry"
+      WHERE "id" IN (${Prisma.join(ids)}) AND "societyId" = ${societyId}
+      ORDER BY "id"
+      FOR UPDATE`;
+  }
+  const rows = (await tx.journalEntry.findMany({
+    where: { id: { in: ids }, societyId },
+    select: {
+      id: true,
+      piece: true,
+      status: true,
+      isValidated: true,
+      fiscalYearId: true,
+      fiscalYear: { select: { isClosed: true } },
+    },
+  })) ?? [];
+  if (rows.length !== ids.length) {
+    throw new JournalEntryNotEditableError(
+      `Impossible de ${action} l'écriture : elle a été supprimée entre-temps. Rechargez la page.`
+    );
+  }
+  for (const row of rows) {
+    const label = row.piece ? `l'écriture ${row.piece}` : "l'écriture";
+    if (row.fiscalYearId && !closedByLock.has(row.fiscalYearId)) {
+      throw new JournalEntryNotEditableError(
+        `Impossible de ${action} ${label} : elle a changé d'exercice entre-temps. Rechargez la page.`
+      );
+    }
+    const lockedClosed = row.fiscalYearId ? closedByLock.get(row.fiscalYearId) : null;
+    if (lockedClosed === true || row.fiscalYear?.isClosed) {
+      throw new JournalEntryNotEditableError(`Impossible de ${action} ${label} : son exercice est clôturé.`);
+    }
+    if (row.status !== "BROUILLON" || row.isValidated) {
+      throw new JournalEntryNotEditableError(
+        `Impossible de ${action} ${label} : elle est validée ou clôturée (seul un brouillon se ${action === "supprimer" ? "supprime" : "modifie"}).`
+      );
+    }
+  }
+}
 
 export class ClosedFiscalYearError extends Error {
   constructor() {
@@ -82,6 +202,9 @@ export async function resolveOpenFiscalYearIdForDate(
   const fiscalYear = await findFiscalYearForDate(client, societyId, entryDate);
 
   if (fiscalYear?.isClosed) throw new ClosedFiscalYearError();
+  if (fiscalYear && (await lockFiscalYearForWrite(client, fiscalYear.id)) === true) {
+    throw new ClosedFiscalYearError();
+  }
   return fiscalYear?.id ?? null;
 }
 

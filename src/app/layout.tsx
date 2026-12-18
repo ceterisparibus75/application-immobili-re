@@ -103,7 +103,7 @@ export default function RootLayout({
         id="sw-register"
         strategy="lazyOnload"
         dangerouslySetInnerHTML={{
-          __html: `if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js"); }`,
+          __html: `if ("serviceWorker" in navigator) { navigator.serviceWorker.register("/sw.js").catch(function () {}); }`,
         }}
       />
     </html>
