@@ -786,8 +786,9 @@ export const SIGNATURE_ARCHIVE_PHASE_BUDGET_MS = 30_000;
  * garder pour un archivage lancé juste après une relecture qui trouve
  * l'enveloppe signée : jeton à refaire (20 s) + téléchargement (120 s) +
  * marge (10 s). Sans ce temps, l'archivage est laissé à la boucle des
- * archivages du passage suivant (compteur `skipped`). Pire cas d'un passage :
- * archivages lancés avant 30 s (fin avant 170 s), relectures lancées avant
+ * archivages du passage suivant (compteur `skipped`). Pire cas d'un passage
+ * (temps comptés depuis le début de la route) : archivages lancés dans les
+ * 30 s qui suivent le début de la reprise ET avant 150 s (fin avant 290 s), relectures lancées avant
  * 200 s (jeton + lecture + seconde lecture de confirmation = 60 s, fin avant
  * 260 s), archivage après relecture lancé avant 150 s (fin avant 290 s).
  */
@@ -870,6 +871,9 @@ export async function retryPendingSignatureWork(
   // Relecture R21 : le budget part du début de la route (`startedAt`), pas du
   // début de la reprise — les tâches qui la précèdent ne mangent pas la marge.
   const startedAt = options.startedAt ?? clock();
+  // Relecture R22 : la fenêtre des archivages (30 s) se compte depuis le
+  // début de la reprise ; les limites absolues, depuis le début de la route.
+  const retryStartedAt = clock();
   // `halted` : coupure constatée sur une LECTURE (ou recherche) — arrête les
   // appels du passage. `archiveHalted` : coupure du téléchargement d'un PDF
   // signé — n'arrête que les archivages (relecture R20 : un PDF trop long à
@@ -908,7 +912,11 @@ export async function retryPendingSignatureWork(
     take: limit,
   });
   for (const { id } of toArchive) {
-    if (pass.archiveHalted || !callAllowed(SIGNATURE_ARCHIVE_PHASE_BUDGET_MS)) {
+    if (
+      pass.archiveHalted ||
+      !callAllowed(SIGNATURE_FUNCTION_LIMIT_MS - SIGNATURE_INLINE_ARCHIVE_RESERVE_MS) ||
+      clock() - retryStartedAt >= SIGNATURE_ARCHIVE_PHASE_BUDGET_MS
+    ) {
       summary.skipped++;
       continue;
     }
