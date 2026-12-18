@@ -86,12 +86,16 @@ describe("historyMissingFields", () => {
 
 describe("managementReportBlockingReason", () => {
   const base = {
+    grossRent: 1200, chargesAmount: null, feeAmountHT: 120, feeAmountTTC: 144,
     aiAnalyzed: true,
     aiRawResponse: complete,
     periodStart: new Date("2025-01-01"),
     periodEnd: new Date("2025-01-31"),
     netTransfer: 1056,
   };
+  it.each(["grossRent", "chargesAmount", "feeAmountHT", "feeAmountTTC"])("A600 — refuse %s négatif", (field) => {
+    expect(managementReportBlockingReason({ ...base, [field]: -1 })).toMatch(/positif ou nul/);
+  });
   it("aucun motif pour un compte rendu complet", () => {
     expect(managementReportBlockingReason(base)).toBeNull();
   });
