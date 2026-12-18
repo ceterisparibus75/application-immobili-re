@@ -655,6 +655,17 @@ describe("écriture de la part gardée par l'agence d'un règlement saisi à la 
     ]);
   });
 
+  it("honoraires déjà passés par l'écriture de banque d'un virement rapproché avec la facture : aucune écriture de plus", async () => {
+    setup("TVA");
+    prismaMock.journalEntry.findFirst
+      .mockResolvedValueOnce(null) // pas d'écriture payment:<id>
+      .mockResolvedValueOnce({ id: "bque-partiel" } as never); // écriture de banque portant le 622
+    expect(await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID)).toBeNull();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+    const where = (prismaMock.journalEntry.findFirst.mock.calls[1]![0] as { where: Record<string, unknown> }).where;
+    expect(where).toMatchObject({ societyId: SOCIETY_ID, lines: { some: { account: { code: { startsWith: "622" } } } } });
+  });
+
   it("franchise : 622 au TTC ; idempotente", async () => {
     setup("FRANCHISE");
     await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID);

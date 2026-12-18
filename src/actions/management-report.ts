@@ -243,8 +243,11 @@ async function createReportInvoice(
     : share.netTransfer;
   const feeAmountTTC = share.feeAmountTTC;
 
-  const issuedAt = new Date();
   const invoiceNumber = await getNextInvoiceNumber(societyId, tx);
+  // Date prise après l'attribution du numéro : la ligne de la séquence reste
+  // verrouillée jusqu'à la fin de la transaction, la confirmation suivante
+  // reçoit donc un numéro plus grand et une date postérieure ou égale.
+  const issuedAt = new Date();
   const invoice = await tx.invoice.create({
     data: {
       societyId,

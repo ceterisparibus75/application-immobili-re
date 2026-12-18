@@ -1,6 +1,6 @@
 "use server";
 
-import { assertEntriesNotLettered, LetteredLineError } from "@/lib/lettering-guards";
+import { assertEntriesNotLettered, LetteredLineError, lockEntryLines } from "@/lib/lettering-guards";
 import { prisma } from "@/lib/prisma";
 import { balancedLines, JournalBalanceError } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
@@ -16,7 +16,7 @@ import {
 import { revalidatePath } from "next/cache";
 import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 import type { ActionResult } from "@/actions/society";
-import type { InvoiceStatus } from "@/generated/prisma/client";
+import type { InvoiceStatus, Prisma } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { runAfterResponse } from "@/lib/after-response";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
@@ -484,6 +484,42 @@ export async function manualReconcileGroup(
   }
 }
 
+/**
+ * Supprime les écritures `payment:<id>` (part gardée par l'agence, honoraires
+ * contre 411) des règlements agence retirés : exercice FOR SHARE, puis
+ * écritures, puis lignes verrouillés ; brouillon non lettré seulement, sinon
+ * refus (PaymentConflictError) et toute l'annulation est abandonnée.
+ */
+async function deleteAgencyShareEntries(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  agencyPaymentIds: string[],
+): Promise<void> {
+  if (agencyPaymentIds.length === 0) return;
+  const entries = (await tx.journalEntry.findMany({
+    where: { societyId, reference: { in: agencyPaymentIds.map((id) => `payment:${id}`) } },
+    select: { id: true },
+  })) ?? [];
+  const ids = entries.map((e) => e.id);
+  if (ids.length === 0) return;
+  try {
+    await lockDraftJournalEntries(tx, societyId, ids, "supprimer");
+    await lockEntryLines(tx, ids);
+    await assertEntriesNotLettered(tx, ids);
+  } catch (error) {
+    if (error instanceof JournalEntryNotEditableError || error instanceof LetteredLineError) {
+      throw new PaymentConflictError(
+        "Annulation impossible : l'écriture des honoraires gardés par l'agence sur cette facture est validée, clôturée ou lettrée. Dévalidez-la ou retirez son lettrage, puis recommencez.",
+      );
+    }
+    throw error;
+  }
+  const deleted = await tx.journalEntry.deleteMany({ where: { id: { in: ids }, societyId, status: "BROUILLON" } });
+  if (deleted.count !== ids.length) {
+    throw new JournalEntryNotEditableError("Impossible d'annuler le rapprochement : l'écriture des honoraires de l'agence a changé entre-temps. Rechargez la page.");
+  }
+}
+
 export async function unreconcile(
   societyId: string,
   reconciliationId: string
@@ -600,7 +636,7 @@ export async function unreconcile(
         const invoice = payment.invoice;
         const remaining = await tx.payment.findMany({
           where: { invoiceId: invoice.id },
-          select: { amount: true, collectedByAgency: true },
+          select: { id: true, amount: true, collectedByAgency: true },
         });
         // Part gardée par l'agence exclue : l'objectif d'une facture en gestion
         // de tiers est le net. Facture qui n'est plus soldée par le net : le
@@ -611,6 +647,13 @@ export async function unreconcile(
             ? invoice.expectedNetAmount
             : invoice.totalTTC) - invoiceCreditedAmount(invoice);
         if (invoice.isThirdPartyManaged && paid < target - 0.01 && (remaining ?? []).some((p) => p.collectedByAgency)) {
+          // Son écriture d'honoraires (`payment:<id>`, saisie manuelle du
+          // reste) part avec lui, dans la même transaction.
+          await deleteAgencyShareEntries(
+            tx,
+            societyId,
+            (remaining ?? []).filter((p) => p.collectedByAgency).map((p) => p.id),
+          );
           await tx.payment.deleteMany({ where: { invoiceId: invoice.id, collectedByAgency: true } });
         }
         const status: InvoiceStatus =

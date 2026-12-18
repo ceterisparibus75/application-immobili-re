@@ -423,6 +423,19 @@ describe("décompte de gestion rapproché : part gardée par l'agence", () => {
     expect(order.slice(0, 3)).toEqual(["transaction", "facture", "règlement"]);
   });
 
+  it("facture relue différente de celle verrouillée : refus, aucun règlement", async () => {
+    prismaMock.invoice.findFirst
+      .mockResolvedValueOnce({ id: INVOICE_ID } as never)
+      .mockResolvedValueOnce({
+        id: "clh3x2z4k0099qh8g7z1y2v9z", status: "ENVOYEE", invoiceType: "APPEL_LOYER", totalTTC: 1200,
+        isThirdPartyManaged: true, expectedNetAmount: 1056,
+      } as never);
+    const result = await reconcileWithStatement(SOCIETY_ID, STATEMENT_ID, TX_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/ont changé entre-temps/);
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
+  });
+
   it("virement rapproché entre-temps (relu sous verrou) : refus, aucun règlement", async () => {
     prismaMock.bankTransaction.findFirst
       .mockResolvedValueOnce({ id: TX_ID, amount: 1056, transactionDate: new Date("2026-03-05"), reference: "VIR AGENCE MARTIN", isReconciled: false } as never)

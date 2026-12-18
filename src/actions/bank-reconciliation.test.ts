@@ -655,6 +655,56 @@ describe("unreconcile", () => {
     });
   });
 
+  const thirdPartyAutoPayment = () => {
+    const base = buildReconciliation();
+    prismaMock.bankReconciliation.findFirst.mockResolvedValue({
+      ...base,
+      payment: {
+        ...base.payment,
+        createdAt: base.createdAt,
+        notes: RECONCILIATION_PAYMENT_NOTE,
+        invoice: { ...base.payment.invoice, totalTTC: 1200, isThirdPartyManaged: true, expectedNetAmount: 1056 },
+      },
+    } as never);
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    // Reste : le net saisi à la main (556) et la part de l'agence créée à ce moment-là.
+    prismaMock.payment.findMany.mockResolvedValue([
+      { id: "cpay-reste", amount: 556, collectedByAgency: false },
+      { id: "cpay-agence", amount: 144, collectedByAgency: true },
+    ] as never);
+    prismaMock.journalEntry.findMany.mockImplementation((async ({ where }: { where: { reference?: { in: string[] } } }) =>
+      where.reference?.in.includes("payment:cpay-agence") ? [{ id: "je-part-agence" }] : []) as never);
+  };
+
+  it("facture en gestion de tiers qui n'est plus soldée : part de l'agence et son écriture d'honoraires brouillon supprimées ensemble", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    thirdPartyAutoPayment();
+    mockDraftEntryLocks();
+    prismaMock.journalEntry.deleteMany.mockResolvedValue({ count: 1 } as never);
+
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+
+    expect(r.success, r.error).toBe(true);
+    expect(prismaMock.journalEntry.deleteMany).toHaveBeenCalledWith({
+      where: { id: { in: ["je-part-agence"] }, societyId: SOCIETY_ID, status: "BROUILLON" },
+    });
+    expect(prismaMock.payment.deleteMany).toHaveBeenCalledWith({ where: { invoiceId: "inv-unreconcile", collectedByAgency: true } });
+    const deleteEntryOrder = prismaMock.journalEntry.deleteMany.mock.invocationCallOrder[0]!;
+    expect(deleteEntryOrder).toBeLessThan(prismaMock.payment.deleteMany.mock.invocationCallOrder[0]!);
+  });
+
+  it("écriture d'honoraires de l'agence validée : annulation refusée avec un message clair, rien n'est supprimé", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    thirdPartyAutoPayment();
+    mockDraftEntryLocks({ "je-part-agence": { status: "VALIDEE", isValidated: true } });
+
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(/^Annulation impossible : l'écriture des honoraires gardés par l'agence/);
+    expect(prismaMock.payment.deleteMany).not.toHaveBeenCalled();
+  });
+
   it("garde le paiement s'il a sa propre écriture client", async () => {
     mockAuthSession(UserRole.COMPTABLE);
     const base = buildReconciliation();
