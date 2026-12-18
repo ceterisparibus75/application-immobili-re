@@ -1,11 +1,20 @@
 /**
  * Montants comptables en centimes entiers (audit Codex du 17/12/2026, A106).
  *
- * Un montant en euros (Float en base) est converti en centimes par
- * `Math.round(x * 100)` ; les comparaisons se font ensuite sur des entiers,
+ * Un montant en euros (Float en base) est converti en centimes par `toCents`,
+ * qui applique la règle A287 (`roundCents`, `src/lib/invoice-rounding.ts`) :
+ * moitié loin de zéro, symétrique pour les négatifs (10,125 € → 10,13 € ;
+ * −10,125 € → −10,13 €). Les comparaisons se font ensuite sur des entiers,
  * SANS tolérance : 10,00 € au débit et 10,01 € au crédit sont déséquilibrés,
  * un solde de 0,01 € n'est pas nul. Les anciennes comparaisons
  * `Math.abs(a - b) <= 0.01` acceptaient un écart d'un centime.
+ *
+ * Deux règles d'arrondi coexistent : plusieurs modules gardent leur propre
+ * `toCents` en `Math.round(x * 100)` (demi-centime positif vers le haut,
+ * négatif vers zéro) — lettrage (`lettering-balance`), emprunts (`loan-shared`),
+ * factures fournisseurs (`supplier-invoice-accounting`), empreintes de revue de
+ * comptes (`account-review-fingerprint`), entre autres. Elles ne diffèrent que
+ * sur un demi-centime exact (montant à trois décimales).
  *
  * Module pur. Un contrôle d'équilibre commun (`assertBalancedEntry`,
  * `src/lib/journal-balance.ts`) est préparé sur un autre chantier : les deux
