@@ -10,6 +10,7 @@ import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { signedBalance } from "@/lib/money-cents";
+import { echoReferences, isEchoPayment, isVirementMethod } from "@/lib/payment-echo";
 import { loadBankTransactionShares, tenantShareOfTransaction, unallocatedAmount } from "@/lib/tenant-bank-share";
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
 import { fetchListPage } from "@/lib/list-query";
@@ -438,15 +439,21 @@ export async function getTenantAccountStatement(
     reference: string | null;
     invoiceNumber: string | null;
   }> = [];
-  // Références des BankTransaction déjà remontées dans bankFlows — sert à
-  // dédupliquer les Payment legacy créés à la main sur une facture pour un
-  // virement déjà représenté par sa BankTransaction (bug de sur-affectation
-  // corrigé par efbd7c7 mais dont les données historiques restent en base).
-  const bankFlowReferences = new Set(
-    bankFlows
-      .map((f) => f.reference?.trim())
-      .filter((r): r is string => Boolean(r && r.length > 0)),
-  );
+  // Règle unique de l'écho (`payment-echo.ts`, décision du 18/12/2026 « Règle de la
+  // liste ») : un paiement « virement » de même référence qu'un virement compté pour
+  // ce locataire (rapproché d'une de ses factures ou d'une de ses reprises
+  // rapprochées, quels que soient son sens et sa part) est un écho, non compté. Il
+  // reste visible à part (`echoPayments`) avec la référence du virement, pour que
+  // la ligne ne disparaisse pas sans explication.
+  const bankFlowReferences = echoReferences([...touchedTx.values()].map((t) => t.reference));
+  const echoPayments: Array<{
+    id: string;
+    paidAt: Date;
+    amount: number;
+    method: string | null;
+    reference: string | null;
+    invoiceNumber: string | null;
+  }> = [];
 
   for (const inv of invoices) {
     // Les quittances (QUITTANCE) ont des Payment auto-créés au moment de la
@@ -455,25 +462,19 @@ export async function getTenantAccountStatement(
     if (inv.invoiceType === "QUITTANCE") continue;
     for (const p of inv.payments ?? []) {
       if (reconciledPaymentIdSet.has(p.id)) continue;
-      // Doublon legacy : Payment « virement » avec une référence identique à
-      // celle d'un BankTransaction déjà affiché en bankFlow → écho de la
-      // même transaction, ne pas recompter.
-      const pRef = p.reference?.trim();
-      if (
-        pRef
-        && p.method?.toLowerCase().includes("virement")
-        && bankFlowReferences.has(pRef)
-      ) {
-        continue;
-      }
-      manualPayments.push({
+      const row = {
         id: p.id,
         paidAt: p.paidAt,
         amount: p.amount,
         method: p.method,
         reference: p.reference,
         invoiceNumber: inv.invoiceNumber ?? null,
-      });
+      };
+      if (isEchoPayment({ reference: p.reference, virement: isVirementMethod(p.method) }, bankFlowReferences)) {
+        echoPayments.push(row);
+        continue;
+      }
+      manualPayments.push(row);
     }
   }
 
@@ -510,6 +511,7 @@ export async function getTenantAccountStatement(
     bankOverpayments,
     bankFlows,
     manualPayments,
+    echoPayments,
     balance: signedBalance(amounts),
   };
 }

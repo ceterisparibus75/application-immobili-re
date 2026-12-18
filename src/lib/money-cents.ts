@@ -12,9 +12,17 @@
  * seront unifiés à la fusion.
  */
 
-/** Montant en euros → centimes entiers (arrondi au centime le plus proche). */
+import { roundCents } from "@/lib/invoice-rounding";
+
+/**
+ * Montant en euros → centimes entiers : arrondi au plus proche, moitié loin de
+ * zéro, symétrique pour les montants négatifs — règle A287 (`roundCents`) :
+ * 10,125 € → 1 013 centimes, −10,125 € → −1 013 centimes (relecture R21 :
+ * `Math.round` arrondissait −1 012,5 à −1 012).
+ */
 export function toCents(amount: number): number {
-  return Math.round(amount * 100);
+  const cents = Math.round(roundCents(amount) * 100);
+  return cents === 0 ? 0 : cents;
 }
 
 /** Centimes entiers → euros. */

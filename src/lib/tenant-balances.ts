@@ -1,5 +1,6 @@
 import { prisma } from "@/lib/prisma";
 import { signedBalance } from "@/lib/money-cents";
+import { echoReferences, isEchoPayment, isVirementMethod } from "@/lib/payment-echo";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
 import {
@@ -51,12 +52,10 @@ export function tenantBalanceFromComponents(
   // Virements en crédit (part du locataire uniquement, anomalie A02).
   const flows = opts.removedFlows ? c.flows.filter((txId) => !opts.removedFlows!.has(txId)) : c.flows;
   for (const txId of flows) amounts.push(-opts.shareOf(txId));
-  // Paiements manuels non-écho en crédit.
-  const flowRefs = new Set(
-    flows.map((txId) => opts.txReference(txId)?.trim()).filter((r): r is string => Boolean(r && r.length > 0)),
-  );
+  // Paiements manuels non-écho en crédit (règle unique `isEchoPayment`).
+  const flowRefs = echoReferences(flows.map((txId) => opts.txReference(txId)));
   for (const p of c.payments) {
-    if (p.reference && p.virement && flowRefs.has(p.reference)) continue; // écho legacy d'un virement déjà comptabilisé
+    if (isEchoPayment(p, flowRefs)) continue; // écho d'un virement déjà compté
     amounts.push(-p.amount);
   }
   return signedBalance(amounts);
@@ -235,7 +234,7 @@ export async function computeTenantBalanceContext(
     for (const p of inv.payments ?? []) {
       if (reconciledSet?.has(p.id)) continue;
       const pRef = p.reference?.trim() || null;
-      const virement = Boolean(p.method?.toLowerCase().includes("virement"));
+      const virement = isVirementMethod(p.method);
       comp(inv.tenantId).payments.push({ amount: p.amount, reference: pRef, virement });
       if (pRef && virement) {
         let byRef = virementPaymentsByTenantRef.get(inv.tenantId);
@@ -336,7 +335,6 @@ export async function computeInvoicePreviousBalance(
   // Virements bancaires (Payment + reconciledBankTransactionId sur adj).
   const tenantInvoiceIds = invoices.map((inv) => inv.id);
   const reconciledPaymentIdSet = new Set<string>();
-  const bankFlowRefs = new Set<string>();
   const bankFlowByTx = new Map<string, { id: string; amount: number; reference: string | null }>();
 
   if (tenantInvoiceIds.length > 0) {
@@ -379,23 +377,18 @@ export async function computeInvoicePreviousBalance(
     if (flow.amount > 0) {
       const share = shares.get(flow.id);
       amounts.push(-(share ? tenantShareOfTransaction(share, tenantId) : 0));
-      if (flow.reference) bankFlowRefs.add(flow.reference.trim());
     }
   }
+  // Règle d'écho de la liste (décision du 18/12/2026) : tout virement compté pour ce
+  // locataire, quels que soient son sens et sa part.
+  const bankFlowRefs = echoReferences([...bankFlowByTx.values()].map((flow) => flow.reference));
 
   // Paiements manuels non-écho (chèque, espèces, virement sans BankReconciliation
-  // et sans référence identique à un bankFlow déjà comptabilisé).
+  // et sans référence identique à un virement compté).
   for (const inv of invoices) {
     for (const p of inv.payments ?? []) {
       if (reconciledPaymentIdSet.has(p.id)) continue;
-      const pRef = p.reference?.trim();
-      if (
-        pRef
-        && p.method?.toLowerCase().includes("virement")
-        && bankFlowRefs.has(pRef)
-      ) {
-        continue;
-      }
+      if (isEchoPayment({ reference: p.reference, virement: isVirementMethod(p.method) }, bankFlowRefs)) continue;
       amounts.push(-p.amount);
     }
   }

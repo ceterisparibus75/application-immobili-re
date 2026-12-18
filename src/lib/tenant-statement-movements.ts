@@ -5,6 +5,7 @@
  */
 
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
+import { fromCents, sumCents, toCents } from "@/lib/money-cents";
 
 export interface StatementInvoice {
   id: string;
@@ -77,7 +78,7 @@ export function applyRunningBalance<T extends { type: "debit" | "credit"; amount
 ): Array<Omit<T, "balanceAfter"> & { balance: number; fileBalance?: number; balanceGap?: number }> {
   let runningCents = 0;
   return sorted.map((m) => {
-    const cents = Math.round(m.amount * 100);
+    const cents = toCents(m.amount);
     runningCents += m.type === "debit" ? cents : -cents;
     const { balanceAfter, ...rest } = m;
     const out: Omit<T, "balanceAfter"> & { balance: number; fileBalance?: number; balanceGap?: number } = {
@@ -85,7 +86,7 @@ export function applyRunningBalance<T extends { type: "debit" | "credit"; amount
       balance: runningCents / 100,
     };
     if (typeof balanceAfter === "number") {
-      const fileCents = Math.round(balanceAfter * 100);
+      const fileCents = toCents(balanceAfter);
       out.fileBalance = fileCents / 100;
       if (fileCents !== runningCents) out.balanceGap = (runningCents - fileCents) / 100;
     }
@@ -215,15 +216,10 @@ export function summarizeStatement(movements: StatementMovement[]): {
   totalCredit: number;
   balance: number;
 } {
-  let totalDebit = 0;
-  let totalCredit = 0;
-  for (const m of movements) {
-    if (m.type === "debit") totalDebit += m.amount;
-    else totalCredit += m.amount;
-  }
+  // Centimes (règle unique `money-cents.ts`) : total débit − total crédit = solde.
   return {
-    totalDebit: Math.round(totalDebit * 100) / 100,
-    totalCredit: Math.round(totalCredit * 100) / 100,
+    totalDebit: fromCents(sumCents(movements.filter((m) => m.type === "debit").map((m) => m.amount))),
+    totalCredit: fromCents(sumCents(movements.filter((m) => m.type !== "debit").map((m) => m.amount))),
     balance: movements.length > 0 ? movements[movements.length - 1].balance : 0,
   };
 }

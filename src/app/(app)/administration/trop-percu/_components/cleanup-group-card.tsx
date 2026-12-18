@@ -90,6 +90,12 @@ const CONFIRMABLE_TITLES: Record<OverpaymentConfirmableStatus, [string, string]>
 
 const plural = (n: number, singular: string, pluralForm: string) => (n > 1 ? pluralForm : singular);
 
+/** « solde 850,00 € → 1 000,00 € », ou « solde inchangé (−300,00 €) » quand la suppression ne le change pas. */
+const balanceChange = (before: number, after: number) =>
+  before === after
+    ? `solde inchangé (${formatCurrency(before)})`
+    : `solde ${formatCurrency(before)} → ${formatCurrency(after)}`;
+
 type DeletionResult = {
   deleted: number;
   requested: number;
@@ -211,8 +217,8 @@ export function CleanupGroupCard({
           <p className="font-medium text-danger">Risque : {OVERPAYMENT_CONFIRMATION_RISKS[reason]}.</p>
           {OVERPAYMENT_CONFIRMATION_EXPLANATIONS[reason] && <p>{OVERPAYMENT_CONFIRMATION_EXPLANATIONS[reason]}</p>}
           <p>
-            {a.tenantName}, {a.formattedDueDate}, crédit retiré {formatCurrency(Math.abs(a.amount))} : solde{" "}
-            {formatCurrency(a.balanceBefore)} → {formatCurrency(a.balanceAfter)}.
+            {a.tenantName}, {a.formattedDueDate}, crédit retiré {formatCurrency(Math.abs(a.amount))} :{" "}
+            {balanceChange(a.balanceBefore, a.balanceAfter)}.
           </p>
           <p>Cette action est irréversible. Le contrôle est refait au moment de la suppression.</p>
         </div>
@@ -262,8 +268,8 @@ export function CleanupGroupCard({
           <ul className="list-disc pl-5">
             {tenantsShown.map((t) => (
               <li key={t.tenantId}>
-                {t.tenantName} : {t.lines} {plural(t.lines, "ligne", "lignes")}, crédit retiré {formatCurrency(t.creditRemoved)}, solde{" "}
-                {formatCurrency(t.balanceBefore)} → {formatCurrency(t.balanceAfter)}
+                {t.tenantName} : {t.lines} {plural(t.lines, "ligne", "lignes")}, crédit retiré {formatCurrency(t.creditRemoved)},{" "}
+                {balanceChange(t.balanceBefore, t.balanceAfter)}
               </li>
             ))}
           </ul>

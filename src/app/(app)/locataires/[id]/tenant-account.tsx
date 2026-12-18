@@ -60,6 +60,7 @@ import {
   type ParsedLedgerLine,
 } from "@/lib/tenant-ledger-import";
 import { applyRunningBalance, countBalanceGaps } from "@/lib/tenant-statement-movements";
+import { signedBalance } from "@/lib/money-cents";
 import type { TenantLedgerImportAnalysis } from "@/lib/tenant-ledger-import-server";
 import { duplicateInvoiceAsDraft, validateInvoice } from "@/actions/invoice";
 import { useRouter } from "next/navigation";
@@ -158,6 +159,8 @@ interface TenantAccountProps {
   bankOverpayments: BankOverpayment[];
   bankFlows: BankFlow[];
   manualPayments: ManualPayment[];
+  /** Paiements manuels écartés comme écho d'un virement compté (règle de la liste, 18/12/2026). */
+  echoPayments?: ManualPayment[];
   balance: number;
   tenantName: string;
 }
@@ -407,6 +410,7 @@ export function TenantAccount({
   bankOverpayments,
   bankFlows,
   manualPayments,
+  echoPayments = [],
   balance,
   tenantName,
 }: TenantAccountProps) {
@@ -430,21 +434,27 @@ export function TenantAccount({
 
   // Résumé — inclut les reprises de solde (TenantBalanceAdjustment) à débit
   // et leur paiement éventuel à crédit, pour rester en phase avec le tableau.
-  const totalFacture = invoices
-    .filter((i) => i.status !== "ANNULEE" && i.status !== "BROUILLON" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE")
-    .reduce((s, i) => s + i.totalTTC, 0)
-    + adjustments.filter((a) => a.amount > 0).reduce((s, a) => s + a.amount, 0);
-  const totalAvoir = invoices
-    .filter((i) => i.status !== "ANNULEE" && i.status !== "BROUILLON" && i.invoiceType === "AVOIR")
-    .reduce((s, i) => s + getCreditNoteAmount(i.totalTTC), 0)
-    + adjustments.filter((a) => a.amount < 0).reduce((s, a) => s + Math.abs(a.amount), 0);
+  // Totaux en centimes (règle unique `signedBalance`) : facturé − avoirs − paiements = solde.
+  const totalFacture = signedBalance([
+    ...invoices
+      .filter((i) => i.status !== "ANNULEE" && i.status !== "BROUILLON" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE")
+      .map((i) => i.totalTTC),
+    ...adjustments.filter((a) => a.amount > 0).map((a) => a.amount),
+  ]);
+  const totalAvoir = signedBalance([
+    ...invoices
+      .filter((i) => i.status !== "ANNULEE" && i.status !== "BROUILLON" && i.invoiceType === "AVOIR")
+      .map((i) => getCreditNoteAmount(i.totalTTC)),
+    ...adjustments.filter((a) => a.amount < 0).map((a) => Math.abs(a.amount)),
+  ]);
   // Total paiements = virements réels reçus + paiements manuels + reprises
   // réconciliées (elles sont incluses dans le montant du virement). Les
   // reprises réconciliées apparaissent DÉJÀ dans bankFlows.transactionAmount,
   // donc on ne les recompte pas ici.
-  const totalPaiements =
-    bankFlows.reduce((s, f) => s + f.transactionAmount, 0)
-    + manualPayments.reduce((s, p) => s + p.amount, 0);
+  const totalPaiements = signedBalance([
+    ...bankFlows.map((f) => f.transactionAmount),
+    ...manualPayments.map((p) => p.amount),
+  ]);
 
   // Import de solde précédent
   const [showDebitDialog, setShowDebitDialog] = useState(false);
@@ -1093,6 +1103,27 @@ export function TenantAccount({
                   </Dialog>
                 </div>
               </div>
+        {echoPayments.length > 0 && (
+          <div className="flex items-start gap-2 rounded-md border bg-muted/30 p-3 text-xs text-muted-foreground">
+            <TriangleAlert className="h-4 w-4 shrink-0" />
+            <div>
+              <p>
+                {echoPayments.length === 1
+                  ? "1 paiement manuel n'est pas compté dans le solde : il porte la même référence qu'un virement déjà compté pour ce locataire, dont il est l'écho."
+                  : `${echoPayments.length} paiements manuels ne sont pas comptés dans le solde : ils portent la même référence qu'un virement déjà compté pour ce locataire, dont ils sont l'écho.`}
+              </p>
+              <ul className="mt-1 list-disc pl-5">
+                {echoPayments.map((p) => (
+                  <li key={p.id}>
+                    {formatDate(p.paidAt)}, {formatCurrency(p.amount)}, référence {p.reference}
+                    {p.invoiceNumber ? `, facture ${p.invoiceNumber}` : ""}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          </div>
+        )}
+
         {balanceGapCount > 0 && (
           <div className="flex items-start gap-2 rounded-md border border-warning-border bg-warning-soft p-3 text-xs text-warning">
             <TriangleAlert className="h-4 w-4 shrink-0" />
