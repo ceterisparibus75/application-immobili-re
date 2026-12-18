@@ -13,6 +13,7 @@ import { signedBalance } from "@/lib/money-cents";
 import { echoReferences, isEchoPayment, isVirementMethod } from "@/lib/payment-echo";
 import { loadBankTransactionShares, tenantShareOfTransaction, unallocatedAmount } from "@/lib/tenant-bank-share";
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
+import { balanceExclusionReason, isInvoiceInBalance } from "@/lib/balance-invoice-scope";
 import { fetchListPage } from "@/lib/list-query";
 import {
   buildTenantListOrderBy,
@@ -284,6 +285,13 @@ export async function getTenantAccountStatement(
   // Avoir d'une facture annulée : la paire est neutre, l'avoir n'est ni
   // affiché ni compté (sinon crédit fantôme — anomalie B16).
   const invoices = allInvoices.filter((inv) => !isNeutralizedCreditNote(inv));
+  // Le relevé suit la liste (décision du 18/12/2026, `balance-invoice-scope.ts`) :
+  // une facture annulée ou en brouillon, une quittance, n'entrent pas dans le solde,
+  // ni leur montant ni leurs règlements (paiements manuels et virements rapprochés).
+  // Elles restent affichées dans l'onglet Facturation ; leurs règlements sont
+  // signalés à part (`excludedPayments`).
+  const countedInvoices = invoices.filter(isInvoiceInBalance);
+  const excludedInvoices = invoices.filter((inv) => !isInvoiceInBalance(inv));
 
   // Charger les transactions bancaires liées aux reprises rapprochées pour
   // afficher la ligne "Paiement reprise" dans le compte locataire et calculer
@@ -310,7 +318,7 @@ export async function getTenantAccountStatement(
   // Encaissements bancaires : on remonte les BankTransaction rapprochées avec
   // les Payment attachés aux factures de ce locataire pour rendre visible le
   // vrai flux (et surtout les surplus non affectés = crédits du client).
-  const tenantInvoiceIds = invoices.map((inv) => inv.id);
+  const tenantInvoiceIds = countedInvoices.map((inv) => inv.id);
   const tenantReconciliations = tenantInvoiceIds.length
     ? (await prisma.bankReconciliation.findMany({
         where: { payment: { invoiceId: { in: tenantInvoiceIds } } },
@@ -453,13 +461,28 @@ export async function getTenantAccountStatement(
     method: string | null;
     reference: string | null;
     invoiceNumber: string | null;
+    /** Virement compté qui écarte ce paiement (même référence). */
+    echoOf: {
+      transactionDate: Date;
+      reference: string;
+      label: string;
+      /** Faux si le virement n'apparaît pas dans les virements du compte (sortant ou part nulle). */
+      shownInFlows: boolean;
+    } | null;
   }> = [];
+  // Virement compté par référence nettoyée (le plus ancien d'abord), pour
+  // nommer dans l'encadré de la fiche le virement qui écarte un écho.
+  const echoSourceByRef = new Map<string, TouchedTx>();
+  for (const tx of [...touchedTx.values()].sort((a, b) => a.transactionDate.getTime() - b.transactionDate.getTime())) {
+    const ref = tx.reference?.trim();
+    if (ref && !echoSourceByRef.has(ref)) echoSourceByRef.set(ref, tx);
+  }
+  const shownFlowIds = new Set(bankFlows.map((f) => f.id));
 
-  for (const inv of invoices) {
-    // Les quittances (QUITTANCE) ont des Payment auto-créés au moment de la
-    // génération de la quittance quand la facture est payée : ils dupliquent
-    // le paiement effectif de la facture d'origine. Les ignorer côté compte.
-    if (inv.invoiceType === "QUITTANCE") continue;
+  // Pièces comptées seulement : les quittances (paiements auto-créés qui
+  // dupliquent celui de la facture d'origine), factures annulées et brouillons
+  // sont écartés par `isInvoiceInBalance`.
+  for (const inv of countedInvoices) {
     for (const p of inv.payments ?? []) {
       if (reconciledPaymentIdSet.has(p.id)) continue;
       const row = {
@@ -471,10 +494,70 @@ export async function getTenantAccountStatement(
         invoiceNumber: inv.invoiceNumber ?? null,
       };
       if (isEchoPayment({ reference: p.reference, virement: isVirementMethod(p.method) }, bankFlowReferences)) {
-        echoPayments.push(row);
+        const source = echoSourceByRef.get(p.reference?.trim() ?? "");
+        echoPayments.push({
+          ...row,
+          echoOf: source
+            ? {
+                transactionDate: source.transactionDate,
+                reference: source.reference?.trim() ?? "",
+                label: source.label,
+                shownInFlows: shownFlowIds.has(source.id),
+              }
+            : null,
+        });
         continue;
       }
       manualPayments.push(row);
+    }
+  }
+
+  // Règlements des pièces hors solde (décision « Le relevé suit la liste ») :
+  // signalés dans un encadré de la fiche, hors mouvements et totaux. Tous ceux
+  // d'une facture annulée ou en brouillon ; pour une quittance, seulement ceux
+  // rapprochés d'un virement (les paiements auto-créés d'une quittance doublent
+  // celui de la facture d'origine et restent ignorés sans mention).
+  const excludedInvoiceIds = excludedInvoices.map((inv) => inv.id);
+  const excludedReconciliations = excludedInvoiceIds.length
+    ? (await prisma.bankReconciliation.findMany({
+        where: { payment: { invoiceId: { in: excludedInvoiceIds } } },
+        select: {
+          paymentId: true,
+          transaction: { select: { transactionDate: true, reference: true, amount: true } },
+        },
+      })) ?? []
+    : [];
+  const excludedTxByPayment = new Map(
+    excludedReconciliations.map((r) => [r.paymentId, { ...r.transaction, amount: Number(r.transaction.amount) }]),
+  );
+  const excludedPayments: Array<{
+    id: string;
+    paidAt: Date;
+    amount: number;
+    method: string | null;
+    reference: string | null;
+    invoiceNumber: string | null;
+    invoiceStatus: string;
+    reason: NonNullable<ReturnType<typeof balanceExclusionReason>>;
+    bankTransaction: { transactionDate: Date; reference: string | null; amount: number } | null;
+  }> = [];
+  for (const inv of excludedInvoices) {
+    const reason = balanceExclusionReason(inv);
+    if (!reason) continue;
+    for (const p of inv.payments ?? []) {
+      const tx = excludedTxByPayment.get(p.id) ?? null;
+      if (reason === "QUITTANCE" && !tx) continue;
+      excludedPayments.push({
+        id: p.id,
+        paidAt: p.paidAt,
+        amount: p.amount,
+        method: p.method,
+        reference: p.reference,
+        invoiceNumber: inv.invoiceNumber ?? null,
+        invoiceStatus: inv.status,
+        reason,
+        bankTransaction: tx,
+      });
     }
   }
 
@@ -493,9 +576,7 @@ export async function getTenantAccountStatement(
   // Règle unique des soldes (`signedBalance`, décision « Centimes partout ») :
   // chaque montant arrondi au centime avant l'addition, comme computeTenantBalances.
   const amounts: number[] = enrichedAdjustments.map((adj) => adj.amount);
-  for (const inv of invoices) {
-    if (inv.status === "ANNULEE" || inv.status === "BROUILLON") continue;
-    if (inv.invoiceType === "QUITTANCE") continue;
+  for (const inv of countedInvoices) {
     if (inv.invoiceType === "AVOIR") {
       amounts.push(-getCreditNoteAmount(inv.totalTTC));
     } else {
@@ -512,6 +593,7 @@ export async function getTenantAccountStatement(
     bankFlows,
     manualPayments,
     echoPayments,
+    excludedPayments,
     balance: signedBalance(amounts),
   };
 }

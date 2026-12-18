@@ -30,6 +30,7 @@ import {
 import { TenantContactsSection } from "./contacts-section";
 import { TenantAccount } from "./tenant-account";
 import { signedBalance } from "@/lib/money-cents";
+import { isInvoiceInBalance } from "@/lib/balance-invoice-scope";
 import { DeleteTenantButton } from "./delete-tenant-button";
 import { InviteTenantButton } from "./invite-tenant-button";
 import { SendMagicLinkButton } from "./send-magic-link-button";
@@ -130,19 +131,18 @@ export default async function LocataireDetailPage({
   // Quittances écartées : un reçu ne facture rien et ne porte plus de paiement propre
   // (15/12/2026) — les compter doublait le facturé et, avant reprise, le payé.
   // Totaux en centimes (règle unique `signedBalance`) : chaque montant arrondi au centime.
+  // Pièces comptées : règle unique `isInvoiceInBalance` (décision « Le relevé suit
+  // la liste » : ni facture annulée, ni brouillon, ni quittance).
+  const countedInvoices = (accountData?.invoices ?? []).filter(isInvoiceInBalance);
   const totalFacture = signedBalance(
-    (accountData?.invoices ?? [])
-      .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE")
-      .map((i) => i.totalTTC),
+    countedInvoices.filter((i) => i.invoiceType !== "AVOIR").map((i) => i.totalTTC),
   );
   const totalPaye = signedBalance(
-    (accountData?.invoices ?? [])
-      .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "QUITTANCE")
-      .flatMap((i) => i.payments.map((p) => p.amount)),
+    countedInvoices.flatMap((i) => i.payments.map((p) => p.amount)),
   );
-  const unpaidCount = accountData?.invoices.filter(
-    (i) => i.status !== "ANNULEE" && i.status !== "PAYE" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE"
-  ).length ?? 0;
+  const unpaidCount = countedInvoices.filter(
+    (i) => i.status !== "PAYE" && i.invoiceType !== "AVOIR"
+  ).length;
 
   // Historique mensuel des paiements (12 derniers mois)
   const MONTH_LABELS = ["janv.", "févr.", "mars", "avr.", "mai", "juin", "juil.", "août", "sept.", "oct.", "nov.", "déc."];
@@ -151,17 +151,14 @@ export default async function LocataireDetailPage({
     const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
     const year = d.getFullYear();
     const month = d.getMonth();
-    const facture = (accountData?.invoices ?? [])
+    const facture = countedInvoices
       .filter((inv) =>
-        inv.status !== "ANNULEE" &&
         inv.invoiceType !== "AVOIR" &&
-        inv.invoiceType !== "QUITTANCE" &&
         new Date(inv.issueDate).getFullYear() === year &&
         new Date(inv.issueDate).getMonth() === month
       )
       .reduce((s, inv) => s + inv.totalTTC, 0);
-    const paye = (accountData?.invoices ?? [])
-      .filter((inv) => inv.invoiceType !== "QUITTANCE")
+    const paye = countedInvoices
       .flatMap((inv) => inv.payments)
       .filter((p) =>
         new Date(p.paidAt).getFullYear() === year &&
@@ -400,6 +397,16 @@ export default async function LocataireDetailPage({
               echoPayments={accountData.echoPayments.map((p) => ({
                 ...p,
                 paidAt: p.paidAt.toISOString(),
+                echoOf: p.echoOf
+                  ? { ...p.echoOf, transactionDate: p.echoOf.transactionDate.toISOString() }
+                  : null,
+              }))}
+              excludedPayments={accountData.excludedPayments.map((p) => ({
+                ...p,
+                paidAt: p.paidAt.toISOString(),
+                bankTransaction: p.bankTransaction
+                  ? { ...p.bankTransaction, transactionDate: p.bankTransaction.transactionDate.toISOString() }
+                  : null,
               }))}
               balance={accountData.balance}
               tenantName={name}

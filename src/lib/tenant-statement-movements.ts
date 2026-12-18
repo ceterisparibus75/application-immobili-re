@@ -4,6 +4,7 @@
  * CSV et la génération PDF du décompte à envoyer au locataire.
  */
 
+import { isInvoiceInBalance } from "@/lib/balance-invoice-scope";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
 import { fromCents, sumCents, toCents } from "@/lib/money-cents";
 
@@ -150,8 +151,7 @@ export function buildStatementMovements(
   }
 
   for (const inv of invoices) {
-    if (inv.status === "ANNULEE" || inv.status === "BROUILLON") continue;
-    if (inv.invoiceType === "QUITTANCE") continue;
+    if (!isInvoiceInBalance(inv)) continue; // règle unique des pièces comptées
 
     const typeLabel = INVOICE_TYPE_LABELS[inv.invoiceType] ?? inv.invoiceType;
     const period = formatPeriod(inv.periodStart, inv.periodEnd);

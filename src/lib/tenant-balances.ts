@@ -2,7 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { signedBalance } from "@/lib/money-cents";
 import { echoReferences, isEchoPayment, isVirementMethod } from "@/lib/payment-echo";
 import { getCreditNoteAmount } from "@/actions/tenant-shared";
-import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";
+import { isInvoiceInBalance } from "@/lib/balance-invoice-scope";
 import {
   loadBankTransactionShares,
   tenantShareOfTransaction,
@@ -125,6 +125,7 @@ export async function computeTenantBalanceContext(
         id: true,
         tenantId: true,
         totalTTC: true,
+        status: true,
         invoiceType: true,
         creditNoteFor: { select: { status: true } },
         payments: {
@@ -145,7 +146,9 @@ export async function computeTenantBalanceContext(
   ]);
   const adjustments = adjustmentsRaw ?? [];
 
-  const invoices = (allInvoices ?? []).filter((inv) => !isNeutralizedCreditNote(inv));
+  // Règle unique des pièces comptées (`balance-invoice-scope.ts`) : le filtre de la
+  // requête n'est qu'une optimisation, la règle s'applique aussi en mémoire.
+  const invoices = (allInvoices ?? []).filter(isInvoiceInBalance);
 
   // BankReconciliation → BankTransaction pour chaque tenant : on retrouve le
   // tenantId via payment.invoiceId → invoice.tenantId.
@@ -297,6 +300,7 @@ export async function computeInvoicePreviousBalance(
       select: {
         id: true,
         totalTTC: true,
+        status: true,
         invoiceType: true,
         creditNoteFor: { select: { status: true } },
         payments: {
@@ -313,7 +317,7 @@ export async function computeInvoicePreviousBalance(
       },
     }),
   ]);
-  const invoices = (invoicesRaw ?? []).filter((inv) => !isNeutralizedCreditNote(inv));
+  const invoices = (invoicesRaw ?? []).filter(isInvoiceInBalance);
   const adjustments = adjustmentsRaw ?? [];
 
   // Montants signés, additionnés en centimes (règle unique `signedBalance`).
