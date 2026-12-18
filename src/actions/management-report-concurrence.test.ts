@@ -351,7 +351,7 @@ describe("Écritures d'un compte rendu confirmé", () => {
     (db.journalEntry.create.mock.calls.map((c: any) => c[0].data).find((d: any) => d.journalType === journalType)?.lines.create ?? [])
       .map((l: any) => [l.accountId, l.debit, l.credit]);
 
-  it("vente 411 / 706 / 44571, puis encaissement par l'agence 467 / 411 ; exercice verrouillé avant chaque écriture", async () => {
+  it("vente 411 / 706 / 44571, puis encaissement par l'agence 467 / 411 et honoraires 622 / 467 (« Honoraires à la fin ») ; exercice verrouillé avant chaque écriture", async () => {
     report.lease = makeLease({ vatRate: 20 });
     const order = mockAccounting();
     const result = await confirm();
@@ -364,6 +364,8 @@ describe("Écritures d'un compte rendu confirmé", () => {
     expect(entryLines("OD")).toEqual([
       ["acc-4671", 1440, 0],
       ["acc-411", 0, 1440],
+      ["acc-622", 144, 0],
+      ["acc-4671", 0, 144],
     ]);
     expect(order).toEqual(["exercice", "écriture VT", "exercice", "écriture OD"]);
   });

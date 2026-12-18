@@ -86,13 +86,6 @@ export type BankJournalTransaction = {
 };
 
 /**
- * Honoraires de gestion TTC des factures en gestion de tiers rapprochées d'une
- * transaction : somme sur les factures distinctes (un virement d'agence qui
- * règle plusieurs factures d'un même compte rendu porte les honoraires de
- * toutes). Une facture sans identifiant connu compte une fois au plus
- * (comportement historique : une seule facture retenue).
- */
-/**
  * Factures de compte rendu d'agence parmi celles rapprochées : celles dont
  * l'encaissement par l'agence est déjà constaté au 467
  * (`createAgencyCollectionJournalEntry`). Leur virement crédite le 467 de
@@ -162,6 +155,44 @@ function agencyRoundingCents(
   return Math.abs(gap) === 1 ? gap : 0;
 }
 
+/**
+ * Honoraires des écritures de banque (décision de l'utilisateur « Honoraires
+ * à la fin », 18/12/2026) : un virement ne passe plus les honoraires d'une
+ * facture — ils le sont une seule fois par l'écriture créée avec la part de
+ * l'agence (`settleAgencyShare` pour une facture soldée par le net,
+ * `createAgencyCollectionJournalEntry` pour un compte rendu confirmé).
+ * Rapprochements renvoyés sans honoraires (managementFeeTTC à null), sauf,
+ * par compatibilité, pour un compte rendu confirmé avant la décision dont
+ * l'encaissement par l'agence (`invoice:<id>:agence`) ne porte pas de 622 :
+ * son virement passe encore ses honoraires (ancienne règle), une seule fois.
+ */
+async function withLegacyReportFeesOnly(
+  client: Pick<Prisma.TransactionClient, "journalEntry">,
+  societyId: string,
+  reconciliations: BankJournalTransaction["reconciliations"],
+  agencyIds: Set<string>,
+): Promise<BankJournalTransaction["reconciliations"]> {
+  const candidates = [...agencyIds].filter((id) =>
+    reconciliations.some((r) => r.payment?.invoice?.id === id && r.payment.invoice.managementFeeTTC),
+  );
+  const withFees = candidates.length > 0
+    ? new Set(((await client.journalEntry.findMany({
+        where: {
+          societyId,
+          reference: { in: candidates.map(agencyCollectionReference) },
+          lines: { some: { account: { code: { startsWith: "622" } } } },
+        },
+        select: { reference: true },
+      })) ?? []).map((e) => e.reference))
+    : new Set<string>();
+  const legacy = new Set(candidates.filter((id) => !withFees.has(agencyCollectionReference(id))));
+  return reconciliations.map((r) =>
+    r.payment?.invoice && r.payment.invoice.managementFeeTTC && !(r.payment.invoice.id && legacy.has(r.payment.invoice.id))
+      ? { ...r, payment: { ...r.payment, invoice: { ...r.payment.invoice, managementFeeTTC: null } } }
+      : r,
+  );
+}
+
 /** TVA des honoraires des factures distinctes rapprochées (montants en base). */
 async function managementFeeVat(
   client: Pick<Prisma.TransactionClient, "invoice">,
@@ -182,6 +213,12 @@ async function managementFeeVat(
   return (invoices ?? []).reduce((sum, i) => sum + toCents(i.managementFeeVAT ?? 0), 0) / 100;
 }
 
+/**
+ * Honoraires de gestion TTC des factures en gestion de tiers rapprochées :
+ * somme sur les factures distinctes. Dans l'écriture de banque, seuls les
+ * comptes rendus confirmés avant la décision « Honoraires à la fin » en
+ * apportent encore (`withLegacyReportFeesOnly`).
+ */
 export function thirdPartyManagementFees(reconciliations: BankJournalTransaction["reconciliations"]): number {
   const fees = new Map<string, number>();
   for (const r of reconciliations) {
@@ -503,31 +540,34 @@ export async function createBankJournalEntryForTransaction(
       : Promise.resolve(null),
   ]);
 
-  const feeAmount = thirdPartyManagementFees(transaction.reconciliations);
   const contraAccount = hasInvoice ? compte411 : categoryContraAccount ?? compte658;
   // Comptes rendus d'agence : le locataire est soldé par l'encaissement de
-  // l'agence (467 / 411) ; le virement solde le 467 (512 net, 622 honoraires).
+  // l'agence (467 / 411) ; le virement solde le 467 du net.
   const agencyIds = isIncome && hasInvoice
     ? await agencyCollectedInvoiceIds(client, societyId, transaction.reconciliations)
     : new Set<string>();
+  // Honoraires jamais passés par le virement (« Honoraires à la fin »), sauf
+  // compte rendu confirmé avant la décision (compatibilité).
+  const reconciliations = await withLegacyReportFeesOnly(client, societyId, transaction.reconciliations, agencyIds);
+  const feeAmount = thirdPartyManagementFees(reconciliations);
 
   let journalLines;
   if (isIncome && (feeAmount > 0 || agencyIds.size > 0)) {
     const grossCents = toCents(amount) + toCents(feeAmount);
-    let agencyCents = agencyCreditCents(transaction.reconciliations, agencyIds, grossCents);
+    let agencyCents = agencyCreditCents(reconciliations, agencyIds, grossCents);
     // Virement à un centime du net attendu (arrondi d'un compte rendu absorbé
     // par le net, décision « Sur le net ») : le 467 est soldé des montants
     // rapprochés + honoraires, et le centime passe en écart d'arrondi (658 au
     // débit s'il manque, 758 au crédit s'il est en trop). Jamais plus d'un
     // centime : au-delà, comportement historique (467 du virement reçu).
-    const roundingCents = agencyRoundingCents(transaction.reconciliations, agencyIds, grossCents);
+    const roundingCents = agencyRoundingCents(reconciliations, agencyIds, grossCents);
     if (roundingCents !== 0) agencyCents = grossCents + roundingCents;
     journalLines = [
       { accountId: compte512.id, debit: amount, credit: 0, label: "Virement agence (net)" },
       ...(feeAmount > 0
         ? await agencyFeeDebitLines(client, societyId, {
             feeTTC: feeAmount,
-            feeVAT: await managementFeeVat(client, societyId, transaction.reconciliations),
+            feeVAT: await managementFeeVat(client, societyId, reconciliations),
             vatRecoverable: await societyRecoversVat(client, societyId),
           })
         : []),
@@ -841,8 +881,8 @@ export type GroupedPayment = {
  *      déjà affectée, ou si la somme ne correspond plus, en centimes entiers) ;
  *   2. chaque règlement réservé par une mise à jour conditionnelle (non
  *      rapproché, jamais un règlement agence), dans l'ordre des identifiants ;
- *   3. une seule écriture de banque (512 net, 622 honoraires de toutes les
- *      factures, 467 ou 411), ou l'écriture déjà liée à la transaction.
+ *   3. une seule écriture de banque (512 net, 467 ou 411, sans honoraires :
+ *      « Honoraires à la fin »), ou l'écriture déjà liée à la transaction.
  * Un règlement qui a sa propre écriture d'encaissement (saisi à la main) :
  * BankEntryConflictError, rien n'est enregistré. Chaque rapprochement porte
  * GROUPED_RECONCILIATION_NOTE.

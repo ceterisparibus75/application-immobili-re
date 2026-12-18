@@ -357,7 +357,7 @@ export async function getTenantAccountStatement(
       touchedTx.set(adj.bankTransaction.id, { ...adj.bankTransaction, amount: Number(adj.bankTransaction.amount) });
     }
   }
-  const shares = await loadBankTransactionShares([...touchedTx.values()]);
+  const shares = await loadBankTransactionShares([...touchedTx.values()], societyId);
 
   type TxAgg = {
     id: string;

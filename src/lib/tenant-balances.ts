@@ -78,7 +78,7 @@ export async function computeTenantBalances(societyId: string, tenantIds: string
   return (await computeTenantBalanceContext(societyId, tenantIds)).balances;
 }
 
-type BalanceClient = Pick<typeof prisma, "invoice" | "tenantBalanceAdjustment" | "bankReconciliation" | "bankTransaction">;
+type BalanceClient = Pick<typeof prisma, "invoice" | "tenantBalanceAdjustment" | "bankReconciliation" | "bankTransaction" | "journalEntry">;
 
 /**
  * Détail du calcul de `computeTenantBalances`, réutilisé pour mesurer l'effet
@@ -215,7 +215,7 @@ export async function computeTenantBalanceContext(
 
   // Part de chaque virement revenant au locataire (anomalie A02) : jamais le
   // montant total quand le virement est réparti entre plusieurs locataires.
-  const shares = await loadBankTransactionShares([...txById.values()], client);
+  const shares = await loadBankTransactionShares([...txById.values()], societyId, client);
 
   // Composantes du solde de chaque locataire, dans l'ordre du calcul : le même
   // calcul (`tenantBalanceFromComponents`) sert au solde et à l'effet d'une
@@ -376,7 +376,7 @@ export async function computeInvoicePreviousBalance(
   }
 
   // Seule la part du virement affectée à ce locataire est déduite (anomalie A02).
-  const shares = await loadBankTransactionShares([...bankFlowByTx.values()]);
+  const shares = await loadBankTransactionShares([...bankFlowByTx.values()], societyId);
   for (const flow of bankFlowByTx.values()) {
     if (flow.amount > 0) {
       const share = shares.get(flow.id);

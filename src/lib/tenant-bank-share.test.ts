@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import {
   computeBankTransactionShares,
+  reportTransactionIdsOf,
   tenantShareOfTransaction,
   unallocatedAmount,
 } from "@/lib/tenant-bank-share";
@@ -89,5 +90,51 @@ describe("part d'un virement par locataire (A02)", () => {
         : [{ paymentId: "pb", amount: 400, transaction: { id: "v", amount: 1000, reference: "VIR" } }]) as never);
 
     expect(await computeInvoicePreviousBalance("s", "B")).toBe(0);
+  });
+});
+
+describe("centime d'arrondi d'un virement d'agence (comptes rendus)", () => {
+  it("un centime en trop sur un virement de comptes rendus n'est pas un trop-perçu du locataire", () => {
+    const report = computeBankTransactionShares(
+      [{ id: "v", amount: 856.01 }],
+      [{ transactionId: "v", amount: 856, tenantId: "A" }],
+      [],
+      new Set(["v"]),
+    ).get("v")!;
+    expect(unallocatedAmount(report)).toBe(0);
+    expect(tenantShareOfTransaction(report, "A")).toBe(856);
+  });
+
+  it("hors comptes rendus, ou au-delà d'un centime : le reste revient au seul bénéficiaire", () => {
+    const other = computeBankTransactionShares(
+      [{ id: "v", amount: 856.01 }],
+      [{ transactionId: "v", amount: 856, tenantId: "A" }],
+      [],
+    ).get("v")!;
+    expect(tenantShareOfTransaction(other, "A")).toBe(856.01);
+    const big = computeBankTransactionShares(
+      [{ id: "v", amount: 856.02 }],
+      [{ transactionId: "v", amount: 856, tenantId: "A" }],
+      [],
+      new Set(["v"]),
+    ).get("v")!;
+    expect(tenantShareOfTransaction(big, "A")).toBe(856.02);
+  });
+});
+
+describe("virements de comptes rendus seulement (reportTransactionIdsOf)", () => {
+  it("encaissements par l'agence de la société seulement ; un virement mêlé à une autre facture n'en est pas un", async () => {
+    prismaMock.journalEntry.findMany.mockResolvedValue([{ reference: "invoice:cr1:agence" }] as never);
+    const ids = await reportTransactionIdsOf(prismaMock, "society-1", [
+      { transactionId: "v1", invoiceId: "cr1" },
+      { transactionId: "v2", invoiceId: "cr1" },
+      { transactionId: "v2", invoiceId: "fac2" },
+      { transactionId: "v3", invoiceId: null },
+    ]);
+    expect([...ids]).toEqual(["v1"]);
+    expect(prismaMock.journalEntry.findMany).toHaveBeenCalledWith({
+      where: { societyId: "society-1", reference: { in: ["invoice:cr1:agence", "invoice:fac2:agence"] } },
+      select: { reference: true },
+    });
   });
 });

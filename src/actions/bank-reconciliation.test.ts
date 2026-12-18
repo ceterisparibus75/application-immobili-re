@@ -212,20 +212,58 @@ describe("autoReconcile", () => {
     expect(codes).not.toContain("411000");
   });
 
-  it("rapproche avec un match approximatif (montant ±0.01 + date ±3j) — lignes 139-155", async () => {
+  it("passe 2 : montant exact et date à ±3 jours, références différentes", async () => {
     mockAuthSession(UserRole.COMPTABLE);
     prismaMock.bankAccount.findFirst.mockResolvedValue(buildAccount() as never);
     prismaMock.bankTransaction.findMany.mockResolvedValue([
       buildTransaction({ amount: 500, reference: "TX-REF", transactionDate: new Date("2026-03-01") }),
     ] as never);
     prismaMock.payment.findMany.mockResolvedValue([
-      buildPayment({ amount: 500.005, reference: "PAY-REF", paidAt: new Date("2026-03-02") }),
+      buildPayment({ amount: 500, reference: "PAY-REF", paidAt: new Date("2026-03-02") }),
     ] as never);
     prismaMock.$transaction.mockResolvedValue([{}, {}, {}] as never);
 
     const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
     expect(r.success).toBe(true);
     expect(r.data?.matched).toBe(1);
+  });
+
+  it("passe 2 : le règlement exact d'un autre locataire passe avant celui à un centime (aucune tolérance hors compte rendu)", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.bankAccount.findFirst.mockResolvedValue(buildAccount() as never);
+    prismaMock.bankTransaction.findMany.mockResolvedValue([
+      buildTransaction({ amount: 1000, reference: null, transactionDate: new Date("2026-02-05") }),
+    ] as never);
+    prismaMock.payment.findMany.mockResolvedValue([
+      buildPayment({ id: "cpay-locataire-a", amount: 1000.01, reference: null, paidAt: new Date("2026-02-04"), invoiceId: "cinv-a" }),
+      buildPayment({ id: "cpay-locataire-b", amount: 1000, reference: null, paidAt: new Date("2026-02-05"), invoiceId: "cinv-b" }),
+    ] as never);
+    mockAccountsByCode();
+    prismaMock.journalEntry.create.mockResolvedValue({ id: JOURNAL_ID } as never);
+    prismaMock.$transaction.mockImplementation(async (fnOrQueries: ((tx: typeof prismaMock) => Promise<unknown>) | unknown[]) =>
+      Array.isArray(fnOrQueries) ? fnOrQueries : fnOrQueries(prismaMock)
+    );
+
+    const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
+    expect(r.data?.matched).toBe(1);
+    const linked = prismaMock.bankReconciliation.create.mock.calls.map((c) => (c[0] as { data: { paymentId: string } }).data.paymentId);
+    expect(linked).toEqual(["cpay-locataire-b"]);
+  });
+
+  it("un centime d'écart sur une facture de la facturation : aucun rapprochement automatique ni manuel", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.bankAccount.findFirst.mockResolvedValue(buildAccount() as never);
+    prismaMock.bankTransaction.findMany.mockResolvedValue([
+      buildTransaction({ amount: 1055.99, reference: null, transactionDate: new Date("2026-02-05") }),
+    ] as never);
+    prismaMock.payment.findMany.mockResolvedValue([
+      buildPayment({ amount: 1056, reference: null, paidAt: new Date("2026-02-05"), invoice: { id: "cinv-fact", isThirdPartyManaged: true, expectedNetAmount: 1056, managementFeeTTC: 144 } }),
+    ] as never);
+    prismaMock.journalEntry.findMany.mockResolvedValue([] as never); // aucune écriture invoice:<id>:agence
+    prismaMock.$transaction.mockResolvedValue([{}, {}, {}] as never);
+
+    const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
+    expect(r.data?.matched).toBe(0);
   });
 
   it("rapproche avec le montant net pour gestion tiers — lignes 158-169", async () => {
@@ -458,6 +496,17 @@ describe("manualReconcile", () => {
     const r = await manualReconcile(SOCIETY_ID, validInput);
     expect(r.success).toBe(false);
     expect(r.error).toMatch(/montant/i);
+  });
+
+  it("un centime d'écart sur un règlement hors compte rendu : refusé", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.payment.findFirst.mockResolvedValue(buildPayment({ amount: 500.01, invoice: { id: "cinv-fact", isThirdPartyManaged: false, expectedNetAmount: null } }) as never);
+    prismaMock.journalEntry.findMany.mockResolvedValue([] as never);
+
+    const r = await manualReconcile(SOCIETY_ID, validInput);
+    expect(r.success).toBe(false);
+    expect(r.error).toMatch(/montant/i);
+    expect(prismaMock.bankReconciliation.create).not.toHaveBeenCalled();
   });
 
   it("crée le rapprochement et l'audit log", async () => {
@@ -693,6 +742,32 @@ describe("unreconcile", () => {
     expect(deleteEntryOrder).toBeLessThan(prismaMock.payment.deleteMany.mock.invocationCallOrder[0]!);
   });
 
+  it("verrouille la facture juste après la transaction bancaire, avant de relire ses règlements", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    thirdPartyAutoPayment();
+    mockDraftEntryLocks();
+    prismaMock.journalEntry.deleteMany.mockResolvedValue({ count: 1 } as never);
+    const order: string[] = [];
+    prismaMock.$queryRaw.mockImplementation((async (query: unknown) => {
+      const sql = (Array.isArray(query) ? query : ((query as { strings?: string[] })?.strings ?? [])).join("?");
+      if (sql.includes('"BankTransaction"')) order.push("transaction");
+      if (sql.includes('"Invoice"')) order.push("facture");
+      return [];
+    }) as never);
+    prismaMock.payment.findMany.mockImplementation((async () => {
+      order.push("règlements");
+      return [
+        { id: "cpay-reste", amount: 556, collectedByAgency: false },
+        { id: "cpay-agence", amount: 144, collectedByAgency: true },
+      ];
+    }) as never);
+
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+
+    expect(r.success, r.error).toBe(true);
+    expect(order.slice(0, 3)).toEqual(["transaction", "facture", "règlements"]);
+  });
+
   it("écriture d'honoraires de l'agence validée : annulation refusée avec un message clair, rien n'est supprimé", async () => {
     mockAuthSession(UserRole.COMPTABLE);
     thirdPartyAutoPayment();
@@ -703,6 +778,30 @@ describe("unreconcile", () => {
     expect(r.success).toBe(false);
     expect(r.error).toMatch(/^Annulation impossible : l'écriture des honoraires gardés par l'agence/);
     expect(prismaMock.payment.deleteMany).not.toHaveBeenCalled();
+  });
+
+  it("compatibilité « Honoraires à la fin » : honoraires portés par l'écriture de banque d'un autre virement (ancienne règle), annulation refusée", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    thirdPartyAutoPayment();
+    mockDraftEntryLocks();
+    // Part de l'agence sans écriture d'honoraires ; l'écriture de banque d'un
+    // autre virement de la facture porte la 622.
+    prismaMock.journalEntry.count.mockResolvedValue(0 as never);
+    prismaMock.journalEntry.findFirst.mockImplementation((async ({ where }: { where: Record<string, unknown> }) =>
+      where.journalType === "BQUE" && where.lines
+        ? { bankTransaction: { id: "ctx-ancien", transactionDate: new Date("2025-02-05T10:00:00Z") } }
+        : null) as never);
+
+    const r = await unreconcile(SOCIETY_ID, RECONCIL_ID);
+
+    expect(r.success).toBe(false);
+    expect(r.error).toBe(
+      "Annulation impossible : les honoraires de cette facture sont portés par l'écriture du virement du 05/02/2025. Annulez d'abord le rapprochement de ce virement, puis recommencez.",
+    );
+    const legacyWhere = (prismaMock.journalEntry.findFirst.mock.calls.find((c) => (c[0] as { where: Record<string, unknown> }).where.journalType === "BQUE")![0] as { where: { bankTransaction: { id: unknown } } }).where;
+    expect(legacyWhere.bankTransaction.id).toEqual({ not: TX_ID });
+    expect(prismaMock.payment.deleteMany).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.deleteMany).not.toHaveBeenCalled();
   });
 
   it("garde le paiement s'il a sa propre écriture client", async () => {
