@@ -50,7 +50,7 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
-import { BANK_PAYMENT_WHERE, reportPaymentGroupsMatching, sumMatchesAmount } from "@/lib/agency-payment";
+import { BANK_PAYMENT_WHERE, reportPaymentGroupsMatching, sumMatchesAmount, toCents, withinOneCent } from "@/lib/agency-payment";
 import { settleAgencyShare } from "@/lib/agency-settlement";
 
 // Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
@@ -157,7 +157,7 @@ export async function autoReconcile(
       // Passe 2 : match approximatif montant ±0.01€ + date ±3 jours
       const approxMatch = payments.find((p) => {
         if (usedPaymentIds.has(p.id)) return false;
-        const amountMatch = Math.abs(p.amount - tx.amount) <= 0.01;
+        const amountMatch = withinOneCent(p.amount, tx.amount);
         if (!amountMatch) return false;
         const txDate = tx.transactionDate.getTime();
         const pDate = new Date(p.paidAt).getTime();
@@ -181,7 +181,7 @@ export async function autoReconcile(
       const netMatch = payments.find((p) => {
         if (usedPaymentIds.has(p.id)) return false;
         if (!p.invoice?.isThirdPartyManaged || !p.invoice?.expectedNetAmount) return false;
-        return Math.abs(p.invoice.expectedNetAmount - tx.amount) <= 0.01;
+        return withinOneCent(p.invoice.expectedNetAmount, tx.amount);
       });
 
       if (netMatch) {
@@ -331,7 +331,7 @@ export async function manualReconcile(
         error: "Ce règlement correspond à la part retenue par l'agence : aucune somme n'est arrivée en banque, il ne se rapproche pas",
       };
     }
-    if (Math.abs(transaction.amount - payment.amount) > 0.01) {
+    if (!withinOneCent(transaction.amount, payment.amount)) {
       return { success: false, error: "Le montant de la transaction ne correspond pas au paiement sélectionné" };
     }
 
@@ -340,7 +340,7 @@ export async function manualReconcile(
       const locked = await lockBankTransaction(tx, parsed.data.transactionId);
       if (locked.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
       const consumed = await bankTransactionConsumed(tx, parsed.data.transactionId);
-      if (consumed + payment.amount > locked.amount + 0.01) {
+      if (toCents(consumed) + toCents(payment.amount) > toCents(locked.amount) + 1) {
         throw new PaymentConflictError("Cette transaction a déjà été affectée entre-temps : rechargez la page.");
       }
       await tx.bankReconciliation.create({
@@ -358,7 +358,7 @@ export async function manualReconcile(
         tx,
         societyId,
         transaction,
-        { id: payment.id, invoice: payment.invoice }
+        { id: payment.id, amount: payment.amount, invoice: payment.invoice }
       );
       await tx.bankTransaction.update({
         where: { id: parsed.data.transactionId },

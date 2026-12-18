@@ -237,17 +237,27 @@ describe("A574 — titulaire et lot de la période", () => {
     expect(agencyPayments().map((x: any) => x.amount)).toEqual([69.68, 74.32]);
   });
 
-  it("net + honoraires à un centime du TTC (arrondi) : les honoraires absorbent le centime, rien ne reste au compte de l'agence", async () => {
-    report = makeReport({ netTransfer: 1055.99 });
+  it("net + honoraires à un centime du TTC (arrondi) : le net absorbe le centime, honoraires et TVA du relevé inchangés, rien ne reste au compte de l'agence", async () => {
+    // 1 000,00 / 855,99 / 144,00 → net 856,00.
+    report = makeReport({ grossRent: 1000, netTransfer: 855.99 });
     const result = await confirm();
     expect(result.success, result.error).toBe(true);
     const inv: any = db.invoice.create.mock.calls[0][0].data;
-    expect(inv.totalTTC).toBe(1200);
-    expect(inv.managementFeeTTC).toBe(144.01);
-    expect(inv.managementFeeVAT).toBe(24.01);
-    // Virement (net) + honoraires = TTC encaissé par l'agence : le 467 est soldé.
-    expect(Math.round((inv.expectedNetAmount + inv.managementFeeTTC) * 100)).toBe(Math.round(inv.totalTTC * 100));
-    expect(agencyPayments().map((x: any) => x.amount)).toEqual([144.01]);
+    expect(inv.totalTTC).toBe(1000);
+    expect(inv.expectedNetAmount).toBe(856);
+    expect(inv.managementFeeTTC).toBe(144);
+    expect(inv.managementFeeVAT).toBe(24);
+    expect(bankPayments().map((x: any) => x.amount)).toEqual([856]);
+    expect(agencyPayments().map((x: any) => x.amount)).toEqual([144]);
+  });
+
+  it("écart de plus d'un centime : rien n'est ajusté, l'écart reste annoncé", async () => {
+    report = makeReport({ grossRent: 1000, netTransfer: 855.97 });
+    const result = await confirm();
+    expect(result.success, result.error).toBe(true);
+    const inv: any = db.invoice.create.mock.calls[0][0].data;
+    expect(inv.expectedNetAmount).toBe(855.97);
+    expect(inv.managementFeeTTC).toBe(144);
   });
 
   it("titulaire qui revient (A, B puis A) : trois factures, chacune avec sa période exacte", async () => {

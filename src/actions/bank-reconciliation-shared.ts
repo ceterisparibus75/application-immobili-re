@@ -140,6 +140,27 @@ function agencyCreditCents(
   return amounts + toCents(thirdPartyManagementFees(agencyRecs));
 }
 
+/**
+ * Écart d'un centime entre le virement reçu et les règlements rapprochés,
+ * toutes factures encaissées par l'agence (montants rapprochés connus) :
+ * montants rapprochés + honoraires − (virement + honoraires), en centimes ;
+ * 0 si l'écart est nul, dépasse un centime ou si une facture n'est pas
+ * encaissée par l'agence.
+ */
+function agencyRoundingCents(
+  reconciliations: BankJournalTransaction["reconciliations"],
+  agencyIds: Set<string>,
+  grossCents: number,
+): number {
+  if (agencyIds.size === 0 || reconciliations.length === 0) return 0;
+  const allAgency = reconciliations.every((r) => Boolean(r.payment?.invoice?.id && agencyIds.has(r.payment.invoice.id)));
+  if (!allAgency || reconciliations.some((r) => typeof r.amount !== "number")) return 0;
+  const recorded = reconciliations.reduce((sum, r) => sum + toCents(r.amount as number), 0)
+    + toCents(thirdPartyManagementFees(reconciliations));
+  const gap = recorded - grossCents;
+  return Math.abs(gap) === 1 ? gap : 0;
+}
+
 /** TVA des honoraires des factures distinctes rapprochées (montants en base). */
 async function managementFeeVat(
   client: Pick<Prisma.TransactionClient, "invoice">,
@@ -491,7 +512,14 @@ export async function createBankJournalEntryForTransaction(
   let journalLines;
   if (isIncome && (feeAmount > 0 || agencyIds.size > 0)) {
     const grossCents = toCents(amount) + toCents(feeAmount);
-    const agencyCents = agencyCreditCents(transaction.reconciliations, agencyIds, grossCents);
+    let agencyCents = agencyCreditCents(transaction.reconciliations, agencyIds, grossCents);
+    // Virement à un centime du net attendu (arrondi d'un compte rendu absorbé
+    // par le net, décision « Sur le net ») : le 467 est soldé des montants
+    // rapprochés + honoraires, et le centime passe en écart d'arrondi (658 au
+    // débit s'il manque, 758 au crédit s'il est en trop). Jamais plus d'un
+    // centime : au-delà, comportement historique (467 du virement reçu).
+    const roundingCents = agencyRoundingCents(transaction.reconciliations, agencyIds, grossCents);
+    if (roundingCents !== 0) agencyCents = grossCents + roundingCents;
     journalLines = [
       { accountId: compte512.id, debit: amount, credit: 0, label: "Virement agence (net)" },
       ...(feeAmount > 0
@@ -502,12 +530,19 @@ export async function createBankJournalEntryForTransaction(
           })
         : []),
     ];
+    if (roundingCents > 0) {
+      journalLines.push({ accountId: compte658.id, debit: roundingCents / 100, credit: 0, label: "Écart d'arrondi du compte rendu" });
+    } else if (roundingCents < 0) {
+      const compte758 = await upsertAccountingAccount(client, societyId, { code: "758", label: "Produits divers de gestion courante", type: "7" });
+      journalLines.push({ accountId: compte758.id, debit: 0, credit: -roundingCents / 100, label: "Écart d'arrondi du compte rendu" });
+    }
     if (agencyCents > 0) {
       const compte467 = await ensureAgencyAccount(client, societyId);
       journalLines.push({ accountId: compte467.id, debit: 0, credit: agencyCents / 100, label: "Agence de gestion" });
     }
-    if (grossCents - agencyCents > 0) {
-      journalLines.push({ accountId: compte411.id, debit: 0, credit: (grossCents - agencyCents) / 100, label: "Loyer brut TTC" });
+    const tenantCents = grossCents + roundingCents - agencyCents;
+    if (tenantCents > 0) {
+      journalLines.push({ accountId: compte411.id, debit: 0, credit: tenantCents / 100, label: "Loyer brut TTC" });
     }
   } else if (isIncome) {
     journalLines = [
@@ -595,6 +630,8 @@ export async function resolvePaymentReconciliationJournalEntry(
   transaction: Omit<BankJournalTransaction, "reconciliations">,
   payment: {
     id: string;
+    /** Montant rapproché : sert à l'écart d'arrondi d'un centime (compte rendu). */
+    amount?: number;
     invoice: { isThirdPartyManaged: boolean; managementFeeTTC?: number | null } | null;
   }
 ): Promise<string> {
@@ -605,7 +642,7 @@ export async function resolvePaymentReconciliationJournalEntry(
     return createBankJournalEntryForTransaction(
       client,
       societyId,
-      { ...transaction, reconciliations: [{ payment: { invoice: payment.invoice } }] },
+      { ...transaction, reconciliations: [{ amount: payment.amount, payment: { invoice: payment.invoice } }] },
       { linkTransaction: false }
     );
   }
@@ -732,7 +769,7 @@ export async function createReconciliationRecord(
         tx,
         journalContext.societyId,
         journalContext.transaction,
-        { id: paymentId, invoice: journalContext.payment.invoice }
+        { id: paymentId, amount, invoice: journalContext.payment.invoice }
       );
       await tx.bankTransaction.update({
         where: { id: transactionId },

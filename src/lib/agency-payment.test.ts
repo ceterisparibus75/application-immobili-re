@@ -7,6 +7,7 @@ import {
   splitCollectedAmounts,
   sumMatchesAmount,
   toCents,
+  withinOneCent,
 } from "./agency-payment";
 import { thirdPartyManagementFees } from "@/actions/bank-reconciliation-shared";
 
@@ -100,5 +101,14 @@ describe("splitCollectedAmounts — viré au propriétaire et encaissé par l'ag
       { amount: 144, collectedByAgency: true },
       { amount: null },
     ])).toEqual({ total: 1200, owner: 1056, agency: 144 });
+  });
+});
+
+describe("withinOneCent — tolérance d'un centime en centimes entiers", () => {
+  it("un centime d'écart toléré, deux refusés, sans erreur de virgule flottante", () => {
+    expect(withinOneCent(856, 855.99)).toBe(true);
+    expect(withinOneCent(1000.01, 1000)).toBe(true);
+    expect(withinOneCent(1000.02, 1000)).toBe(false);
+    expect(withinOneCent(855.97, 856)).toBe(false);
   });
 });
