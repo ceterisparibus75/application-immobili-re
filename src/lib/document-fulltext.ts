@@ -149,7 +149,7 @@ export function isPdfFileError(error: unknown): boolean {
 }
 
 /** Chemin du worker d'analyse (fichier tracé dans le paquet : next.config.ts). */
-export const PDF_TEXT_WORKER_PATH = path.join(process.cwd(), "src/lib/pdf-text-worker.mjs");
+export const PDF_TEXT_WORKER_PATH = path.join(/* turbopackIgnore: true */ process.cwd(), "src/lib/pdf-text-worker.mjs");
 
 type WorkerReply =
   | { ok: true; text: string }
@@ -169,13 +169,17 @@ export async function readPdfText(
 ): Promise<string> {
   const timeoutMs = options.timeoutMs ?? DOCUMENT_FULLTEXT_PARSE_TIMEOUT_MS;
   const data = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
-  const worker = new Worker(options.workerPath ?? PDF_TEXT_WORKER_PATH, {
+  // Worker créé par Reflect.construct et non par « new Worker(chemin) » : Turbopack analyse
+  // « new Worker(...) », ne sait pas résoudre ce chemin connu seulement à l'exécution et tente
+  // alors d'empaqueter tout le projet (tests et outils compris), ce qui fait échouer le build.
+  // Le fichier du worker est ajouté au paquet par outputFileTracingIncludes (next.config.ts).
+  const worker: Worker = Reflect.construct(Worker, [options.workerPath ?? PDF_TEXT_WORKER_PATH, {
     workerData: { data, maxPages: DOCUMENT_FULLTEXT_MAX_PAGES, maxLength: DOCUMENT_FULLTEXT_MAX_LENGTH },
     transferList: [data],
     resourceLimits: { maxOldGenerationSizeMb: options.maxHeapMb ?? DOCUMENT_FULLTEXT_PARSE_MAX_HEAP_MB },
     stdout: true,
     stderr: true,
-  });
+  }]);
   // Avertissements de pdf.js (polices, canevas) : non affichés.
   worker.stdout.resume();
   worker.stderr.resume();
