@@ -2435,6 +2435,12 @@ model Payment {
   reference    String? // Référence du virement
   notes        String?
   isReconciled Boolean  @default(false)
+  /// Règlement technique « encaissé par l'agence » (compte rendu de gestion
+  /// confirmé) : part du loyer retenue par l'agence (honoraires, ou tout le
+  /// montant si le virement net est nul ou négatif). Solde le compte du
+  /// locataire ; exclu de tout rapprochement bancaire et de toute écriture de
+  /// banque (`src/lib/agency-payment.ts`).
+  collectedByAgency Boolean @default(false)
 
   invoice         Invoice              @relation(fields: [invoiceId], references: [id], onDelete: Cascade)
   reconciliations BankReconciliation[]

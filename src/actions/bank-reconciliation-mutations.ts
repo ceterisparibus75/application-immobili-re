@@ -1,6 +1,6 @@
 "use server";
 
-import { assertEntriesNotLettered, LetteredLineError } from "@/lib/lettering-guards";
+import { assertEntriesNotLettered, LetteredLineError, lockEntryLines } from "@/lib/lettering-guards";
 import { prisma } from "@/lib/prisma";
 import { balancedLines, JournalBalanceError } from "@/lib/journal-balance";
 import { ForbiddenError } from "@/lib/permissions";
@@ -16,7 +16,7 @@ import {
 import { revalidatePath } from "next/cache";
 import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 import type { ActionResult } from "@/actions/society";
-import type { InvoiceStatus } from "@/generated/prisma/client";
+import type { InvoiceStatus, Prisma } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { runAfterResponse } from "@/lib/after-response";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
@@ -26,6 +26,8 @@ import {
   buildBankAccountFallback,
   buildSupplierAccountFallback,
   createBankJournalEntryForTransaction,
+  createGroupedReconciliation,
+  GROUPED_RECONCILIATION_NOTE,
   createReconciliationRecord,
   findLoanComponentMatch,
   findOwnPaymentJournalEntry,
@@ -48,6 +50,8 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
+import { BANK_PAYMENT_WHERE, reportPaymentGroupsMatching, sumMatchesAmount, toCents, withinOneCent } from "@/lib/agency-payment";
+import { settleAgencyShare } from "@/lib/agency-settlement";
 
 // Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
 // une facture en brouillon ou annulée, ni sur un avoir ou une quittance (ce ne
@@ -68,12 +72,18 @@ function nonReconcilableInvoiceError(invoice: {
 // Rapprochement automatique : un conflit d'écriture de banque (écriture de
 // transaction validée + écriture propre du paiement) écarte la paire sans
 // arrêter le lot ; elle reste à traiter à la main.
-async function reconcileOrSkipConflict(run: () => Promise<void>): Promise<boolean> {
+async function reconcileOrSkipConflict(
+  run: () => Promise<void>,
+  options: { skipPaymentConflict?: boolean } = {},
+): Promise<boolean> {
   try {
     await run();
     return true;
   } catch (error) {
     if (error instanceof BankEntryConflictError) return false;
+    // Passe groupée : un conflit relu sous verrou (règlement ou transaction
+    // modifiés entre-temps) écarte le groupe sans interrompre les autres.
+    if (options.skipPaymentConflict && error instanceof PaymentConflictError) return false;
     throw error;
   }
 }
@@ -103,10 +113,11 @@ export async function autoReconcile(
         orderBy: { transactionDate: "asc" },
       }),
       prisma.payment.findMany({
-        where: { isReconciled: false, invoice: { societyId } },
+        // Jamais la part retenue par une agence : aucune somme reçue en banque.
+        where: { isReconciled: false, ...BANK_PAYMENT_WHERE, invoice: { societyId } },
         include: {
           invoice: {
-            select: { isThirdPartyManaged: true, expectedNetAmount: true, managementFeeTTC: true },
+            select: { id: true, leaseId: true, isThirdPartyManaged: true, expectedNetAmount: true, managementFeeTTC: true },
           },
         },
         orderBy: { paidAt: "asc" },
@@ -146,7 +157,7 @@ export async function autoReconcile(
       // Passe 2 : match approximatif montant ±0.01€ + date ±3 jours
       const approxMatch = payments.find((p) => {
         if (usedPaymentIds.has(p.id)) return false;
-        const amountMatch = Math.abs(p.amount - tx.amount) <= 0.01;
+        const amountMatch = withinOneCent(p.amount, tx.amount);
         if (!amountMatch) return false;
         const txDate = tx.transactionDate.getTime();
         const pDate = new Date(p.paidAt).getTime();
@@ -170,7 +181,7 @@ export async function autoReconcile(
       const netMatch = payments.find((p) => {
         if (usedPaymentIds.has(p.id)) return false;
         if (!p.invoice?.isThirdPartyManaged || !p.invoice?.expectedNetAmount) return false;
-        return Math.abs(p.invoice.expectedNetAmount - tx.amount) <= 0.01;
+        return withinOneCent(p.invoice.expectedNetAmount, tx.amount);
       });
 
       if (netMatch) {
@@ -194,6 +205,12 @@ export async function autoReconcile(
         if (usedPaymentIds.has(p.id)) return false;
         return Math.abs(p.amount - tx.amount) < 0.01;
       });
+      // Groupes d'un même compte rendu de même somme (passe 5), cherchés
+      // avant : un virement qui correspond à la fois à un règlement seul et à
+      // un groupe est ambigu, rien n'est rapproché d'office.
+      const remaining = payments.filter((p) => !usedPaymentIds.has(p.id));
+      const matchingGroups = reportPaymentGroupsMatching(remaining, tx.amount);
+      if (sameAmountMatches.length >= 1 && matchingGroups.length >= 1) continue;
       if (sameAmountMatches.length === 1) {
         const uniqueMatch = sameAmountMatches[0];
         if (!(await reconcileOrSkipConflict(() => createReconciliationRecord(tx.id, uniqueMatch.id, uniqueMatch.amount, true, undefined, context.userId, {
@@ -202,6 +219,24 @@ export async function autoReconcile(
           payment: uniqueMatch,
         })))) continue;
         usedPaymentIds.add(uniqueMatch.id);
+        usedTransactionIds.add(tx.id);
+        matched++;
+        continue;
+      }
+
+      // Passe 5 : virement d'une agence pour un compte rendu réparti entre
+      // titulaires (une facture par segment) — les règlements d'un même compte
+      // rendu (même bail, même référence « CRG … ») dont la somme égale le
+      // virement sont rapprochés ensemble, tout ou rien. Un seul groupe
+      // possible, sinon la main est laissée à l'utilisateur. Les règlements
+      // agence sont déjà exclus de la liste.
+      const group = matchingGroups.length === 1 ? matchingGroups[0]! : null;
+      if (group) {
+        if (!(await reconcileOrSkipConflict(
+          () => createGroupedReconciliation(societyId, tx, group, context.userId),
+          { skipPaymentConflict: true },
+        ))) continue;
+        for (const p of group) usedPaymentIds.add(p.id);
         usedTransactionIds.add(tx.id);
         matched++;
       }
@@ -281,6 +316,7 @@ export async function manualReconcile(
       include: {
         invoice: {
           select: {
+            id: true,
             isThirdPartyManaged: true,
             expectedNetAmount: true,
             managementFeeTTC: true,
@@ -289,7 +325,13 @@ export async function manualReconcile(
       },
     });
     if (!payment) return { success: false, error: "Paiement introuvable" };
-    if (Math.abs(transaction.amount - payment.amount) > 0.01) {
+    if (payment.collectedByAgency) {
+      return {
+        success: false,
+        error: "Ce règlement correspond à la part retenue par l'agence : aucune somme n'est arrivée en banque, il ne se rapproche pas",
+      };
+    }
+    if (!withinOneCent(transaction.amount, payment.amount)) {
       return { success: false, error: "Le montant de la transaction ne correspond pas au paiement sélectionné" };
     }
 
@@ -298,7 +340,7 @@ export async function manualReconcile(
       const locked = await lockBankTransaction(tx, parsed.data.transactionId);
       if (locked.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
       const consumed = await bankTransactionConsumed(tx, parsed.data.transactionId);
-      if (consumed + payment.amount > locked.amount + 0.01) {
+      if (toCents(consumed) + toCents(payment.amount) > toCents(locked.amount) + 1) {
         throw new PaymentConflictError("Cette transaction a déjà été affectée entre-temps : rechargez la page.");
       }
       await tx.bankReconciliation.create({
@@ -316,7 +358,7 @@ export async function manualReconcile(
         tx,
         societyId,
         transaction,
-        { id: payment.id, invoice: payment.invoice }
+        { id: payment.id, amount: payment.amount, invoice: payment.invoice }
       );
       await tx.bankTransaction.update({
         where: { id: parsed.data.transactionId },
@@ -368,6 +410,115 @@ export async function manualReconcile(
 }
 
 // ─── Annuler un rapprochement ─────────────────────────────────────────────────
+
+/**
+ * Rapprochement manuel d'un virement avec plusieurs règlements existants dont
+ * la somme égale le virement (virement d'une agence pour un compte rendu
+ * réparti entre titulaires, ou pour plusieurs baux) : tout ou rien, sous les
+ * verrous de `createGroupedReconciliation`. La part gardée par l'agence n'est
+ * jamais acceptée.
+ */
+export async function manualReconcileGroup(
+  societyId: string,
+  input: { transactionId: string; paymentIds: string[] },
+): Promise<ActionResult<{ reconciled: number }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const paymentIds = [...new Set(input.paymentIds ?? [])].filter((id) => typeof id === "string" && id.length > 0);
+    if (paymentIds.length < 2) {
+      return { success: false, error: "Cochez au moins deux règlements, ou rapprochez un règlement seul avec le bouton de sa ligne" };
+    }
+    if (paymentIds.length > 50) return { success: false, error: "Au plus 50 règlements par virement" };
+
+    const transaction = await prisma.bankTransaction.findFirst({
+      where: { id: input.transactionId, isReconciled: false, bankAccount: { societyId } },
+      include: { bankAccount: { select: { id: true, bankName: true, accountName: true } } },
+    });
+    if (!transaction) return { success: false, error: "Transaction introuvable ou déjà rapprochée" };
+    if (transaction.amount <= 0) {
+      return { success: false, error: "Des règlements locataires se rapprochent d'une transaction bancaire créditrice" };
+    }
+    const payments = await prisma.payment.findMany({
+      where: { id: { in: paymentIds }, invoice: { societyId } },
+      include: { invoice: { select: { id: true, isThirdPartyManaged: true, managementFeeTTC: true } } },
+    });
+    if (payments.length !== paymentIds.length) return { success: false, error: "Règlement introuvable" };
+    if (payments.some((p) => p.collectedByAgency)) {
+      return {
+        success: false,
+        error: "La part retenue par l'agence ne se rapproche pas : aucune somme n'est arrivée en banque",
+      };
+    }
+    if (payments.some((p) => p.isReconciled)) return { success: false, error: "Un des règlements est déjà rapproché" };
+    if (!sumMatchesAmount(payments, transaction.amount)) {
+      return { success: false, error: "La somme des règlements cochés ne correspond pas au montant du virement" };
+    }
+
+    await createGroupedReconciliation(societyId, transaction, payments, context.userId);
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "CREATE",
+      entity: "BankReconciliation",
+      entityId: transaction.id,
+      details: { action: "manual_reconcile_group", paymentIds, journalType: "BQUE" },
+    });
+    revalidatePath(`/banque/${transaction.bankAccountId}/rapprochement`);
+    revalidatePath(`/banque/${transaction.bankAccountId}`);
+    revalidatePath("/comptabilite");
+    revalidatePath("/facturation");
+    revalidatePath("/locataires");
+    revalidateSocietyAnalytics(societyId);
+    return { success: true, data: { reconciled: payments.length } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof ClosedFiscalYearError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
+    if (error instanceof BankEntryConflictError) return { success: false, error: error.message };
+    if (error instanceof JournalBalanceError) return { success: false, error: error.message };
+    console.error("[manualReconcileGroup]", error);
+    return { success: false, error: "Erreur lors du rapprochement" };
+  }
+}
+
+/**
+ * Supprime les écritures `payment:<id>` (part gardée par l'agence, honoraires
+ * contre 411) des règlements agence retirés : exercice FOR SHARE, puis
+ * écritures, puis lignes verrouillés ; brouillon non lettré seulement, sinon
+ * refus (PaymentConflictError) et toute l'annulation est abandonnée.
+ */
+async function deleteAgencyShareEntries(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  agencyPaymentIds: string[],
+): Promise<void> {
+  if (agencyPaymentIds.length === 0) return;
+  const entries = (await tx.journalEntry.findMany({
+    where: { societyId, reference: { in: agencyPaymentIds.map((id) => `payment:${id}`) } },
+    select: { id: true },
+  })) ?? [];
+  const ids = entries.map((e) => e.id);
+  if (ids.length === 0) return;
+  try {
+    await lockDraftJournalEntries(tx, societyId, ids, "supprimer");
+    await lockEntryLines(tx, ids);
+    await assertEntriesNotLettered(tx, ids);
+  } catch (error) {
+    if (error instanceof JournalEntryNotEditableError || error instanceof LetteredLineError) {
+      throw new PaymentConflictError(
+        "Annulation impossible : l'écriture des honoraires gardés par l'agence sur cette facture est validée, clôturée ou lettrée. Dévalidez-la ou retirez son lettrage, puis recommencez.",
+      );
+    }
+    throw error;
+  }
+  const deleted = await tx.journalEntry.deleteMany({ where: { id: { in: ids }, societyId, status: "BROUILLON" } });
+  if (deleted.count !== ids.length) {
+    throw new JournalEntryNotEditableError("Impossible d'annuler le rapprochement : l'écriture des honoraires de l'agence a changé entre-temps. Rechargez la page.");
+  }
+}
 
 export async function unreconcile(
   societyId: string,
@@ -454,24 +605,57 @@ export async function unreconcile(
       }
     }
 
+    let groupSize = 1;
     await prisma.$transaction(async (tx) => {
       const locked = await lockBankTransaction(tx, reconciliation.transactionId);
       if ((locked.journalEntryId ?? null) !== (reconciliation.transaction.journalEntryId ?? null)) {
         throw new PaymentConflictError("La transaction a été modifiée entre-temps : rechargez la page.");
       }
-      await tx.bankReconciliation.delete({ where: { id: reconciliationId } });
+      // Rapprochement groupé (un virement, plusieurs règlements) : tout le
+      // groupe est annulé d'un coup — un groupe à moitié défait laissait la
+      // transaction « non rapprochée » avec un rapprochement restant, et le
+      // virement entier attribué au seul locataire restant.
+      const group = reconciliation.notes === GROUPED_RECONCILIATION_NOTE
+        ? await tx.bankReconciliation.findMany({
+            where: { transactionId: reconciliation.transactionId, notes: GROUPED_RECONCILIATION_NOTE },
+            select: { id: true, paymentId: true },
+          })
+        : [];
+      if (group.length > 1) {
+        groupSize = group.length;
+        await tx.bankReconciliation.deleteMany({ where: { id: { in: group.map((g) => g.id) } } });
+        await tx.payment.updateMany({
+          where: { id: { in: group.map((g) => g.paymentId) } },
+          data: { isReconciled: false },
+        });
+      } else {
+        await tx.bankReconciliation.delete({ where: { id: reconciliationId } });
+      }
       if (deleteAutoPayment) {
         await tx.payment.delete({ where: { id: payment.id } });
         const invoice = payment.invoice;
         const remaining = await tx.payment.findMany({
           where: { invoiceId: invoice.id },
-          select: { amount: true },
+          select: { id: true, amount: true, collectedByAgency: true },
         });
-        const paid = remaining.reduce((sum, p) => sum + p.amount, 0);
+        // Part gardée par l'agence exclue : l'objectif d'une facture en gestion
+        // de tiers est le net. Facture qui n'est plus soldée par le net : le
+        // règlement agence créé à ce moment-là est retiré avec elle.
+        const paid = (remaining ?? []).reduce((sum, p) => sum + (p.collectedByAgency ? 0 : p.amount), 0);
         const target =
           (invoice.isThirdPartyManaged && invoice.expectedNetAmount
             ? invoice.expectedNetAmount
             : invoice.totalTTC) - invoiceCreditedAmount(invoice);
+        if (invoice.isThirdPartyManaged && paid < target - 0.01 && (remaining ?? []).some((p) => p.collectedByAgency)) {
+          // Son écriture d'honoraires (`payment:<id>`, saisie manuelle du
+          // reste) part avec lui, dans la même transaction.
+          await deleteAgencyShareEntries(
+            tx,
+            societyId,
+            (remaining ?? []).filter((p) => p.collectedByAgency).map((p) => p.id),
+          );
+          await tx.payment.deleteMany({ where: { invoiceId: invoice.id, collectedByAgency: true } });
+        }
         const status: InvoiceStatus =
           paid >= target - 0.01
             ? "PAYE"
@@ -557,6 +741,7 @@ export async function unreconcile(
         paymentId: payment.id,
         invoiceId: payment.invoice.id,
         paymentDeleted: deleteAutoPayment,
+        groupSize,
       },
     });
 
@@ -1239,6 +1424,8 @@ export async function reconcileWithInvoice(
         },
       });
       await tx.invoice.update({ where: { id: invoiceId }, data: { status } });
+      // Facture en gestion de tiers soldée par le net : part gardée par l'agence.
+      if (status === "PAYE" && fresh.isThirdPartyManaged) await settleAgencyShare(tx, societyId, invoiceId, transaction.transactionDate);
       await tx.bankReconciliation.create({
         data: {
           transactionId,
@@ -1257,7 +1444,7 @@ export async function reconcileWithInvoice(
           societyId,
           {
             ...transaction,
-            reconciliations: [{ payment: { invoice } }],
+            reconciliations: [{ amount: allocAmount, payment: { invoice } }],
           },
           { linkTransaction: false }
         );
@@ -1701,6 +1888,10 @@ export async function reconcileTransactionWithAllocations(
           where: { id: allocation.invoiceId },
           data: { status: newStatus },
         });
+        // Facture en gestion de tiers soldée par le net : part gardée par l'agence.
+        if (newStatus === "PAYE" && invoice.isThirdPartyManaged) {
+          await settleAgencyShare(tx, societyId, allocation.invoiceId, transaction.transactionDate);
+        }
         const freshStatus = (freshInvoices ?? []).find((i) => i.id === allocation.invoiceId)?.status;
         if (becamePaid(freshStatus, newStatus) && !invoicesSettled.includes(allocation.invoiceId)) {
           invoicesSettled.push(allocation.invoiceId);
@@ -1824,7 +2015,7 @@ export async function closeTransactionWithSurplusCredit(
             payment: {
               select: {
                 invoice: {
-                  select: { tenantId: true, leaseId: true, isThirdPartyManaged: true, managementFeeTTC: true },
+                  select: { id: true, tenantId: true, leaseId: true, isThirdPartyManaged: true, managementFeeTTC: true },
                 },
               },
             },

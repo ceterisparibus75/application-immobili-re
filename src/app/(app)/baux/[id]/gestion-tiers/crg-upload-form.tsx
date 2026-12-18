@@ -2,40 +2,17 @@
 
 import { useState } from "react";
 import { useSociety } from "@/providers/society-provider";
-import { uploadAndAnalyzeReport, confirmManagementReport } from "@/actions/management-report";
+import { uploadAndAnalyzeReport } from "@/actions/management-report";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { Badge } from "@/components/ui/badge";
-import { Loader2, Upload, CheckCircle2, AlertTriangle } from "lucide-react";
-import { formatCurrency } from "@/lib/utils";
-import { useRouter } from "next/navigation";
-
-interface AnalysisResult {
-  id: string;
-  report: {
-    id: string;
-    periodStart: string;
-    periodEnd: string;
-    grossRent: number;
-    chargesAmount: number | null;
-    feeAmountHT: number;
-    feeAmountTTC: number;
-    netTransfer: number;
-    aiConfidence: number | null;
-    aiRawResponse: {
-      alerts?: string[];
-      [key: string]: unknown;
-    } | null;
-  };
-}
+import { Loader2, Upload, AlertTriangle } from "lucide-react";
+import { CRGReviewPanel, toCRGReport, type CRGAnalysis } from "./crg-review-panel";
 
 export function CRGUploadForm({ leaseId }: { leaseId: string }) {
   const { activeSociety } = useSociety();
-  const router = useRouter();
   const [file, setFile] = useState<File | null>(null);
   const [isUploading, setIsUploading] = useState(false);
-  const [isConfirming, setIsConfirming] = useState(false);
-  const [analysis, setAnalysis] = useState<AnalysisResult | null>(null);
+  const [analysis, setAnalysis] = useState<CRGAnalysis | null>(null);
   const [error, setError] = useState<string | null>(null);
 
   const societyId = activeSociety?.id;
@@ -94,48 +71,13 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
         throw new Error(result.error || "Erreur lors de l'analyse");
       }
 
-      setAnalysis(result.data as AnalysisResult);
+      setAnalysis({ ...result.data!, report: toCRGReport(result.data!.report) });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Une erreur est survenue");
     } finally {
       setIsUploading(false);
     }
   }
-
-  async function handleConfirm() {
-    if (!analysis || !societyId) return;
-
-    setIsConfirming(true);
-    setError(null);
-
-    try {
-      const result = await confirmManagementReport(societyId, analysis.id);
-
-      if (!result.success) {
-        throw new Error(result.error || "Erreur lors de la confirmation");
-      }
-
-      setAnalysis(null);
-      setFile(null);
-      router.refresh();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Une erreur est survenue");
-    } finally {
-      setIsConfirming(false);
-    }
-  }
-
-  const formatPeriod = (start: string, end: string) => {
-    const fmt = (d: string) =>
-      new Date(d).toLocaleDateString("fr-FR", { month: "long", year: "numeric" });
-    return `${fmt(start)} - ${fmt(end)}`;
-  };
-
-  const confidenceLabel = (score: number) => {
-    if (score >= 0.8) return { text: "Elevee", variant: "success" as const };
-    if (score >= 0.5) return { text: "Moyenne", variant: "warning" as const };
-    return { text: "Faible", variant: "destructive" as const };
-  };
 
   return (
     <div className="space-y-4">
@@ -158,7 +100,7 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
                 disabled={isUploading}
               />
               <p className="mt-1 text-xs text-muted-foreground">
-                Formats acceptes : PDF, JPG, PNG
+                Formats acceptés : PDF, JPG, PNG
               </p>
             </div>
             <Button type="submit" disabled={!file || isUploading || !societyId}>
@@ -178,9 +120,8 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
         </CardContent>
       </Card>
 
-      {/* Error */}
       {error && (
-        <div className="rounded-md border border-danger-border bg-danger-soft p-4">
+        <div role="alert" className="rounded-md border border-danger-border bg-danger-soft p-4">
           <div className="flex items-center gap-3">
             <AlertTriangle className="h-5 w-5 text-danger" />
             <p className="text-sm text-danger">{error}</p>
@@ -188,103 +129,16 @@ export function CRGUploadForm({ leaseId }: { leaseId: string }) {
         </div>
       )}
 
-      {/* AI Analysis Result */}
       {analysis && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2 text-base">
-              <CheckCircle2 className="h-4 w-4 text-success" />
-              Resultat de l&apos;analyse
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {/* Period */}
-            <div>
-              <p className="text-sm text-muted-foreground">Période</p>
-              <p className="text-sm font-medium">
-                {formatPeriod(analysis.report.periodStart, analysis.report.periodEnd)}
-              </p>
-            </div>
-
-            {/* Financial details */}
-            <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-              <div>
-                <p className="text-xs text-muted-foreground">Loyer brut</p>
-                <p className="text-sm font-medium">{formatCurrency(analysis.report.grossRent)}</p>
-              </div>
-              {analysis.report.chargesAmount != null && (
-                <div>
-                  <p className="text-xs text-muted-foreground">Charges</p>
-                  <p className="text-sm font-medium">
-                    {formatCurrency(analysis.report.chargesAmount)}
-                  </p>
-                </div>
-              )}
-              <div>
-                <p className="text-xs text-muted-foreground">Honoraires TTC</p>
-                <p className="text-sm font-medium">
-                  {formatCurrency(analysis.report.feeAmountTTC)}
-                </p>
-              </div>
-              <div>
-                <p className="text-xs text-muted-foreground">Virement net</p>
-                <p className="text-lg font-bold text-success">
-                  {formatCurrency(analysis.report.netTransfer)}
-                </p>
-              </div>
-            </div>
-
-            {/* Confidence score */}
-            {analysis.report.aiConfidence != null && (
-              <div className="space-y-1">
-                <div className="flex items-center justify-between">
-                  <p className="text-xs text-muted-foreground">Confiance IA</p>
-                  <Badge variant={confidenceLabel(analysis.report.aiConfidence).variant}>
-                    {confidenceLabel(analysis.report.aiConfidence).text} (
-                    {Math.round(analysis.report.aiConfidence * 100)}%)
-                  </Badge>
-                </div>
-                <div className="h-2 w-full rounded-full bg-muted">
-                  <div
-                    className="h-2 rounded-full bg-primary transition-all"
-                    style={{ width: `${Math.round(analysis.report.aiConfidence * 100)}%` }}
-                  />
-                </div>
-              </div>
-            )}
-
-            {/* Alerts */}
-            {analysis.report.aiRawResponse?.alerts &&
-              (analysis.report.aiRawResponse.alerts as string[]).length > 0 && (
-                <div className="rounded-md border border-danger-border bg-danger-soft p-3">
-                  <p className="text-xs font-medium text-danger mb-1">
-                    Alertes detectees
-                  </p>
-                  <ul className="list-disc list-inside space-y-0.5">
-                    {(analysis.report.aiRawResponse.alerts as string[]).map(
-                      (alert: string, i: number) => (
-                        <li key={i} className="text-xs text-danger">
-                          {alert}
-                        </li>
-                      )
-                    )}
-                  </ul>
-                </div>
-              )}
-
-            {/* Confirm button */}
-            <Button onClick={handleConfirm} disabled={isConfirming} className="w-full sm:w-auto">
-              {isConfirming ? (
-                <>
-                  <Loader2 className="mr-2 h-4 w-4 animate-spin" />
-                  Confirmation en cours...
-                </>
-              ) : (
-                "Confirmer et créer les écritures"
-              )}
-            </Button>
-          </CardContent>
-        </Card>
+        <CRGReviewPanel
+          key={analysis.id}
+          analysis={analysis}
+          onClose={() => setAnalysis(null)}
+          onConfirmed={() => {
+            setAnalysis(null);
+            setFile(null);
+          }}
+        />
       )}
     </div>
   );

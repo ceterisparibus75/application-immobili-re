@@ -50,7 +50,7 @@ export async function GET() {
         status: true,
         issueDate: true,
         dueDate: true,
-        payments: { select: { id: true, amount: true, paidAt: true } },
+        payments: { select: { id: true, amount: true, paidAt: true, collectedByAgency: true } },
       },
       orderBy: { issueDate: "desc" },
       take: 40,

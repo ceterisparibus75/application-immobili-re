@@ -16,6 +16,7 @@ import { env } from "@/lib/env";
 import { getNextReceiptNumber } from "@/actions/invoice-shared";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { loadReceiptPayments, receiptPaidAt } from "@/lib/receipt-payments";
+import { AGENCY_QUITTANCE_REFUSAL } from "@/lib/agency-payment";
 
 /**
  * Génère automatiquement une quittance depuis un appel de loyer payé,
@@ -52,6 +53,11 @@ export async function generateAndSendQuittance(
     // Une quittance atteste un paiement : jamais sur un appel de loyer non soldé.
     if (paidInvoice.status !== "PAYE" || paidInvoice.payments.length === 0) {
       return { success: false, error: "La quittance ne peut être émise que pour un loyer entièrement payé" };
+    }
+    // Loyer encaissé par l'agence de gestion : la quittance relève de l'agence,
+    // mandataire du bailleur (règle : src/lib/agency-payment.ts).
+    if (paidInvoice.payments.some((p) => p.collectedByAgency)) {
+      return { success: false, error: AGENCY_QUITTANCE_REFUSAL };
     }
 
     const existingQuittance = await prisma.invoice.findFirst({

@@ -32,6 +32,43 @@ function makeResponse(text: string) {
   };
 }
 
+describe("analyzeManagementReport — montants (relecture R17)", () => {
+  it("le modèle de réponse du prompt donne des montants numériques nus, sans guillemets", async () => {
+    mockMessagesCreate.mockResolvedValue(makeResponse("{}"));
+    await analyzeManagementReport(PDF_BUFFER, "application/pdf", LEASE_CONTEXT);
+    const prompt = mockMessagesCreate.mock.calls.at(-1)![0].messages[0].content[1].text as string;
+    for (const field of ["grossRent", "feeAmountHT", "feeAmountTTC", "netTransfer"]) {
+      expect(prompt).toMatch(new RegExp(`"${field}": \\d+\\.\\d{2},`));
+    }
+    expect(prompt).not.toContain("nombre ou null");
+  });
+
+  it("l'exemple du prompt est manifestement fictif, charges comprises, et cohérent (brut + charges − honoraires TTC = net)", async () => {
+    mockMessagesCreate.mockResolvedValue(makeResponse("{}"));
+    await analyzeManagementReport(PDF_BUFFER, "application/pdf", LEASE_CONTEXT);
+    const prompt = mockMessagesCreate.mock.calls.at(-1)![0].messages[0].content[1].text as string;
+    const value = (field: string) => Number(new RegExp(`"${field}": (-?\\d+\\.\\d{2}),`).exec(prompt)?.[1]);
+    // Aucune valeur réaliste qu'une lecture pourrait recopier telle quelle.
+    for (const realistic of ["1200.00", "1056.00", "144.00", "120.00"]) expect(prompt).not.toContain(realistic);
+    expect(value("grossRent")).toBe(1234.56);
+    expect(value("chargesAmount")).toBeGreaterThan(0);
+    expect(Math.round((value("grossRent") + value("chargesAmount") - value("feeAmountTTC")) * 100) / 100).toBe(value("netTransfer"));
+    expect(prompt).toContain("fictives");
+  });
+
+  it("accepte une chaîne numérique (« 1 056,00 », « 1056.00 ») et rejette le reste", async () => {
+    mockMessagesCreate.mockResolvedValue(
+      makeResponse(JSON.stringify({
+        periodStart: "2025-01-01", periodEnd: "2025-01-31",
+        grossRent: "1 200,00", chargesAmount: "nombre ou null", feeAmountHT: "120.00",
+        feeAmountTTC: 144, netTransfer: "1\u202f056,00 €", confidence: 0.8,
+      }))
+    );
+    const r = await analyzeManagementReport(PDF_BUFFER, "application/pdf", LEASE_CONTEXT);
+    expect(r).toMatchObject({ grossRent: 1200, chargesAmount: null, feeAmountHT: 120, feeAmountTTC: 144, netTransfer: 1056 });
+  });
+});
+
 // ── analyzeManagementReport ────────────────────────────────────
 
 describe("analyzeManagementReport", () => {

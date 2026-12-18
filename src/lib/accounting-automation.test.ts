@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import {
   classifyInvoiceLine,
+  agencyFeeDebitLines,
+  createAgencyCollectionJournalEntry,
+  createAgencyShareJournalEntry,
   createCustomerInvoiceJournalEntry,
   createCustomerPaymentJournalEntry,
   ensureNatureAccount,
@@ -9,6 +12,7 @@ import {
   type InvoiceLineNature,
   rentNatureForLease,
 } from "./accounting-automation";
+import { NoOpenFiscalYearError } from "./accounting-period";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const INVOICE_ID = "clh3x2z4k0001qh8g7z1y2v3t";
@@ -135,6 +139,25 @@ describe("accounting automation", () => {
         }),
       })
     );
+  });
+
+  it("aucune écriture de banque pour la part retenue par une agence (aucune somme reçue en banque)", async () => {
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.payment.findFirst.mockResolvedValue({
+      id: PAYMENT_ID,
+      collectedByAgency: true,
+      amount: 144,
+      paidAt: new Date("2026-01-05"),
+      method: "Encaissé par l'agence",
+      reference: "CRG janvier 2026 - janvier 2026",
+      invoice: {
+        invoiceNumber: "FAC-2026-0001",
+        tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+      },
+    } as never);
+    const result = await createCustomerPaymentJournalEntry(prismaMock as never, SOCIETY_ID, PAYMENT_ID);
+    expect(result).toBeNull();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
   });
 
   it("contre-passe le rejet SEPA au débit locataire et au crédit banque", async () => {
@@ -474,5 +497,199 @@ describe("création des comptes de repli : classe du numéro (décision du 17/12
     const created = prismaMock.accountingAccount.upsert.mock.calls.map((call) => (call[0] as { create: { code: string; type: string } }).create);
     expect(created).toHaveLength(natures.length);
     for (const account of created) expect(account.type, account.code).toBe(account.code.trim()[0]);
+  });
+});
+
+describe("écriture « encaissement par l'agence » d'une facture de compte rendu", () => {
+  const setupAgency = (existing467: { id: string; code: string; label: string } | null) => {
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      invoiceNumber: "FAC-2026-0042",
+      totalTTC: 1200,
+      tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+    } as never);
+    prismaMock.accountingAccount.findFirst.mockImplementation((async ({ where }: { where: { code: { startsWith: string } } }) => {
+      const prefix = where.code.startsWith;
+      if (prefix === "411") return { id: "acc-411", code: "411000", label: "Locataires" };
+      if (prefix === "4671") return existing467;
+      if (prefix === "622") return { id: "acc-622", code: "622000", label: "Honoraires" };
+      return null;
+    }) as never);
+    prismaMock.accountingAccount.upsert.mockImplementation((async ({ create }: { create: { code: string; label: string } }) => ({
+      id: `acc-${create.code}`,
+      code: create.code,
+      label: create.label,
+    })) as never);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: "fy-2026", isClosed: false } as never);
+    prismaMock.fiscalYear.count.mockResolvedValue(1 as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-agence" } as never);
+  };
+  const createdLines = () =>
+    ((prismaMock.journalEntry.create.mock.calls[0]![0] as { data: { lines: { create: Array<{ accountId: string; debit: number; credit: number }> } } }).data.lines.create)
+      .map((l) => [l.accountId, l.debit, l.credit]);
+
+  it("net positif : 467 agence au débit, 411 locataire au crédit du TTC ; compte 467100 créé s'il n'existe aucun 4671", async () => {
+    setupAgency(null);
+    const id = await createAgencyCollectionJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID, {
+      entryDate: new Date("2026-02-05"),
+      netTransfer: 1056,
+      feeAmountTTC: 144,
+    });
+    expect(id).toBe("entry-agence");
+    expect(createdLines()).toEqual([
+      ["acc-467100", 1200, 0],
+      ["acc-411", 0, 1200],
+    ]);
+    const data = (prismaMock.journalEntry.create.mock.calls[0]![0] as { data: Record<string, unknown> }).data;
+    expect(data).toMatchObject({ journalType: "OD", reference: `invoice:${INVOICE_ID}:agence`, fiscalYearId: "fy-2026", piece: "FAC-2026-0042" });
+    expect(prismaMock.accountingAccount.upsert).toHaveBeenCalledWith(
+      expect.objectContaining({ create: expect.objectContaining({ code: "467100", label: "Agence de gestion (mandataire)" }) }),
+    );
+  });
+
+  it("net nul ou négatif : les honoraires passent aussi (622 au débit, 467 au crédit) ; le premier compte 4671 de la société est repris", async () => {
+    setupAgency({ id: "acc-467150", code: "467150", label: "Agence Foncia" });
+    await createAgencyCollectionJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID, {
+      entryDate: new Date("2026-02-05"),
+      netTransfer: -50,
+      feeAmountTTC: 144,
+    });
+    expect(createdLines()).toEqual([
+      ["acc-467150", 1200, 0],
+      ["acc-411", 0, 1200],
+      ["acc-622", 144, 0],
+      ["acc-467150", 0, 144],
+    ]);
+    expect(prismaMock.accountingAccount.upsert).not.toHaveBeenCalled();
+  });
+
+  it("idempotente, et refusée sans exercice ouvert à la date", async () => {
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "deja-la" } as never);
+    expect(await createAgencyCollectionJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID, {
+      entryDate: new Date("2026-02-05"), netTransfer: 1056, feeAmountTTC: 144,
+    })).toBe("deja-la");
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+
+    setupAgency(null);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue(null as never);
+    await expect(createAgencyCollectionJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID, {
+      entryDate: new Date("2026-02-05"), netTransfer: 1056, feeAmountTTC: 144,
+    })).rejects.toThrow(NoOpenFiscalYearError);
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
+  it("société assujettie à la TVA, net négatif : 622 au HT et 44566 pour la TVA des honoraires", async () => {
+    setupAgency({ id: "acc-467150", code: "467150", label: "Agence Foncia" });
+    prismaMock.invoice.findFirst.mockResolvedValue({
+      invoiceNumber: "FAC-2026-0042",
+      totalTTC: 1200,
+      managementFeeVAT: 24,
+      tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+    } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ vatRegime: "TVA" } as never);
+    await createAgencyCollectionJournalEntry(prismaMock as never, SOCIETY_ID, INVOICE_ID, {
+      entryDate: new Date("2026-02-05"),
+      netTransfer: -50,
+      feeAmountTTC: 144,
+    });
+    expect(createdLines()).toEqual([
+      ["acc-467150", 1200, 0],
+      ["acc-411", 0, 1200],
+      ["acc-622", 120, 0],
+      ["acc-445660", 24, 0],
+      ["acc-467150", 0, 144],
+    ]);
+  });
+});
+
+describe("lignes des honoraires de l'agence selon le régime de TVA", () => {
+  const setup = () => {
+    prismaMock.accountingAccount.findFirst.mockImplementation((async ({ where }: { where: { code: { startsWith: string } } }) =>
+      where.code.startsWith === "44566" ? { id: "acc-445662", code: "445662", label: "TVA déductible" } : null) as never);
+    prismaMock.accountingAccount.upsert.mockImplementation((async ({ create }: { create: { code: string; label: string } }) => ({
+      id: `acc-${create.code}`, code: create.code, label: create.label,
+    })) as never);
+  };
+  const pairs = (lines: Array<{ accountId: string; debit: number }>) => lines.map((l) => [l.accountId, l.debit]);
+
+  it("TVA récupérable : 622 au HT, TVA sur le premier 44566 du plan", async () => {
+    setup();
+    expect(pairs(await agencyFeeDebitLines(prismaMock as never, SOCIETY_ID, { feeTTC: 144, feeVAT: 24, vatRecoverable: true })))
+      .toEqual([["acc-622", 120], ["acc-445662", 24]]);
+  });
+
+  it("franchise en base ou TVA non récupérable : 622 au TTC, aucun 44566", async () => {
+    setup();
+    expect(pairs(await agencyFeeDebitLines(prismaMock as never, SOCIETY_ID, { feeTTC: 144, feeVAT: 24, vatRecoverable: false })))
+      .toEqual([["acc-622", 144]]);
+  });
+
+  it("aucune ligne sans honoraires", async () => {
+    setup();
+    expect(await agencyFeeDebitLines(prismaMock as never, SOCIETY_ID, { feeTTC: 0, feeVAT: 0, vatRecoverable: true })).toEqual([]);
+  });
+});
+
+describe("écriture de la part gardée par l'agence d'un règlement saisi à la main", () => {
+  const AGENCY_PAYMENT_ID = "clh3x2z4k0009qh8g7z1y2v3t";
+  const setup = (vatRegime: string) => {
+    prismaMock.journalEntry.findFirst.mockResolvedValue(null);
+    prismaMock.payment.findFirst.mockResolvedValue({
+      amount: 144,
+      paidAt: new Date("2026-03-05"),
+      invoice: {
+        invoiceNumber: "FAC-2026-0042",
+        managementFeeTTC: 144,
+        managementFeeVAT: 24,
+        tenant: { entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "Dupont", companyName: null },
+      },
+    } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ vatRegime } as never);
+    prismaMock.accountingAccount.findFirst.mockImplementation((async ({ where }: { where: { code: { startsWith: string } } }) =>
+      where.code.startsWith === "411" ? { id: "acc-411", code: "411000", label: "Locataires" } : null) as never);
+    prismaMock.accountingAccount.upsert.mockImplementation((async ({ create }: { create: { code: string; label: string } }) => ({
+      id: `acc-${create.code}`, code: create.code, label: create.label,
+    })) as never);
+    prismaMock.fiscalYear.findFirst.mockResolvedValue({ id: "fy-2026", isClosed: false } as never);
+    prismaMock.fiscalYear.count.mockResolvedValue(1 as never);
+    prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
+    prismaMock.journalEntry.create.mockResolvedValue({ id: "entry-part" } as never);
+  };
+  const data = () => (prismaMock.journalEntry.create.mock.calls[0]![0] as { data: { entryDate: Date; reference: string; journalType: string; lines: { create: Array<{ accountId: string; debit: number; credit: number }> } } }).data;
+
+  it("622 (et 44566 si la TVA est récupérable) au débit, 411 au crédit, à la date du règlement", async () => {
+    setup("TVA");
+    expect(await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID)).toBe("entry-part");
+    expect(data()).toMatchObject({ journalType: "OD", reference: `payment:${AGENCY_PAYMENT_ID}`, entryDate: new Date("2026-03-05") });
+    expect(data().lines.create.map((l) => [l.accountId, l.debit, l.credit])).toEqual([
+      ["acc-622", 120, 0],
+      ["acc-445660", 24, 0],
+      ["acc-411", 0, 144],
+    ]);
+  });
+
+  it("honoraires déjà passés par l'écriture de banque d'un virement rapproché avec la facture : aucune écriture de plus", async () => {
+    setup("TVA");
+    prismaMock.journalEntry.findFirst
+      .mockResolvedValueOnce(null) // pas d'écriture payment:<id>
+      .mockResolvedValueOnce({ id: "bque-partiel" } as never); // écriture de banque portant le 622
+    expect(await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID)).toBeNull();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+    const where = (prismaMock.journalEntry.findFirst.mock.calls[1]![0] as { where: Record<string, unknown> }).where;
+    expect(where).toMatchObject({ societyId: SOCIETY_ID, lines: { some: { account: { code: { startsWith: "622" } } } } });
+  });
+
+  it("franchise : 622 au TTC ; idempotente", async () => {
+    setup("FRANCHISE");
+    await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID);
+    expect(data().lines.create.map((l) => [l.accountId, l.debit, l.credit])).toEqual([
+      ["acc-622", 144, 0],
+      ["acc-411", 0, 144],
+    ]);
+    prismaMock.journalEntry.create.mockClear();
+    prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "deja-la" } as never);
+    expect(await createAgencyShareJournalEntry(prismaMock as never, SOCIETY_ID, AGENCY_PAYMENT_ID)).toBe("deja-la");
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
   });
 });

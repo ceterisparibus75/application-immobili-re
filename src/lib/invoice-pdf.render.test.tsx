@@ -116,3 +116,49 @@ describe("InvoicePdf rendu end-to-end", () => {
     expect(buffer.subarray(0, 5).toString("utf-8")).toBe("%PDF-");
   }, 20_000);
 });
+
+/** Textes de l'arbre rendu par InvoicePdf (sans passer par le moteur PDF). */
+function renderedTexts(node: unknown): string[] {
+  if (node == null || typeof node === "boolean") return [];
+  if (typeof node === "string" || typeof node === "number") return [String(node)];
+  if (Array.isArray(node)) return node.flatMap(renderedTexts);
+  const element = node as { props?: { children?: unknown } };
+  if (!element.props) return [];
+  const children = element.props.children;
+  const own = Array.isArray(children) && children.every((c) => typeof c === "string" || typeof c === "number")
+    ? [children.join("")]
+    : [];
+  return [...own, ...renderedTexts(children)];
+}
+
+describe("date de l'opération d'une facture émise après sa période", () => {
+  it("période écoulée d'au moins un jour avant l'émission : oui ; période en cours ou à venir : non", async () => {
+    const { operationPeriodBeforeIssue } = await import("./invoice-pdf");
+    expect(operationPeriodBeforeIssue("2025-01-31T00:00:00.000Z", "2026-12-18T10:00:00.000Z")).toBe(true);
+    expect(operationPeriodBeforeIssue("2026-05-31T00:00:00.000Z", "2026-04-26T00:00:00.000Z")).toBe(false);
+    expect(operationPeriodBeforeIssue("2026-05-31T00:00:00.000Z", "2026-05-31T12:00:00.000Z")).toBe(false);
+    expect(operationPeriodBeforeIssue("pas une date", "2026-05-31T12:00:00.000Z")).toBe(false);
+  });
+
+  it("compte rendu de janvier 2025 facturé le 18/12/2026 : la période est imprimée comme date de l'opération", async () => {
+    const late = renderedTexts(InvoicePdf({ data: invoicePdfData({
+      issueDate: "2026-12-18T10:00:00.000Z",
+      dueDate: "2026-12-18T10:00:00.000Z",
+      periodStart: "2025-01-01T00:00:00.000Z",
+      periodEnd: "2025-01-31T00:00:00.000Z",
+    }) }));
+    expect(late).toContain("Date de l'opération : période du 01/01/2025 au 31/01/2025.");
+    const usual = renderedTexts(InvoicePdf({ data: invoicePdfData() }));
+    expect(usual).toContain("Période du 01/05/2026 au 31/05/2026.");
+    expect(usual.some((t) => t.startsWith("Date de l'opération"))).toBe(false);
+  });
+
+  it("le PDF d'une facture tardive se génère", async () => {
+    const buffer = await renderToBuffer(InvoicePdf({ data: invoicePdfData({
+      issueDate: "2026-12-18T10:00:00.000Z",
+      periodStart: "2025-01-01T00:00:00.000Z",
+      periodEnd: "2025-01-31T00:00:00.000Z",
+    }) }) as ReactElement<DocumentProps>);
+    expect(buffer.subarray(0, 5).toString("utf-8")).toBe("%PDF-");
+  });
+});

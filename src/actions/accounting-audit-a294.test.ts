@@ -588,7 +588,11 @@ describe("Relecture du chantier (R3, R4/A313, R5, A314)", () => {
     const tx = {
       $queryRaw: vi.fn().mockResolvedValue([{ isClosed: false }]),
       fiscalYear: prismaMock.fiscalYear,
-      accountingAccount: { upsert: vi.fn().mockImplementation(async (a: { create: { code: string } }) => ({ id: "acc-" + a.create.code })) },
+      // Compte locataire cherché dans le plan avant d'être créé (premier 411, sinon 411000).
+      accountingAccount: {
+        findFirst: vi.fn().mockResolvedValue(null),
+        upsert: vi.fn().mockImplementation(async (a: { create: { code: string } }) => ({ id: "acc-" + a.create.code })),
+      },
       bankTransaction: {
         findFirst: vi.fn().mockResolvedValue({ id: "t", amount: -50, isReconciled: false, journalEntryId: null }),
         update: vi.fn().mockResolvedValue({}),

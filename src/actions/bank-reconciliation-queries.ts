@@ -1,5 +1,6 @@
 "use server";
 
+import { BANK_PAYMENT_WHERE } from "@/lib/agency-payment";
 import { prisma } from "@/lib/prisma";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
@@ -98,6 +99,8 @@ export async function getUnreconciledPayments(societyId: string) {
   return prisma.payment.findMany({
     where: {
       isReconciled: false,
+      // Part retenue par une agence : aucune somme reçue en banque (agency-payment.ts).
+      ...BANK_PAYMENT_WHERE,
       invoice: { societyId },
     },
     select: {
@@ -298,6 +301,7 @@ export async function getBankReconciliationSuggestions(
     prisma.payment.findMany({
       where: {
         isReconciled: false,
+        ...BANK_PAYMENT_WHERE,
         invoice: { societyId },
       },
       select: {

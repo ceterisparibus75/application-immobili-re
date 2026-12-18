@@ -1,22 +1,14 @@
 import { getLeaseById } from "@/actions/lease";
 import { getManagementReports } from "@/actions/management-report";
-import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import {
-  Table,
-  TableBody,
-  TableCell,
-  TableHead,
-  TableHeader,
-  TableRow,
-} from "@/components/ui/table";
 import { ArrowLeft, FileText } from "lucide-react";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import { headers } from "next/headers";
-import { formatCurrency, formatDate } from "@/lib/utils";
 import { CRGUploadForm } from "./crg-upload-form";
+import { CRGHistory, type CRGHistoryRow } from "./crg-history";
+import { historyMissingFields } from "@/lib/management-report-completeness";
 import type { TenantEntityType } from "@/generated/prisma/client";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
@@ -57,12 +49,39 @@ export default async function GestionTiersPage({
           periodStart: string | Date;
           periodEnd: string | Date;
           grossRent: number;
+          chargesAmount: number | null;
+          feeAmountHT: number;
           feeAmountTTC: number;
           netTransfer: number;
+          aiAnalyzed: boolean;
+          aiConfidence: number | null;
+          aiRawResponse: unknown;
           isReconciled: boolean;
           createdAt: string | Date;
         }>)
       : [];
+  const iso = (d: string | Date) => new Date(d).toISOString();
+  // Champs non lus calculés ici, pour les seuls comptes rendus non rapprochés :
+  // l'historique affiche « Non lu », jamais la valeur de remplacement.
+  const rows: CRGHistoryRow[] = reports.map((r) => ({
+    id: r.id,
+    isReconciled: r.isReconciled,
+    createdAt: iso(r.createdAt),
+    missingFields: historyMissingFields(r),
+    report: {
+      id: r.id,
+      periodStart: iso(r.periodStart),
+      periodEnd: iso(r.periodEnd),
+      grossRent: r.grossRent,
+      chargesAmount: r.chargesAmount,
+      feeAmountHT: r.feeAmountHT,
+      feeAmountTTC: r.feeAmountTTC,
+      netTransfer: r.netTransfer,
+      aiAnalyzed: r.aiAnalyzed,
+      aiConfidence: r.aiConfidence,
+      aiRawResponse: (r.aiRawResponse ?? null) as CRGHistoryRow["report"]["aiRawResponse"],
+    },
+  }));
 
   const displayName = tenantName(lease.tenant);
 
@@ -97,56 +116,7 @@ export default async function GestionTiersPage({
           </CardTitle>
         </CardHeader>
         <CardContent>
-          {reports.length === 0 ? (
-            <p className="text-sm text-muted-foreground">
-              Aucun compte rendu de gestion pour ce bail.
-            </p>
-          ) : (
-            <Table>
-              <TableHeader>
-                <TableRow>
-                  <TableHead>Période</TableHead>
-                  <TableHead className="text-right">Loyer brut</TableHead>
-                  <TableHead className="text-right">Honoraires</TableHead>
-                  <TableHead className="text-right">Virement net</TableHead>
-                  <TableHead>Statut</TableHead>
-                  <TableHead>Date</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {reports.map((report) => {
-                  const periodStart = new Date(report.periodStart);
-                  const periodEnd = new Date(report.periodEnd);
-                  const periodLabel = `${periodStart.toLocaleDateString("fr-FR", { month: "short", year: "2-digit" })} - ${periodEnd.toLocaleDateString("fr-FR", { month: "short", year: "2-digit" })}`;
-
-                  return (
-                    <TableRow key={report.id}>
-                      <TableCell className="font-medium">{periodLabel}</TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(report.grossRent)}
-                      </TableCell>
-                      <TableCell className="text-right">
-                        {formatCurrency(report.feeAmountTTC)}
-                      </TableCell>
-                      <TableCell className="text-right font-medium">
-                        {formatCurrency(report.netTransfer)}
-                      </TableCell>
-                      <TableCell>
-                        {report.isReconciled ? (
-                          <Badge variant="success">Rapproche</Badge>
-                        ) : (
-                          <Badge variant="outline">En attente</Badge>
-                        )}
-                      </TableCell>
-                      <TableCell className="text-muted-foreground">
-                        {formatDate(report.createdAt)}
-                      </TableCell>
-                    </TableRow>
-                  );
-                })}
-              </TableBody>
-            </Table>
-          )}
+          <CRGHistory rows={rows} />
         </CardContent>
       </Card>
     </div>
