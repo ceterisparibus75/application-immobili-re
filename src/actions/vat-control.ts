@@ -21,6 +21,7 @@ import {
   findOverlappingVatLiquidation,
   VAT_LIQUIDATION_REFERENCE_PREFIX,
 } from "@/lib/vat-liquidation-periods";
+import { storedAccountType } from "@/lib/accounting-collective";
 
 export type VatAccountRow = {
   accountId: string;
@@ -97,7 +98,8 @@ async function ensureVatAccount(
       societyId,
       code,
       label,
-      type: "4",
+      // Classe = premier chiffre du numéro (décision du 17/12/2026).
+      type: storedAccountType(code, "4").type,
       isActive: true,
     },
     select: { id: true },
@@ -285,8 +287,11 @@ export async function liquidateVatPeriod(
     const entry = await prisma.$transaction(async (tx) => {
       // Verrou de la société : deux liquidations simultanées de la même société
       // se sérialisent ; le contrôle de chevauchement ci-dessous voit toujours
-      // la liquidation que l'autre vient de créer (A39).
-      await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR UPDATE`;
+      // la liquidation que l'autre vient de créer (A39). FOR NO KEY UPDATE et
+      // non FOR UPDATE (règle du dépôt, relecture A560) : se sérialise avec
+      // lui-même, mais laisse passer le FOR KEY SHARE des clés étrangères ;
+      // FOR UPDATE interbloquait avec une écriture créée sous verrou d'exercice.
+      await tx.$queryRaw`SELECT "id" FROM "Society" WHERE "id" = ${societyId} FOR NO KEY UPDATE`;
 
       const duplicate = await tx.journalEntry.findFirst({
         where: { societyId, reference },

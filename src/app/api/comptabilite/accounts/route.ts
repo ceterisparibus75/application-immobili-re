@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { z } from "zod";
+import { storedAccountType } from "@/lib/accounting-collective";
 
 export async function GET() {
   const context = await requireActiveSocietyRouteContext();
@@ -44,8 +45,13 @@ export async function POST(req: NextRequest) {
     );
   }
 
+  // Classe = premier chiffre du numéro (audit A561), quelle que soit la classe envoyée.
   const account = await prisma.accountingAccount.create({
-    data: { societyId: context.societyId, ...parsed.data },
+    data: {
+      societyId: context.societyId,
+      ...parsed.data,
+      type: storedAccountType(parsed.data.code, parsed.data.type).type,
+    },
   });
 
   return NextResponse.json(account, { status: 201 });

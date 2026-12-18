@@ -200,7 +200,7 @@ describe("A140 — deux reclassements simultanés (audit Codex du 15/12/2026)", 
     prismaMock.$queryRaw.mockImplementation((async (...args: unknown[]) => {
       await tick();
       const sql = (args[0] as readonly string[]).join("?");
-      if (!sql.includes("FOR UPDATE")) return [];
+      if (!/FOR (NO KEY )?UPDATE/.test(sql)) return [];
       const key = String(args[1]);
       while (locks.has(key)) await locks.get(key);
       let release!: () => void;

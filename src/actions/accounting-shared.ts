@@ -2,9 +2,16 @@
 
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
-import { isZeroAmount, linesBalanceInCents } from "@/lib/money-cents";
+import { isZeroAmount, linesBalanceInCents, toCents } from "@/lib/money-cents";
 import { fiscalYearDateRange, formatAccountingDate } from "@/lib/accounting-dates";
 import { findNonCompliantEntries } from "@/lib/entry-integrity";
+import { storedAccountType } from "@/lib/accounting-collective";
+import {
+  buildOpeningPlan,
+  isSpecialClassAccount,
+  listAccountsWithoutOpeningRule,
+  type OpeningAccountBalance,
+} from "@/lib/accounting-opening";
 import type { CloseFinalizationStatus } from "@/lib/fiscal-year-close-finalize";
 import {
   findUnbalancedLetteringGroups,
@@ -77,7 +84,17 @@ export type GrandLivreRow = {
 };
 
 export type FiscalYearCloseCheck = {
-  key: "drafts" | "outOfYear" | "balance" | "entries" | "reviews" | "lettering" | "letteringBalance" | "depreciation";
+  key:
+    | "drafts"
+    | "outOfYear"
+    | "balance"
+    | "entries"
+    | "reviews"
+    | "lettering"
+    | "letteringBalance"
+    | "depreciation"
+    | "openingRule"
+    | "specialAccounts";
   label: string;
   status: "PASS" | "BLOCKING" | "WARNING";
   detail: string;
@@ -154,7 +171,8 @@ export async function ensureAccountingAccount(
   return prisma.accountingAccount.upsert({
     where: { societyId_code: { societyId, code } },
     update: { isActive: true },
-    create: { societyId, code, label, type, isActive: true },
+    // Classe = premier chiffre du numéro (décision du 17/12/2026).
+    create: { societyId, code, label, type: storedAccountType(code, type).type, isActive: true },
     select: { id: true },
   });
 }
@@ -197,10 +215,12 @@ export async function buildFiscalYearCloseChecklist(
   // Écritures hors exercice (A3) : l'ensemble lu par la numérotation et le FEC
   // (`fiscalYearId`) doit coïncider avec les dates de l'exercice.
   const yearRange = fiscalYearDateRange(fy);
-  const [datedOutside, attachedElsewhere] = await Promise.all([
-    db.journalEntry.count({ where: { societyId, fiscalYearId, NOT: { entryDate: yearRange } } }),
-    db.journalEntry.count({ where: { societyId, entryDate: yearRange, fiscalYearId: { not: fiscalYearId } } }),
-  ]);
+  // Requêtes successives : `db` peut être le client d'une transaction
+  // interactive (une seule connexion), jamais de Promise.all (relecture R17).
+  const datedOutside = await db.journalEntry.count({ where: { societyId, fiscalYearId, NOT: { entryDate: yearRange } } });
+  const attachedElsewhere = await db.journalEntry.count({
+    where: { societyId, entryDate: yearRange, fiscalYearId: { not: fiscalYearId } },
+  });
   const outOfYearEntryCount = (datedOutside ?? 0) + (attachedElsewhere ?? 0);
 
   const lines = await db.journalEntryLine.findMany({
@@ -330,6 +350,49 @@ export async function buildFiscalYearCloseChecklist(
     },
   }) ?? 0;
 
+  // Comptes que la génération des à-nouveaux refusera (relecture A560) :
+  // même lecture (lignes datées dans l'exercice) et même règle
+  // (`buildOpeningPlan`) que `generateOpeningEntries`, pour les traiter AVANT
+  // la clôture — après, un auxiliaire ne se solde plus dans l'exercice.
+  // Avertissement seulement : la clôture reste possible.
+  // Soldes agrégés par la base (groupBy, relecture R15), puis fiches des
+  // seuls comptes non soldés.
+  const reportSums = (await db.journalEntryLine.groupBy({
+    by: ["accountId"],
+    where: { account: { societyId }, journalEntry: { entryDate: yearRange } },
+    _sum: { debit: true, credit: true },
+  })) ?? [];
+  const nonZeroSums = reportSums
+    .map((row) => ({ accountId: row.accountId, balanceCents: toCents(row._sum.debit ?? 0) - toCents(row._sum.credit ?? 0) }))
+    .filter((row) => row.balanceCents !== 0);
+  const reportAccounts = nonZeroSums.length > 0
+    ? (await db.accountingAccount.findMany({
+        where: { societyId, id: { in: nonZeroSums.map((row) => row.accountId) } },
+        select: { id: true, code: true, label: true, type: true, accountType: true, collectiveAccountCode: true },
+      })) ?? []
+    : [];
+  const accountById = new Map(reportAccounts.map((account) => [account.id, account]));
+  const reportBalances: OpeningAccountBalance[] = [];
+  for (const row of nonZeroSums) {
+    const account = accountById.get(row.accountId);
+    if (!account) continue;
+    reportBalances.push({
+      accountId: account.id,
+      code: account.code,
+      label: account.label,
+      type: account.type,
+      accountType: account.accountType ?? null,
+      collectiveAccountCode: account.collectiveAccountCode ?? null,
+      balanceCents: row.balanceCents,
+    });
+  }
+  const withoutRule = buildOpeningPlan(reportBalances).withoutRule;
+  // Classes 8 et 9 non soldées : clôture BLOQUÉE (décision du 17/12/2026,
+  // « Avertir avant clôture ») ; les autres (auxiliaires sans collectif) :
+  // avertissement.
+  const specialAccounts = withoutRule.filter((account) => isSpecialClassAccount(account.code));
+  const withoutOpeningRule = withoutRule.filter((account) => !isSpecialClassAccount(account.code));
+
   const checks: FiscalYearCloseCheck[] = [
     {
       key: "drafts",
@@ -411,6 +474,26 @@ export async function buildFiscalYearCloseChecklist(
           : `${unpostedDepreciations} amortissement(s) à poster via Immobilisations`,
     },
   ];
+
+  checks.push({
+    key: "openingRule",
+    label: "Comptes reportables aux à-nouveaux",
+    status: withoutOpeningRule.length === 0 ? "PASS" : "WARNING",
+    detail: withoutOpeningRule.length === 0
+      ? "Chaque compte non soldé a une règle de report aux à-nouveaux"
+      : `${withoutOpeningRule.length} compte(s) non soldé(s) sans règle de report : ${listAccountsWithoutOpeningRule(withoutOpeningRule)}. ` +
+        "Les à-nouveaux de l'exercice suivant seront refusés tant qu'ils ne sont pas rattachés à un compte collectif (Comptabilité › Plan comptable › « Compte collectif »)",
+  });
+
+  checks.push({
+    key: "specialAccounts",
+    label: "Comptes de classe 8 et 9 soldés",
+    status: specialAccounts.length === 0 ? "PASS" : "BLOCKING",
+    detail: specialAccounts.length === 0
+      ? "Aucun compte de classe 8 ou 9 non soldé"
+      : `${specialAccounts.length} compte(s) de classe 8 ou 9 non soldé(s) : ${listAccountsWithoutOpeningRule(specialAccounts)}. ` +
+        "Ces comptes spéciaux ne sont pas repris aux à-nouveaux : soldez-les avant la clôture par une écriture de l'exercice (contre-passation de l'écriture qui les a mouvementés, ou écriture entre le compte d'engagement et sa contrepartie, par exemple 801000 et 809000), en accord avec votre expert-comptable",
+  });
 
   const blockingChecks = checks.filter((check) => check.status === "BLOCKING");
 

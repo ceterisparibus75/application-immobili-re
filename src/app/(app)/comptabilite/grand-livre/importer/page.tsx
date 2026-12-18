@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useRef } from "react";
+import { useEffect, useState, useTransition, useRef } from "react";
 import { useSociety } from "@/providers/society-provider";
 import { bulkImportJournalEntries } from "@/actions/accounting";
 import type {
@@ -35,6 +35,24 @@ import {
 import Link from "next/link";
 import { toast } from "sonner";
 import { ACCOUNTING_JOURNAL_LABELS, isAccountingJournalType } from "@/lib/accounting-journals";
+import { collectiveAccountOptions, isAuxiliaryAccountCode, suggestCollectiveAccount } from "@/lib/accounting-collective";
+import { CollectiveAccountSelect } from "../../_components/collective-account-select";
+
+/** Comptes auxiliaires des écritures absents du plan (code → libellé). */
+function missingAuxiliaryAccounts(
+  entries: ParsedEntry[],
+  planCodes: ReadonlySet<string>
+): Map<string, string> {
+  const result = new Map<string, string>();
+  for (const entry of entries) {
+    for (const line of entry.lines) {
+      const code = line.accountCode.trim();
+      if (!code || planCodes.has(code) || !isAuxiliaryAccountCode(code) || result.has(code)) continue;
+      result.set(code, line.accountLabel || code);
+    }
+  }
+  return result;
+}
 
 function getJournalLabel(journalType: string): string {
   return isAccountingJournalType(journalType) ? ACCOUNTING_JOURNAL_LABELS[journalType] : journalType;
@@ -58,6 +76,18 @@ export default function ImportGrandLivrePage() {
     skippedDetails: SkippedImportJournalEntry[];
   } | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  // Compte collectif des comptes auxiliaires créés par l'import (décision du
+  // 16/12/2026, audit A390) : proposé (411 locataires, 401 fournisseurs),
+  // modifiable, transmis à l'import.
+  const [planAccounts, setPlanAccounts] = useState<Array<{ code: string; label: string }>>([]);
+  const [collectives, setCollectives] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    fetch("/api/comptabilite/accounts")
+      .then((r) => r.json())
+      .then((data) => setPlanAccounts(Array.isArray(data) ? data : []))
+      .catch(() => setPlanAccounts([]));
+  }, []);
 
   function parseFile(file: File) {
     const ext = file.name.toLowerCase();
@@ -88,6 +118,16 @@ export default function ImportGrandLivrePage() {
         }
         setEntries(data.entries);
         setSource(data.source);
+        const planCodes = new Set(planAccounts.map((a) => a.code.trim()));
+        const knownCodes = [...planCodes];
+        setCollectives(
+          Object.fromEntries(
+            [...missingAuxiliaryAccounts(data.entries, planCodes)].map(([code, label]) => [
+              code,
+              suggestCollectiveAccount(code, label, knownCodes) ?? "",
+            ])
+          )
+        );
         const allIdx = new Set<number>(
           data.entries.map((_: ParsedEntry, i: number) => i)
         );
@@ -164,6 +204,7 @@ export default function ImportGrandLivrePage() {
       const res = await bulkImportJournalEntries(activeSociety.id, toImport, {
         allowUnbalancedEntries: source === "grand_livre",
         createMissingAccounts: source === "grand_livre",
+        collectiveAccounts: source === "grand_livre" ? collectives : undefined,
       });
       if (res.success && res.data) {
         setResult(res.data);
@@ -173,6 +214,20 @@ export default function ImportGrandLivrePage() {
       }
     });
   }
+
+  const auxiliaryToCreate =
+    source === "grand_livre"
+      ? [
+          ...missingAuxiliaryAccounts(
+            entries.filter((_, i) => selected.has(i)),
+            new Set(planAccounts.map((a) => a.code.trim()))
+          ),
+        ]
+      : [];
+  const collectiveOptions = collectiveAccountOptions([
+    ...planAccounts,
+    ...entries.flatMap((e) => e.lines.map((l) => ({ code: l.accountCode, label: l.accountLabel }))),
+  ]);
 
   const balancedCount = entries.filter((e) => e.isBalanced).length;
   const unbalancedCount = entries.length - balancedCount;
@@ -340,6 +395,46 @@ export default function ImportGrandLivrePage() {
             >
               Nouvel import
             </Button>
+          </CardContent>
+        </Card>
+      )}
+
+      {auxiliaryToCreate.length > 0 && !result && (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Comptes auxiliaires à rattacher</CardTitle>
+            <p className="text-sm text-muted-foreground">
+              Ces comptes seront créés par l&apos;import. Leur compte collectif leur donne leur classe dans le bilan
+              de gestion ; la proposition reste modifiable, et un compte « Non rattaché » pourra l&apos;être plus tard
+              depuis le plan comptable.
+            </p>
+          </CardHeader>
+          <CardContent className="p-0">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead className="w-32">Compte</TableHead>
+                  <TableHead>Libellé</TableHead>
+                  <TableHead className="w-64">Compte collectif</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {auxiliaryToCreate.map(([code, label]) => (
+                  <TableRow key={code}>
+                    <TableCell className="font-mono text-sm">{code}</TableCell>
+                    <TableCell className="text-sm">{label}</TableCell>
+                    <TableCell>
+                      <CollectiveAccountSelect
+                        ariaLabel={`Compte collectif de ${code}`}
+                        value={collectives[code] ?? ""}
+                        options={collectiveOptions}
+                        onChange={(value) => setCollectives((prev) => ({ ...prev, [code]: value }))}
+                      />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
           </CardContent>
         </Card>
       )}

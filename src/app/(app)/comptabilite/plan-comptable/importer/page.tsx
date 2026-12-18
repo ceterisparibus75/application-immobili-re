@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition, useRef } from "react";
+import { useEffect, useState, useTransition, useRef } from "react";
 import { useSociety } from "@/providers/society-provider";
 import { bulkImportAccounts } from "@/actions/accounting";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -11,12 +11,15 @@ import { Checkbox } from "@/components/ui/checkbox";
 import { Upload, FileSpreadsheet, FileText, Loader2, CheckCircle2, AlertTriangle, ArrowLeft, Download } from "lucide-react";
 import Link from "next/link";
 import { toast } from "sonner";
+import { collectiveAccountOptions, isAuxiliaryAccountCode, suggestCollectiveAccount } from "@/lib/accounting-collective";
+import { CollectiveAccountSelect } from "../../_components/collective-account-select";
 
-type ParsedAccount = { code: string; label: string; type: string };
+type ParsedAccount = { code: string; label: string; type: string; fileType?: string | null };
 
 const CLASS_LABELS: Record<string, string> = {
   "1": "Capitaux", "2": "Immobilisations", "3": "Stocks",
   "4": "Tiers", "5": "Financiers", "6": "Charges", "7": "Produits",
+  AUX: "Auxiliaires (classe du compte collectif)",
 };
 
 const CLASS_COLORS: Record<string, string> = {
@@ -36,7 +39,18 @@ export default function ImporterPlanComptablePage() {
   const [parseSource, setParseSource] = useState<"excel" | "pdf-ai" | null>(null);
   const [accounts, setAccounts] = useState<ParsedAccount[]>([]);
   const [selected, setSelected] = useState<Set<string>>(new Set());
-  const [importResult, setImportResult] = useState<{ imported: number; skipped: number } | null>(null);
+  const [importResult, setImportResult] = useState<{ imported: number; skipped: number; warnings?: string[] } | null>(null);
+  // Compte collectif proposé puis choisi pour chaque compte auxiliaire
+  // (décision du 16/12/2026, audit A390).
+  const [planAccounts, setPlanAccounts] = useState<Array<{ code: string; label: string }>>([]);
+  const [collectives, setCollectives] = useState<Record<string, string>>({});
+
+  useEffect(() => {
+    fetch("/api/comptabilite/accounts")
+      .then((r) => r.json())
+      .then((data) => setPlanAccounts(Array.isArray(data) ? data : []))
+      .catch(() => setPlanAccounts([]));
+  }, []);
 
   async function handleFile(file: File) {
     const ext = file.name.toLowerCase();
@@ -63,6 +77,14 @@ export default function ImporterPlanComptablePage() {
       }
 
       setAccounts(data.accounts);
+      const knownCodes = [...planAccounts.map((a) => a.code), ...data.accounts.map((a: ParsedAccount) => a.code)];
+      setCollectives(
+        Object.fromEntries(
+          (data.accounts as ParsedAccount[])
+            .filter((a) => isAuxiliaryAccountCode(a.code))
+            .map((a) => [a.code, suggestCollectiveAccount(a.code, a.label, knownCodes) ?? ""])
+        )
+      );
       setParseSource(data.source);
       // Select all by default
       setSelected(new Set(data.accounts.map((a: ParsedAccount) => a.code)));
@@ -89,7 +111,12 @@ export default function ImporterPlanComptablePage() {
 
   function handleImport() {
     if (!activeSociety?.id) return;
-    const toImport = accounts.filter(a => selected.has(a.code));
+    const toImport = accounts
+      .filter(a => selected.has(a.code))
+      // Classe lue dans le fichier transmise telle quelle : l'import la remplace
+      // par celle du numéro et liste les corrections (relecture A560).
+      .map(({ fileType, ...a }) => ({ ...a, type: fileType ?? a.type }))
+      .map(a => (isAuxiliaryAccountCode(a.code) ? { ...a, collectiveAccountCode: collectives[a.code] || null } : a));
     if (!toImport.length) { toast.error("Sélectionnez au moins un compte"); return; }
 
     startTransition(async () => {
@@ -102,6 +129,11 @@ export default function ImporterPlanComptablePage() {
       }
     });
   }
+
+  const options = collectiveAccountOptions([...planAccounts, ...accounts]);
+  const auxiliaryWithoutCollective = accounts.filter(
+    (a) => selected.has(a.code) && isAuxiliaryAccountCode(a.code) && !collectives[a.code]
+  ).length;
 
   const byClass = accounts.reduce<Record<string, ParsedAccount[]>>((acc, a) => {
     if (!acc[a.type]) acc[a.type] = [];
@@ -184,6 +216,13 @@ export default function ImporterPlanComptablePage() {
                 {importResult.skipped > 0 && (
                   <div className="text-sm text-muted-foreground">{importResult.skipped} compte(s) ignoré(s) — déjà présents dans le plan comptable</div>
                 )}
+                {importResult.warnings && importResult.warnings.length > 0 && (
+                  <ul className="mt-2 text-sm text-warning list-disc pl-5">
+                    {importResult.warnings.map((warning) => (
+                      <li key={warning}>{warning}</li>
+                    ))}
+                  </ul>
+                )}
               </div>
             </div>
             <Button asChild>
@@ -212,6 +251,15 @@ export default function ImporterPlanComptablePage() {
             </div>
           </CardHeader>
 
+          {auxiliaryWithoutCollective > 0 && (
+            <div className="mx-4 mb-3 flex items-start gap-2 p-3 bg-warning-soft border border-warning-border rounded-lg text-xs text-warning">
+              <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
+              <span>
+                {auxiliaryWithoutCollective} compte(s) auxiliaire(s) sans compte collectif : le bilan de gestion les présentera selon le sens de leur solde. Vous pourrez les rattacher plus tard depuis le plan comptable.
+              </span>
+            </div>
+          )}
+
           {parseSource === "pdf-ai" && (
             <div className="mx-4 mb-3 flex items-start gap-2 p-3 bg-warning-soft border border-warning-border rounded-lg text-xs text-warning">
               <AlertTriangle className="h-4 w-4 flex-shrink-0 mt-0.5" />
@@ -233,12 +281,13 @@ export default function ImporterPlanComptablePage() {
                     <TableHead className="w-28">N° Compte</TableHead>
                     <TableHead>Libellé</TableHead>
                     <TableHead className="w-36">Classe</TableHead>
+                    <TableHead className="w-60">Compte collectif</TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
                   {Object.entries(byClass).sort((a, b) => a[0].localeCompare(b[0])).flatMap(([cl, clAccounts]) => [
                     <TableRow key={`class-${cl}`} className="bg-muted/40 hover:bg-muted/40">
-                      <TableCell colSpan={4} className="py-1.5">
+                      <TableCell colSpan={5} className="py-1.5">
                         <span className={`inline-flex items-center px-2 py-0.5 rounded text-xs font-semibold ${CLASS_COLORS[cl] ?? "bg-muted text-foreground"}`}>
                           Classe {cl} — {CLASS_LABELS[cl] ?? "Autres"}
                         </span>
@@ -259,6 +308,16 @@ export default function ImporterPlanComptablePage() {
                           <Badge variant="outline" className={`text-xs ${CLASS_COLORS[a.type] ?? ""}`}>
                             {a.type} — {CLASS_LABELS[a.type] ?? "?"}
                           </Badge>
+                        </TableCell>
+                        <TableCell>
+                          {isAuxiliaryAccountCode(a.code) && (
+                            <CollectiveAccountSelect
+                              ariaLabel={`Compte collectif de ${a.code}`}
+                              value={collectives[a.code] ?? ""}
+                              options={options}
+                              onChange={(value) => setCollectives((prev) => ({ ...prev, [a.code]: value }))}
+                            />
+                          )}
                         </TableCell>
                       </TableRow>
                     )),
