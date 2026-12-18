@@ -120,6 +120,10 @@ export function withManualFields(aiRawResponse: unknown, fields: readonly string
 export type ConfirmationSource = CompletenessSource & {
   periodStart: Date;
   periodEnd: Date;
+  grossRent: number;
+  feeAmountHT: number;
+  feeAmountTTC: number;
+  chargesAmount: number | null;
   netTransfer: number;
 };
 
@@ -133,6 +137,16 @@ export function managementReportBlockingReason(report: ConfirmationSource): stri
     return `Complétez le compte rendu avant de le confirmer : ${missing
       .map((f) => MANAGEMENT_REPORT_FIELD_LABELS[f])
       .join(", ")}.`;
+  }
+  // A600 : même domaine que la correction manuelle. Le virement net,
+  // contrairement aux montants facturés, peut être négatif.
+  for (const field of ["grossRent", "feeAmountHT", "feeAmountTTC", "chargesAmount"] as const) {
+    const value = report[field];
+    if (field === "chargesAmount" && value == null) continue;
+    if (!Number.isFinite(value) || value == null || value < 0) {
+      const label = field === "chargesAmount" ? "Charges" : MANAGEMENT_REPORT_FIELD_LABELS[field];
+      return `${label} : saisissez un montant positif ou nul avant de confirmer.`;
+    }
   }
   if (new Date(report.periodEnd).getTime() < new Date(report.periodStart).getTime()) {
     return "La fin de période précède son début : corrigez les dates du compte rendu.";

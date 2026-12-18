@@ -549,3 +549,12 @@ describe("A576 — suppression concurrente d'une confirmation", () => {
     expect(db.managementReport.delete).not.toHaveBeenCalled();
   });
 });
+
+it("A600 — refuse un loyer négatif même si le virement est positif", async () => {
+  report!.grossRent = -1200;
+  const result = await confirm();
+  expect(result.success).toBe(false);
+  expect(result.error).toMatch(/Loyer brut/);
+  expect(db.invoice.create).not.toHaveBeenCalled();
+  expect(db.payment.create).not.toHaveBeenCalled();
+});
