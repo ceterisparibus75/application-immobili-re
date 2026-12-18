@@ -574,12 +574,11 @@ export async function sendMail(
     if (error) {
       console.error("[sendMail] Resend error:", error);
       const errorMessage = (error as { message?: string }).message ?? String(error);
-      // Sans l'option : comportement inchangé (échec). Fusion avec A362 : une réponse perdue
-      // sans clé stable ni option reste un échec certain (« autres envois inchangés » : les
-      // rapports comptent un envoi incertain comme remis) ; seule une reprise d'envoi
-      // incertain (`retryProofId`) signale l'incertitude ici. Une exception sans réponse reste
-      // signalée incertaine (bloc `catch`, relecture R13).
-      const flag = errorUncertain && options?.retryProofId ? { uncertain: true } : {};
+      // Sans l'option : comportement inchangé (échec, sans `uncertain`, 5xx compris). Fusion
+      // avec A362 : une réponse perdue sans clé stable ni option reste un échec certain
+      // (« autres envois inchangés » : les rapports comptent un envoi incertain comme remis).
+      // La reprise d'envoi incertain (`retryProofId`) passe toujours l'option et sort plus haut.
+      // Une exception sans réponse reste signalée incertaine (bloc `catch`, relecture R13).
       if (options?.idempotencyKey && proofId && errorStatus == null) {
         // Réponse perdue sur un envoi à clé stable (A362) : la messagerie a peut-être accepté
         // le courriel. Preuve laissée en SENDING.
@@ -587,12 +586,12 @@ export async function sendMail(
       }
       if (proofId) {
         const updateError = await updateProofSafely(() => markEmailDeliveryProofFailed(proofId!, errorMessage));
-        return { success: false, error: errorMessage, proofId, proofError: updateError, ...flag };
+        return { success: false, error: errorMessage, proofId, proofError: updateError };
       }
       const failedProof = proofInput
         ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "FAILED", errorMessage })
         : {};
-      return { success: false, error: errorMessage, ...failedProof, ...flag };
+      return { success: false, error: errorMessage, ...failedProof };
     }
 
     // Réponse sans identifiant de message : l'acceptation n'est pas établie. Avec l'option,

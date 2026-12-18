@@ -326,6 +326,13 @@ describe("anonymizeTenant", () => {
     const auditReads = prismaMock.$queryRaw.mock.calls.filter((call) => (call[0] as unknown as string[]).join("?").includes('"AuditLog"'));
     expect(auditReads.length).toBeGreaterThan(0);
     expect(auditReads.every((call) => call.slice(1)[0] === "soc-1")).toBe(true);
+    // Verrou de la fiche locataire : la ligne du locataire, dans sa société.
+    const tenantLocks = prismaMock.$queryRaw.mock.calls.filter((call) =>
+      (call[0] as unknown as string[]).join("?").includes('FROM "Tenant"'),
+    );
+    expect(tenantLocks).toHaveLength(1);
+    expect((tenantLocks[0][0] as unknown as string[]).join("?")).toContain("FOR NO KEY UPDATE");
+    expect(tenantLocks[0].slice(1)).toEqual(["t-1", "soc-1"]);
     const targets = journalTargets();
     expect(targets).toEqual(
       expect.arrayContaining([
