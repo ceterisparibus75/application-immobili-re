@@ -91,3 +91,32 @@ describe("part d'un virement par locataire (A02)", () => {
     expect(await computeInvoicePreviousBalance("s", "B")).toBe(0);
   });
 });
+
+describe("centime d'arrondi d'un virement d'agence (comptes rendus)", () => {
+  it("un centime en trop sur un virement de comptes rendus n'est pas un trop-perçu du locataire", () => {
+    const report = computeBankTransactionShares(
+      [{ id: "v", amount: 856.01 }],
+      [{ transactionId: "v", amount: 856, tenantId: "A" }],
+      [],
+      new Set(["v"]),
+    ).get("v")!;
+    expect(unallocatedAmount(report)).toBe(0);
+    expect(tenantShareOfTransaction(report, "A")).toBe(856);
+  });
+
+  it("hors comptes rendus, ou au-delà d'un centime : le reste revient au seul bénéficiaire", () => {
+    const other = computeBankTransactionShares(
+      [{ id: "v", amount: 856.01 }],
+      [{ transactionId: "v", amount: 856, tenantId: "A" }],
+      [],
+    ).get("v")!;
+    expect(tenantShareOfTransaction(other, "A")).toBe(856.01);
+    const big = computeBankTransactionShares(
+      [{ id: "v", amount: 856.02 }],
+      [{ transactionId: "v", amount: 856, tenantId: "A" }],
+      [],
+      new Set(["v"]),
+    ).get("v")!;
+    expect(tenantShareOfTransaction(big, "A")).toBe(856.02);
+  });
+});

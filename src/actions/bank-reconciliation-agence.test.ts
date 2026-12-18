@@ -249,6 +249,26 @@ describe("Net d'un compte rendu ajusté d'un centime par l'arrondi", () => {
   });
 });
 
+describe("Honoraires d'une facture passés une seule fois par les écritures de banque", () => {
+  it("second virement partiel d'une facture dont une autre écriture de banque porte déjà les honoraires : ni 622 ni 44566", async () => {
+    payments = { cpaysecond: reportPayment("cpaysecond", "cinvP", 556, 144, { reference: null, paidAt: new Date("2025-02-05") }) };
+    payments.cpaysecond.invoice.expectedNetAmount = 1056;
+    prismaMock.bankTransaction.findMany.mockResolvedValue([transaction({ amount: 556, reference: null })] as never);
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(transaction({ amount: 556, reference: null }) as never);
+    prismaMock.journalEntry.findMany.mockResolvedValue([] as never); // facture de la facturation
+    prismaMock.journalEntry.findFirst.mockImplementation((async ({ where }: any) =>
+      where.lines ? { id: "bque-premier-virement" } : null) as any);
+    const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
+    expect(r.success, r.error).toBe(true);
+    expect(r.data?.matched).toBe(1);
+    const lines = (prismaMock.journalEntry.create.mock.calls[0]![0] as any).data.lines.create
+      .map((l: any) => [l.accountId.replace(/^account-/, "").replace(/^512.*/, "512"), l.debit, l.credit]);
+    expect(lines).toEqual([["512", 556, 0], ["411000", 0, 556]]);
+    const where = (prismaMock.journalEntry.findFirst.mock.calls.find((c: any) => c[0].where.lines)![0] as any).where;
+    expect(where.OR[1].bankTransaction.id).toEqual({ not: TX_ID });
+  });
+});
+
 describe("Rapprochement manuel de plusieurs règlements avec un seul virement", () => {
   beforeEach(() => {
     // Un virement de l'agence pour deux baux différents (aucun groupe automatique).

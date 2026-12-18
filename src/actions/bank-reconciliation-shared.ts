@@ -25,6 +25,7 @@ import {
   agencyCollectionReference,
   agencyFeeDebitLines,
   ensureAgencyAccount,
+  invoiceFeesAlreadyBooked,
   ensureTenantAccount,
   societyRecoversVat,
 } from "@/lib/accounting-automation";
@@ -159,6 +160,36 @@ function agencyRoundingCents(
     + toCents(thirdPartyManagementFees(reconciliations));
   const gap = recorded - grossCents;
   return Math.abs(gap) === 1 ? gap : 0;
+}
+
+/**
+ * Rapprochements dont la facture a déjà ses honoraires passés par une autre
+ * écriture (`invoiceFeesAlreadyBooked`, hors cette transaction) : honoraires
+ * retirés (managementFeeTTC à null) pour ne pas les passer deux fois.
+ */
+async function withoutBookedFees(
+  client: Pick<Prisma.TransactionClient, "journalEntry">,
+  societyId: string,
+  transactionId: string,
+  reconciliations: BankJournalTransaction["reconciliations"],
+): Promise<BankJournalTransaction["reconciliations"]> {
+  const ids = [...new Set(
+    reconciliations
+      .filter((r) => r.payment?.invoice?.isThirdPartyManaged && r.payment.invoice.managementFeeTTC)
+      .map((r) => r.payment?.invoice?.id)
+      .filter((id): id is string => Boolean(id)),
+  )];
+  if (ids.length === 0) return reconciliations;
+  const booked = new Set<string>();
+  for (const id of ids) {
+    if (await invoiceFeesAlreadyBooked(client, societyId, id, { excludeBankTransactionId: transactionId })) booked.add(id);
+  }
+  if (booked.size === 0) return reconciliations;
+  return reconciliations.map((r) =>
+    r.payment?.invoice?.id && booked.has(r.payment.invoice.id)
+      ? { ...r, payment: { ...r.payment, invoice: { ...r.payment.invoice, managementFeeTTC: null } } }
+      : r,
+  );
 }
 
 /** TVA des honoraires des factures distinctes rapprochées (montants en base). */
@@ -501,31 +532,35 @@ export async function createBankJournalEntryForTransaction(
       : Promise.resolve(null),
   ]);
 
-  const feeAmount = thirdPartyManagementFees(transaction.reconciliations);
+  // Honoraires d'une facture passés une seule fois : une facture dont une
+  // autre écriture porte déjà les honoraires (premier virement partiel, part
+  // de l'agence d'une saisie manuelle…) n'en apporte plus.
+  const reconciliations = await withoutBookedFees(client, societyId, transaction.id, transaction.reconciliations);
+  const feeAmount = thirdPartyManagementFees(reconciliations);
   const contraAccount = hasInvoice ? compte411 : categoryContraAccount ?? compte658;
   // Comptes rendus d'agence : le locataire est soldé par l'encaissement de
   // l'agence (467 / 411) ; le virement solde le 467 (512 net, 622 honoraires).
   const agencyIds = isIncome && hasInvoice
-    ? await agencyCollectedInvoiceIds(client, societyId, transaction.reconciliations)
+    ? await agencyCollectedInvoiceIds(client, societyId, reconciliations)
     : new Set<string>();
 
   let journalLines;
   if (isIncome && (feeAmount > 0 || agencyIds.size > 0)) {
     const grossCents = toCents(amount) + toCents(feeAmount);
-    let agencyCents = agencyCreditCents(transaction.reconciliations, agencyIds, grossCents);
+    let agencyCents = agencyCreditCents(reconciliations, agencyIds, grossCents);
     // Virement à un centime du net attendu (arrondi d'un compte rendu absorbé
     // par le net, décision « Sur le net ») : le 467 est soldé des montants
     // rapprochés + honoraires, et le centime passe en écart d'arrondi (658 au
     // débit s'il manque, 758 au crédit s'il est en trop). Jamais plus d'un
     // centime : au-delà, comportement historique (467 du virement reçu).
-    const roundingCents = agencyRoundingCents(transaction.reconciliations, agencyIds, grossCents);
+    const roundingCents = agencyRoundingCents(reconciliations, agencyIds, grossCents);
     if (roundingCents !== 0) agencyCents = grossCents + roundingCents;
     journalLines = [
       { accountId: compte512.id, debit: amount, credit: 0, label: "Virement agence (net)" },
       ...(feeAmount > 0
         ? await agencyFeeDebitLines(client, societyId, {
             feeTTC: feeAmount,
-            feeVAT: await managementFeeVat(client, societyId, transaction.reconciliations),
+            feeVAT: await managementFeeVat(client, societyId, reconciliations),
             vatRecoverable: await societyRecoversVat(client, societyId),
           })
         : []),

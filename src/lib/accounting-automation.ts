@@ -727,15 +727,17 @@ export async function invoiceFeesAlreadyBooked(
   tx: Pick<Prisma.TransactionClient, "journalEntry">,
   societyId: string,
   invoiceId: string,
+  options: { excludeBankTransactionId?: string } = {},
 ): Promise<boolean> {
   const feeLine = { some: { account: { code: { startsWith: "622" } } } };
+  const otherTransaction = options.excludeBankTransactionId ? { id: { not: options.excludeBankTransactionId } } : {};
   const found = await tx.journalEntry.findFirst({
     where: {
       societyId,
       lines: feeLine,
       OR: [
         { reference: agencyCollectionReference(invoiceId) },
-        { bankTransaction: { reconciliations: { some: { payment: { invoiceId, collectedByAgency: false } } } } },
+        { bankTransaction: { ...otherTransaction, reconciliations: { some: { payment: { invoiceId, collectedByAgency: false } } } } },
       ],
     },
     select: { id: true },
