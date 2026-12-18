@@ -4,6 +4,8 @@ const mockEmailsSend = vi.hoisted(() => vi.fn());
 const mockCreateEmailDeliveryProof = vi.hoisted(() => vi.fn().mockResolvedValue({ id: "proof-1" }));
 const mockMarkSent = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const mockMarkFailed = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockMarkUncertain = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
+const mockFillReserved = vi.hoisted(() => vi.fn().mockResolvedValue(true));
 
 vi.mock("resend", () => {
   const send = mockEmailsSend;
@@ -17,6 +19,8 @@ vi.mock("@/lib/email-delivery-proof", () => ({
   createEmailDeliveryProof: mockCreateEmailDeliveryProof,
   markEmailDeliveryProofSent: mockMarkSent,
   markEmailDeliveryProofFailed: mockMarkFailed,
+  markEmailDeliveryProofUncertain: mockMarkUncertain,
+  fillReservedEmailDeliveryProof: mockFillReserved,
   EMAIL_PROOF_TAG: "mygestia_proof",
 }));
 
@@ -45,10 +49,18 @@ import {
   sendDraftsReadyEmail,
 } from "./email";
 
+// Réseau interdit dans les tests (règle du 17/12/2026) : si la simulation de « resend » ne
+// s'appliquait pas (node_modules en lien symbolique), le SDK réel échouerait ici sans sortir.
+vi.stubGlobal("fetch", async (input: unknown) => {
+  throw new Error(`Appel réseau interdit dans les tests : ${String(input)}`);
+});
+process.env.RESEND_BASE_URL = "http://resend.invalid";
+
 beforeEach(() => {
   vi.clearAllMocks();
   mockEmailsSend.mockResolvedValue({ data: { id: "email-123" }, error: null });
   mockCreateEmailDeliveryProof.mockResolvedValue({ id: "proof-1" });
+  mockFillReserved.mockResolvedValue(true);
 });
 
 // ── Société et adresses de démonstration (audit A264) ─────────
@@ -136,6 +148,138 @@ describe("sendMail", () => {
     expect(result.error).toContain("Network error");
   });
 
+  it("exception sans réponse de la messagerie : issue signalée incertaine (relecture R13)", async () => {
+    mockEmailsSend.mockRejectedValue(new Error("délai dépassé"));
+    const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" };
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx);
+    expect(result).toMatchObject({ success: false, uncertain: true, proofId: "proof-1" });
+    // Sans option : comportement historique, preuve en échec.
+    expect(mockMarkFailed).toHaveBeenCalled();
+    expect(mockMarkUncertain).not.toHaveBeenCalled();
+  });
+
+  it("option keepProofPendingWhenUncertain : la preuve reste en cours d'envoi (pas d'échec terminal)", async () => {
+    mockEmailsSend.mockRejectedValue(new Error("délai dépassé"));
+    mockMarkFailed.mockClear();
+    const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" };
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx, undefined, {
+      keepProofPendingWhenUncertain: true,
+    });
+    expect(result.uncertain).toBe(true);
+    expect(mockMarkFailed).not.toHaveBeenCalled();
+    expect(mockMarkUncertain).toHaveBeenCalledWith("proof-1", expect.stringContaining("Issue incertaine"));
+  });
+
+  // Décision A du 17/12/2026 : preuve de réservation complétée, jamais de seconde preuve.
+  it("preuve réservée : complétée avec le courriel, puis envoi sous sa clé d'idempotence", async () => {
+    const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" };
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx, undefined, {
+      keepProofPendingWhenUncertain: true,
+      reservedProofId: "res-1",
+    });
+    expect(result).toMatchObject({ success: true, proofId: "res-1", emailId: "email-123" });
+    expect(mockCreateEmailDeliveryProof).not.toHaveBeenCalled();
+    expect(mockFillReserved).toHaveBeenCalledWith("res-1", expect.objectContaining({ subject: "Sujet", html: "<p>Test</p>" }));
+    expect(mockEmailsSend.mock.calls[0][1]).toEqual({ idempotencyKey: "mygestia-proof-res-1" });
+    expect(mockMarkSent).toHaveBeenCalledWith("res-1", "email-123", { keepSentAt: false });
+  });
+
+  it("preuve réservée impossible à compléter : rien n'est envoyé (notSent)", async () => {
+    for (const failure of [() => mockFillReserved.mockResolvedValueOnce(false), () => mockFillReserved.mockRejectedValueOnce(new Error("base"))]) {
+      mockEmailsSend.mockClear();
+      failure();
+      const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" };
+      const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx, undefined, {
+        reservedProofId: "res-1",
+      });
+      expect(result).toMatchObject({ success: false, notSent: true });
+      expect(result.uncertain).toBeUndefined();
+      expect(mockEmailsSend).not.toHaveBeenCalled();
+      expect(mockCreateEmailDeliveryProof).not.toHaveBeenCalled();
+    }
+  });
+
+  // Relecture R15 : « Renvoyer » un envoi incertain dans les 24 h = même preuve, même clé.
+  it("reprise d'un envoi incertain : même clé d'idempotence, aucune preuve créée ni complétée", async () => {
+    const { resendUncertainEmailDeliveryProof } = await import("./email");
+    const result = await resendUncertainEmailDeliveryProof({
+      proofId: "pu", societyId: "soc-1", to: "to@example.com", subject: "Sujet", html: "<p>Origine</p>", replyTo: "r@example.com",
+    });
+    expect(result).toMatchObject({ success: true, proofId: "pu", emailId: "email-123" });
+    expect(mockCreateEmailDeliveryProof).not.toHaveBeenCalled();
+    expect(mockFillReserved).not.toHaveBeenCalled();
+    expect(mockEmailsSend.mock.calls[0][0]).toMatchObject({ subject: "Sujet", html: "<p>Origine</p>", replyTo: "r@example.com" });
+    expect(mockEmailsSend.mock.calls[0][1]).toEqual({ idempotencyKey: "mygestia-proof-pu" });
+    expect(mockMarkSent).toHaveBeenCalledWith("pu", "email-123", { keepSentAt: true });
+  });
+
+  it("reprise d'un envoi incertain : un conflit d'idempotence (409) ou un refus reste incertain, jamais en échec", async () => {
+    const { resendUncertainEmailDeliveryProof } = await import("./email");
+    for (const error of [
+      { name: "invalid_idempotent_request", message: "Clé déjà utilisée", statusCode: 409 },
+      { name: "concurrent_idempotent_requests", message: "En cours", statusCode: 409 },
+      { name: "validation_error", message: "Invalide", statusCode: 422 },
+    ]) {
+      mockMarkFailed.mockClear();
+      mockEmailsSend.mockResolvedValueOnce({ data: null, error });
+      const result = await resendUncertainEmailDeliveryProof({ proofId: "pu", societyId: "soc-1", to: "to@example.com", subject: "S", html: "<p>x</p>" });
+      expect(result).toMatchObject({ success: false, uncertain: true, proofId: "pu" });
+      expect(mockMarkFailed).not.toHaveBeenCalled();
+    }
+  });
+
+  // Relecture R16.
+  it("I1 : seule l'écriture conditionnelle SENDING → SENT de cet appel donne proofTransitioned", async () => {
+    const { resendUncertainEmailDeliveryProof } = await import("./email");
+    mockMarkSent.mockResolvedValueOnce(1).mockResolvedValueOnce(0);
+    const first = await resendUncertainEmailDeliveryProof({ proofId: "pu", societyId: "soc-1", to: "to@example.com", subject: "S", html: "<p>x</p>" });
+    const second = await resendUncertainEmailDeliveryProof({ proofId: "pu", societyId: "soc-1", to: "to@example.com", subject: "S", html: "<p>x</p>" });
+    expect(first.proofTransitioned).toBe(true);
+    expect(second.proofTransitioned).toBe(false);
+    // m1 : une reprise garde la date d'envoi d'origine.
+    expect(mockMarkSent).toHaveBeenCalledWith("pu", "email-123", { keepSentAt: true });
+  });
+
+  it("m2 : la reprise réutilise l'expéditeur inscrit sur la preuve ; l'envoi réservé l'y inscrit", async () => {
+    const { resendUncertainEmailDeliveryProof } = await import("./email");
+    await resendUncertainEmailDeliveryProof({
+      proofId: "pu", societyId: "soc-1", to: "to@example.com", subject: "S", html: "<p>x</p>", sender: "\"SCI\" <sci@exemple.fr>",
+    });
+    expect(mockEmailsSend.mock.calls[0][0].from).toBe("\"SCI\" <sci@exemple.fr>");
+    const ctx = { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1", evidence: { isDemand: true } };
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>", undefined, undefined, undefined, ctx, undefined, { reservedProofId: "res-1" });
+    expect(mockFillReserved).toHaveBeenCalledWith("res-1", expect.objectContaining({ evidence: { isDemand: true, sender: result.sender } }));
+    expect(mockEmailsSend.mock.calls[1][0].from).toBe(result.sender);
+  });
+
+  it("m2 : le code du conflit d'idempotence est rendu à l'appelant", async () => {
+    const { resendUncertainEmailDeliveryProof } = await import("./email");
+    mockEmailsSend.mockResolvedValueOnce({ data: null, error: { name: "invalid_idempotent_request", message: "Contenu différent", statusCode: 409 } });
+    const result = await resendUncertainEmailDeliveryProof({ proofId: "pu", societyId: "soc-1", to: "to@example.com", subject: "S", html: "<p>x</p>" });
+    expect(result).toMatchObject({ success: false, uncertain: true, errorCode: "invalid_idempotent_request" });
+  });
+
+  it("refus explicite de la messagerie : jamais incertain", async () => {
+    mockEmailsSend.mockResolvedValue({ data: null, error: { message: "Invalid API key" } });
+    const result = await sendMail("to@example.com", "Sujet", "<p>Test</p>");
+    expect(result.success).toBe(false);
+    expect(result.uncertain).toBeUndefined();
+  });
+
+  it("chemin d'archive d'une pièce jointe inscrit sur la preuve dès sa création (A537)", async () => {
+    mockEmailsSend.mockResolvedValue({ data: { id: "em-1" }, error: null });
+    await sendMail(
+      "to@example.com", "Sujet", "<p>Test</p>",
+      [{ filename: "c.pdf", content: Buffer.from("%PDF"), storagePath: "leases/soc-1/revisions/2026/x_c.pdf" }],
+      undefined, undefined, { societyId: "soc-1", entityType: "RentRevision", entityId: "rev-1" },
+    );
+    expect(mockCreateEmailDeliveryProof).toHaveBeenCalledWith(
+      expect.objectContaining({
+        attachments: [expect.objectContaining({ storagePath: "leases/soc-1/revisions/2026/x_c.pdf" })],
+      }),
+    );
+  });
+
   it("inclut les pièces jointes si fournies", async () => {
     const attachment = { filename: "test.pdf", content: Buffer.from("pdf content") };
 
@@ -210,7 +354,7 @@ describe("sendMail", () => {
         evidence: { source: "test" },
       })
     );
-    expect(mockMarkSent).toHaveBeenCalledWith("proof-1", "email-123");
+    expect(mockMarkSent).toHaveBeenCalledWith("proof-1", "email-123", { keepSentAt: false });
   });
 
   it("A230 — la preuve existe avant l'appel à Resend et son identifiant part en tag : un événement immédiat la retrouve", async () => {
@@ -226,7 +370,7 @@ describe("sendMail", () => {
       expect.objectContaining({ tags: [{ name: "mygestia_proof", value: "proof-1" }] }),
       { idempotencyKey: "mygestia-proof-proof-1" },
     );
-    expect(mockMarkSent).toHaveBeenCalledWith("proof-1", "email-123");
+    expect(mockMarkSent).toHaveBeenCalledWith("proof-1", "email-123", { keepSentAt: false });
   });
 
   it("A230 — si la preuve ne peut pas être créée avant, l'envoi part quand même et la preuve est créée après", async () => {

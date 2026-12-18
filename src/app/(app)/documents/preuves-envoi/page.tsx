@@ -13,10 +13,12 @@ import {
   emailDeliveryProofStatusParam,
   normalizeEmailDeliveryProofFilters,
   type EmailDeliveryProofSearchParams,
+  notReservationProofWhere,
 } from "@/lib/email-delivery-proof-filters";
 import { buildEmailDeliveryProofStatusSummary, type EmailDeliveryProofStatusTone } from "@/lib/email-delivery-proof-status-summary";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { EmailDeliveryProofStatusBadge } from "@/components/ui/status-badge";
+import { PROOF_TO_VERIFY_LABEL, PROOF_TO_VERIFY_MESSAGE, isProofToVerify } from "@/lib/email-delivery-proof-to-verify";
 import { EMAIL_DELIVERY_PROOF_STATUS_LABELS } from "@/lib/labels/email-delivery-proof-status";
 
 const ENTITY_LABELS: Record<string, string> = {
@@ -75,7 +77,7 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
 
   const statusCounts = await prisma.emailDeliveryProof.groupBy({
     by: ["status"],
-    where: { societyId },
+    where: { societyId, ...notReservationProofWhere },
     _count: { _all: true },
   });
   const statusSummary = buildEmailDeliveryProofStatusSummary(statusCounts);
@@ -221,7 +223,11 @@ export default async function EmailDeliveryProofsPage({ searchParams }: EmailDel
                   <div key={proof.id} className="flex flex-col gap-3 py-4 lg:flex-row lg:items-center lg:justify-between">
                     <div className="min-w-0 space-y-1">
                       <div className="flex flex-wrap items-center gap-2">
-                        <EmailDeliveryProofStatusBadge status={proof.status} />
+                        {isProofToVerify(proof) ? (
+                          <Badge variant="warning" title={PROOF_TO_VERIFY_MESSAGE}>{PROOF_TO_VERIFY_LABEL}</Badge>
+                        ) : (
+                          <EmailDeliveryProofStatusBadge status={proof.status} />
+                        )}
                         <Badge variant="outline">{entityLabel}</Badge>
                         <span className="text-xs text-muted-foreground">{formatDateTime(proof.createdAt)}</span>
                       </div>

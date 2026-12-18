@@ -1,4 +1,4 @@
-import { describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { UserRole } from "@/generated/prisma/client";
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
@@ -44,6 +44,10 @@ function revisionRow(overrides: Record<string, unknown> = {}) {
 }
 
 describe("getSocietyRevisions", () => {
+  // Indicateur « Reprendre l'enregistrement » (relecture R13) : aucune preuve d'envoi par défaut.
+  beforeEach(() => {
+    prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never);
+  });
   it("erreur si non authentifié", async () => {
     mockUnauthenticated();
     const r = await getSocietyRevisions(SOCIETY_ID);

@@ -10,8 +10,19 @@ import {
   revisionLeaseSelect,
   type IndexCache,
 } from "@/lib/rent-revision-loader";
-import { resolveIndexationRegime } from "@/lib/rent-revision-proposal";
+import { isEffectWithoutDemand, resolveIndexationRegime } from "@/lib/rent-revision-proposal";
+import { isProofToVerify } from "@/lib/email-delivery-proof-to-verify";
 import { getLeaseListIndexationStatus, type LeaseIndexationListStatus } from "@/lib/revision-list-status";
+import {
+  REVISION_SEND_RESERVATION_SUBJECT,
+  REVISION_UNCERTAIN_RETRY_WINDOW_MS,
+  lastAcceptedRevisionSendAt,
+  RECORD_CANDIDATE_STATUSES,
+  computeRevisionRecordGap,
+  hasRevisionRecordGap,
+  type RevisionProofForRecord,
+} from "@/lib/revision-notification-record";
+import { revisionLettersToFile } from "@/lib/revision-letter-server";
 import { revisionListFilterSchema, type RevisionListFilter } from "@/validations/rent-simulation";
 
 function handleError(error: unknown, label: string, fallback: string): { success: false; error: string } {
@@ -62,6 +73,35 @@ export type SocietyRevisionItem = {
   createdAt: Date;
   notifiedAt: Date | null;
   notificationFileUrl: string | null;
+  /**
+   * Un envoi accepté n'est pas reflété par la révision (date de demande ou courrier
+   * envoyé) : bouton « Reprendre l'enregistrement » (A538, relecture R13), calculé ici
+   * depuis les preuves d'envoi, sans colonne dédiée.
+   */
+  notificationRecordPending: boolean;
+  /**
+   * Courrier envoyé rattaché à la révision (`notificationFileUrl`) mais absent de la GED :
+   * « Courrier à classer dans les documents », bouton « Classer le courrier » (décision
+   * « Indicateur « à classer » » du 17/12/2026, relecture R19). Calculé à la lecture, sans colonne.
+   */
+  letterToFile: boolean;
+  /**
+   * Révision validée (habitation ou triennale) dont l'effet est passé sans demande
+   * enregistrée : alerte sur la révision, réglée à la main (décision du 16/12/2026).
+   */
+  effectWithoutDemand: boolean;
+  /**
+   * Dernier envoi à l'issue incertaine (preuve « en cours d'envoi » sans identifiant du
+   * prestataire) : `toVerify` passé 24 h sans confirmation (relecture R14), sinon en attente.
+   */
+  /**
+   * Envoi à l'issue incertaine le plus récent. `retryUntil` : fin de la reprise sans doublon
+   * (`REVISION_UNCERTAIN_RETRY_WINDOW_MS`, 23 h) ; passé ce délai (`retryWindowPassed`),
+   * « Renvoyer » fait un nouvel envoi et l'envoi est présenté « à vérifier » (relecture R17).
+   */
+  notificationUncertain: { since: Date; toVerify: boolean; retryUntil: Date; retryWindowPassed: boolean } | null;
+  /** Dernier envoi accepté par la messagerie : bouton « Renvoyer » (décision A du 17/12/2026). */
+  lastAcceptedSendAt: Date | null;
   validatedAt: Date | null;
   validatedByName: string | null;
   rejectedAt: Date | null;
@@ -138,6 +178,54 @@ export async function getSocietyRevisions(
       },
     });
 
+    // Preuves d'envoi des révisions encore actives (index entityType + entityId).
+    const activeIds = revisions.filter((r) => r.status === "PROPOSEE" || r.status === "VALIDEE").map((r) => r.id);
+    const proofRows = activeIds.length
+      ? await prisma.emailDeliveryProof.findMany({
+          where: {
+            societyId,
+            entityType: "RentRevision",
+            entityId: { in: activeIds },
+            status: { in: [...RECORD_CANDIDATE_STATUSES] },
+          },
+          select: {
+            id: true,
+            entityId: true,
+            sentAt: true,
+            status: true,
+            providerMessageId: true,
+            attachmentStoragePath: true,
+            evidence: true,
+            subject: true,
+          },
+        })
+      : [];
+    const now = new Date();
+    const lettersToFile = await revisionLettersToFile(societyId, revisions.map((r) => r.notificationFileUrl));
+    const proofsByRevision = new Map<string, RevisionProofForRecord[]>();
+    // Réservations jamais complétées (décision A du 17/12/2026) : aucun courriel n'est parti.
+    for (const { entityId, subject, ...proof } of proofRows) {
+      if (!entityId || subject === REVISION_SEND_RESERVATION_SUBJECT) continue;
+      const list = proofsByRevision.get(entityId) ?? [];
+      list.push(proof);
+      proofsByRevision.set(entityId, list);
+    }
+
+    const uncertainOf = (proofs: RevisionProofForRecord[], at: Date) => {
+      const pending = proofs
+        .filter((p) => p.status === "SENDING" && !p.providerMessageId)
+        .sort((a, b) => b.sentAt.getTime() - a.sentAt.getTime())[0];
+      if (!pending) return null;
+      const retryUntil = new Date(pending.sentAt.getTime() + REVISION_UNCERTAIN_RETRY_WINDOW_MS);
+      const retryWindowPassed = at.getTime() >= retryUntil.getTime();
+      return {
+        since: pending.sentAt,
+        toVerify: retryWindowPassed || isProofToVerify({ status: pending.status, createdAt: pending.sentAt }, at),
+        retryUntil,
+        retryWindowPassed,
+      };
+    };
+
     const userIds = [
       ...new Set(revisions.flatMap((r) => [r.validatedBy, r.rejectedById]).filter((id): id is string => Boolean(id))),
     ];
@@ -170,6 +258,27 @@ export async function getSocietyRevisions(
           createdAt: r.createdAt,
           notifiedAt: r.notifiedAt,
           notificationFileUrl: r.notificationFileUrl,
+          letterToFile: Boolean(r.notificationFileUrl && lettersToFile.has(r.notificationFileUrl)),
+          notificationRecordPending: proofsByRevision.has(r.id)
+            ? hasRevisionRecordGap(
+                computeRevisionRecordGap(
+                  {
+                    status: r.status,
+                    regime: resolveIndexationRegime(r.lease),
+                    effectiveDate: r.effectiveDate,
+                    notifiedAt: r.notifiedAt,
+                    notificationFileUrl: r.notificationFileUrl,
+                  },
+                  proofsByRevision.get(r.id) ?? [],
+                ),
+              )
+            : false,
+          effectWithoutDemand: isEffectWithoutDemand(
+            { regime: resolveIndexationRegime(r.lease), status: r.status, effectiveDate: r.effectiveDate, notifiedAt: r.notifiedAt },
+            now,
+          ),
+          notificationUncertain: uncertainOf(proofsByRevision.get(r.id) ?? [], now),
+          lastAcceptedSendAt: lastAcceptedRevisionSendAt(proofsByRevision.get(r.id) ?? []),
           validatedAt: r.validatedAt,
           validatedByName: r.validatedBy ? (userName.get(r.validatedBy) ?? null) : null,
           rejectedAt: r.rejectedAt,

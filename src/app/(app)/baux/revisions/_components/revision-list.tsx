@@ -22,10 +22,13 @@ export function RevisionList({
   revisions,
   societyId,
   filter,
+  canEdit,
 }: {
   revisions: SocietyRevisionItem[];
   societyId: string;
   filter: RevisionStatusFilter;
+  /** Droit de modification de l'utilisateur (GESTIONNAIRE et plus). */
+  canEdit: boolean;
 }) {
   if (revisions.length === 0) {
     return (
@@ -72,7 +75,7 @@ export function RevisionList({
             </CardHeader>
             <CardContent className="divide-y px-4 pb-1 pt-0">
               {revs.map((rev) => (
-                <RevisionCard key={rev.id} revision={rev} societyId={societyId} showLease />
+                <RevisionCard key={rev.id} revision={rev} societyId={societyId} canEdit={canEdit} showLease />
               ))}
             </CardContent>
           </Card>

@@ -1,6 +1,7 @@
 import { createHash } from "crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { EMAIL_PROOF_RESERVATION_SUBJECT, EMAIL_PROOF_RESERVATION_TTL_MS } from "@/lib/email-delivery-proof-filters";
 import {
   deliveryEventTransition,
   deliveryTransitionData,
@@ -152,14 +153,85 @@ export async function createEmailDeliveryProof(input: {
 }
 
 /**
+ * Complète une preuve créée pour RÉSERVER un envoi (décision A du 17/12/2026, notification
+ * des révisions) avec le contenu réel du courriel, juste avant l'appel à la messagerie.
+ * Écriture conditionnelle : la preuve doit être encore « en cours d'envoi », sans
+ * identifiant du prestataire, à l'objet provisoire et créée il y a moins de 10 minutes
+ * (relecture R15). Renvoie false sinon (rien n'est écrit, rien ne doit être envoyé).
+ */
+export async function fillReservedEmailDeliveryProof(
+  proofId: string,
+  input: {
+    sentById?: string | null;
+    tenantId?: string | null;
+    leaseId?: string | null;
+    recipientEmail: string;
+    recipientName?: string | null;
+    subject: string;
+    html: string;
+    replyTo?: string | null;
+    bcc?: string[];
+    attachments?: EmailAttachmentEvidence[];
+    evidence?: Prisma.InputJsonValue;
+  },
+): Promise<boolean> {
+  const attachment = input.attachments?.[0] ?? null;
+  const { count } = await prisma.emailDeliveryProof.updateMany({
+    // Relecture R15 : seulement une réservation encore à l'objet provisoire et de moins de
+    // 10 minutes — une réservation périmée a pu être reprise par un autre envoi.
+    where: {
+      id: proofId,
+      status: "SENDING",
+      providerMessageId: null,
+      subject: EMAIL_PROOF_RESERVATION_SUBJECT,
+      createdAt: { gt: new Date(Date.now() - EMAIL_PROOF_RESERVATION_TTL_MS) },
+    },
+    data: {
+      ...(input.sentById !== undefined ? { sentById: input.sentById } : {}),
+      ...(input.tenantId !== undefined ? { tenantId: input.tenantId } : {}),
+      ...(input.leaseId !== undefined ? { leaseId: input.leaseId } : {}),
+      recipientEmail: input.recipientEmail,
+      recipientName: input.recipientName ?? null,
+      subject: input.subject,
+      replyTo: input.replyTo ?? null,
+      bcc: input.bcc?.length ? input.bcc : undefined,
+      htmlSha256: sha256(input.html),
+      htmlSnapshot: input.html,
+      attachmentFileName: attachment?.filename ?? null,
+      attachmentMimeType: attachment ? (attachment.mimeType ?? "application/pdf") : null,
+      attachmentSha256: attachment ? sha256(attachment.content) : null,
+      attachmentSizeBytes: attachment?.content.length ?? null,
+      attachmentStoragePath: attachment?.storagePath ?? null,
+      evidence: input.evidence,
+      // Date d'envoi = départ réel vers la messagerie, pas la réservation.
+      sentAt: new Date(),
+    },
+  });
+  return count === 1;
+}
+
+/**
  * Rattache l'identifiant Resend à une preuve créée avant l'envoi (A230). Le
  * statut ne passe à SENT que s'il est encore SENDING : un événement immédiat
- * (livré, rejeté…) déjà appliqué n'est pas écrasé.
+ * (livré, rejeté…) déjà appliqué n'est pas écrasé. Renvoie le nombre de preuves que CET
+ * appel a fait passer à SENT (relecture R16 : seul cet appelant classe et journalise une
+ * reprise).
  */
-export async function markEmailDeliveryProofSent(proofId: string, providerMessageId: string | null): Promise<void> {
+export async function markEmailDeliveryProofSent(
+  proofId: string,
+  providerMessageId: string | null,
+  options: { keepSentAt?: boolean } = {},
+): Promise<number> {
   const { count } = await prisma.emailDeliveryProof.updateMany({
     where: { id: proofId, status: "SENDING" },
-    data: { status: "SENT", providerMessageId, sentAt: new Date() },
+    // Relecture R16 (m1) : le motif « Issue incertaine » ne survit pas au passage à SENT ; une
+    // reprise (`keepSentAt`) garde la date d'envoi d'origine.
+    data: {
+      status: "SENT",
+      providerMessageId,
+      errorMessage: null,
+      ...(options.keepSentAt ? {} : { sentAt: new Date() }),
+    },
   });
   if (count === 0 && providerMessageId) {
     await prisma.emailDeliveryProof.updateMany({
@@ -167,6 +239,8 @@ export async function markEmailDeliveryProofSent(proofId: string, providerMessag
       data: { providerMessageId },
     });
   }
+  // Nombre de preuves passées de SENDING à SENT par CET appel (0 : déjà fait par un autre).
+  return count;
 }
 
 /** Envoi refusé par Resend (ou exception) : la preuve créée avant l'envoi passe en échec avec le motif. */
@@ -174,6 +248,18 @@ export async function markEmailDeliveryProofFailed(proofId: string, errorMessage
   await prisma.emailDeliveryProof.updateMany({
     where: { id: proofId, status: "SENDING" },
     data: { status: "FAILED", errorMessage },
+  });
+}
+
+/**
+ * Issue inconnue (exception sans réponse de la messagerie) : la preuve reste « en cours
+ * d'envoi » avec le motif, pour qu'un événement ultérieur du webhook (envoyé, livré, rejeté)
+ * puisse encore s'y appliquer (relecture R13 du 16/12/2026).
+ */
+export async function markEmailDeliveryProofUncertain(proofId: string, errorMessage: string): Promise<void> {
+  await prisma.emailDeliveryProof.updateMany({
+    where: { id: proofId, status: "SENDING" },
+    data: { errorMessage },
   });
 }
 

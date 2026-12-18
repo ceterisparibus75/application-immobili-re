@@ -1313,3 +1313,61 @@ export function computeValidatedEffectiveDate(input: {
   const schedule = toParisDay(input.scheduledDate ?? input.proposedEffectiveDate);
   return demand.getTime() > schedule.getTime() ? demand : schedule;
 }
+
+/**
+ * Un courriel envoyé par l'application vaut-il demande de révision (A535, audit du
+ * 16/12/2026) ? Non en révision triennale : la demande est formée par acte extrajudiciaire
+ * ou par lettre recommandée avec demande d'avis de réception (art. R. 145-20 du Code de
+ * commerce) ; le courriel est informatif et sa date ne fixe jamais l'effet — la date de la
+ * demande formelle est saisie par « Marquer notifiée ». Habitation (art. 17-1, I de la loi
+ * du 6 juillet 1989, aucune forme imposée) et autres régimes : le courriel garde sa valeur.
+ */
+export function isEmailNotificationADemand(regime: IndexationRegime): boolean {
+  return regime !== "REVISION_TRIENNALE";
+}
+
+/**
+ * Notification postérieure à la date d'effet d'une révision VALIDÉE (A536, audit du
+ * 16/12/2026). Habitation et triennale : la révision prend effet à compter de la demande
+ * (art. 17-1, I de la loi du 6 juillet 1989 ; art. R. 145-20 du Code de commerce, « le
+ * nouveau prix est dû à dater du jour de la demande ») ; une première demande datée après
+ * l'effet déjà retenu rendrait cet effet antérieur à la demande. Choix prudent : refus,
+ * jamais de recalcul silencieux d'une révision validée (loyer du bail et appels de loyer
+ * déjà mis à jour) — la régularisation reste une décision explicite du gestionnaire.
+ * Renvoie le message de refus, ou null si la notification est cohérente.
+ */
+export function notificationAfterEffectError(input: {
+  regime: IndexationRegime;
+  status: string;
+  effectiveDate: Date;
+  notifiedAt: Date;
+}): string | null {
+  if (input.status !== "VALIDEE" || !isEffectOnRequestRegime(input.regime)) return null;
+  const effectDay = toParisDay(input.effectiveDate);
+  const notifiedDay = toParisDay(input.notifiedAt);
+  if (notifiedDay.getTime() <= effectDay.getTime()) return null;
+  return (
+    `Cette révision est validée avec effet au ${formatDateFr(effectDay)} : une demande datée du ` +
+    `${formatDateFr(notifiedDay)} rendrait la date d'effet antérieure à la demande, ce que la loi ne permet pas ` +
+    `(la révision prend effet à compter de la demande). Rien n'a été enregistré ni envoyé. Si la demande a ` +
+    `réellement été faite à cette date, la révision validée doit être régularisée (nouvelle date d'effet et ` +
+    `appels de loyer à reprendre) avant d'enregistrer la notification.`
+  );
+}
+
+/**
+ * Révision VALIDÉE en habitation ou en triennale, date d'effet passée, sans aucune demande
+ * enregistrée. L'effet ne pouvant précéder la demande (art. 17-1, I de la loi du 6 juillet
+ * 1989 ; art. R. 145-20 du Code de commerce), cet écart est signalé sur la révision.
+ * Habitation : l'envoi par l'application vaut nouvelle demande datée et déplace l'effet à sa
+ * date (décision B du 17/12/2026, `isDatedDemandCase`) ; triennale : courriel informatif
+ * (décision du 16/12/2026), l'écart se règle à la main.
+ * Même seuil que `notificationAfterEffectError` : effet strictement antérieur au jour donné.
+ */
+export function isEffectWithoutDemand(
+  input: { regime: IndexationRegime; status: string; effectiveDate: Date; notifiedAt: Date | null },
+  now: Date,
+): boolean {
+  if (input.notifiedAt || input.status !== "VALIDEE" || !isEffectOnRequestRegime(input.regime)) return false;
+  return toParisDay(input.effectiveDate).getTime() < toParisDay(now).getTime();
+}

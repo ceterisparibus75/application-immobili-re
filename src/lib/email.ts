@@ -7,13 +7,24 @@ import { prisma } from "@/lib/prisma";
 import type { EmailDeliveryProofContext } from "@/lib/email-delivery-proof";
 import {
   createEmailDeliveryProof,
+  fillReservedEmailDeliveryProof,
   markEmailDeliveryProofFailed,
+  markEmailDeliveryProofUncertain,
   markEmailDeliveryProofSent,
 } from "@/lib/email-delivery-proof";
 import { EMAIL_PROOF_PENDING_TAG, EMAIL_PROOF_TAG } from "@/lib/email-delivery-transitions";
 import { DELIVERY_FAILURE_STATUSES } from "@/lib/email-delivery-proof-filters";
-import type { IndexationRegime } from "@/generated/prisma/client";
-import { indexLabel, isL145_39Exceeded, revisionEffectSentence, revisionLegalBasis } from "@/lib/revision-letter";
+import type { IndexationRegime, Prisma } from "@/generated/prisma/client";
+import {
+  DATED_DEMAND_TITLE,
+  TRIENNIAL_INFORMATION_EFFECT,
+  TRIENNIAL_INFORMATION_EFFECT_ROW,
+  TRIENNIAL_INFORMATION_TITLE,
+  indexLabel,
+  isL145_39Exceeded,
+  revisionEffectSentence,
+  revisionLegalBasis,
+} from "@/lib/revision-letter";
 import { INSURANCE_EXPIRY_MISSING_MESSAGE } from "@/lib/tenant-insurance";
 
 function getResend() { return new Resend(env.RESEND_API_KEY ?? ""); }
@@ -321,10 +332,24 @@ interface EmailResult {
   proofId?: string;
   proofError?: string;
   /**
-   * Résultat incertain (A362) : réponse de la messagerie perdue (aucun code HTTP)
-   * sur un envoi à clé d'idempotence stable ; la preuve reste « en cours d'envoi ».
+   * Issue inconnue : réponse de la messagerie perdue (aucun code HTTP) sur un envoi à clé
+   * d'idempotence stable, la preuve restant « en cours d'envoi » (A362) ; ou exception pendant
+   * l'appel à la messagerie, sans réponse (délai dépassé, coupure réseau — A538, relecture R13).
+   * Le courriel a pu partir : ne pas le traiter comme refusé (pas de retrait du PDF, pas
+   * d'invitation à renvoyer sans vérification).
    */
   uncertain?: boolean;
+  /** Aucun appel à la messagerie n'a eu lieu (réservation non confirmée, décision A du 17/12/2026). */
+  notSent?: boolean;
+  /**
+   * Relecture R16 (I1) : CET appel a fait passer la preuve de SENDING à SENT (écriture
+   * conditionnelle). Faux si un autre appelant (reprise simultanée) ou le webhook l'a déjà fait.
+   */
+  proofTransitioned?: boolean;
+  /** Code d'erreur de la messagerie (ex. `invalid_idempotent_request`), s'il est connu. */
+  errorCode?: string;
+  /** Expéditeur effectivement utilisé (inscrit sur la preuve d'une révision, relecture R16). */
+  sender?: string;
 }
 
 async function createProofSafely(input: Parameters<typeof createEmailDeliveryProof>[0]): Promise<{ proofId?: string; proofError?: string }> {
@@ -340,7 +365,7 @@ async function createProofSafely(input: Parameters<typeof createEmailDeliveryPro
 }
 
 /** Mise à jour d'une preuve après l'envoi, sans jamais faire échouer l'envoi lui-même. */
-async function updateProofSafely(update: () => Promise<void>): Promise<string | undefined> {
+async function updateProofSafely(update: () => Promise<unknown>): Promise<string | undefined> {
   try {
     await update();
     return undefined;
@@ -364,6 +389,32 @@ export type SendMailOptions = {
    * (SENDING) : résultat incertain, compté comme remis par l'appelant et jamais renvoyé.
    */
   idempotencyKey?: string;
+  /**
+   * Issue inconnue : la preuve reste « en cours d'envoi » (SENDING, motif inscrit) au lieu
+   * de passer en échec — FAILED est terminal et masquerait un « livré » reçu ensuite par le
+   * webhook. Utilisé par la notification des révisions (relecture R13 du 16/12/2026).
+   */
+  keepProofPendingWhenUncertain?: boolean;
+  /**
+   * Preuve déjà créée pour réserver cet envoi (décision A du 17/12/2026, notification des
+   * révisions) : elle est complétée avec le contenu du courriel au lieu d'en créer une
+   * nouvelle. Si elle ne peut pas l'être (plus « en cours d'envoi », base indisponible),
+   * RIEN n'est envoyé (`notSent`).
+   */
+  reservedProofId?: string;
+  /**
+   * Reprise d'un envoi à l'issue incertaine (« Renvoyer » dans les 23 heures, décision du
+   * 17/12/2026, relecture R15) : la preuve existe et a déjà été complétée ; le courriel part
+   * avec LA MÊME clé d'idempotence (`mygestia-proof-<id>`) et le même contenu, pour que
+   * Resend écarte le doublon si le premier envoi est parti. Aucune preuve n'est créée ni
+   * complétée. Un conflit d'idempotence (409) reste une issue incertaine, jamais un échec.
+   */
+  retryProofId?: string;
+  /**
+   * Expéditeur imposé (reprise d'un envoi incertain, relecture R16 m2) : celui inscrit sur la
+   * preuve d'origine, pour que le contenu envoyé à Resend reste identique.
+   */
+  fromOverride?: string;
 };
 
 /**
@@ -383,7 +434,9 @@ export async function sendMail(
   to: string,
   subject: string,
   html: string,
-  attachments?: Array<{ filename: string; content: Buffer }>,
+  // `storagePath` (facultatif) : PDF archivé pour CET envoi, inscrit sur la preuve dès sa
+  // création (A538 : aucun rattachement séparé à reprendre après un envoi accepté).
+  attachments?: Array<{ filename: string; content: Buffer; storagePath?: string | null }>,
   replyTo?: string,
   bcc?: string | string[],
   proofContext?: EmailDeliveryProofContext,
@@ -392,7 +445,8 @@ export async function sendMail(
 ): Promise<EmailResult> {
   let proofId: string | undefined;
   let proofError: string | undefined;
-  let sendAttempted = false;
+  let sendStarted = false;
+  let responded = false;
   try {
     // Priorité : param explicite > societyId du contexte de preuve.
     // Ainsi tous les envois "métier" (facture, quittance, relance, courrier,
@@ -404,7 +458,9 @@ export async function sendMail(
     if (isDemoEmailAddress(to) || (await isDemoSociety(resolvedSocietyId))) {
       return { success: false, error: DEMO_EMAIL_BLOCKED_MESSAGE };
     }
-    const { from, fromAddress } = await resolveFrom(resolvedSocietyId);
+    const resolved = await resolveFrom(resolvedSocietyId);
+    const from = options?.fromOverride ?? resolved.from;
+    const fromAddress = resolved.fromAddress;
     const bccList = bcc ? (Array.isArray(bcc) ? bcc : [bcc]).filter(Boolean) : [];
     const proofInput = proofContext
       ? {
@@ -418,11 +474,40 @@ export async function sendMail(
             filename: attachment.filename,
             content: attachment.content,
             mimeType: attachment.filename.toLowerCase().endsWith(".pdf") ? "application/pdf" : undefined,
+            storagePath: attachment.storagePath ?? null,
           })),
         }
       : null;
 
-    if (proofInput) {
+    if (options?.retryProofId) {
+      // Reprise d'un envoi incertain : même preuve, même clé, rien n'est créé ni complété.
+      proofId = options.retryProofId;
+    } else if (proofInput && options?.reservedProofId) {
+      // Réservation : la preuve existe déjà ; sans elle complétée, aucun envoi (prudence).
+      let filled = false;
+      try {
+        // Relecture R16 (m2) : l'expéditeur est inscrit sur la preuve (`evidence.sender`), pour
+        // qu'une reprise renvoie exactement le même contenu à Resend.
+        const evidence =
+          proofInput.evidence && typeof proofInput.evidence === "object" && !Array.isArray(proofInput.evidence)
+            ? { ...(proofInput.evidence as Record<string, unknown>), sender: from }
+            : { sender: from };
+        filled = await fillReservedEmailDeliveryProof(options.reservedProofId, {
+          ...proofInput,
+          evidence: evidence as Prisma.InputJsonValue,
+        });
+      } catch (fillException) {
+        console.error("[sendMail] reserved proof fill exception:", fillException);
+      }
+      if (!filled) {
+        return {
+          success: false,
+          notSent: true,
+          error: "La réservation de cet envoi n'a pas pu être confirmée : rien n'a été envoyé. Réessayez dans quelques instants.",
+        };
+      }
+      proofId = options.reservedProofId;
+    } else if (proofInput) {
       const created = await createProofSafely({ ...proofInput, providerMessageId: null, status: "SENDING" });
       proofId = created.proofId;
       proofError = created.proofError;
@@ -437,9 +522,11 @@ export async function sendMail(
         ? [{ name: EMAIL_PROOF_PENDING_TAG, value: "1" }]
         : [];
     const tags = [...proofTag, ...(options?.tags ?? [])];
-    sendAttempted = true;
+    // Client construit avant l'envoi : une clé absente n'est jamais une issue « incertaine ».
+    const resend = getResend();
+    sendStarted = true;
     const sendResult = await withRetry(() =>
-      getResend().emails.send(
+      resend.emails.send(
         {
           from,
           to,
@@ -457,27 +544,80 @@ export async function sendMail(
           : proofId ? [{ idempotencyKey: `mygestia-proof-${proofId}` }] : [])
       )
     );
+    responded = true;
     const { data, error } = sendResult;
+    const keepPending = options?.keepProofPendingWhenUncertain === true;
+    // Relecture R14 : le SDK Resend ne lève pas d'exception. Coupure réseau, délai dépassé ou
+    // réponse illisible → `error.statusCode` null ; erreur du serveur → 5xx. Dans ces cas le
+    // courriel a pu partir : issue incertaine. Les 4xx restent un refus.
+    const errorStatus = error ? (error as { statusCode?: number | null }).statusCode : undefined;
+    // Reprise d'un envoi incertain (R15) : toute erreur laisse l'issue incertaine — l'envoi
+    // d'origine a pu partir, sa preuve ne passe jamais en échec (conflit d'idempotence 409
+    // `invalid_idempotent_request` / `concurrent_idempotent_requests` compris).
+    const errorUncertain =
+      Boolean(error) &&
+      (Boolean(options?.retryProofId) || errorStatus === null || (typeof errorStatus === "number" && errorStatus >= 500));
+    if (error && errorUncertain && keepPending) {
+      console.error("[sendMail] Resend : issue incertaine", error);
+      const reason = `Issue incertaine (réponse ${errorStatus ?? "absente"} de la messagerie) : ${(error as { message?: string }).message ?? String(error)}`;
+      const errorCode = (error as { name?: string }).name;
+      if (proofId) {
+        const pendingId = proofId;
+        const updateError = await updateProofSafely(() => markEmailDeliveryProofUncertain(pendingId, reason));
+        return { success: false, error: reason, proofId, proofError: updateError, uncertain: true, ...(errorCode ? { errorCode } : {}) };
+      }
+      const pendingProof = proofInput
+        ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "SENDING", errorMessage: reason })
+        : {};
+      return { success: false, error: reason, uncertain: true, ...pendingProof, ...(errorCode ? { errorCode } : {}) };
+    }
     if (error) {
       console.error("[sendMail] Resend error:", error);
       const errorMessage = (error as { message?: string }).message ?? String(error);
-      const statusCode = (error as { statusCode?: number | null }).statusCode;
-      if (options?.idempotencyKey && proofId && statusCode == null) {
-        // Réponse perdue : la messagerie a peut-être accepté le courriel. Preuve laissée en SENDING.
+      // Sans l'option : comportement inchangé (échec). Fusion avec A362 : une réponse perdue
+      // sans clé stable ni option reste un échec certain (« autres envois inchangés » : les
+      // rapports comptent un envoi incertain comme remis) ; seule une reprise d'envoi
+      // incertain (`retryProofId`) signale l'incertitude ici. Une exception sans réponse reste
+      // signalée incertaine (bloc `catch`, relecture R13).
+      const flag = errorUncertain && options?.retryProofId ? { uncertain: true } : {};
+      if (options?.idempotencyKey && proofId && errorStatus == null) {
+        // Réponse perdue sur un envoi à clé stable (A362) : la messagerie a peut-être accepté
+        // le courriel. Preuve laissée en SENDING.
         return { success: false, error: errorMessage, proofId, uncertain: true };
       }
       if (proofId) {
         const updateError = await updateProofSafely(() => markEmailDeliveryProofFailed(proofId!, errorMessage));
-        return { success: false, error: errorMessage, proofId, proofError: updateError };
+        return { success: false, error: errorMessage, proofId, proofError: updateError, ...flag };
       }
       const failedProof = proofInput
         ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "FAILED", errorMessage })
         : {};
-      return { success: false, error: errorMessage, ...failedProof };
+      return { success: false, error: errorMessage, ...failedProof, ...flag };
     }
 
+    // Réponse sans identifiant de message : l'acceptation n'est pas établie. Avec l'option,
+    // issue incertaine (preuve laissée en cours d'envoi) ; sans elle, comportement inchangé.
+    if (!data?.id && keepPending) {
+      const reason = "Issue incertaine : réponse de la messagerie sans identifiant de message.";
+      console.error("[sendMail] Resend : réponse sans identifiant", data);
+      if (proofId) {
+        const pendingId = proofId;
+        const updateError = await updateProofSafely(() => markEmailDeliveryProofUncertain(pendingId, reason));
+        return { success: false, error: reason, proofId, proofError: updateError, uncertain: true };
+      }
+      const pendingProof = proofInput
+        ? await createProofSafely({ ...proofInput, providerMessageId: null, status: "SENDING", errorMessage: reason })
+        : {};
+      return { success: false, error: reason, uncertain: true, ...pendingProof };
+    }
+
+    let proofTransitioned: boolean | undefined;
     if (proofId) {
-      proofError = await updateProofSafely(() => markEmailDeliveryProofSent(proofId!, data?.id ?? null));
+      const sentId = proofId;
+      proofError = await updateProofSafely(async () => {
+        const count = await markEmailDeliveryProofSent(sentId, data?.id ?? null, { keepSentAt: Boolean(options?.retryProofId) });
+        proofTransitioned = count === 1;
+      });
     } else if (proofInput) {
       // Preuve impossible à créer avant l'envoi : créée après, comme auparavant ;
       // `createEmailDeliveryProof` y rejoue les événements déjà reçus (un
@@ -487,18 +627,33 @@ export async function sendMail(
       proofError = late.proofError ?? proofError;
     }
 
-    return { success: true, emailId: data?.id, proofId, proofError };
+    return {
+      success: true,
+      emailId: data?.id,
+      proofId,
+      proofError,
+      sender: from,
+      ...(proofTransitioned !== undefined ? { proofTransitioned } : {}),
+    };
   } catch (error) {
     console.error("[sendMail] exception:", error);
-    if (proofId && options?.idempotencyKey && sendAttempted) {
-      // Exception pendant l'appel à la messagerie : résultat incertain, preuve laissée en SENDING.
+    if (proofId && options?.idempotencyKey && sendStarted) {
+      // Exception pendant l'appel à la messagerie sur un envoi à clé stable (A362) :
+      // résultat incertain, preuve laissée en SENDING.
       return { success: false, error: String(error), proofId, proofError, uncertain: true };
     }
+    const uncertain = (sendStarted && !responded) || Boolean(options?.retryProofId);
     if (proofId) {
       const failedId = proofId;
-      await updateProofSafely(() => markEmailDeliveryProofFailed(failedId, String(error)));
+      if (uncertain && options?.keepProofPendingWhenUncertain) {
+        await updateProofSafely(() =>
+          markEmailDeliveryProofUncertain(failedId, `Issue incertaine (aucune réponse de la messagerie) : ${String(error)}`),
+        );
+      } else {
+        await updateProofSafely(() => markEmailDeliveryProofFailed(failedId, String(error)));
+      }
     }
-    return { success: false, error: String(error), proofId, proofError };
+    return { success: false, error: String(error), proofId, proofError, ...(uncertain ? { uncertain: true } : {}) };
   }
 }
 
@@ -584,13 +739,24 @@ interface RevisionNotificationEmailParams {
   regime?: IndexationRegime | null;
   /** Loyer de la dernière fixation (alerte L. 145-39, échelle mobile) */
   lastFixationRentHT?: number | null;
-  /** Courrier de révision PDF joint */
-  pdfAttachment?: { filename: string; content: Buffer };
+  /** Courrier de révision PDF joint (`storagePath` : son archive propre à cet envoi, A537) */
+  pdfAttachment?: { filename: string; content: Buffer; storagePath?: string | null };
   contactEmail?: string | null;
   bcc?: string | string[];
   proofContext?: EmailDeliveryProofContext;
   /** Date d'envoi (tests) */
   now?: Date;
+  /** Triennale avant la demande formelle : courriel d'information, sans date d'effet chiffrée (décision du 16/12/2026) */
+  triennialInformation?: boolean;
+  /**
+   * Ligne « Date d'effet » et phrase d'effet imposées par le courrier (`revisionLetterEffect`) :
+   * habitation informative après l'effet, triennale « Demande » à la date de la demande (R14).
+   */
+  effectOverride?: { row: string; sentence: string } | null;
+  /** Habitation, nouvelle demande datée (décision B du 17/12/2026) : le courriel vaut demande, effet à sa date. */
+  datedDemand?: boolean;
+  /** Preuve de réservation à compléter (décision A du 17/12/2026). */
+  reservedProofId?: string;
 }
 
 /** Sujet et corps HTML de la notification de révision (pur, testé). */
@@ -603,19 +769,34 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
   const sign = variationHT >= 0 ? "+" : "";
   const regime = params.regime ?? null;
   const isTriennial = regime === "REVISION_TRIENNALE";
-  const title = isTriennial ? "Demande de révision triennale du loyer" : "Révision de votre loyer";
+  const isInformation = isTriennial && params.triennialInformation === true;
+  const title = isInformation
+    ? TRIENNIAL_INFORMATION_TITLE
+    : isTriennial
+      ? "Demande de révision triennale du loyer"
+      : regime === "LOI_1989" && params.datedDemand
+        ? DATED_DEMAND_TITLE
+        : "Révision de votre loyer";
   const l145_39Alert = regime ? isL145_39Exceeded(regime, params.newRentHT, params.lastFixationRentHT ?? null) : false;
   const legalBasis = regime ? revisionLegalBasis(regime, { indexType: params.indexType, l145_39Alert }) : [];
 
   // M8 : plus de citation de L. 145-37 pour tous les baux — le texte suit le régime.
-  const intro = isTriennial
+  const intro = isInformation
+    ? `Nous vous informons de la révision du loyer que nous entendons demander pour le local situé : <strong>${esc(params.lotLabel)}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : isTriennial
     ? `Nous vous informons de notre demande de révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>, en application des articles L. 145-37 et L. 145-38 du Code de commerce.`
+    : regime === "LOI_1989" && params.datedDemand
+      ? `Par le présent courriel, nous vous demandons la révision annuelle du loyer du logement situé : <strong>${esc(params.lotLabel)}</strong>, en application de votre bail et de l'article 17-1 de la loi du 6 juillet 1989.`
     : regime === "LOI_1989"
       ? `Conformément à votre bail et à l'article 17-1 de la loi du 6 juillet 1989, nous procédons à la révision annuelle du loyer du logement situé : <strong>${esc(params.lotLabel)}</strong>.`
       : `Conformément aux stipulations de votre bail, nous procédons à la révision du loyer du local situé : <strong>${esc(params.lotLabel)}</strong>.`;
 
   // N'affirme plus « appliqué sur les prochains appels » quand l'effet est passé.
-  const effectSentence = params.effectiveDateValue
+  const effectSentence = params.effectOverride
+    ? params.effectOverride.sentence
+    : isInformation
+    ? TRIENNIAL_INFORMATION_EFFECT
+    : params.effectiveDateValue
     ? revisionEffectSentence(params.effectiveDateValue, now)
     : `Ce nouveau loyer est applicable à compter du ${params.effectiveDate}.`;
 
@@ -625,7 +806,7 @@ export function buildRevisionNotificationEmail(params: RevisionNotificationEmail
     ${para(intro)}
     ${infoTable([
       { label: "Mode d'indexation", value: indexLabel(params.indexType, null) },
-      { label: "Date d'effet", value: params.effectiveDate },
+      { label: "Date d'effet", value: params.effectOverride ? params.effectOverride.row : isInformation ? TRIENNIAL_INFORMATION_EFFECT_ROW : params.effectiveDate },
       { label: "Loyer précédent (HT)", value: fmt(params.previousRentHT) },
       { label: "Nouveau loyer (HT)", value: fmt(params.newRentHT), bold: true },
       { label: "Variation", value: `${sign}${fmt(variationHT)} (${sign}${variationPct.toFixed(2)} %)` },
@@ -657,7 +838,44 @@ export async function sendRevisionNotificationEmail(
     params.pdfAttachment ? [params.pdfAttachment] : undefined,
     undefined,
     params.bcc,
-    params.proofContext
+    params.proofContext,
+    undefined,
+    { keepProofPendingWhenUncertain: true, ...(params.reservedProofId ? { reservedProofId: params.reservedProofId } : {}) }
+  );
+}
+
+/**
+ * « Renvoyer » un envoi de révision à l'issue incertaine, dans les 23 heures (décision du
+ * 17/12/2026, relecture R15) : renvoie EXACTEMENT le courriel d'origine (destinataire, objet,
+ * HTML conservé sur la preuve, réponse à, copies, pièce jointe relue dans le stockage) avec la
+ * même clé d'idempotence : Resend écarte le doublon si le premier est parti.
+ */
+export async function resendUncertainEmailDeliveryProof(params: {
+  proofId: string;
+  societyId: string;
+  to: string;
+  subject: string;
+  html: string;
+  replyTo?: string | null;
+  bcc?: string[];
+  attachments?: Array<{ filename: string; content: Buffer; storagePath?: string | null }>;
+  /** Expéditeur inscrit sur la preuve d'origine (`evidence.sender`) ; absent : recalculé. */
+  sender?: string | null;
+}): Promise<EmailResult> {
+  return sendMail(
+    params.to,
+    params.subject,
+    params.html,
+    params.attachments?.length ? params.attachments : undefined,
+    params.replyTo ?? undefined,
+    params.bcc?.length ? params.bcc : undefined,
+    undefined,
+    params.societyId,
+    {
+      keepProofPendingWhenUncertain: true,
+      retryProofId: params.proofId,
+      ...(params.sender ? { fromOverride: params.sender } : {}),
+    },
   );
 }
 
