@@ -1,6 +1,6 @@
 "use client";
 
-import { useActionState } from "react";
+import { startTransition, useActionState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -54,7 +54,18 @@ export default function ContactPage() {
           </div>
         )}
 
-        <form action={action} className="space-y-5">
+        <form
+          id="demande"
+          className="scroll-mt-24 space-y-5"
+          onSubmit={(event) => {
+            // Le retour en erreur ne doit pas déclencher le reset automatique
+            // des formulaires React. Seul un envoi réussi redirige vers /merci.
+            event.preventDefault();
+            if (isPending) return;
+            const data = new FormData(event.currentTarget);
+            startTransition(() => action(data));
+          }}
+        >
           {/* Champ piège anti-robots : invisible pour les visiteurs, laissé vide par un humain */}
           <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
             <label htmlFor="website">Ne pas remplir ce champ</label>

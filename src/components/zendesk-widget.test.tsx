@@ -1,12 +1,13 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, render } from "@testing-library/react";
 
-vi.mock("next-auth/react", () => ({ useSession: () => ({ data: null }) }));
+vi.mock("next/navigation", () => ({ usePathname: () => "/" }));
 vi.mock("@/providers/society-provider", () => ({ useSociety: () => ({ activeSociety: null }) }));
 
 async function loadWidget() {
   vi.resetModules();
   vi.stubEnv("NEXT_PUBLIC_ZENDESK_KEY", "cle-test");
+  vi.stubEnv("NEXT_PUBLIC_ZENDESK_ENABLED", "true");
   return (await import("./zendesk-widget")).ZendeskWidget;
 }
 
@@ -58,4 +59,26 @@ describe("ZendeskWidget — consentement aux cookies", () => {
     expect(localStorage.getItem("theme")).toBe("dark");
     localStorage.removeItem("theme");
   });
+});
+
+it("remplace le compte indisponible par le lien de contact sans requête tierce", async () => {
+  vi.resetModules();
+  vi.stubEnv("NEXT_PUBLIC_ZENDESK_KEY", "cle-test");
+  vi.stubEnv("NEXT_PUBLIC_ZENDESK_ENABLED", "");
+  localStorage.setItem("cookie-consent", "accepted");
+  document.getElementById("ze-snippet")?.remove();
+  const { ZendeskWidget } = await import("./zendesk-widget");
+  const { getByRole } = render(<ZendeskWidget />);
+  expect(getByRole("link").getAttribute("href")).toBe("/contact#demande");
+  expect(document.getElementById("ze-snippet")).toBeNull();
+  vi.unstubAllEnvs();
+});
+
+it("propose le formulaire si le script ne se charge pas", async () => {
+  localStorage.setItem("cookie-consent", "accepted");
+  const Widget = await loadWidget();
+  const { getByRole } = render(<Widget />);
+  await act(async () => { document.getElementById("ze-snippet")!.dispatchEvent(new Event("error")); });
+  expect(getByRole("link").getAttribute("href")).toBe("/contact#demande");
+  vi.unstubAllEnvs();
 });
