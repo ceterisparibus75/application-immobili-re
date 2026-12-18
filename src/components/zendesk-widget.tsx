@@ -78,7 +78,7 @@ export function ZendeskWidget() {
     <a
       href="/contact#demande"
       aria-label="Aide – accéder au formulaire de contact"
-      className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-[#1B4F8A] px-5 py-3 font-semibold text-white shadow-lg hover:bg-[#143d6b] focus-visible:outline-2 focus-visible:outline-offset-4"
+      className="fixed bottom-5 right-5 z-40 inline-flex items-center gap-2 rounded-full bg-primary px-5 py-3 font-semibold text-primary-foreground shadow-lg hover:bg-primary/90 focus-visible:outline-2 focus-visible:outline-offset-4"
     >
       <MessageCircle aria-hidden="true" size={20} />
       Aide
