@@ -399,6 +399,17 @@ describe("A580 — suggestion de lettrage et référence commune", () => {
     };
   }
 
+  it("A580 — FAC100 dans le libellé ne réserve pas le paiement à FAC10", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    const credit = row("c2", "FAC100", "2026-02-02", 0);
+    credit.journalEntry.label = "Paiement FAC100";
+    db.journalEntryLine.findMany
+      .mockResolvedValueOnce([row("d1", "FAC10", "2026-01-01", 800), row("d2", "FAC100", "2026-02-01", 800)] as never)
+      .mockResolvedValueOnce([credit] as never);
+    const result = await getLetteringSuggestions(SOCIETY_ID, ACCOUNT_ID);
+    expect(result.data?.suggestions[0].lineIds).toEqual(["d2", "c2"]);
+  });
+
   it("deux débits de 800 €, paiement référencé FAC200 : associé à FAC200", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     db.journalEntryLine.findMany

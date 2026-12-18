@@ -127,11 +127,17 @@ function referenceParts(line: {
   };
 }
 
+// A580 : les séparateurs sont déjà normalisés. FAC10 ne doit pas
+// correspondre à FAC100, même si le libellé mentionne la seconde pièce.
+function containsReference(label: string, ref: string): boolean {
+  return ` ${label} `.includes(` ${ref} `);
+}
+
 function sharesReference(debit: ReferenceParts, credit: ReferenceParts): boolean {
   return debit.refs.some((debitRef) =>
     credit.refs.includes(debitRef) ||
-    credit.label.includes(debitRef) ||
-    credit.entryLabel.includes(debitRef)
+    containsReference(credit.label, debitRef) ||
+    containsReference(credit.entryLabel, debitRef)
   );
 }
 
@@ -147,7 +153,7 @@ function labelsLookRelated(
   creditLine: { label: string | null; journalEntry: { label: string } }
 ): boolean {
   const debitPiece = normalizeMatchText(debitLine.journalEntry.piece);
-  if (debitPiece && (normalizeMatchText(creditLine.label).includes(debitPiece) || normalizeMatchText(creditLine.journalEntry.label).includes(debitPiece))) {
+  if (debitPiece && (containsReference(normalizeMatchText(creditLine.label), debitPiece) || containsReference(normalizeMatchText(creditLine.journalEntry.label), debitPiece))) {
     return true;
   }
 
