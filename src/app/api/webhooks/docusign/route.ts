@@ -5,6 +5,7 @@ import { createAuditLog } from "@/lib/audit";
 import { enforceWebhookRateLimit } from "@/lib/webhook-rate-limit";
 import {
   applySignatureStatusUpdate,
+  attachEnvelopeAsSent,
   mapDocuSignStatus,
   parseEventDate,
   SIGNATURE_CORRELATION_FIELD,
@@ -63,11 +64,9 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!signatureRequest) {
     const localId = correlationId(event);
     if (localId) {
-      const attached = await prisma.signatureRequest.updateMany({
-        where: { id: localId, envelopeId: null },
-        data: { envelopeId },
-      });
-      if (attached.count === 1) {
+      // A557 : enveloppe et SENT en une seule écriture (jamais une demande
+      // « échec » ou « envoi en cours » dotée d'une enveloppe).
+      if (await attachEnvelopeAsSent(prisma, localId, envelopeId)) {
         signatureRequest = await prisma.signatureRequest.findUnique({
           where: { id: localId },
           select: { id: true, societyId: true, status: true },
@@ -97,7 +96,10 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   // 6. Transition monotone et conditionnelle (une notification tardive ou plus
-  //    ancienne ne fait jamais régresser la demande).
+  //    ancienne ne fait jamais régresser la demande). Une transition appliquée
+  //    remet aussi le suivi des relectures à zéro (SIGNATURE_STATUS_CHECK_RESET,
+  //    relecture R13) : une demande abandonnée devenue DELIVERED est de nouveau
+  //    relue chaque jour.
   const eventAt = parseEventDate(event.generatedDateTime) ?? parseEventDate(summary?.statusChangedDateTime);
   const applied = await applySignatureStatusUpdate(prisma, signatureRequest.id, {
     next: internalStatus,

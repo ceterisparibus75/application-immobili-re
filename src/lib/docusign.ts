@@ -6,15 +6,18 @@
  *   DOCUSIGN_API_KEY         — Integration Key (Client ID) DocuSign
  *   DOCUSIGN_ACCOUNT_ID      — Account ID DocuSign
  *   DOCUSIGN_USER_ID         — User ID pour l'impersonation JWT
- *   DOCUSIGN_PRIVATE_KEY     — Cle privee RSA en base64 (sans header/footer PEM)
+ *   DOCUSIGN_PRIVATE_KEY     — Cle privee RSA, PKCS#1 ou PKCS#8 : PEM complet
+ *                              (en-tetes, retours a la ligne reels ou « \n »
+ *                              echappes) ou base64 seul (sans en-tetes)
  *   DOCUSIGN_BASE_URL        — URL API (defaut : https://demo.docusign.net/restapi/v2.1)
  *   DOCUSIGN_AUTH_URL        — URL auth (defaut : https://account-d.docusign.com)
  *   DOCUSIGN_WEBHOOK_SECRET  — Secret HMAC pour valider les webhooks Connect
  */
 
-import { SignJWT, importPKCS8 } from "jose";
-import { createHmac, timingSafeEqual } from "crypto";
+import { SignJWT } from "jose";
+import { createHmac, createPrivateKey, timingSafeEqual, type KeyObject } from "crypto";
 import { env } from "@/lib/env";
+import { DocuSignApiError, DocuSignAuthError, DocuSignConfigError } from "@/lib/docusign-errors";
 
 // ── Configuration ─────────────────────────────────────────────────
 
@@ -27,19 +30,58 @@ function cfg() {
   const authUrl = env.DOCUSIGN_AUTH_URL ?? "https://account-d.docusign.com";
 
   if (!apiKey || !accountId || !userId || !privateKeyB64) {
-    throw new Error(
+    throw new DocuSignConfigError(
       "DocuSign non configure : definir DOCUSIGN_API_KEY, DOCUSIGN_ACCOUNT_ID, DOCUSIGN_USER_ID, DOCUSIGN_PRIVATE_KEY"
     );
   }
 
-  // Reconstruire le PEM depuis la cle base64
-  const privateKeyPem =
-    "-----BEGIN RSA PRIVATE KEY-----\n" +
-    (privateKeyB64.match(/.{1,64}/g) ?? []).join("\n") +
-    "\n-----END RSA PRIVATE KEY-----";
-
-  return { apiKey, accountId, userId, privateKeyPem, baseUrl, authUrl };
+  return { apiKey, accountId, userId, privateKeyRaw: privateKeyB64, baseUrl, authUrl };
 }
+
+const INVALID_PRIVATE_KEY_MESSAGE =
+  "Clé privée DocuSign illisible : DOCUSIGN_PRIVATE_KEY doit être une clé RSA non chiffrée, PKCS#1 ou PKCS#8 (PEM complet ou base64 seul)";
+
+/**
+ * Clé privée RSA du JWT Grant (relecture R18). Avant, un PEM
+ * « BEGIN RSA PRIVATE KEY » était reconstruit puis passé à `importPKCS8`
+ * (jose), qui exige « BEGIN PRIVATE KEY » : aucun jeton n'était jamais
+ * obtenu. `createPrivateKey` (Node) lit PKCS#1 comme PKCS#8 ; le `KeyObject`
+ * est accepté par `SignJWT`. Formats acceptés : PEM complet (retours à la
+ * ligne réels ou « \n » échappés), base64 seul du DER, ou base64 d'un PEM.
+ * Toute clé illisible lève une `DocuSignConfigError` (refus certain à
+ * l'envoi, panne générale « configuration » à la relecture) ; le message ne
+ * reprend jamais la clé.
+ */
+export function parseDocuSignPrivateKey(raw: string, depth = 0): KeyObject {
+  const text = raw.replace(/\\r/g, "").replace(/\\n/g, "\n").trim();
+  const pem = /-----BEGIN ([A-Z0-9 ]+)-----([\s\S]*?)-----END \1-----/.exec(text);
+  if (pem && pem[1].includes("ENCRYPTED")) throw new DocuSignConfigError(INVALID_PRIVATE_KEY_MESSAGE);
+  const der = Buffer.from((pem ? pem[2] : text).replace(/\s+/g, ""), "base64");
+  if (!pem && depth === 0 && der.subarray(0, 11).toString("latin1") === "-----BEGIN ") {
+    return parseDocuSignPrivateKey(der.toString("utf8"), depth + 1);
+  }
+  for (const type of ["pkcs8", "pkcs1"] as const) {
+    try {
+      const key = createPrivateKey({ key: der, format: "der", type });
+      if (key.asymmetricKeyType === "rsa") return key;
+    } catch {
+      // Format suivant.
+    }
+  }
+  throw new DocuSignConfigError(INVALID_PRIVATE_KEY_MESSAGE);
+}
+
+/**
+ * Délais maximaux de CHAQUE appel DocuSign (relecture R18) : un appel qui ne
+ * répond plus échoue au bout de ce délai. Délai dépassé = `TimeoutError`,
+ * panne générale (résultat indéterminé à l'envoi : la réservation est
+ * conservée jusqu'à vérification). Ces délais ne bornent pas à eux seuls une
+ * suite d'appels : la reprise quotidienne a son propre budget et s'arrête
+ * d'appeler DocuSign dès la première coupure (`retryPendingSignatureWork`,
+ * relecture R19).
+ */
+export const DOCUSIGN_READ_TIMEOUT_MS = 20_000;
+export const DOCUSIGN_WRITE_TIMEOUT_MS = 120_000;
 
 // ── Gestion du token (cache module-level pour warm lambdas) ───────
 
@@ -50,31 +92,46 @@ async function getAccessToken(): Promise<string> {
     return tokenCache.value;
   }
 
-  const { apiKey, userId, privateKeyPem, authUrl } = cfg();
+  const { apiKey, userId, privateKeyRaw, authUrl } = cfg();
 
-  const privateKey = await importPKCS8(privateKeyPem, "RS256");
-
-  const jwt = await new SignJWT({ scope: "signature impersonation" })
-    .setProtectedHeader({ alg: "RS256" })
-    .setIssuer(apiKey)
-    .setSubject(userId)
-    .setAudience(authUrl.replace("https://", ""))
-    .setIssuedAt()
-    .setExpirationTime("1h")
-    .sign(privateKey);
+  // Préparation du jeton : toute erreur (clé illisible, signature impossible)
+  // est une erreur de configuration, jamais une TypeError anonyme.
+  let jwt: string;
+  try {
+    const privateKey = parseDocuSignPrivateKey(privateKeyRaw);
+    jwt = await new SignJWT({ scope: "signature impersonation" })
+      .setProtectedHeader({ alg: "RS256" })
+      .setIssuer(apiKey)
+      .setSubject(userId)
+      .setAudience(authUrl.replace("https://", ""))
+      .setIssuedAt()
+      .setExpirationTime("1h")
+      .sign(privateKey);
+  } catch (error) {
+    if (error instanceof DocuSignConfigError) throw error;
+    throw new DocuSignConfigError(`Jeton DocuSign impossible à préparer : ${error instanceof Error ? error.name : "erreur"}`);
+  }
 
   const res = await fetch(`${authUrl}/oauth/token`, {
     method: "POST",
     headers: { "Content-Type": "application/x-www-form-urlencoded" },
     body: `grant_type=urn:ietf:params:oauth:grant-type:jwt-bearer&assertion=${jwt}`,
+    signal: AbortSignal.timeout(DOCUSIGN_READ_TIMEOUT_MS),
   });
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`DocuSign OAuth error ${res.status}: ${err}`);
+    throw new DocuSignAuthError(`DocuSign OAuth error ${res.status}: ${err}`, res.status);
   }
 
-  const data = (await res.json()) as { access_token: string; expires_in: number };
+  const raw = await res.text();
+  let data: { access_token: string; expires_in: number };
+  try {
+    data = JSON.parse(raw) as { access_token: string; expires_in: number };
+  } catch {
+    // Réponse illisible (page d'un intermédiaire) : même classement partout.
+    throw new DocuSignAuthError(`DocuSign OAuth error ${res.status}: réponse illisible`, res.status);
+  }
   tokenCache = {
     value: data.access_token,
     expiresAt: Date.now() + data.expires_in * 1000,
@@ -100,14 +157,25 @@ async function docuSignFetch<T>(
       Accept: "application/json",
     },
     body: body ? JSON.stringify(body) : undefined,
+    signal: AbortSignal.timeout(method === "GET" ? DOCUSIGN_READ_TIMEOUT_MS : DOCUSIGN_WRITE_TIMEOUT_MS),
   });
 
   if (!res.ok) {
     const err = await res.text();
-    throw new Error(`DocuSign API ${method} ${path} -> ${res.status}: ${err}`);
+    // Statut conservé : un refus 4xx est certain, un 5xx indéterminé (A432).
+    throw new DocuSignApiError(`DocuSign API ${method} ${path} -> ${res.status}: ${err}`, res.status, err);
   }
 
-  return res.json() as Promise<T>;
+  // Relecture R18 : réponse 2xx illisible (page HTML d'un intermédiaire) →
+  // erreur DocuSign au statut reçu, classée « panne générale » à la relecture
+  // comme dans la recherche des envois sans enveloppe (jamais une
+  // SyntaxError tenue pour une erreur hors DocuSign), indéterminée à l'envoi.
+  const text = await res.text();
+  try {
+    return JSON.parse(text) as T;
+  } catch {
+    throw new DocuSignApiError(`DocuSign API ${method} ${path} -> ${res.status}: réponse illisible`, res.status, text.slice(0, 500));
+  }
 }
 
 // ── Types ─────────────────────────────────────────────────────────
@@ -290,7 +358,10 @@ export async function downloadSignedDocument(
 
   const res = await fetch(
     `${baseUrl}/accounts/${accountId}/envelopes/${envelopeId}/documents/${documentId}`,
-    { headers: { Authorization: `Bearer ${token}`, Accept: "application/pdf" } }
+    {
+      headers: { Authorization: `Bearer ${token}`, Accept: "application/pdf" },
+      signal: AbortSignal.timeout(DOCUSIGN_WRITE_TIMEOUT_MS),
+    }
   );
 
   if (!res.ok) throw new Error(`DocuSign download error ${res.status}`);
