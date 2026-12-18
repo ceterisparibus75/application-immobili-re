@@ -28,6 +28,9 @@ const COMPLETED = {
   documentType: "BAIL",
   documentName: "Bail Dupont",
   leaseId: "lease-1",
+  // Titulaire figé à l'envoi (A434) : une demande sans titulaire figé est « à classer ».
+  tenantId: "tenant-1",
+  createdAt: new Date("2026-12-01T10:00:00Z"),
   signedDocumentId: null,
 };
 
@@ -39,6 +42,8 @@ describe("archiveSignedDocument (audit Codex A129)", () => {
     prismaMock.lease.findFirst.mockResolvedValue({ id: "lease-1", lotId: "lot-1", tenantId: "tenant-1" } as never);
     prismaMock.document.create.mockResolvedValue({ id: "doc-signe" } as never);
     prismaMock.signatureRequest.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.leaseTenantHistory.findMany.mockResolvedValue([] as never);
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1" } as never);
   });
 
   it("télécharge le PDF signé, le stocke et le rattache comme document du bail", async () => {
@@ -96,7 +101,9 @@ describe("archiveSignedDocument (audit Codex A129)", () => {
 
     const result = await archiveSignedDocument("sig-1");
 
-    expect(result).toEqual({ status: "error", error: "DocuSign download error 500" });
+    expect(result).toMatchObject({ status: "error", error: "DocuSign download error 500" });
+    // Erreur du téléchargement chez DocuSign : transmise à la reprise (relecture R19).
+    expect(result.status === "error" && result.docuSignError).toBeInstanceOf(Error);
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
       where: { id: "sig-1", signedDocumentId: null },
       data: { signedDocumentError: "DocuSign download error 500", signedDocumentAttempts: { increment: 1 } },
@@ -128,8 +135,8 @@ describe("reprise des envois non rattachés (audit Codex A127)", () => {
     expect(envelopeId).toBe("env-trouvee");
     expect(findEnvelopeIdByCustomField).toHaveBeenCalledWith("mygestiaSignatureRequestId", "sig-1", new Date("2026-12-15T09:00:00Z"));
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenNthCalledWith(1, {
-      where: { id: "sig-1", envelopeId: null },
-      data: { envelopeId: "env-trouvee" },
+      where: { id: "sig-1", envelopeId: null, status: { in: ["CREATING", "FAILED"] } },
+      data: { envelopeId: "env-trouvee", status: "SENT", sendError: null, statusCheckFailures: 0, statusCheckNextAt: null, statusUnavailableSince: null },
     });
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
       data: expect.objectContaining({ status: "COMPLETED", signedAt: new Date("2026-12-15T11:00:00Z") }),
@@ -138,7 +145,8 @@ describe("reprise des envois non rattachés (audit Codex A127)", () => {
 
   it("passe en échec une demande restée « envoi en cours » sans enveloppe chez DocuSign", async () => {
     prismaMock.signatureRequest.findMany
-      .mockResolvedValueOnce([] as never)
+      .mockResolvedValueOnce([] as never) // PDF signés à archiver
+      .mockResolvedValueOnce([] as never) // envois incertains (enveloppe rattachée)
       .mockResolvedValueOnce([{ id: "sig-bloquee", status: "CREATING", createdAt: new Date("2026-12-15T08:00:00Z") }] as never);
     findEnvelopeIdByCustomField.mockResolvedValue(null);
 
@@ -147,7 +155,7 @@ describe("reprise des envois non rattachés (audit Codex A127)", () => {
     expect(summary.markedFailed).toBe(1);
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
       where: { id: "sig-bloquee", status: "CREATING", envelopeId: null },
-      data: { status: "FAILED", sendError: "Envoi interrompu : aucune enveloppe DocuSign trouvée" },
+      data: { status: "FAILED", sendError: "Envoi interrompu : aucune enveloppe DocuSign trouvée", statusUnavailableSince: null },
     });
   });
 });

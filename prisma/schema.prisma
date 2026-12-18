@@ -3388,6 +3388,11 @@ model SignatureRequest {
 
   // Lien optionnel vers le bail
   leaseId String?
+  // Titulaire du bail figé à l'envoi (audit A434) : le PDF signé est classé à
+  // son nom, même si le bail a été transféré avant l'archivage. Sans clé
+  // étrangère (locataire vérifié à l'archivage) ; nul pour les demandes
+  // antérieures (historique du bail consulté) et hors bail.
+  tenantId String?
 
   // Dates de statut
   signedAt      DateTime?
@@ -3402,6 +3407,17 @@ model SignatureRequest {
   signedDocumentId          String? // Document archivé (GED, rattaché au bail)
   signedDocumentError       String? // dernier échec de récupération du PDF signé
   signedDocumentAttempts    Int       @default(0) // essais de récupération échoués (reprise arrêtée à 5)
+
+  // Relecture du statut chez DocuSign par la reprise quotidienne (audit A558) :
+  // échecs de lecture consécutifs (vérification automatique arrêtée à 6,
+  // gestionnaires prévenus) et date avant laquelle la demande n'est pas relue
+  // (recul exponentiel). Remis à zéro par toute lecture réussie.
+  statusCheckFailures Int       @default(0)
+  statusCheckNextAt   DateTime?
+  /// Début de la panne générale de DocuSign en cours pour cette demande (lectures impossibles : 401, 5xx, réseau) ; nul dès que DocuSign répond. Envoi incertain bloqué depuis plus de 3 jours → avis aux gestionnaires (décision du 17/12/2026).
+  statusUnavailableSince DateTime?
+  /// Dernier avis « Envoi en signature bloqué » émis pour cette demande (gestionnaires et support) ; réservation atomique, un avis par épisode de panne (antérieur à statusUnavailableSince = panne précédente) — relecture R15, décision du 17/12/2026.
+  blockedNoticeSentAt    DateTime?
 
   society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
   lease   Lease?  @relation(fields: [leaseId], references: [id], onDelete: SetNull)

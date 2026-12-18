@@ -44,6 +44,8 @@ import { LeaseTimelineBar } from "./_components/lease-timeline-bar";
 import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { getFullSession } from "@/lib/auth-session";
+import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import {
   IS_FURNISHED_FILL_LINK_LABEL,
@@ -133,6 +135,13 @@ export default async function BailDetailPage({
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
   if (!societyId) redirect("/societes");
+
+  const session = await getFullSession();
+  if (!session?.user?.id) redirect("/login");
+  const access = await requireSocietyAccess(session.user.id, societyId);
+  // Signature électronique : envoi, vérification et récupération réservés au
+  // rôle GESTIONNAIRE (mêmes droits que les actions serveur).
+  const canManageSignatures = hasMinRole(access.role, "GESTIONNAIRE");
 
   const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult, arrearsResult, exitSummary] = await Promise.all([
     getLeaseById(societyId, id),
@@ -265,6 +274,7 @@ export default async function BailDetailPage({
           <LeaseDetailTabs
             leaseId={lease.id}
             societyId={societyId}
+            canManageSignatures={canManageSignatures}
             lotId={lease.lot.id}
             isActive={isActive}
             tenantId={lease.tenant.id}
@@ -343,6 +353,9 @@ export default async function BailDetailPage({
             }}
             documents={{
               leaseFileUrl,
+              // getLeaseById ne renvoie jamais l'identifiant d'enveloppe
+              // DocuSign : seulement `envelopeAttached` (A557) et
+              // `statusCheckAbandoned` (A558).
               signatureRequests: (lease.signatureRequests ?? []).map((sr) => ({
                 ...sr,
                 createdAt:

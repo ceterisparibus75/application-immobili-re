@@ -106,7 +106,7 @@ const envSchema = z.object({
   DOCUSIGN_API_KEY: z.string().optional(),
   DOCUSIGN_ACCOUNT_ID: z.string().optional(),
   DOCUSIGN_USER_ID: z.string().optional(),
-  DOCUSIGN_PRIVATE_KEY: z.string().optional(), // RSA en base64
+  DOCUSIGN_PRIVATE_KEY: z.string().optional(), // RSA PKCS#1 ou PKCS#8 : PEM complet (\n échappés acceptés) ou base64 seul
   DOCUSIGN_BASE_URL: z.preprocess(
     (val) => (val === "" ? undefined : val),
     z.string().url().optional()
