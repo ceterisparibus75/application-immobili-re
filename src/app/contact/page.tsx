@@ -39,7 +39,7 @@ export default function ContactPage() {
             Réservez votre démonstration
           </h2>
           <p className="text-sm text-muted-foreground leading-relaxed mb-4">
-            20 minutes avec Cindy Tilin, du lundi au vendredi de 9h à 18h, pour découvrir MyGestia sur votre cas : sociétés, baux, comptabilité et reporting consolidé.
+            20 minutes avec un conseiller, du lundi au vendredi de 9h à 18h, pour découvrir MyGestia sur votre cas : sociétés, baux, comptabilité et reporting consolidé.
           </p>
           <Button asChild className="rounded-xl h-11 px-6">
             <a href="https://calendly.com/contact-mygestia/demo-mygestia" target="_blank" rel="noopener noreferrer">
