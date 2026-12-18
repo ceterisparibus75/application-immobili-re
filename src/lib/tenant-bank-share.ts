@@ -27,7 +27,11 @@ import { isInvoiceInBalance } from "@/lib/balance-invoice-scope";
  * part d'AUCUN locataire (un virement de 400 € rapproché d'une facture et de sa
  * quittance ne compte jamais 800 €), mais il continue d'occuper son montant sur
  * le virement : il ne crée aucun reste non affecté, donc aucune affectation
- * automatique au seul bénéficiaire. La somme est signalée à régulariser sur la
+ * automatique au seul bénéficiaire. Le locataire de cette pièce reste compté
+ * comme bénéficiaire du virement, avec une part nulle (décision du 18/12/2026
+ * « B reste bénéficiaire ») : virement de 1 500 €, 300 € rapprochés d'une facture
+ * de A, 200 € d'une facture annulée de B, 1 000 € non rapprochés → A 300 €, B 0 €,
+ * les 1 000 € ne vont à personne. La somme est signalée à régulariser sur la
  * fiche du locataire ; rien n'est supprimé ni réaffecté en base.
  */
 
@@ -73,7 +77,14 @@ export function computeBankTransactionShares(
     if (!share) continue;
     const amount = toCents(Number(r.amount ?? 0));
     share.consumed += amount;
-    if (r.counted === false) continue; // pièce hors solde : occupe le virement, part de personne
+    if (r.counted === false) {
+      // Pièce hors solde : occupe le virement, part de personne. Le locataire reste
+      // bénéficiaire du virement avec une part nulle (décision « B reste
+      // bénéficiaire ») : le retrait d'un rapprochement invalide ne rend jamais un
+      // autre locataire « seul bénéficiaire » du reste non affecté.
+      if (r.tenantId && !share.byTenant.has(r.tenantId)) share.byTenant.set(r.tenantId, 0);
+      continue;
+    }
     if (r.tenantId) share.byTenant.set(r.tenantId, (share.byTenant.get(r.tenantId) ?? 0) + amount);
   }
   for (const adj of adjustments) {

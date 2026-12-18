@@ -214,6 +214,28 @@ describe("relevé et liste : pièces hors solde (décision « Le relevé suit la
     expect(tenantShareOfTransaction(share, "a")).toBe(300);
   });
 
+  it("« B reste bénéficiaire » : 1 500 € dont 300 € pour A et 200 € vers une facture annulée de B — A 300 €, B 0 €, les 1 000 € à personne", () => {
+    const share = computeBankTransactionShares(
+      [{ id: "x", amount: 1500 }],
+      [
+        { transactionId: "x", amount: 300, tenantId: "A" },
+        { transactionId: "x", amount: 200, tenantId: "B", counted: false },
+      ],
+      [],
+    ).get("x")!;
+    expect([tenantShareOfTransaction(share, "A"), tenantShareOfTransaction(share, "B")]).toEqual([300, 0]);
+    expect(share.byTenant.get("B")).toBe(0);
+  });
+
+  it("virement mono-locataire ordinaire : le seul bénéficiaire garde le reste non affecté", () => {
+    const share = computeBankTransactionShares(
+      [{ id: "x", amount: 1500 }],
+      [{ transactionId: "x", amount: 300, tenantId: "A" }],
+      [],
+    ).get("x")!;
+    expect(tenantShareOfTransaction(share, "A")).toBe(1500);
+  });
+
   it("écho d'un virement sortant : l'encadré nomme le virement qui l'écarte, absent des virements du compte", async () => {
     db.tx.push({ id: "xn", amount: -50, reference: "REF1" });
     const out = invoice(-50, "PAYE");
