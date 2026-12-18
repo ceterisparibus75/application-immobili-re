@@ -253,5 +253,8 @@ export async function generateCompteRenduGestion(opts: ReportOptions): Promise<R
     buffer: await ctx.save(),
     filename: `compte-rendu-gestion-${year}.pdf`,
     contentType: "application/pdf",
+    // Décision du 17/12/2026 : aucune opération dans l'exercice (facture, règlement,
+    // charge) et aucune reprise de solde ouverte à l'arrêté = vide.
+    isEmpty: invoices.length === 0 && payments.length === 0 && charges.length === 0 && balanceAdjustments.length === 0,
   };
 }

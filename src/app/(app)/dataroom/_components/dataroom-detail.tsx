@@ -18,6 +18,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { toast } from "sonner";
 import { formatDate } from "@/lib/utils";
+import { monthlyReportScheduleNote } from "@/lib/dataroom-report-window";
 import { getChecklistScore, getDataroomTemplate, PERMISSION_LABELS, type DataroomChecklistItem, type DataroomGroupPreset } from "@/lib/dataroom-templates";
 import {
   ArrowLeft, Share2, FileText, Eye, Trash2, Lock, Calendar,
@@ -130,6 +131,7 @@ type ReportSettings = {
   frequency?: "DAILY" | "WEEKLY" | "MONTHLY";
   recipients?: string;
   lastSentAt?: string;
+  lastSentPeriod?: string;
 };
 
 
@@ -744,12 +746,15 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
               <SelectContent>
                 <SelectItem value="DAILY">Quotidien</SelectItem>
                 <SelectItem value="WEEKLY">Hebdomadaire</SelectItem>
-                <SelectItem value="MONTHLY">Mensuel</SelectItem>
+                <SelectItem value="MONTHLY">Mensuel (mois civil précédent)</SelectItem>
               </SelectContent>
             </Select>
             <Input value={reportRecipients} onChange={(e) => setReportRecipients(e.target.value)} placeholder="emails séparés par des virgules" />
             <p className="text-xs text-muted-foreground">
               Statistiques de consultation envoyées par email chaque matin, une fois par jour, par semaine ou par mois.
+              {reportFrequency === "MONTHLY"
+                ? ` ${monthlyReportScheduleNote(new Date(), initialReportSettings.lastSentPeriod)}`
+                : ""}
               {lastReportSentAt ? ` Dernier envoi : ${formatDate(lastReportSentAt)}.` : " Aucun envoi pour l'instant."}
             </p>
             <Button size="sm" onClick={handleSaveReportSettings} disabled={pending}>Enregistrer les rapports</Button>

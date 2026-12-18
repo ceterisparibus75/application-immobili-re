@@ -164,5 +164,7 @@ export async function generateBalanceAgee(opts: ReportOptions): Promise<ReportRe
     buffer: await ctx.save(),
     filename: `balance-agee-${today.toISOString().slice(0, 10)}.pdf`,
     contentType: "application/pdf",
+    // Décision du 17/12/2026 : aucune créance restant due (factures, reprises) = vide.
+    isEmpty: receivables.length === 0,
   };
 }

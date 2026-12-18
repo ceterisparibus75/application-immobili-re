@@ -37,6 +37,7 @@ import {
   toggleReportSchedule,
 } from "@/actions/report-schedule";
 import { PLANIFICATION_VISIBLE_TYPES, REPORT_FREQUENCIES } from "@/validations/report";
+import { isReportProbablySending, REPORT_MAYBE_SENDING_WARNING } from "@/lib/reports/schedule-sending";
 
 // ── Labels ───────────────────────────────────────────────────────
 
@@ -73,6 +74,8 @@ interface Schedule {
   nextRunAt: Date;
   createdBy: { name: string | null; email: string };
   createdAt: Date;
+  knownRejections?: string[];
+  lastNothingToReportAt?: Date | null;
 }
 
 // ── Composant principal ──────────────────────────────────────────
@@ -84,6 +87,8 @@ export default function PlanificationPage() {
   const [error, setError] = useState<string | null>(null);
   const [showCreate, setShowCreate] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<Schedule | null>(null);
+  // A446 : pause d'une planification dont un rapport est peut-être en cours d'envoi.
+  const [pauseTarget, setPauseTarget] = useState<Schedule | null>(null);
 
   const societyId = activeSociety?.id;
 
@@ -108,7 +113,17 @@ export default function PlanificationPage() {
     });
   };
 
-  const handleToggle = async (schedule: Schedule) => {
+  const handleToggle = (schedule: Schedule) => {
+    // A446 (décision du 16/12/2026 : prévenir à l'écran) : l'envoi déjà réservé part quand
+    // même ; la pause d'une planification probablement en cours d'envoi est confirmée.
+    if (schedule.isActive && isReportProbablySending(schedule)) {
+      setPauseTarget(schedule);
+      return;
+    }
+    void applyToggle(schedule);
+  };
+
+  const applyToggle = async (schedule: Schedule) => {
     if (!societyId) return;
     const result = await toggleReportSchedule(societyId, schedule.id, !schedule.isActive);
     if (result.success) {
@@ -243,7 +258,28 @@ export default function PlanificationPage() {
                   {schedule.lastSentAt && (
                     <span>Dernier envoi : {formatDate(schedule.lastSentAt)}</span>
                   )}
+                  {schedule.lastNothingToReportAt &&
+                    (!schedule.lastSentAt ||
+                      new Date(schedule.lastNothingToReportAt) > new Date(schedule.lastSentAt)) && (
+                      <span>
+                        Dernier passage : rien à signaler le {formatDate(schedule.lastNothingToReportAt)} (rapport vide, non
+                        envoyé)
+                      </span>
+                    )}
                 </div>
+                {(schedule.knownRejections?.length ?? 0) > 0 && (
+                  <div className="flex items-start gap-1.5 text-xs text-destructive">
+                    <AlertCircle className="h-3 w-3 mt-0.5 shrink-0" />
+                    <span>
+                      Rapport rejeté par la messagerie du destinataire lors du dernier envoi
+                      ({schedule.knownRejections!.join(", ")}) : il n&apos;a pas été reçu et ne sera pas renvoyé
+                      pour cette période. Vérifiez l&apos;adresse.{" "}
+                      <Link href="/documents/preuves-envoi?type=REPORT_SCHEDULE&status=BOUNCED" className="underline">
+                        Voir les preuves d&apos;envoi
+                      </Link>
+                    </span>
+                  </div>
+                )}
               </CardContent>
             </Card>
           ))}
@@ -263,6 +299,37 @@ export default function PlanificationPage() {
         />
       )}
 
+      {/* A446 : confirmation de la pause quand un rapport est peut-être en cours d'envoi */}
+      <Dialog open={!!pauseTarget} onOpenChange={() => setPauseTarget(null)}>
+        <DialogContent>
+          <DialogHeader>
+            <DialogTitle>Désactiver la planification ?</DialogTitle>
+            <DialogDescription>
+              La planification &quot;{pauseTarget?.name}&quot; ne déclenchera plus d&apos;envoi tant qu&apos;elle
+              restera désactivée.
+            </DialogDescription>
+          </DialogHeader>
+          <p role="alert" className="flex items-start gap-2 text-sm text-warning">
+            <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+            {REPORT_MAYBE_SENDING_WARNING}
+          </p>
+          <DialogFooter>
+            <Button variant="outline" onClick={() => setPauseTarget(null)}>
+              Annuler
+            </Button>
+            <Button
+              onClick={() => {
+                const target = pauseTarget;
+                setPauseTarget(null);
+                if (target) void applyToggle(target);
+              }}
+            >
+              Désactiver
+            </Button>
+          </DialogFooter>
+        </DialogContent>
+      </Dialog>
+
       {/* Dialogue de confirmation suppression */}
       <Dialog open={!!deleteTarget} onOpenChange={() => setDeleteTarget(null)}>
         <DialogContent>
@@ -273,6 +340,12 @@ export default function PlanificationPage() {
               Les rapports déjà envoyés ne sont pas affectés.
             </DialogDescription>
           </DialogHeader>
+          {deleteTarget && isReportProbablySending(deleteTarget) && (
+            <p role="alert" className="flex items-start gap-2 text-sm text-warning">
+              <AlertCircle className="h-4 w-4 mt-0.5 shrink-0" />
+              {REPORT_MAYBE_SENDING_WARNING}
+            </p>
+          )}
           <DialogFooter>
             <Button variant="outline" onClick={() => setDeleteTarget(null)}>
               Annuler

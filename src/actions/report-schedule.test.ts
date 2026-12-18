@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { UserRole } from "@/generated/prisma/client";
@@ -11,7 +11,10 @@ const { revalidatePath, createAuditLog, computeNextRunAt } = vi.hoisted(() => ({
 
 vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("@/lib/audit", () => ({ createAuditLog }));
-vi.mock("@/lib/reports/consolidated", () => ({ computeNextRunAt }));
+vi.mock("@/lib/reports/consolidated", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/reports/consolidated")>()),
+  computeNextRunAt,
+}));
 
 import {
   createReportSchedule,
@@ -70,11 +73,58 @@ describe("report schedule actions", () => {
 
       expect(result.success).toBe(true);
       expect(result.data?.schedules).toHaveLength(1);
+      expect(result.data?.schedules[0].knownRejections).toEqual([]);
       expect(prismaMock.reportSchedule.findMany).toHaveBeenCalledWith({
         where: { societyId: "society-1" },
         include: { createdBy: { select: { name: true, email: true } } },
         orderBy: { createdAt: "desc" },
       });
+    });
+
+    it("A444 — signale les rejets connus de la dernière période envoyée seulement", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.reportSchedule.findMany.mockResolvedValue([
+        { id: "schedule-1", name: "Mensuel", frequency: "MENSUEL", reportTypes: [], recipients: ["a@x.fr", "b@x.fr"],
+          isActive: true, lastSentAt: null, nextRunAt: new Date(), createdAt: new Date(), createdBy: { name: null, email: "t@x.fr" } },
+      ] as never);
+      prismaMock.emailDeliveryProof.findMany
+        .mockResolvedValueOnce([{ entityId: "schedule-1:M:2026-05" }, { entityId: "schedule-1:M:2026-04" }] as never)
+        .mockResolvedValueOnce([
+          { entityId: "schedule-1:M:2026-05", recipientEmail: "a@x.fr", status: "BOUNCED" },
+          { entityId: "schedule-1:M:2026-05", recipientEmail: "b@x.fr", status: "DELIVERED" },
+        ] as never);
+
+      const result = await getReportSchedules("society-1");
+
+      expect(result.data?.schedules[0].knownRejections).toEqual(["a@x.fr"]);
+      expect(prismaMock.emailDeliveryProof.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ societyId: "society-1", entityId: { in: ["schedule-1:M:2026-05"] } }),
+      }));
+    });
+
+    it("décision du 17/12/2026 — date du dernier passage « rien à signaler » (rapport vide non envoyé)", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.reportSchedule.findMany.mockResolvedValue([
+        { id: "schedule-1", name: "Mensuel", frequency: "MENSUEL", reportTypes: [], recipients: ["a@x.fr"],
+          isActive: true, lastSentAt: null, nextRunAt: new Date(), createdAt: new Date(), createdBy: { name: null, email: "t@x.fr" } },
+        { id: "schedule-2", name: "Annuel", frequency: "ANNUEL", reportTypes: [], recipients: ["a@x.fr"],
+          isActive: true, lastSentAt: null, nextRunAt: new Date(), createdAt: new Date(), createdBy: { name: null, email: "t@x.fr" } },
+      ] as never);
+      prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never);
+      const at = new Date("2026-12-01T08:00:05.000Z");
+      prismaMock.auditLog.findMany.mockResolvedValue([{ entityId: "schedule-1", createdAt: at }] as never);
+
+      const result = await getReportSchedules("society-1");
+
+      expect(result.data?.schedules.map((s) => s.lastNothingToReportAt)).toEqual([at, null]);
+      expect(prismaMock.auditLog.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: {
+          societyId: "society-1",
+          entity: "ReportSchedule",
+          entityId: { in: ["schedule-1", "schedule-2"] },
+          details: { path: ["event"], equals: "RIEN_A_SIGNALER" },
+        },
+      }));
     });
   });
 
@@ -260,6 +310,166 @@ describe("report schedule actions", () => {
           entityId: "schedule-1",
         })
       );
+    });
+  });
+
+  describe("updateReportSchedule — réactivation : « Rattraper la période » (décision du 17/12/2026)", () => {
+    const ID = "cm8m6m6m6000008l2a1bcdefg";
+    const at8 = (y: number, m: number) => new Date(Date.UTC(y, m - 1, 1, 8, 0, 0, 0));
+    const paused = (frequency: string, nextRunAt: Date) =>
+      prismaMock.reportSchedule.findFirst.mockResolvedValue({ frequency, isActive: false, nextRunAt } as never);
+
+    beforeEach(() => {
+      vi.useFakeTimers({ toFake: ["Date"] });
+      prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 1 } as never);
+    });
+    afterEach(() => vi.useRealTimers());
+
+    it("pause le 30/11, réactivation le 01/12 à 9 h : l'échéance du 01/12 est gardée, le rapport de décembre part au passage suivant", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
+      paused("MENSUEL", at8(2026, 12));
+
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      expect(result).toEqual({ success: true });
+      // Réactivation conditionnelle sur l'état lu (atomique) ; échéance inchangée.
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledWith({
+        where: { id: ID, societyId: "society-1", isActive: false, nextRunAt: at8(2026, 12) },
+        data: { isActive: true },
+      });
+      expect(computeNextRunAt).not.toHaveBeenCalled();
+    });
+
+    it("pause du 01/12/2025 réactivée le 17/12/2026 : les périodes antérieures sont sautées, décembre 2026 est rattrapé (jamais « Exercice 2025 »)", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 17, 10, 0)));
+      paused("MENSUEL", at8(2025, 12));
+
+      await toggleReportSchedule("society-1", ID, true);
+
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledWith({
+        where: { id: ID, societyId: "society-1", isActive: false, nextRunAt: at8(2025, 12) },
+        data: { isActive: true, nextRunAt: at8(2026, 12) },
+      });
+    });
+
+    it("TRIMESTRIEL : échéance du 01/10 manquée, réactivation le 15/11 → gardée ; échéance du 01/07 → 01/10", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 10, 15, 10, 0)));
+      paused("TRIMESTRIEL", at8(2026, 10));
+      await toggleReportSchedule("society-1", ID, true);
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { isActive: true } })
+      );
+
+      paused("TRIMESTRIEL", at8(2026, 7));
+      await toggleReportSchedule("society-1", ID, true);
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith(
+        expect.objectContaining({ data: { isActive: true, nextRunAt: at8(2026, 10) } })
+      );
+    });
+
+    it("relecture R17 — double clic : la planification est déjà active à la relecture, réactivation réussie", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
+      prismaMock.reportSchedule.findFirst
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: at8(2026, 12) } as never)
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: true, nextRunAt: at8(2026, 12) } as never);
+      prismaMock.reportSchedule.updateMany.mockResolvedValueOnce({ count: 0 } as never);
+
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledTimes(1);
+      // Relecture R18 : rien n'a changé (déjà active) — aucune entrée de journal en double.
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("relecture R17 — fin d'un envoi réservé entre la lecture et l'écriture : relecture et second essai sur la nouvelle échéance", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
+      const claim = new Date(Date.UTC(2026, 11, 1, 14, 0));
+      prismaMock.reportSchedule.findFirst
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: claim } as never)
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: at8(2027, 1) } as never);
+      prismaMock.reportSchedule.updateMany.mockResolvedValueOnce({ count: 0 } as never).mockResolvedValueOnce({ count: 1 } as never);
+
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenLastCalledWith({
+        where: { id: ID, societyId: "society-1", isActive: false, nextRunAt: at8(2027, 1) },
+        data: { isActive: true },
+      });
+    });
+
+    it("planification modifiée entre la lecture et l'écriture, deux fois : rien n'est écrit, message clair", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
+      paused("MENSUEL", at8(2026, 12));
+      prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 0 } as never);
+
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      expect(result).toEqual({
+        success: false,
+        error: "La planification a été modifiée entre-temps. Rechargez la page puis réessayez.",
+      });
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("planification déjà active et due : échéance conservée (pas de période sautée)", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 17, 10, 0)));
+      prismaMock.reportSchedule.findFirst.mockResolvedValue({
+        frequency: "MENSUEL",
+        isActive: true,
+        nextRunAt: at8(2026, 12),
+      } as never);
+
+      const result = await toggleReportSchedule("society-1", ID, true);
+
+      // Relecture R19 : déjà active, seule la réactivation demandée — échéance conservée,
+      // rien n'est réécrit ni journalisé.
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
+      expect(prismaMock.reportSchedule.updateMany).not.toHaveBeenCalled();
+      expect(createAuditLog).not.toHaveBeenCalled();
+    });
+
+    it("relecture R19 — second clic arrivé après la fin du premier : une seule entrée de journal", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
+      prismaMock.reportSchedule.findFirst
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: at8(2026, 12) } as never)
+        .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: true, nextRunAt: at8(2026, 12) } as never);
+      prismaMock.reportSchedule.updateMany.mockResolvedValueOnce({ count: 1 } as never);
+
+      expect(await toggleReportSchedule("society-1", ID, true)).toEqual({ success: true });
+      expect(await toggleReportSchedule("society-1", ID, true)).toEqual({ success: true });
+
+      expect(prismaMock.reportSchedule.updateMany).toHaveBeenCalledTimes(1);
+      expect(prismaMock.reportSchedule.update).not.toHaveBeenCalled();
+      expect(createAuditLog).toHaveBeenCalledTimes(1);
+    });
+
+    it("relecture R19 — planification déjà active, réactivation avec un autre champ : modification écrite et journalisée", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.reportSchedule.findFirst.mockResolvedValue({
+        frequency: "MENSUEL",
+        isActive: true,
+        nextRunAt: at8(2026, 12),
+      } as never);
+
+      const result = await updateReportSchedule("society-1", { id: ID, isActive: true, name: "Nouveau nom" });
+
+      expect(result).toEqual({ success: true });
+      expect(prismaMock.reportSchedule.update).toHaveBeenCalledWith({
+        where: { id: ID, societyId: "society-1" },
+        data: { isActive: true, name: "Nouveau nom" },
+      });
+      expect(createAuditLog).toHaveBeenCalledTimes(1);
     });
   });
 

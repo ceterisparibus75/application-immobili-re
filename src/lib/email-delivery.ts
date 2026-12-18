@@ -1,10 +1,13 @@
 import { reportError } from "@/lib/non-blocking-log";
 
 /** Résultat brut des fonctions d'envoi de `src/lib/email.ts`. */
-type RawEmailResult = { success: boolean; error?: string; emailId?: string } | null | undefined;
+type RawEmailResult = { success: boolean; error?: string; emailId?: string; uncertain?: boolean } | null | undefined;
 
 /** Résultat explicite d'un envoi : `ok` n'est vrai que si la messagerie a accepté le courriel. */
-export type EmailDeliveryOutcome = { ok: true; id?: string } | { ok: false; error: string };
+export type EmailDeliveryOutcome =
+  | { ok: true; id?: string }
+  /** `uncertain` : réponse de la messagerie perdue sur un envoi à clé d'idempotence stable (A362). */
+  | { ok: false; error: string; uncertain?: boolean };
 
 /**
  * Brique commune des envois automatiques (A25, A68-A72, 17/12/2026).
@@ -21,13 +24,15 @@ export async function deliverEmail(
   context?: Record<string, unknown>,
 ): Promise<EmailDeliveryOutcome> {
   let error: string;
+  let uncertain = false;
   try {
     const result = await send();
     if (result?.success) return { ok: true, id: result.emailId };
     error = result?.error ?? "La messagerie n'a pas confirmé l'envoi";
+    uncertain = result?.uncertain === true;
   } catch (exception) {
     error = exception instanceof Error ? exception.message : String(exception);
   }
   reportError(scope, new Error(error), context);
-  return { ok: false, error };
+  return uncertain ? { ok: false, error, uncertain } : { ok: false, error };
 }

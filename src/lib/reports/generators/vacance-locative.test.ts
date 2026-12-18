@@ -77,6 +77,8 @@ describe("generateVacanceLocative", () => {
       society: { name: "Ma Société" },
     });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(true);
     expect(result.contentType).toBe("application/pdf");
     expect(result.filename).toMatch(/^vacance-locative-\d{4}-\d{2}-\d{2}\.pdf$/);
     expect(helperMocks.drawKpiRow).toHaveBeenCalledWith(
@@ -115,6 +117,8 @@ describe("generateVacanceLocative", () => {
       type: "VACANCE_LOCATIVE",
     });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(false);
     expect(result.contentType).toBe("application/pdf");
     expect(prismaMock.lease.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ societyId: "society-1", deletedAt: null, startDate: { lte: expect.any(Date) } }),

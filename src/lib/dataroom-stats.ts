@@ -30,8 +30,10 @@ export async function getDataroomAccessStats(
   db: StatsClient,
   dataroomId: string,
   since: Date,
+  /** Borne exclue de la période (rapport mensuel : 1er du mois en cours, A448). */
+  until?: Date,
 ): Promise<DataroomAccessStats> {
-  const sinceWhere = { dataroomId, createdAt: { gte: since } };
+  const sinceWhere = { dataroomId, createdAt: { gte: since, ...(until ? { lt: until } : {}) } };
   const [totalAccesses, accessesSince, visitors, visitorsSince] = await Promise.all([
     db.dataroomAccess.count({ where: { dataroomId } }),
     db.dataroomAccess.count({ where: sinceWhere }),
