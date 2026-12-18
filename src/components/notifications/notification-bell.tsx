@@ -13,7 +13,12 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Badge } from "@/components/ui/badge";
 import { cn } from "@/lib/utils";
-import { DEFAULT_NOTIFICATIONS_LIMIT, useNotifications } from "@/providers/notifications-provider";
+import {
+  DEFAULT_NOTIFICATIONS_LIMIT,
+  mergeStreamNotifications,
+  useNotifications,
+} from "@/providers/notifications-provider";
+import { notificationUrgency, type NotificationUrgency } from "@/lib/notification-urgency";
 import { formatDistanceToNow } from "date-fns";
 import { fr } from "date-fns/locale";
 import Link from "next/link";
@@ -43,26 +48,8 @@ const TYPE_ICONS: Record<NotificationType, React.ElementType> = {
   WEBHOOK_DISABLED: AlertTriangle,
 };
 
-type UrgencyLevel = "urgent" | "action" | "info";
-
-const TYPE_URGENCY: Record<NotificationType, UrgencyLevel> = {
-  INVOICE_OVERDUE: "urgent",
-  SEPA_PAYMENT_FAILED: "urgent",
-  BAIL_EXPIRING: "action",
-  DIAGNOSTIC_EXPIRING: "action",
-  INSURANCE_EXPIRING: "action",
-  RENT_REVISION: "action",
-  BANK_CONSENT_EXPIRING: "action",
-  PAYMENT_RECEIVED: "info",
-  MAINTENANCE_COMPLETED: "info",
-  DOCUMENT_SIGNED: "info",
-  SEPA_PAYMENT_CONFIRMED: "info",
-  TICKET_CREATED: "info",
-  TICKET_REPLY: "info",
-  TICKET_STATUS_CHANGED: "info",
-  DOCUMENT_RECEIVED: "action",
-  WEBHOOK_DISABLED: "action",
-};
+// Niveau d'urgence : règle unique `src/lib/notification-urgency.ts` (cloche, page, serveur).
+type UrgencyLevel = NotificationUrgency;
 
 /**
  * Ton d'une notification : celui de son type, sauf une demande de signature à
@@ -70,9 +57,9 @@ const TYPE_URGENCY: Record<NotificationType, UrgencyLevel> = {
  * enveloppe introuvable) qui est une action à faire, sans nouveau type
  * d'enum (relecture R13, 16/12/2026).
  */
-function notificationUrgency(notif: { type: NotificationType; link?: string | null }): UrgencyLevel {
+function notificationUrgencyOf(notif: { type: NotificationType; link?: string | null }): UrgencyLevel {
   if (notif.type === "DOCUMENT_SIGNED" && isSignatureActionLink(notif.link)) return "action";
-  return TYPE_URGENCY[notif.type] ?? "info";
+  return notificationUrgency(notif.type);
 }
 
 const URGENCY_STYLES: Record<UrgencyLevel, { icon: string; bg: string; badge: string; label: string }> = {
@@ -109,18 +96,35 @@ const FILTER_OPTIONS: { value: UrgencyLevel | "all"; label: string }[] = [
 
 export function NotificationBell() {
   // Liste, compteur et flux temps réel partagés avec la page /notifications.
-  const { notifications: allNotifications, unreadCount, markRead, markAllRead } = useNotifications();
-  const notifications = allNotifications.slice(0, DEFAULT_NOTIFICATIONS_LIMIT);
+  const {
+    notifications: allNotifications,
+    unreadCount,
+    urgentNotifications,
+    urgentUnreadCount,
+    actionError,
+    dismissActionError,
+    markRead,
+    markAllRead,
+  } = useNotifications();
   const [open, setOpen] = useState(false);
   const [filter, setFilter] = useState<UrgencyLevel | "all">("all");
 
-  // Filtered notifications
-  const filtered = filter === "all"
-    ? notifications
-    : notifications.filter((n) => notificationUrgency(n) === filter);
+  // Filtrer AVANT de limiter (A499) : toute la liste chargée est filtrée, puis complétée
+  // pour « Urgent » par les alertes urgentes lues à part par le serveur. « Urgent » = urgences
+  // NON LUES seulement, les 20 plus récentes (décision du 16/12/2026, comme le compteur).
+  const filtered =
+    filter === "all"
+      ? allNotifications.slice(0, DEFAULT_NOTIFICATIONS_LIMIT)
+      : filter === "urgent"
+        ? mergeStreamNotifications(
+            urgentNotifications.filter((n) => !n.isRead),
+            allNotifications.filter((n) => !n.isRead && notificationUrgencyOf(n) === "urgent"),
+            DEFAULT_NOTIFICATIONS_LIMIT,
+          )
+        : allNotifications.filter((n) => notificationUrgencyOf(n) === filter).slice(0, DEFAULT_NOTIFICATIONS_LIMIT);
 
-  // Count urgent unread
-  const urgentCount = notifications.filter((n) => !n.isRead && notificationUrgency(n) === "urgent").length;
+  // Alertes urgentes non lues : compteur du serveur, pas seulement les 20 premières.
+  const urgentCount = urgentUnreadCount;
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
@@ -164,6 +168,18 @@ export function NotificationBell() {
           </div>
         </div>
 
+        {actionError && (
+          <div role="alert" className="flex items-start gap-2 px-4 py-2 border-b bg-destructive/5 text-xs text-destructive">
+            <span className="flex-1">{actionError.message}</span>
+            <button type="button" className="font-medium underline" onClick={actionError.retry}>
+              Réessayer
+            </button>
+            <button type="button" aria-label="Fermer le message" className="text-muted-foreground" onClick={dismissActionError}>
+              ×
+            </button>
+          </div>
+        )}
+
         {/* Filter tabs */}
         <div className="flex items-center gap-1 px-3 py-2 border-b bg-muted/30">
           <Filter className="h-3 w-3 text-muted-foreground/40 mr-1" />
@@ -192,7 +208,7 @@ export function NotificationBell() {
           ) : (
             filtered.map((notif) => {
               const Icon = TYPE_ICONS[notif.type] ?? Bell;
-              const urgency = notificationUrgency(notif);
+              const urgency = notificationUrgencyOf(notif);
               const styles = URGENCY_STYLES[urgency];
 
               return (

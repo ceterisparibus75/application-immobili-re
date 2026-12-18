@@ -2,6 +2,7 @@ import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/email";
 import { assertUserMemberOfSociety } from "@/lib/society-ownership";
 import { consumeEmailQuota } from "@/lib/email-quota";
+import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 import type { Prisma } from "@/generated/prisma/client";
 import {
   DELIVERY_STEP_TYPES,
@@ -76,9 +77,19 @@ async function handleSendNotification(
     await assertUserMemberOfSociety(ctx.societyId, targetUserId);
   }
 
-  const targets = targetUserId
+  // Règle unique des préférences (décision du 16/12/2026) : message d'automatisation = alerte
+  // obligatoire, aucun destinataire écarté. La rendre désactivable imposerait d'enregistrer
+  // le destinataire écarté comme servi (A302), sinon la diffusion resterait incomplète.
+  const allowedTargets = new Set(
+    await filterRecipientsByPreference(
+      (targetUserId ? [targetUserId] : memberships.map((m) => m.userId)),
+      "WORKFLOW_MESSAGE",
+      "inApp",
+    ),
+  );
+  const targets = (targetUserId
     ? [{ userId: targetUserId }]
-    : memberships;
+    : memberships).filter((m) => allowedTargets.has(m.userId));
 
   // A302 : chaque destinataire est livré avec sa clé « étape + destinataire » ; un
   // destinataire déjà servi lors d'un passage précédent n'est jamais resservi.

@@ -45,10 +45,20 @@ FAILED_CANDIDATES=(
   # Bailleur personne physique (16/12/2026) : colonne ajoutée après contrôle du
   # catalogue, rejouable après échec (lock_timeout de 5 s dépassé).
   "20261216340000_bailleur_personne_physique"
+  # Préférences de notification (décision du 16/12/2026) : colonnes de "User",
+  # blocs DO idempotents.
+  "20261216350000_preferences_notifications"
+  # Appels de loyer automatiques (audit A520, relecture R13, décision I3 du
+  # 16/12/2026) : colonnes nullables de "Invoice" et "Lease", table
+  # "RentCallDraftDeletion", blocs DO idempotents.
+  "20261216380000_brouillons_notification_a_reprendre"
   "20261216460000_societe_date_rattachement"
   "20261217010000_reglement_agence"
   # Historique des budgets de copropriété (17/12/2026) : idempotente.
   "20261217080000_historique_budgets_copro"
+  # Appels de loyer automatiques (« Colonne dédiée », décision du 17/12/2026) :
+  # colonne nullable "Invoice"."draftNotificationFailedAt", bloc DO idempotent.
+  "20261217090000_echec_annonce_brouillons"
   "20261218060000_lease_is_furnished"
 )
 

@@ -357,10 +357,11 @@ export type SendMailOptions = {
   /**
    * Clé d'idempotence stable fournie par l'appelant (A362, rapports programmés :
    * `report:<planification>:<période>:<destinataire>` ; A447, rapports de dataroom :
-   * `dataroom-report:<dataroom>:<période>:<empreinte>`), à la place de la clé par
-   * preuve. Avec elle, une réponse perdue (aucun code HTTP, ou exception pendant
-   * l'appel) laisse la preuve « en cours d'envoi » (SENDING) : résultat incertain,
-   * compté comme remis par l'appelant et jamais renvoyé.
+   * `dataroom-report:<dataroom>:<période>:<empreinte>` ; A516, courriel « Brouillons
+   * prêts », sans preuve : un nouvel essai identique ne part pas deux fois, 24 h chez
+   * Resend), à la place de la clé par preuve. Avec elle, une réponse perdue (aucun
+   * code HTTP, ou exception pendant l'appel) laisse la preuve « en cours d'envoi »
+   * (SENDING) : résultat incertain, compté comme remis par l'appelant et jamais renvoyé.
    */
   idempotencyKey?: string;
 };
@@ -1303,7 +1304,24 @@ interface DraftsReadyEmailParams {
     lotLabel: string;
     totalTTC: number;
     dueDate: Date;
+    /** Brouillon rétroactif : échéance déjà passée à sa création (décision du 16/12/2026). */
+    retroactive?: boolean;
   }>;
+  /**
+   * Périodes à générer à la main (décision du 16/12/2026) : « sans-appel » = période
+   * sans appel de plus de 3 mois d'un bail sans pièce ; « partiel » = période dont
+   * une partie seulement est couverte par une pièce existante.
+   */
+  gaps?: Array<{ tenantName: string; lotLabel: string; from: Date; to: Date; kind?: "sans-appel" | "partiel" }>;
+  /** Reprise d'un courriel précédemment refusé : pas de « vient de générer ». */
+  resend?: boolean;
+  /**
+   * Brouillons créés automatiquement puis supprimés par un gestionnaire (décision du
+   * 16/12/2026, « Trace + avertissement ») : rubrique « À vérifier », une seule fois.
+   */
+  deleted?: Array<{ tenantName: string; lotLabel: string; from: Date; to: Date; deletedAt: Date }>;
+  /** Clé d'idempotence Resend (société, jour, contenu, destinataire — relecture R16). */
+  idempotencyKey?: string;
 }
 
 export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Promise<EmailResult> {
@@ -1315,7 +1333,7 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
         <tr>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${esc(d.tenantName)}</td>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};">${esc(d.lotLabel)}</td>
-          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};text-align:right;">${d.dueDate.toLocaleDateString("fr-FR")}</td>
+          <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.text};text-align:right;">${d.dueDate.toLocaleDateString("fr-FR")}${d.retroactive ? `<br><span style="font-size:11px;color:${BRAND.muted};">déjà échu</span>` : ""}</td>
           <td style="padding:8px 12px;border-bottom:1px solid ${BRAND.border};font-size:13px;color:${BRAND.deep};text-align:right;font-weight:600;">${fmt(d.totalTTC)}</td>
         </tr>`
     )
@@ -1323,11 +1341,74 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
 
   const greeting = params.recipientName ? `Bonjour <strong>${esc(params.recipientName)}</strong>,` : "Bonjour,";
   const url = `${SITE_URL}/facturation?tab=brouillons`;
+  const retroactiveCount = params.drafts.filter((d) => d.retroactive).length;
+  const gaps = params.gaps ?? [];
+  const gapLine = (g: (typeof gaps)[number]) =>
+    `${esc(g.tenantName)} (${esc(g.lotLabel)}) du ${g.from.toLocaleDateString("fr-FR")} au ${g.to.toLocaleDateString("fr-FR")}`;
+  const gapsSansAppel = gaps.filter((g) => g.kind !== "partiel");
+  const gapsPartiels = gaps.filter((g) => g.kind === "partiel");
+  const gapsBlock = gaps.length > 0
+    ? infoBox(
+        `<strong>Périodes à générer à la main.</strong>${
+          gapsSansAppel.length > 0
+            ? ` Sans appel de loyer depuis plus de 3 mois : ${gapsSansAppel.map(gapLine).join(" ; ")}.`
+            : ""
+        }${
+          gapsPartiels.length > 0
+            ? ` Partiellement facturées (une pièce existante ne couvre qu'une partie de la période) : ${gapsPartiels.map(gapLine).join(" ; ")}.`
+            : ""
+        } Si elles doivent être facturées, utilisez « Générer les appels » ; sinon, marquez-les « facturée ailleurs ».`,
+        "warning",
+      )
+    : "";
+
+  const deleted = params.deleted ?? [];
+  const deletedBlock = deleted.length > 0
+    ? infoBox(
+        `<strong>À vérifier.</strong> ${deleted
+          .map((x) => `${esc(x.tenantName)} (${esc(x.lotLabel)}) : période du ${x.from.toLocaleDateString("fr-FR")} au ${x.to.toLocaleDateString("fr-FR")}, brouillon supprimé le ${x.deletedAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}`)
+          .join(" ; ")}. Ces périodes ne seront plus créées automatiquement. Si l'appel est dû, générez-le depuis « Générer les appels » ; sinon, marquez la période « facturée ailleurs ».`,
+        "warning",
+      )
+    : "";
+
+  // Alerte seule (aucun brouillon) : périodes à générer à la main ou brouillons supprimés.
+  if (count === 0) {
+    const title = gaps.length > 0 && deleted.length === 0 ? "Appels de loyer à générer à la main" : "Appels de loyer à vérifier";
+    const alertContent = `
+    ${heading(title)}
+    ${para(greeting)}
+    ${para(`Des périodes de loyer de la société <strong>${esc(params.societyName)}</strong> n'ont pas été générées automatiquement et doivent être vérifiées.`)}
+    ${gapsBlock}
+    ${deletedBlock}
+    ${ctaButton("Ouvrir la facturation", `${SITE_URL}/facturation`)}
+    ${infoBox("Ce signalement n'est envoyé qu'une fois tant que la situation ne change pas.", "info")}
+    ${signature(params.societyName)}
+  `;
+    return sendMail(
+      params.to,
+      `${title} — ${params.societyName}`,
+      baseTemplate(title, alertContent, { societyName: params.societyName }),
+      undefined,
+      undefined,
+      undefined,
+      undefined,
+      params.societyId ?? null,
+      params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined
+    );
+  }
 
   const content = `
     ${heading(`${count} brouillon${count > 1 ? "s" : ""} de facture prêt${count > 1 ? "s" : ""} à valider`)}
     ${para(greeting)}
-    ${para(`Le système vient de générer <strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer pour la société <strong>${esc(params.societyName)}</strong>. Les échéances arrivent dans les 15 prochains jours.`)}
+    ${para(
+      params.resend
+        ? `<strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer de la société <strong>${esc(params.societyName)}</strong> ${count > 1 ? "attendent" : "attend"} votre validation. Le courriel précédent n'a pas pu être envoyé.`
+        : `Le système vient de générer <strong>${count} brouillon${count > 1 ? "s" : ""}</strong> d'appel de loyer pour la société <strong>${esc(params.societyName)}</strong>.${retroactiveCount === 0 ? " Les échéances arrivent dans les 15 prochains jours." : retroactiveCount === count ? "" : " Les autres échéances arrivent dans les 15 prochains jours."}`
+    )}
+    ${retroactiveCount > 0 ? infoBox(`${retroactiveCount} brouillon${retroactiveCount > 1 ? "s sont déjà échus" : " est déjà échu"} : ${retroactiveCount > 1 ? "leur" : "son"} échéance d'origine est déjà passée et elle est conservée (période sans appel de loyer, par exemple un bail saisi après sa date de début). Une fois ${retroactiveCount > 1 ? "envoyés, ils seront relancés" : "envoyé, il sera relancé"} selon votre scénario de relance habituel, dont les premiers délais peuvent déjà être écoulés. Vérifiez-${retroactiveCount > 1 ? "les" : "le"} avant de valider.`, "warning") : ""}
+    ${gapsBlock}
+    ${deletedBlock}
     <table width="100%" cellpadding="0" cellspacing="0" role="presentation" style="border:1px solid ${BRAND.border};border-radius:8px;margin:16px 0;overflow:hidden;">
       <thead>
         <tr style="background:${BRAND.bg};">
@@ -1359,7 +1440,8 @@ export async function sendDraftsReadyEmail(params: DraftsReadyEmailParams): Prom
     undefined,
     undefined,
     undefined,
-    params.societyId ?? null
+    params.societyId ?? null,
+    params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined
   );
 }
 
@@ -1404,6 +1486,10 @@ interface DailyDigestEmailParams {
     grandTotal: number;
   };
   date: Date;
+  /** Résumé hebdomadaire (décision du 16/12/2026) : titre, objet et mention adaptés. */
+  frequency?: "daily" | "weekly";
+  /** Preuve d'envoi (résumé hebdomadaire : une par utilisateur et par semaine). */
+  proofContext?: EmailDeliveryProofContext;
 }
 
 function digestKpiCell(label: string, value: string, href: string): string {
@@ -1532,24 +1618,30 @@ export async function sendDailyDigestEmail(params: DailyDigestEmailParams): Prom
       )
     : "";
 
+  const weekly = params.frequency === "weekly";
   const content = `
-    ${heading(`Votre récap du ${dateLabel}`)}
+    ${heading(weekly ? `Votre récap de la semaine du ${dateLabel}` : `Votre récap du ${dateLabel}`)}
     ${para(greeting)}
-    ${para(`<strong>${params.totals.grandTotal}</strong> action${params.totals.grandTotal > 1 ? "s" : ""} à traiter aujourd'hui sur ${params.societies.length} société${params.societies.length > 1 ? "s" : ""}.`)}
+    ${para(`<strong>${params.totals.grandTotal}</strong> action${params.totals.grandTotal > 1 ? "s" : ""} à traiter ${weekly ? "cette semaine" : "aujourd'hui"} sur ${params.societies.length} société${params.societies.length > 1 ? "s" : ""}.`)}
     ${kpisRow1}
     ${kpisRow2}
     ${failureAlert}
     ${societyBlocks}
-    ${para("Bonne journée !", { muted: true, small: true })}
+    ${para(weekly ? "Bonne semaine !" : "Bonne journée !", { muted: true, small: true })}
     <p style="margin:12px 0 0;font-size:11px;color:${BRAND.muted};line-height:1.5;">
-      Cet email est envoyé chaque matin en tant que récapitulatif consolidé. Vous pouvez le désactiver dans vos <a href="${SITE_URL}/parametres" style="color:${BRAND.muted};">paramètres</a>.
+      Cet email est envoyé ${weekly ? "chaque lundi" : "chaque matin"} en tant que récapitulatif consolidé. Vous pouvez en changer la fréquence ou le désactiver dans vos <a href="${SITE_URL}/notifications/preferences" style="color:${BRAND.muted};">préférences de notification</a>.
     </p>
   `;
 
+  const count = `${params.totals.grandTotal} action${params.totals.grandTotal > 1 ? "s" : ""}`;
   return sendMail(
     params.to,
-    `MyGestia — ${params.totals.grandTotal} action${params.totals.grandTotal > 1 ? "s" : ""} à traiter ce ${dateLabel.split(" ")[0]}`,
-    baseTemplate("Récap quotidien", content)
+    weekly ? `MyGestia — ${count} à traiter cette semaine` : `MyGestia — ${count} à traiter ce ${dateLabel.split(" ")[0]}`,
+    baseTemplate(weekly ? "Récap hebdomadaire" : "Récap quotidien", content),
+    undefined,
+    undefined,
+    undefined,
+    params.proofContext,
   );
 }
 

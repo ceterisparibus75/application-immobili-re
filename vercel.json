@@ -65,6 +65,10 @@
       "schedule": "30 7 * * *"
     },
     {
+      "path": "/api/cron/weekly-digest",
+      "schedule": "30 7 * * 1"
+    },
+    {
       "path": "/api/cron/bank-consent-expiration",
       "schedule": "0 8 * * *"
     },

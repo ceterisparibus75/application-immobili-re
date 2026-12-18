@@ -1,9 +1,15 @@
 import { prisma } from "@/lib/prisma";
 import type { NotificationType } from "@/generated/prisma/client";
+import { preferenceKeyForType, type NotificationPreferenceKey } from "@/lib/notification-preferences";
+import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 
 /**
  * Internal-only notification creation for server-side use by cron jobs, webhooks, etc.
  * This module is NOT a Server Action file — it cannot be called from the client.
+ *
+ * Préférences (décision du 16/12/2026) : la notification n'est créée que si le destinataire
+ * ne l'a pas refusée (`shouldNotify`, canal « application ») ; sinon `null`. Clé de préférence
+ * = `preferenceKey`, à défaut celle du type (`preferenceKeyForType`).
  */
 export async function createInternalNotification(input: {
   userId: string;
@@ -12,7 +18,10 @@ export async function createInternalNotification(input: {
   title: string;
   message: string;
   link?: string;
+  preferenceKey?: NotificationPreferenceKey;
 }) {
+  const key = input.preferenceKey ?? preferenceKeyForType(input.type);
+  if (key && (await filterRecipientsByPreference([input.userId], key, "inApp")).length === 0) return null;
   return prisma.notification.create({
     data: {
       userId: input.userId,
@@ -108,9 +117,19 @@ export async function alreadyNotifiedUserIds(
  * Retourne le nombre de notifications créées.
  */
 export async function notifyRecipientsOnce(
-  input: DedupedNotificationKey & { userIds: string[]; title: string; message: string },
+  input: DedupedNotificationKey & {
+    userIds: string[];
+    title: string;
+    message: string;
+    /** Clé de préférence ; à défaut celle du type (décision du 16/12/2026). */
+    preferenceKey?: NotificationPreferenceKey;
+  },
 ): Promise<number> {
-  const userIds = [...new Set(input.userIds)];
+  const key = input.preferenceKey ?? preferenceKeyForType(input.type);
+  // Destinataires qui ont refusé ce type dans l'application : écartés avant la transaction.
+  const userIds = key
+    ? await filterRecipientsByPreference([...new Set(input.userIds)], key, "inApp")
+    : [...new Set(input.userIds)];
   if (userIds.length === 0) return 0;
   return prisma.$transaction(async (tx) => {
     await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${`notification:${input.type}:${dedupeKeyOf(input)}`}))`;

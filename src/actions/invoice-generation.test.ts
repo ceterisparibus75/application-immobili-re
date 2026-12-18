@@ -693,12 +693,16 @@ describe("generateBatchInvoices", () => {
       },
     ] as never);
     prismaMock.invoice.findFirst.mockResolvedValue(null);
-    prismaMock.$transaction.mockResolvedValue({} as never);
 
     const result = await generateBatchInvoices(SOCIETY_ID, { periodMonth: "2025-01" });
     expect(result.success).toBe(true);
     expect(result.data?.created).toBe(1);
     expect(result.data?.skipped).toBe(0);
+    // Verrou du bail puis nouvelle lecture sous ce verrou (A516, décision du 16/12/2026).
+    expect(prismaMock.$executeRaw).toHaveBeenCalled();
+    // Terme échu : exigible le lendemain de la période (1er février 2025).
+    const due = (prismaMock.invoice.create.mock.calls[0]![0] as { data: { dueDate: Date } }).data.dueDate;
+    expect([due.getMonth(), due.getDate()]).toEqual([1, 1]);
   });
 
   it("retourne une erreur si non authentifié pour generateBatchInvoices (UnauthenticatedActionError)", async () => {
@@ -1465,7 +1469,7 @@ describe("génération des appels — prorata d'entrée et de sortie", () => {
 
 // ── Appel de loyer sous verrou du bail (revue R18, M3) ───────────
 
-describe("appel de loyer pendant une fusion de locataires (createRentCallUnderLeaseLock)", () => {
+describe("appel de loyer pendant une fusion de locataires (shareLockLeaseHolder)", () => {
   const OTHER_TENANT = "clh3x2z4k0009qh8g7z1y2v3t";
   const LEASE = {
     id: LEASE_ID,

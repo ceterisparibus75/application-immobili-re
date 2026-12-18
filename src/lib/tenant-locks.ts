@@ -1,5 +1,4 @@
 import { Prisma } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
 
 /**
  * Verrous de ligne des locataires (audit A587-A588 et revue R17, 17/12/2026).
@@ -16,9 +15,10 @@ import { prisma } from "@/lib/prisma";
  *     après le verrou des lots, le locataire `FOR SHARE` puis relecture — elle
  *     attend une fusion en cours et refuse une fiche archivée ;
  *   - appels de loyer (`generateInvoiceFromLease`, `generateBatchInvoices`,
- *     tâche `generate-drafts`) : le bail `FOR SHARE` et son titulaire relu
- *     (`createRentCallUnderLeaseLock`) — un changement de titulaire pendant la
- *     génération (fusion) fait refuser l'appel ;
+ *     tâche `generate-drafts`) : dans la transaction qui crée les appels, après
+ *     le verrou consultatif du bail (`lockLeaseRentCalls`), le bail `FOR SHARE`
+ *     et son titulaire relu (`shareLockLeaseHolder`) — un changement de
+ *     titulaire pendant la génération (fusion) fait refuser l'appel ;
  *   - remplacement d'une fiche d'annuaire cochée à la synchronisation (D3) :
  *     le locataire puis sa fiche `FOR NO KEY UPDATE`, relecture et comparaison
  *     aux valeurs annoncées avant d'écrire.
@@ -99,24 +99,22 @@ export class LeaseTenantChangedError extends Error {
 }
 
 /**
- * Crée un appel de loyer sous verrou partagé du bail (revue R17, M1) : le bail
- * est verrouillé `FOR SHARE` à condition d'avoir encore le titulaire lu au
- * début de la génération (une fusion en cours, qui le tient
- * `FOR NO KEY UPDATE`, est attendue, puis la condition est relue) ; sinon la
- * création est refusée. Les tests (src/test/mocks/prisma.ts) renvoient par
- * défaut « titulaire inchangé ».
+ * Verrou partagé du bail pour un appel de loyer (revue R17, M1), à prendre dans
+ * la transaction qui crée l'appel, juste après `lockLeaseRentCalls`
+ * (résolution de fusion rejouée par la relecture R19) : le bail est verrouillé
+ * `FOR SHARE` à condition d'avoir encore le titulaire lu au début de la
+ * génération (une fusion en cours, qui le tient `FOR NO KEY UPDATE`, est
+ * attendue, puis la condition est relue) ; sinon la création est refusée. Les
+ * tests (src/test/mocks/prisma.ts) renvoient par défaut « titulaire inchangé ».
  */
-export async function createRentCallUnderLeaseLock<T>(
+export async function shareLockLeaseHolder(
+  tx: RawClient,
   leaseId: string,
   expectedTenantId: string,
-  create: (tx: Prisma.TransactionClient) => Promise<T>,
-): Promise<T> {
-  return prisma.$transaction(async (tx) => {
-    // Une ligne verrouillée par la fusion est attendue, puis la condition est
-    // réévaluée sur la version validée : titulaire changé = aucune ligne.
-    const rows = await tx.$queryRaw<Array<{ id: string }>>`
-      SELECT "id" FROM "Lease" WHERE "id" = ${leaseId} AND "tenantId" = ${expectedTenantId} FOR SHARE`;
-    if (!Array.isArray(rows) || rows.length === 0) throw new LeaseTenantChangedError();
-    return create(tx);
-  }, TENANT_LOCK_TX_OPTIONS);
+): Promise<void> {
+  // Une ligne verrouillée par la fusion est attendue, puis la condition est
+  // réévaluée sur la version validée : titulaire changé = aucune ligne.
+  const rows = await tx.$queryRaw<Array<{ id: string }>>`
+    SELECT "id" FROM "Lease" WHERE "id" = ${leaseId} AND "tenantId" = ${expectedTenantId} FOR SHARE`;
+  if (!Array.isArray(rows) || rows.length === 0) throw new LeaseTenantChangedError();
 }

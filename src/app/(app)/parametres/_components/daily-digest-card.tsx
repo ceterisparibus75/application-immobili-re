@@ -7,6 +7,7 @@ import { Switch } from "@/components/ui/switch";
 import { Label } from "@/components/ui/label";
 import { Bell, Loader2 } from "lucide-react";
 import { toggleDailyDigest } from "@/actions/user-preferences";
+import Link from "next/link";
 
 interface Props {
   initialEnabled: boolean;
@@ -71,6 +72,14 @@ export function DailyDigestCard({ initialEnabled, lastSentAt }: Props) {
             — tout est consolidé dans le digest.
           </p>
         </div>
+        <p className="mt-3 text-xs text-muted-foreground">
+          Même réglage que le résumé quotidien des{" "}
+          <Link href="/notifications/preferences" className="underline">
+            préférences de notification
+          </Link>
+          , où se choisissent aussi le résumé hebdomadaire et les notifications par type et par canal. Activer le
+          digest quotidien remplace le résumé hebdomadaire.
+        </p>
         {lastSent && (
           <div className="mt-3 flex items-center justify-between text-xs">
             <Label className="text-muted-foreground">Dernier envoi</Label>

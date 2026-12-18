@@ -6,7 +6,7 @@ export const prismaMock = mockDeep<PrismaClient>()
 
 /**
  * Titulaire actuel des baux, pour la requête « bail FOR SHARE à condition
- * d'avoir encore le titulaire attendu » (createRentCallUnderLeaseLock,
+ * d'avoir encore le titulaire attendu » (shareLockLeaseHolder,
  * src/lib/tenant-locks.ts). Un test y inscrit le titulaire réel d'un bail :
  * la requête ne renvoie alors une ligne que si le titulaire attendu est le
  * même (revue R18, M3). Bail non inscrit : titulaire supposé inchangé.
@@ -37,7 +37,7 @@ beforeEach(() => {
       return Promise.resolve([{ value: 1, leasePrefix: null, name: null }])
     }
     // Appel de loyer sous verrou du bail (src/lib/tenant-locks.ts,
-    // createRentCallUnderLeaseLock), valeurs [bail, titulaire attendu] :
+    // shareLockLeaseHolder), valeurs [bail, titulaire attendu] :
     // comparé au titulaire inscrit dans leaseHoldersForTests, sinon supposé
     // inchangé. Requête balisée (tableau de chaînes + valeurs) ou Prisma.sql.
     const tagged = Array.isArray(query) ? (query as string[]).join("?") : sql

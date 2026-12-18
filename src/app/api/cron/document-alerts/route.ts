@@ -6,6 +6,7 @@ import { sendMail } from "@/lib/email";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { cronJsonResponse } from "@/lib/cron-result";
 import { deliverEmail } from "@/lib/email-delivery";
+import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 
 export const maxDuration = 60;
 
@@ -56,6 +57,10 @@ export async function GET(req: NextRequest) {
       include: { user: { select: { email: true, firstName: true } } },
     });
     if (memberships.length === 0) continue;
+    // Préférences (décision du 16/12/2026) : courriel « Documents à renouveler » refusable.
+    const emailAllowed = new Set(
+      await filterRecipientsByPreference(memberships.map((m) => m.userId), "DOCUMENTS_TO_RENEW", "email"),
+    );
 
     const expired = societyDocs.filter((d) => d.expiresAt && d.expiresAt < now);
     const expiringSoon = societyDocs.filter((d) => d.expiresAt && d.expiresAt >= now);
@@ -85,7 +90,7 @@ export async function GET(req: NextRequest) {
 </div>`;
 
     for (const m of memberships) {
-      if (!m.user.email) continue;
+      if (!m.user.email || !emailAllowed.has(m.userId)) continue;
       // A69 (17/12/2026) : un courriel n'est compté envoyé que si la messagerie l'a accepté.
       const outcome = await deliverEmail(
         "cron/document-alerts.send-failed",

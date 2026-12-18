@@ -42,6 +42,7 @@ import {
   sendWelcomeTrialEmail,
   sendChargeStatementEmail,
   sendNewTicketEmail,
+  sendDraftsReadyEmail,
 } from "./email";
 
 beforeEach(() => {
@@ -337,6 +338,70 @@ describe("sendReminderEmail", () => {
 });
 
 // ── sendInvoiceEmail ───────────────────────────────────────────
+
+describe("sendDraftsReadyEmail — périodes à générer à la main (relecture R13, 16/12/2026)", () => {
+  const gaps = [
+    { tenantName: "Locataire A", lotLabel: "Essai - Lot 1", from: new Date(2025, 0, 1), to: new Date(2026, 0, 31), kind: "sans-appel" as const },
+    { tenantName: "Locataire B", lotLabel: "Essai - Lot 2", from: new Date(2026, 11, 1), to: new Date(2026, 11, 31), kind: "partiel" as const },
+  ];
+
+  it("sans brouillon : alerte seule, objet et titre dédiés, aucun tableau ni texte de reprise", async () => {
+    await sendDraftsReadyEmail({ to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", drafts: [], gaps, resend: true });
+    const sent = mockEmailsSend.mock.calls[0]![0] as { subject: string; html: string };
+    expect(sent.subject).toBe("Appels de loyer à générer à la main — SCI Essai");
+    expect(sent.html).toContain("Sans appel de loyer depuis plus de 3 mois");
+    expect(sent.html).toContain("Partiellement facturées");
+    expect(sent.html).not.toContain("<table width=\"100%\" cellpadding=\"0\" cellspacing=\"0\" role=\"presentation\" style=\"border:1px solid");
+    expect(sent.html).not.toContain("courriel précédent");
+    expect(sent.html).not.toContain("0 brouillon");
+  });
+
+  it("brouillon automatique supprimé (décision du 16/12/2026) : rubrique « À vérifier » avec la date de suppression", async () => {
+    await sendDraftsReadyEmail({
+      to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", drafts: [],
+      deleted: [{ tenantName: "Locataire D", lotLabel: "Essai - Lot 4", from: new Date(2027, 0, 1), to: new Date(2027, 0, 31), deletedAt: new Date("2026-12-17T14:00:00Z") }],
+    });
+    const sent = mockEmailsSend.mock.calls[0]![0] as { subject: string; html: string };
+    expect(sent.subject).toBe("Appels de loyer à vérifier — SCI Essai");
+    expect(sent.html).toContain("À vérifier.");
+    expect(sent.html).toContain("brouillon supprimé le 17/12/2026");
+    expect(sent.html).toContain("ne seront plus créées automatiquement");
+  });
+
+  it("brouillon à échéance passée (décision du 16/12/2026, « Échéance d'origine ») : signalé déjà échu, relances habituelles annoncées", async () => {
+    await sendDraftsReadyEmail({
+      to: "gestion@example.org", recipientName: null, societyName: "SCI Essai",
+      drafts: [{ invoiceNumber: null, tenantName: "Locataire E", lotLabel: "Essai - Lot 5", dueDate: new Date(2026, 2, 1), totalTTC: 1200, retroactive: true }],
+    });
+    const sent = mockEmailsSend.mock.calls[0]![0] as { html: string };
+    expect(sent.html).toContain("déjà échu");
+    expect(sent.html).toContain("échéance d'origine");
+    expect(sent.html).toContain("scénario de relance habituel");
+  });
+
+  it("avec brouillons : les deux rubriques accompagnent le tableau", async () => {
+    await sendDraftsReadyEmail({
+      to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", gaps: [gaps[1]!],
+      drafts: [{ invoiceNumber: null, tenantName: "Locataire C", lotLabel: "Essai - Lot 3", dueDate: new Date(2027, 0, 1), totalTTC: 1200 }],
+    });
+    const sent = mockEmailsSend.mock.calls[0]![0] as { subject: string; html: string };
+    expect(sent.subject).toBe("1 brouillon à valider — SCI Essai");
+    expect(sent.html).toContain("Partiellement facturées");
+    expect(sent.html).not.toContain("Sans appel de loyer depuis plus de 3 mois");
+  });
+
+  it("relecture R16 — la clé d'idempotence fournie part à Resend (alerte seule comme courriel avec brouillons) ; sans clé, aucun 2e argument", async () => {
+    await sendDraftsReadyEmail({ to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", drafts: [], gaps, idempotencyKey: "mygestia-brouillons-abc" });
+    await sendDraftsReadyEmail({
+      to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", idempotencyKey: "mygestia-brouillons-def",
+      drafts: [{ invoiceNumber: null, tenantName: "Locataire C", lotLabel: "Essai - Lot 3", dueDate: new Date(2027, 0, 1), totalTTC: 1200 }],
+    });
+    await sendDraftsReadyEmail({ to: "gestion@example.org", recipientName: null, societyName: "SCI Essai", drafts: [], gaps });
+    expect(mockEmailsSend.mock.calls[0]![1]).toEqual({ idempotencyKey: "mygestia-brouillons-abc" });
+    expect(mockEmailsSend.mock.calls[1]![1]).toEqual({ idempotencyKey: "mygestia-brouillons-def" });
+    expect(mockEmailsSend.mock.calls[2]![1]).toBeUndefined();
+  });
+});
 
 describe("sendInvoiceEmail", () => {
   it("envoie la facture avec succès", async () => {
