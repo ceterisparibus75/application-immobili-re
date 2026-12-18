@@ -13,7 +13,7 @@ import { Shield, UserPlus, Users, AlertTriangle, ArrowUpRight, ScrollText } from
 import { ROLE_LABELS } from "@/lib/permissions";
 import { formatDateTime } from "@/lib/utils";
 import type { UserRole } from "@/generated/prisma/client";
-import { prisma } from "@/lib/prisma";
+import { getEffectivePlan, getUserSeatLimit } from "@/lib/plan-limits";
 import { PLANS } from "@/lib/stripe";
 import type { PlanId } from "@/lib/stripe";
 import UsersClient from "./_components/users-client";
@@ -27,18 +27,17 @@ export default async function UtilisateursPage() {
 
   if (!societyId) redirect("/societes");
 
-  const [members, availableUsers, subscription] = await Promise.all([
+  // Limite EFFECTIVE (couverture par l'abonnement du propriétaire comprise,
+  // démonstration, exemption) — la même que celle appliquée aux invitations.
+  const [members, availableUsers, planId, seatLimit] = await Promise.all([
     getUsers(societyId),
     getUsersNotInSociety(societyId),
-    prisma.subscription.findUnique({
-      where: { societyId },
-      select: { planId: true, status: true },
-    }),
+    getEffectivePlan(societyId),
+    getUserSeatLimit(societyId),
   ]);
 
-  const planId = (subscription?.planId ?? "STARTER") as PlanId;
-  const plan = PLANS[planId];
-  const maxUsers = plan.maxUsers;
+  const plan = PLANS[planId as PlanId];
+  const maxUsers = seatLimit.limited ? seatLimit.maxUsers : -1;
   const currentCount = members.length;
   const isAtLimit = maxUsers !== -1 && currentCount >= maxUsers;
   const isOverLimit = maxUsers !== -1 && currentCount > maxUsers;

@@ -125,7 +125,7 @@ export default function AutomatisationPage() {
           <strong>TVA :</strong> un taux lu ou saisi est conservé tel quel, y compris <strong>0 %</strong> (sur le loyer comme sur les honoraires de gestion). Seul un taux absent prend la valeur par défaut du type de bail : aucune TVA pour un bail d'habitation, 20 % pour un bail commercial ou professionnel, 20 % pour les honoraires de gestion.
         </p>
         <p>
-          <strong>Contrôles :</strong> l'import applique les mêmes règles que la création d'un bail : abonnement actif, plafond de lots de votre plan si un nouveau lot est créé (abonnement du groupe compris), contrôles légaux du type de bail, lot principal et lots secondaires libres (deux imports simultanés ne peuvent pas louer le même lot), date de fin calculée au dernier jour du mois quand il le faut (bail d'un mois du 31 janvier : fin le 28 février).
+          <strong>Contrôles :</strong> l'import applique les mêmes règles que la création d'un bail : abonnement actif, plafond de lots de votre plan si un nouveau lot est créé (abonnement du propriétaire compris), contrôles légaux du type de bail, lot principal et lots secondaires libres (deux imports simultanés ne peuvent pas louer le même lot), date de fin calculée au dernier jour du mois quand il le faut (bail d'un mois du 31 janvier : fin le 28 février).
         </p>
         <p>
           <strong>Archivage du PDF :</strong> une fois le bail créé, le PDF est déposé dans les documents du bail. Si ce dépôt échoue, l'écran de fin l'indique (« Le bail est créé, mais le PDF n'a pas été archivé ») et propose de <strong>déposer à nouveau le PDF</strong> : il est rattaché au bail déjà créé, sans nouvel import ni doublon de bail.

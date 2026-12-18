@@ -14,6 +14,9 @@ vi.mock("@/lib/plan-limits", async (importOriginal) => await importOriginal());
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { checkApiAccess } from "./plan-limits";
+import { resetStripeRefreshThrottle as resetStripeRefreshThrottleForTests } from "./plan-limits";
+// Relectures Stripe limitées par intervalle (relecture R13) : remises à zéro entre les tests.
+beforeEach(() => resetStripeRefreshThrottleForTests());
 
 const SOC = "soc-1";
 
@@ -26,10 +29,14 @@ function subscription(planId: PlanId, status: SubscriptionStatus, overrides: Rec
 }
 
 beforeEach(() => {
-  prismaMock.society.findUnique.mockResolvedValue({ proprietaire: null, proprietaireId: null } as never);
+  prismaMock.society.findUnique.mockResolvedValue({ id: SOC, ownerId: null, isDemo: false, proprietaire: null, proprietaireId: null } as never);
   prismaMock.userSociety.findMany.mockResolvedValue([] as never);
   prismaMock.subscription.findMany.mockResolvedValue([] as never);
-  prismaMock.society.findMany.mockResolvedValue([] as never);
+  // Périmètre de couverture (modèle « un abonnement par propriétaire ») : la société seule, avec sa fiche.
+  prismaMock.society.findMany.mockImplementation((async () => {
+    const sub = await prismaMock.subscription.findUnique({ where: { societyId: SOC } } as never);
+    return [{ id: SOC, name: "SCI", createdAt: new Date(0), proprietaire: null, subscription: sub ?? null }];
+  }) as never);
 });
 
 describe("checkApiAccess — API publique réservée à l'offre Enterprise", () => {

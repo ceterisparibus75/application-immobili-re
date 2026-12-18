@@ -1,8 +1,9 @@
 "use server";
 
+import { assertNoBillingChangeForSociety, BillingChangeInProgressError } from "@/lib/society-subscription";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
-import { checkSubscriptionActive, checkLotLimit } from "@/lib/plan-limits";
+import { checkSubscriptionActive, checkLotLimit, lotEndOfPeriodWarning } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
 import { assertBuildingInSociety } from "@/lib/society-ownership";
 import {
@@ -31,7 +32,18 @@ function lotNumberTakenMessage(number: string, existingNumber: string): string {
 
 export async function createLot(
   societyId: string,
-  input: CreateLotInput
+  input: CreateLotInput,
+  options?: {
+    acceptEndOfPeriodWarning?: boolean;
+    /**
+     * Série de créations (immeuble et lots lus par l'IA) : nombre de lots que la série
+     * ajoutera encore, celui-ci compris. Il ne change PAS le moment de la question (elle
+     * tombe au lot qui franchit le plafond de l'état final, décision « Question au
+     * dépassement » du 17/12/2026 ; les lots déjà créés sont gardés) : il sert au total
+     * annoncé, recalculé à ce moment-là (« en comptera 60 »). Borné à 1..500.
+     */
+    seriesRemaining?: number;
+  }
 ): Promise<ActionResult<{ id: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -41,6 +53,10 @@ export async function createLot(
     if (!subCheck.active) return { success: false, error: subCheck.message };
     const lotCheck = await checkLotLimit(societyId);
     if (!lotCheck.allowed) return { success: false, error: lotCheck.message };
+    // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
+    const seriesAdding = Math.min(500, Math.max(1, Math.trunc(Number(options?.seriesRemaining) || 1)));
+    const endWarning = options?.acceptEndOfPeriodWarning ? null : await lotEndOfPeriodWarning(societyId, 1, seriesAdding);
+    if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
 
     const parsed = createLotSchema.safeParse(input);
     if (!parsed.success) {
@@ -66,6 +82,10 @@ export async function createLot(
     if (existing) {
       return { success: false, error: lotNumberTakenMessage(number, existing.number) };
     }
+
+    // Changement d'abonnement en cours (relecture R14, point 7) : refus immédiat. La
+    // création d'un lot seul ne prend aucun verrou (contrôle de plafond existant).
+    await assertNoBillingChangeForSociety(prisma, societyId);
 
     const lot = await prisma.lot.create({
       data: {
@@ -104,6 +124,9 @@ export async function createLot(
       return { success: false, error: error.message };
     }
     if (error instanceof ForbiddenError) {
+      return { success: false, error: error.message };
+    }
+    if (error instanceof BillingChangeInProgressError) {
       return { success: false, error: error.message };
     }
     console.error("[createLot]", error);

@@ -38,6 +38,8 @@ import {
   type ParsedFileResult,
 } from "@/actions/import";
 import type { ImportEntityType } from "@/validations/import";
+import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 function csvCell(value: string | number): string {
   return `"${String(value).replaceAll('"', '""')}"`;
@@ -60,6 +62,7 @@ function parseEntityType(value: string | null): ImportEntityType | null {
 }
 
 export default function ImportPage() {
+  const confirmEndOfPeriod = useConfirm();
   const { activeSociety } = useSociety();
   const [entityType, setEntityType] = useState<ImportEntityType>("tenants");
   const [fileName, setFileName] = useState<string | null>(null);
@@ -226,12 +229,13 @@ export default function ImportPage() {
 
     startImporting(async () => {
       // Numéros de ligne d'origine transmis : les erreurs citent la ligne du fichier (A241).
-      const res = await importEntities(
+      const res = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => importEntities(
         activeSociety.id,
         entityType,
         parsedData.rows,
-        parsedData.lineNumbers
-      );
+        parsedData.lineNumbers,
+        { acceptEndOfPeriodWarning }
+      ), confirmEndOfPeriod);
       if (res.success && res.data) {
         setResult(res.data);
       } else {

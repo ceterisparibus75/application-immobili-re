@@ -145,6 +145,45 @@ describe("POST /api/webhooks/stripe", () => {
     });
   });
 
+  it("après écriture de l'état Stripe : retire la réservation laissée au webhook par un changement de formule, et elle seule (relecture R14, point 2)", async () => {
+    stripeMocks.constructEvent.mockReturnValue({
+      type: "invoice.payment_failed",
+      data: { object: { subscription: "sub_1" } },
+    });
+    const local = { id: "local-sub-1", societyId: "soc-1", stripeSubscriptionId: "sub_1", status: "ACTIVE" };
+    prismaMock.subscription.findFirst.mockResolvedValue(local as never);
+    prismaMock.subscription.findUnique.mockResolvedValue(local as never);
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never);
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: "owner-1" } as never);
+
+    const response = await POST(webhookRequest({ id: "evt_res" }));
+
+    expect(response.status).toBe(200);
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledWith({
+      where: {
+        identifier: "mygestia:owner-billing-change",
+        token: { startsWith: "owner-billing-change:owner-1#", endsWith: "#attente-webhook:soc-1" },
+      },
+    });
+  });
+
+  it("écriture refusée (abonnement courant changé) : aucune réservation retirée", async () => {
+    stripeMocks.constructEvent.mockReturnValue({
+      type: "invoice.payment_failed",
+      data: { object: { subscription: "sub_1" } },
+    });
+    const local = { id: "local-sub-1", societyId: "soc-1", stripeSubscriptionId: "sub_1", status: "ACTIVE" };
+    prismaMock.subscription.findFirst.mockResolvedValue(local as never);
+    prismaMock.subscription.findUnique.mockResolvedValue(local as never);
+    prismaMock.subscription.updateMany.mockResolvedValue({ count: 0 } as never);
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    const response = await POST(webhookRequest({ id: "evt_res2" }));
+
+    expect(response.status).toBe(500);
+    expect(prismaMock.verificationToken.deleteMany).not.toHaveBeenCalled();
+  });
+
   // ─── Audit Codex du 16/12/2026 : A183 (événements tardifs) et A184 (format des factures) ───
 
   describe("abonnement courant seulement (A183)", () => {

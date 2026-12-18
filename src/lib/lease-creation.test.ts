@@ -121,8 +121,8 @@ describe("A210 — abonnement et plafond de lots", () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
-  it("société couverte par l'abonnement du groupe : le plafond lu est celui du plan effectif (getLotQuota)", async () => {
-    // getLotQuota tient compte de checkCoveredByOwnerSubscription : plan Pro du groupe, 50 lots.
+  it("société couverte par l'abonnement du propriétaire : le plafond lu est celui du plan effectif (getLotQuota)", async () => {
+    // getLotQuota tient compte de la couverture par le propriétaire : plan Pro, 50 lots.
     vi.mocked(getLotQuota).mockResolvedValue({ limited: true, maxLots: 50, planName: "Pro", used: 20, remaining: 30 });
     prismaMock.lot.count.mockResolvedValue(20 as never);
     const r = await importFromPdf(SOCIETY_ID, importInput());
@@ -322,5 +322,43 @@ describe("cohérence — un seul service de création de bail", () => {
       .filter((path) => /\b(?:prisma|tx)\.lease\.create\(/.test(readFileSync(path, "utf8")))
       .map((path) => relative(ROOT, path));
     expect(offenders).toEqual([]);
+  });
+});
+
+// ─── Décision « Prévenir aussi » (17/12/2026) : lot créé avec le bail ─────────
+
+describe("lot créé avec le bail au-delà de la formule de l'état final (relecture R17)", () => {
+  const warning = "Au-delà de votre formule après le 10/01/2027 : … « SCI A » en comptera 21.";
+
+  it("import PDF : accord demandé avant toute création, puis bail créé une fois l'accord donné", async () => {
+    const { lotEndOfPeriodWarning } = await import("@/lib/plan-limits");
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValue(warning);
+    const refused = await importFromPdf(SOCIETY_ID, importInput());
+    expect(refused).toEqual({ success: false, error: warning, confirmationRequired: warning });
+    expect(lotEndOfPeriodWarning).toHaveBeenCalledWith(SOCIETY_ID);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+
+    const accepted = await importFromPdf(SOCIETY_ID, importInput(), { acceptEndOfPeriodWarning: true });
+    expect(accepted.success).toBe(true);
+    expect(prismaMock.lot.create).toHaveBeenCalled();
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValue(null);
+  });
+
+  it("bail complet (assistant de création) : même accord", async () => {
+    const { lotEndOfPeriodWarning } = await import("@/lib/plan-limits");
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValue(warning);
+    const refused = await createFullLease(SOCIETY_ID, importInput());
+    expect(refused.confirmationRequired).toBe(warning);
+    expect(prismaMock.lot.create).not.toHaveBeenCalled();
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValue(null);
+  });
+
+  it("lot existant : aucune question", async () => {
+    const { lotEndOfPeriodWarning } = await import("@/lib/plan-limits");
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValue(warning);
+    prismaMock.lot.findMany.mockResolvedValue([{ id: LOT_ID, buildingId: BUILDING_ID, number: "A2" }] as never);
+    await importFromPdf(SOCIETY_ID, importInput({ lot: { existingId: LOT_ID, number: "A2", lotType: "BUREAUX", area: 40 } } as Partial<ImportInput>));
+    expect(lotEndOfPeriodWarning).not.toHaveBeenCalled();
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValue(null);
   });
 });

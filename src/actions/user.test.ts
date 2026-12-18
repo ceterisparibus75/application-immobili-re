@@ -20,6 +20,7 @@ vi.mock("@/lib/plan-limits", () => ({
   checkSubscriptionActive,
   checkUserLimit,
   getUserSeatLimit,
+  userEndOfPeriodWarning: vi.fn(async () => null),
 }));
 vi.mock("@/lib/email", () => ({
   sendNewUserInviteEmail: vi.fn().mockResolvedValue({ success: true, emailId: "email-test" }),

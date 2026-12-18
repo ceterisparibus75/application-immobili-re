@@ -12,7 +12,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { checkSubscriptionActive, getUserSeatLimit, type UserSeatLimit } from "@/lib/plan-limits";
+import { checkSubscriptionActive, getUserSeatLimit, userEndOfPeriodWarning, type UserSeatLimit } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
 import { hash, compare } from "bcryptjs";
 import { randomBytes } from "crypto";
@@ -86,7 +86,8 @@ async function deliverInvitation(
  *   l'invitation reste « à renvoyer ».
  */
 export async function createUser(
-  input: CreateUserInput
+  input: CreateUserInput,
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult<{ id: string; alreadyActive?: boolean }>> {
   try {
     const parsed = createUserSchema.safeParse(input);
@@ -125,6 +126,9 @@ export async function createUser(
     if (!alreadyMember) {
       const refusal = await newMemberRefusal(societyId);
       if (refusal) return { success: false, error: refusal };
+      // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
+      const endWarning = options?.acceptEndOfPeriodWarning ? null : await userEndOfPeriodWarning(societyId);
+      if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
       seatLimit = await getUserSeatLimit(societyId);
     }
 
@@ -320,7 +324,8 @@ async function utilisateursVisiblesPourAdmin(adminUserId: string): Promise<Set<s
 }
 
 export async function assignUserToSociety(
-  input: AssignUserToSocietyInput
+  input: AssignUserToSocietyInput,
+  options?: { acceptEndOfPeriodWarning?: boolean }
 ): Promise<ActionResult> {
   try {
     const parsed = assignUserToSocietySchema.safeParse(input);
@@ -376,6 +381,9 @@ export async function assignUserToSociety(
     if (!existingMembership) {
       const refusal = await newMemberRefusal(societyId);
       if (refusal) return { success: false, error: refusal };
+      // Au-delà de la formule de l'état final (« Additionner, prévenir ») : accord requis.
+      const endWarning = options?.acceptEndOfPeriodWarning ? null : await userEndOfPeriodWarning(societyId);
+      if (endWarning) return { success: false, error: endWarning, confirmationRequired: endWarning };
       seatLimit = await getUserSeatLimit(societyId);
     }
 

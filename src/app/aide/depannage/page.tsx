@@ -324,9 +324,54 @@ export default function DepannagePage() {
           </div>
 
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Un abonnement pour toutes mes sociétés : comment ça marche ?</p>
+            <ul className="text-sm list-disc pl-5 space-y-1">
+              <li>Le propriétaire du compte a <strong>un seul abonnement</strong>, souscrit depuis l&apos;une de ses sociétés (la société qui porte l&apos;abonnement).</li>
+              <li>Cet abonnement couvre <strong>ses propres sociétés</strong>, et elles seules : 1 avec Starter, 3 avec Pro, sans limite avec Enterprise. La société qui porte l&apos;abonnement passe en premier, puis les autres de la plus ancienne à la plus récente.</li>
+              <li>Une société appartenant à un autre propriétaire n&apos;est jamais couverte : elle a besoin de son propre abonnement.</li>
+              <li>Pour couvrir plus de sociétés, changez de formule depuis la société qui porte l&apos;abonnement. Il est impossible d&apos;ouvrir un second abonnement pour le même propriétaire.</li>
+              <li>Vous pouvez souscrire une formule qui ne couvre pas toutes vos sociétés : avant le paiement, l&apos;écran indique celles qui resteront en lecture seule.</li>
+              <li>Une société non couverte reste consultable en <strong>lecture seule</strong> : ses données sont conservées.</li>
+              <li>Chaque société couverte doit tenir dans les limites de la formule (lots, utilisateurs) : sinon la souscription, le réabonnement ou le changement de formule est refusé, et le message indique la société à réduire.</li>
+              <li>Rattacher une société existante : elle passe toujours après vos autres sociétés, qui restent couvertes. Si votre formule est complète, elle est rattachée en lecture seule, après votre accord (l&apos;écran vous le demande avant de valider).</li>
+              <li>Le rattachement est refusé si la société porte encore son propre abonnement, sans résiliation programmée, alors que votre compte en a déjà un (un seul abonnement par propriétaire), ou si vous n&apos;avez pas d&apos;abonnement payant et gérez déjà une société.</li>
+              <li>Dès que la résiliation de l&apos;abonnement propre de la société est programmée, vous pouvez la rattacher. Jusqu&apos;à la fin de la période payée, les deux abonnements coexistent : leurs quotas de sociétés s&apos;additionnent et la meilleure des deux formules s&apos;applique à toutes vos sociétés couvertes. À la fin de la période, la société n&apos;est couverte par votre abonnement que s&apos;il y reste une place : elle passe après vos autres sociétés, sinon elle reste en lecture seule (données conservées).</li>
+              <li>Une société qui compte déjà plus de lots ou d&apos;utilisateurs que n&apos;en autorise votre formule (celle qui restera après la fin de la période, s&apos;il y a lieu) ne peut pas être rattachée : le message indique la formule nécessaire, à prendre d&apos;abord, comme pour une souscription ou un changement de formule (c&apos;est aussi le cas d&apos;une société dont le propre abonnement est déjà dépassé). Si votre formule est complète, une telle société peut en revanche être rattachée en lecture seule : l&apos;avertissement nomme alors les plafonds dépassés et la formule qu&apos;il faudra pour la rendre modifiable. Un abonnement en impayé est contrôlé comme s&apos;il était payé.</li>
+              <li>Pendant cette période, chaque geste est aussi vérifié sur la situation d&apos;après : si un rattachement, une création de société, l&apos;ajout d&apos;un lot (y compris le lot créé avec un bail, dans l&apos;assistant de création ou à l&apos;import d&apos;un bail PDF, et les lots d&apos;un import de fichier, comptés sur les seules lignes acceptées) ou d&apos;un utilisateur dépasse la formule qui restera après la fin de la période, l&apos;écran vous prévient (« au-delà de votre formule après le … ») et vous demande votre accord avant de continuer. Pour une série de créations, par exemple un immeuble et ses lots lus par l&apos;IA, la question n&apos;est posée qu&apos;une fois, au lot qui franchit la limite : les lots qui tiennent dans la formule sont créés avant ; la question indique combien de lots la série ajoutera encore et le total qui en résultera ; si vous refusez, ces lots ne sont pas créés et ceux déjà créés sont conservés. Pour un rattachement, votre accord ne vaut que pour l&apos;avertissement affiché : si la situation a changé entre-temps (par exemple une société créée dans un autre onglet), rien n&apos;est rattaché et un message vous invite à cliquer de nouveau sur « Rattacher » pour voir la nouvelle situation. Une société créée pendant la période passe après la société rattachée. Un changement de formule ou une résiliation tient compte de la fin programmée de l&apos;autre abonnement : une baisse de formule qui laisserait, à la fin de la période, des sociétés hors formule ou au-delà des limites est refusée, avec le détail.</li>
+              <li>Si la résiliation de l&apos;abonnement de la société rattachée est annulée, deux abonnements seront facturés : aucun accès n&apos;est coupé et l&apos;anomalie est signalée à l&apos;équipe MyGestia, une fois par jour tant qu&apos;elle dure (elle n&apos;apparaît pas dans votre journal d&apos;activité) ; résiliez l&apos;un des deux depuis « Gérer la facturation ».</li>
+              <li>Pendant un changement d&apos;abonnement, la création ou le rattachement d&apos;une société, l&apos;ajout d&apos;un lot ou d&apos;un utilisateur est refusé tout de suite avec le message « Un changement d&apos;abonnement est en cours, réessayez dans un instant » : rien n&apos;est créé, réessayez une fois le changement terminé (quelques secondes en général, au plus quelques minutes si Stripe a été modifié et que l&apos;affichage n&apos;est pas encore à jour).</li>
+            </ul>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Je ne peux pas créer une nouvelle société</p>
+            <ul className="text-sm list-disc pl-5 space-y-1">
+              <li>S&apos;il reste une place dans votre formule, la nouvelle société est couverte tout de suite.</li>
+              <li>Si votre formule est complète, la création est refusée : passez à la formule supérieure depuis <strong>Compte &gt; Abonnement</strong>.</li>
+              <li>Sans abonnement payant, vous pouvez créer une seule société, avec son essai gratuit de 14 jours.</li>
+              <li>La société de démonstration ne compte pas.</li>
+              <li>Une société exemptée de facturation (groupe mandataire) est gratuite et ne compte pas : elle peut être créée même si votre formule est complète. Elle n&apos;ouvre aucun droit de création supplémentaire : vos autres sociétés suivent les mêmes règles que tout le monde.</li>
+            </ul>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Je veux passer à une formule inférieure</p>
+            <p className="text-sm">
+              La rétrogradation est refusée tant que vous dépassez les limites de la formule visée : nombre de sociétés, lots ou utilisateurs d&apos;une société. Le message indique lesquels réduire avant de réessayer. La règle s&apos;applique aussi quand un paiement est en retard. Changez de formule depuis l&apos;application : le portail de paiement Stripe ne le permet pas s&apos;il est configuré ainsi.
+            </p>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Que se passe-t-il si j&apos;annule mon abonnement ?</p>
+            <p className="text-sm">
+              Avant de valider, l&apos;écran liste les sociétés qui passeront en lecture seule, en tenant compte des autres résiliations déjà programmées sur votre compte. Vous gardez l&apos;accès complet jusqu&apos;à la fin de la période payée ; ensuite, vos sociétés passent en lecture seule et leurs données sont conservées.
+            </p>
+          </div>
+
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-2">Ma période d&apos;essai a expiré mais je veux continuer</p>
             <p className="text-sm">
-              La période d&apos;essai dure 14 jours. À son expiration, l&apos;accès aux fonctions d&apos;écriture est restreint. Allez dans <strong>Compte &gt; Abonnement</strong> pour souscrire à un plan payant et retrouver l&apos;accès complet.
+              La période d&apos;essai dure 14 jours. À son expiration, la société passe en lecture seule (données conservées). Allez dans <strong>Compte &gt; Abonnement</strong> pour souscrire à un plan payant et retrouver l&apos;accès complet.
             </p>
           </div>
 
@@ -338,7 +383,7 @@ export default function DepannagePage() {
               <li>En cas d&apos;échec persistant, contactez le support avec votre identifiant de société.</li>
             </ul>
             <p className="text-sm mt-2">
-              Après un échec de paiement, l&apos;abonnement passe « En retard de paiement » ; il redevient actif dès que Stripe confirme le règlement.
+              Dès le premier échec de paiement, l&apos;abonnement passe « En retard de paiement » et <strong>toutes les sociétés qu&apos;il couvre passent en lecture seule</strong> (données conservées) tant que le paiement n&apos;est pas régularisé ; un bandeau le rappelle, y compris quand le premier paiement n&apos;a pas abouti. L&apos;accès complet revient dès que Stripe confirme le règlement.
             </p>
           </div>
 

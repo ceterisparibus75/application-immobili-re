@@ -342,3 +342,20 @@ describe("getLotList (liste paginée côté serveur)", () => {
     expect(args.skip).toBe(10)
   })
 })
+
+describe("createLot — série de lots et avertissement de fin de période (relecture R20, m-6)", () => {
+  it("seuil au lot créé (1), total annoncé sur les lots que la série ajoutera encore (borné à 500)", async () => {
+    mockAuthSession()
+    vi.mocked(checkSubscriptionActive).mockResolvedValue({ active: true } as never)
+    vi.mocked(checkLotLimit).mockResolvedValue({ allowed: true })
+    const { lotEndOfPeriodWarning } = await import("@/lib/plan-limits")
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValueOnce("Au-delà de votre formule après le 10/01/2027 : … « SCI A » en comptera 80.")
+    const result = await createLot("society-1", validInput, { seriesRemaining: 30 })
+    expect(lotEndOfPeriodWarning).toHaveBeenLastCalledWith("society-1", 1, 30)
+    expect(result).toMatchObject({ success: false, confirmationRequired: expect.stringContaining("en comptera 80") })
+
+    vi.mocked(lotEndOfPeriodWarning).mockResolvedValueOnce(null)
+    await createLot("society-1", validInput, { seriesRemaining: 1_000_000 })
+    expect(lotEndOfPeriodWarning).toHaveBeenLastCalledWith("society-1", 1, 500)
+  })
+})
