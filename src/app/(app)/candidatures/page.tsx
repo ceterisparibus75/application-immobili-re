@@ -4,20 +4,27 @@ import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { cookies } from "next/headers";
 import Link from "next/link";
-import { Plus, UserPlus, Users } from "lucide-react";
+import { ChevronRight, Plus, UserPlus, Users } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
-import { cn } from "@/lib/utils";
+import { cn, formatDate } from "@/lib/utils";
 import type { CandidateStatus } from "@/generated/prisma/client";
 import { CANDIDATE_STATUS_LABELS, CANDIDATE_STATUS_TONES } from "@/lib/labels/candidate-status";
 import { STATUS_TONE_PANEL_CLASSES, STATUS_TONE_TEXT_CLASSES } from "@/lib/labels/status-tone";
 import { CandidaturesEmptyState } from "./_components/candidatures-empty-state";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import {
+  CANDIDATE_ACTIVE_STATUSES,
+  acceptedOrConvertedCandidateWhere,
+  activeCandidateWhere,
+  averageCandidateScore,
+} from "@/lib/candidate-status";
 
 export const metadata: Metadata = { title: "Candidatures" };
 
-// Visual pipeline columns (excludes terminal states from board)
-const PIPELINE_STAGES: CandidateStatus[] = ["NEW", "CONTACTED", "VISIT_SCHEDULED", "VISIT_DONE", "DOSSIER_RECEIVED", "DOSSIER_VALIDATED", "ACCEPTED"];
+// Colonnes du tableau : les étapes d'une candidature active (décision du
+// 17/12/2026) — acceptées, converties, refusées et désistées n'y figurent pas.
+const PIPELINE_STAGES: readonly CandidateStatus[] = CANDIDATE_ACTIVE_STATUSES;
 
 export default async function CandidaturesPage() {
   const session = await getFullSession();
@@ -27,10 +34,20 @@ export default async function CandidaturesPage() {
   const societyId = await requirePageSocietyAccess(cookieStore.get("active-society-id")?.value);
   if (!societyId) redirect("/");
 
-  const candidates = await prisma.candidate.findMany({
-    where: { societyId, status: { notIn: ["REJECTED", "WITHDRAWN"] } },
-    orderBy: [{ score: "desc" }, { createdAt: "desc" }],
-  });
+  const [candidates, acceptedOrConverted] = await Promise.all([
+    prisma.candidate.findMany({
+      // A567 : même définition « active » que le parcours Mise en location.
+      where: activeCandidateWhere(societyId),
+      orderBy: [{ score: "desc" }, { createdAt: "desc" }],
+    }),
+    // Bloc repliable « Acceptées / converties » (décision du 17/12/2026),
+    // hors compteurs : seul accès aux fiches des candidatures converties.
+    prisma.candidate.findMany({
+      where: acceptedOrConvertedCandidateWhere(societyId),
+      orderBy: [{ convertedAt: { sort: "desc", nulls: "last" } }, { createdAt: "desc" }],
+      select: { id: true, firstName: true, lastName: true, status: true, convertedAt: true },
+    }),
+  ]);
 
   // Group by status
   const grouped = new Map<string, typeof candidates>();
@@ -42,11 +59,10 @@ export default async function CandidaturesPage() {
     if (list) list.push(c);
   }
 
-  // Stats
+  // Indicateurs. A568 : moyenne des seuls dossiers notés (une note absente
+  // n'est pas un zéro ; une moyenne de 0 s'affiche).
   const totalActive = candidates.length;
-  const avgScore = totalActive > 0
-    ? Math.round(candidates.reduce((s, c) => s + (c.score ?? 0), 0) / totalActive)
-    : 0;
+  const { average: avgScore, scoredCount } = averageCandidateScore(candidates);
 
   return (
     <div className="space-y-6">
@@ -58,7 +74,9 @@ export default async function CandidaturesPage() {
           </h1>
           <p className="text-muted-foreground text-sm mt-1">
             {totalActive} candidature{totalActive > 1 ? "s" : ""} active{totalActive > 1 ? "s" : ""}
-            {avgScore > 0 && ` · Score moyen : ${avgScore}/100`}
+            {totalActive > 0 && (avgScore !== null
+              ? ` · Score moyen : ${avgScore}/100 (${scoredCount} dossier${scoredCount > 1 ? "s" : ""} noté${scoredCount > 1 ? "s" : ""} sur ${totalActive})`
+              : " · Aucun dossier noté")}
           </p>
         </div>
         <div className="flex flex-wrap gap-2">
@@ -83,9 +101,9 @@ export default async function CandidaturesPage() {
         </div>
       </div>
 
-      {totalActive === 0 ? (
+      {totalActive === 0 && acceptedOrConverted.length === 0 ? (
         <CandidaturesEmptyState />
-      ) : (
+      ) : totalActive === 0 ? null : (
         /* Pipeline board */
         <div className="overflow-x-auto pb-4">
           <div className="flex gap-4 min-w-max">
@@ -166,6 +184,37 @@ export default async function CandidaturesPage() {
             })}
           </div>
         </div>
+      )}
+
+      {acceptedOrConverted.length > 0 && (
+        <details className="group rounded-lg border">
+          <summary className="flex cursor-pointer select-none list-none items-center gap-2 px-4 py-3 text-sm font-semibold [&::-webkit-details-marker]:hidden">
+            <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 transition-transform group-open:rotate-90" />
+            Acceptées / converties ({acceptedOrConverted.length})
+          </summary>
+          <div className="space-y-2 px-4 pb-4">
+            <p className="text-xs text-muted-foreground">
+              Hors suivi actif et hors compteurs : candidatures acceptées ou dont le locataire a été créé.
+            </p>
+            <ul className="divide-y rounded-md border">
+              {acceptedOrConverted.map((candidate) => (
+                <li key={candidate.id}>
+                  <Link
+                    href={`/candidatures/${candidate.id}`}
+                    className="flex items-center justify-between gap-3 px-3 py-2 text-sm hover:bg-muted/40"
+                  >
+                    <span className="font-medium">{candidate.firstName} {candidate.lastName}</span>
+                    <span className="text-xs text-muted-foreground">
+                      {candidate.convertedAt
+                        ? `Locataire créé le ${formatDate(candidate.convertedAt)}`
+                        : CANDIDATE_STATUS_LABELS[candidate.status]}
+                    </span>
+                  </Link>
+                </li>
+              ))}
+            </ul>
+          </div>
+        </details>
       )}
     </div>
   );

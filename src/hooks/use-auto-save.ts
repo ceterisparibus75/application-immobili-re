@@ -33,6 +33,12 @@ export interface UseFormDraftReturn<T> {
   markSaved: () => void;
   /** La saisie diffère de l'état initial et n'est pas encore enregistrée. */
   isDirty: boolean;
+  /**
+   * Fait des valeurs appliquées dans le même lot de mises à jour le nouvel état
+   * de référence (préremplissage chargé après l'ouverture, A370) : ni garde de
+   * sortie ni brouillon tant que l'utilisateur n'a rien saisi.
+   */
+  resetBaseline: () => void;
   lastSaved: Date | null;
 }
 
@@ -52,16 +58,23 @@ export function useFormDraft<T>({ formId, data, delay = 800 }: UseFormDraftOptio
   const key = userId && societyId ? buildDraftKey({ userId, societyId, formId }) : null;
 
   const serialized = JSON.stringify(data);
-  const [initialSerialized] = useState(serialized);
+  const [initialSerialized, setInitialSerialized] = useState(serialized);
+  // Nouvel état de référence demandé (resetBaseline) : appliqué au rendu suivant,
+  // qui porte déjà les valeurs préremplies (ajustement d'état pendant le rendu).
+  const [baselinePending, setBaselinePending] = useState(false);
+  if (baselinePending) {
+    setBaselinePending(false);
+    if (serialized !== initialSerialized) setInitialSerialized(serialized);
+  }
   const [pendingDraft, setPendingDraft] = useState<StoredDraft<T> | null>(null);
   const [checkedKey, setCheckedKey] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
   const [lastSaved, setLastSaved] = useState<Date | null>(null);
   const savedRef = useRef(false);
 
-  const isDirty = !saved && serialized !== initialSerialized;
+  const isDirty = !saved && !baselinePending && serialized !== initialSerialized;
   // Écriture autorisée une fois le brouillon existant lu et tranché.
-  const canWrite = key !== null && checkedKey === key && pendingDraft === null && !saved;
+  const canWrite = key !== null && checkedKey === key && pendingDraft === null && !saved && !baselinePending;
 
   // Lecture du brouillon (une fois par clé) + purge des brouillons expirés.
   useEffect(() => {
@@ -116,7 +129,9 @@ export function useFormDraft<T>({ formId, data, delay = 800 }: UseFormDraftOptio
     if (key) window.localStorage.removeItem(key);
   }, [key]);
 
-  return { pendingDraft, restore, discard, markSaved, isDirty, lastSaved };
+  const resetBaseline = useCallback(() => setBaselinePending(true), []);
+
+  return { pendingDraft, restore, discard, markSaved, isDirty, lastSaved, resetBaseline };
 }
 
 /**
