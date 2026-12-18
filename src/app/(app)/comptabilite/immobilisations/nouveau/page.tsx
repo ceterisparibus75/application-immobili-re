@@ -3,7 +3,8 @@ import { notFound, redirect } from "next/navigation";
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyAccess } from "@/lib/permissions";
-import { FixedAssetForm } from "../_components/fixed-asset-form";
+import { supplierInvoiceImmobilizedCents } from "@/lib/fixed-asset-depreciation";
+import { FixedAssetForm, type SupplierInvoiceAllocation } from "../_components/fixed-asset-form";
 
 export const metadata = { title: "Nouvelle immobilisation" };
 
@@ -45,6 +46,7 @@ export default async function NewFixedAssetPage({ searchParams }: PageProps) {
             invoiceNumber: true,
             invoiceDate: true,
             amountHT: true,
+            amountVAT: true,
             amountTTC: true,
             description: true,
             buildingId: true,
@@ -58,12 +60,47 @@ export default async function NewFixedAssetPage({ searchParams }: PageProps) {
 
   if (supplierInvoiceId && !supplierInvoice) notFound();
 
+  // Affectation de la facture aux plans existants (A364) : montant immobilisé,
+  // déjà affecté et reste. Indicatif : le contrôle fait foi à la création,
+  // sous le verrou de la facture.
+  let invoiceAllocation: SupplierInvoiceAllocation | null = null;
+  if (supplierInvoice) {
+    const [linkedAssets, society, purchaseLines] = await Promise.all([
+      prisma.fixedAsset.findMany({
+        where: { societyId, supplierInvoiceId: supplierInvoice.id },
+        select: { depreciableBase: true },
+      }),
+      prisma.society.findUnique({ where: { id: societyId }, select: { vatRegime: true } }),
+      supplierInvoice.journalEntryId && supplierInvoice.accountingAccountId
+        ? prisma.journalEntryLine.findMany({
+            where: { journalEntryId: supplierInvoice.journalEntryId, accountId: supplierInvoice.accountingAccountId },
+            select: { debit: true, credit: true },
+          })
+        : Promise.resolve([]),
+    ]);
+    const immobilizedCents = supplierInvoiceImmobilizedCents({
+      purchaseDebit: purchaseLines.length > 0
+        ? purchaseLines.reduce((sum, line) => sum + line.debit - line.credit, 0)
+        : null,
+      amountHT: supplierInvoice.amountHT,
+      amountVAT: supplierInvoice.amountVAT,
+      amountTTC: supplierInvoice.amountTTC,
+      vatFranchise: society?.vatRegime === "FRANCHISE",
+    });
+    invoiceAllocation = {
+      count: linkedAssets.length,
+      allocated: linkedAssets.reduce((sum, asset) => sum + Math.round(asset.depreciableBase * 100), 0) / 100,
+      immobilized: immobilizedCents == null ? null : immobilizedCents / 100,
+    };
+  }
+
   return (
     <FixedAssetForm
       societyId={societyId}
       buildings={buildings}
       accounts={accounts}
       supplierInvoice={supplierInvoice}
+      invoiceAllocation={invoiceAllocation}
     />
   );
 }
