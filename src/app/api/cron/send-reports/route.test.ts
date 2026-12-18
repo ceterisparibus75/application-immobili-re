@@ -309,7 +309,7 @@ describe("GET /api/cron/send-reports", () => {
     });
   });
   describe("A362 — une échéance programmée ne part qu'une fois par destinataire", () => {
-    type Proof = { entityType: string; entityId: string; recipientEmail: string; status: string; provider: string };
+    type Proof = { evidence?: { missingSections: string[] }; entityType: string; entityId: string; recipientEmail: string; status: string; provider: string };
     let state: { id: string; isActive: boolean; nextRunAt: Date; lastSentAt: Date | null };
     let proofs: Proof[];
     const base = {
@@ -345,6 +345,15 @@ describe("GET /api/cron/send-reports", () => {
         }
         return { success: true, emailId: "re_1" };
       });
+    });
+
+    it("A565 — la preuve conserve le PDF incomplet après une panne d’avancement", async () => {
+      proofs.push({
+        entityType: "REPORT_SCHEDULE", entityId: "sched-1:M:2026-04", recipientEmail: "a@test.fr",
+        provider: "resend", status: "SENT", evidence: { missingSections: ["VACANCE_LOCATIVE"] },
+      });
+      expect(await run()).toMatchObject({ sent: 1, partial: 1, incompleteReports: 1, sectionsFailed: 1 });
+      expect(sendConsolidatedReportEmail).not.toHaveBeenCalled();
     });
 
     it("deux passages successifs : un seul envoi", async () => {
@@ -774,6 +783,9 @@ describe("GET /api/cron/send-reports", () => {
         incompleteReports: 1,
         sectionsFailed: 1,
       });
+      expect(sendConsolidatedReportEmail).toHaveBeenCalledWith(expect.objectContaining({
+        proofContext: expect.objectContaining({ evidence: { missingSections: ["VACANCE_LOCATIVE"] } }),
+      }));
       // L'envoi réussi avance la planification : pas de renvoi au passage suivant.
       expect(state.lastSentAt).toEqual(expect.any(Date));
       expect([state.nextRunAt.getFullYear(), state.nextRunAt.getMonth(), state.nextRunAt.getDate()]).toEqual([2027, 0, 1]);
