@@ -354,7 +354,10 @@ export interface CalendarLeaseInput {
   lease: RevisionLeaseInput;
   revisions: RevisionHistoryEntry[];
   indices: IndexRow[];
-  context?: Pick<RevisionProposalContext, "dpeClass" | "dpeSource" | "territory" | "lastFixationRentHT">;
+  context?: Pick<
+    RevisionProposalContext,
+    "dpeClass" | "dpeSource" | "territory" | "postalCode" | "renewalDates" | "naturalPersonLessor" | "lastFixationRentHT"
+  >;
 }
 
 

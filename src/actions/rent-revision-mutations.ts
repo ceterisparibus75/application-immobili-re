@@ -25,7 +25,10 @@ import {
   checkRevisionValidation,
   computeRevisionProposal,
   computeValidatedEffectiveDate,
+  DPE_FREEZE_REFUSAL_MESSAGE,
   formatIndexQuarter,
+  isDpeFreezeApplicable,
+  resolveDpeClass,
   resolveIndexationRegime,
   startOfDay,
   type RevisionProposal,
@@ -34,6 +37,7 @@ import {
   buildRevisionProposalContext,
   loadLeaseRevisionProposal,
   proposalToRevisionData,
+  renewalDatesOf,
 } from "@/lib/rent-revision-loader";
 import {
   buildRevisionLetterDataWithLogo,
@@ -42,6 +46,7 @@ import {
 } from "@/lib/revision-letter-server";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
+
 
 /** Conflit détecté dans la transaction (double validation, loyer modifié). */
 class RevisionConflictError extends Error {}
@@ -92,7 +97,36 @@ export async function validateRevision(
 
     const revision = await prisma.rentRevision.findFirst({
       where: { id: revisionId, lease: { societyId } },
-      include: { lease: true },
+      include: {
+        lease: {
+          include: {
+            // Classe DPE (gel F/G, A440) : même lecture que le moteur (lot, sinon diagnostic).
+            // Renouvellements et code postal : date du contrat en cours (gel DPE).
+            amendments: {
+              where: { amendmentType: "RENOUVELLEMENT" },
+              select: { amendmentType: true, effectiveDate: true },
+            },
+            // Durée des reconductions d'un bail vide : 3 ou 6 ans selon le bailleur (art. 10).
+            society: { select: { naturalPersonLessor: true } },
+            lot: {
+              select: {
+                dpeClass: true,
+                building: {
+                  select: {
+                    postalCode: true,
+                    diagnostics: {
+                      where: { type: { contains: "DPE", mode: "insensitive" } },
+                      orderBy: { performedAt: "desc" },
+                      take: 5,
+                      select: { type: true, performedAt: true, result: true },
+                    },
+                  },
+                },
+              },
+            },
+          },
+        },
+      },
     });
     if (!revision) return { success: false, error: "Révision introuvable" };
     if (revision.status === "VALIDEE") return { success: false, error: "Cette révision est déjà validée" };
@@ -111,6 +145,29 @@ export async function validateRevision(
       notifiedAt: revision.notifiedAt,
       validationDate: now,
     });
+    // Gel DPE (A440, décision du 16/12/2026) : une proposition qui AUGMENTE le loyer d'un
+    // logement F/G est refusée si le gel s'applique à sa date d'effet (règle unique
+    // `isDpeFreezeApplicable`, celle du moteur et du simulateur : contrat en cours conclu,
+    // renouvelé ou reconduit à partir du 24/08/2022, ou après le 01/07/2024 outre-mer ;
+    // art. 17-1, III et 25-9 de la loi du 6 juillet 1989, art. 159, IV de la loi du 22 août 2021). Seul chemin qui valide une
+    // hausse : la validation groupée passe par cette action, le cron et la préparation
+    // manuelle ne valident d'office que des révisions sans changement de loyer.
+    const dpeClass = resolveDpeClass(revision.lease.lot?.dpeClass, revision.lease.lot?.building?.diagnostics ?? []).dpeClass;
+    const freezeInput = {
+      regime,
+      leaseType: revision.lease.leaseType,
+      dpeClass,
+      startDate: revision.lease.startDate,
+      endDate: revision.lease.endDate,
+      durationMonths: revision.lease.durationMonths,
+      renewalDates: renewalDatesOf(revision.lease.amendments),
+      postalCode: revision.lease.lot?.building?.postalCode ?? null,
+      naturalPersonLessor: revision.lease.society?.naturalPersonLessor ?? null,
+      isFurnished: revision.lease.isFurnished ?? null,
+    };
+    if (revision.newRentHT - revision.previousRentHT > 0.005 && isDpeFreezeApplicable(freezeInput, effectiveDate)) {
+      return { success: false, error: DPE_FREEZE_REFUSAL_MESSAGE };
+    }
     const isFixedRate = revision.indexType === "POURCENTAGE_FIXE";
     const newBaseIndexQuarter = isFixedRate ? null : resolveNewBaseIndexQuarter(revision);
     const revisionLabel = `Révision du ${effectiveDate.toLocaleDateString("fr-FR")}`;

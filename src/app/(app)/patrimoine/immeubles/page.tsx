@@ -49,7 +49,8 @@ export default async function ImmeublesPage({ searchParams }: PageProps) {
   cutoff90d.setDate(cutoff90d.getDate() + 90);
 
   const buildingSummaries: BuildingSummary[] = buildings.map((building) => {
-    const occupied = building.lots.filter((l) => l.status === "OCCUPE").length;
+    // Occupation à la date du jour (règle des rapports, A349) : un bail qui n'a pas commencé ne compte pas.
+    const occupied = building.lots.filter((l) => l.occupiedNow).length;
     const total = building.lots.length;
     const occupancyPct = total > 0 ? Math.round((occupied / total) * 100) : 0;
     const venalValue = building.propertyValuations?.[0]?.estimatedValueMid ?? null;

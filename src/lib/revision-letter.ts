@@ -14,8 +14,8 @@
 
 import type { IndexationRegime } from "@/generated/prisma/client";
 import {
-  L145_39_THRESHOLD,
   computeValidatedEffectiveDate,
+  exceedsL145_39Threshold,
   formatIndexQuarter,
   startOfDay,
 } from "@/lib/rent-revision-proposal";
@@ -135,12 +135,8 @@ export function indexLabel(
 
 /** L. 145-39 : loyer indexé > +25 % du loyer de la dernière fixation (échelle mobile). */
 export function isL145_39Exceeded(regime: IndexationRegime, newRentHT: number, lastFixationRentHT: number | null): boolean {
-  return (
-    regime === "ECHELLE_MOBILE" &&
-    lastFixationRentHT != null &&
-    lastFixationRentHT > 0 &&
-    newRentHT > lastFixationRentHT * (1 + L145_39_THRESHOLD)
-  );
+  // Règle unique du seuil, en centimes (A443), partagée avec le moteur et le simulateur.
+  return regime === "ECHELLE_MOBILE" && exceedsL145_39Threshold(newRentHT, lastFixationRentHT);
 }
 
 /**

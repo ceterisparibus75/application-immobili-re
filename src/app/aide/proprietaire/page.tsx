@@ -44,7 +44,8 @@ export default function ProprietairePage() {
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           {[
             { title: "Revenus mensuels", desc: "Total des loyers perçus sur toutes les sociétés" },
-            { title: "Taux d'occupation", desc: "Pourcentage de lots occupés vs lots totaux" },
+            { title: "Taux d'occupation", desc: "Pourcentage de lots occupés par un bail en cours ce jour, sur le total des lots (un bail qui n'a pas encore commencé ne compte pas)" },
+            { title: "Rendement brut", desc: "Revenus rapportés à la valeur des immeubles ; si un immeuble n'a pas de valeur, calcul limité aux immeubles valorisés, avec la mention « sur 1 immeuble sur 2 »" },
             { title: "Impayés", desc: "Montant total des factures en retard" },
             { title: "Trésorerie", desc: "Solde de trésorerie disponible sur tous les comptes" },
           ].map((kpi) => (

@@ -67,7 +67,8 @@ describe("consolidation — baux supprimés exclus (A83)", () => {
     const args = prismaMock.building.findMany.mock.calls[0][0] as {
       include: { lots: { select: { leases: { where: Record<string, unknown> } } } };
     };
-    expect(args.include.lots.select.leases.where).toMatchObject({ status: "EN_COURS", deletedAt: null });
+    // Règle d'occupation à la date du jour (A349) : bail non supprimé, commencé.
+    expect(args.include.lots.select.leases.where).toMatchObject({ deletedAt: null, startDate: { lte: expect.any(Date) } });
   });
 });
 

@@ -8,7 +8,8 @@ import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { unstable_cache } from "next/cache";
 import { societyAnalyticsTag } from "@/lib/revalidate-analytics";
 import { buildLenderMapping } from "@/lib/utils";
-import { buildingMarketValue } from "@/lib/building-market-value";
+import { buildingMarketValue, type ValuationCoverage } from "@/lib/building-market-value";
+import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyPredicate, lotOccupancyRelationsSelect } from "@/lib/reports/lease-scope";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isSecurityDepositInvoice, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { INVOICE_REVENUE_SELECT, invoiceRevenueAmount, invoiceRevenueDate, invoiceRevenueWhere, sumInvoiceRevenue } from "@/lib/invoice-revenue-scope";
 import {
@@ -31,10 +32,13 @@ export type TopTenant = { name: string; total: number };
 export type RiskConcentrationItem = { name: string; annualRent: number; pct: number };
 export type RiskConcentration = { byBuilding: RiskConcentrationItem[]; byTenant: RiskConcentrationItem[]; hhiBuilding: number; hhiTenant: number };
 export type LeaseTimelineItem = { id: string; tenantName: string; lotRef: string; startDate: string; endDate: string; daysRemaining: number; progressPct: number };
-export type AnalyticsKpis = { currentMonthRevenue: number; prevMonthRevenue: number; revenueChange: number; occupancyRate: number; totalOverdueAmount: number; expiringLeaseCount: number; grossYield: number | null; availableCash: number; monthlyRentHT: number; recoverableCharges: number; initialLoanCapital: number; totalDebt: number; monthlyLoanPayment: number; principalAmortizedMonth: number; principalAmortizedYTD: number; activeLoanCount: number; patrimonyValue: number; ltv: number | null; totalBuildings: number; totalLots: number; occupiedLots: number; vacantLots: number; totalTenants: number; activeLeaseCount: number; expiringDiagnosticCount: number; openMaintenanceCount: number; unpaidInvoiceCount: number; unpaidDepositCount: number; unpaidDepositAmount: number; totalManagementFees: number; pendingRevisionCount: number; invoicesToIssueCount: number };
+export type AnalyticsKpis = { currentMonthRevenue: number; prevMonthRevenue: number; revenueChange: number; occupancyRate: number; totalOverdueAmount: number; expiringLeaseCount: number; grossYield: number | null; valuationCoverage: ValuationCoverage; availableCash: number; monthlyRentHT: number; recoverableCharges: number; initialLoanCapital: number; totalDebt: number; monthlyLoanPayment: number; principalAmortizedMonth: number; principalAmortizedYTD: number; activeLoanCount: number; patrimonyValue: number; ltv: number | null; totalBuildings: number; totalLots: number; occupiedLots: number; vacantLots: number; totalTenants: number; activeLeaseCount: number; expiringDiagnosticCount: number; openMaintenanceCount: number; unpaidInvoiceCount: number; unpaidDepositCount: number; unpaidDepositAmount: number; totalManagementFees: number; pendingRevisionCount: number; invoicesToIssueCount: number };
 export type LenderSummary = { lender: string; loanCount: number; totalCapital: number; remainingBalance: number; monthlyPayment: number; pctRepaid: number };
 export type AnalyticsData = { kpis: AnalyticsKpis; monthlyRevenue: MonthlyRevenue[]; buildingOccupancy: BuildingOccupancy[]; overdueByAge: OverdueByAge[]; patrimonyPoints: PatrimonyPoint[]; topTenants: TopTenant[]; riskConcentration: RiskConcentration; leaseTimeline: LeaseTimelineItem[]; lenderSummaries: LenderSummary[] };
 type AnalyticsCoreOptions = { includeTopTenants?: boolean };
+
+/** Champs relus par isLeaseOccupyingAt (A349). */
+const LEASE_OCCUPANCY_FIELDS = { status: true, startDate: true, endDate: true, exitDate: true, deletedAt: true } as const;
 
 function computeCurrentInvoicePeriod(
   periodMonth: string,
@@ -87,11 +91,22 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   const revenueWindow = { from: twelveMonthsAgo, to: currentMonthEnd };
   const revenueInvoicesPromise = prisma.invoice.findMany({
     where: invoiceRevenueWhere({ societyId: societyIds, period: revenueWindow }),
-    select: { ...INVOICE_REVENUE_SELECT, tenantId: true },
+    // Immeuble de rattachement (A348) : explicite (facture sans bail), à défaut celui du lot du bail.
+    select: { ...INVOICE_REVENUE_SELECT, tenantId: true, buildingId: true, lease: { select: { lot: { select: { buildingId: true } } } } },
   });
+  // Occupation à la date du jour (A349) : règle unique des rapports (src/lib/reports/lease-scope.ts).
+  // Un lot est occupé s'il porte (lot principal ou secondaire) un bail qui l'occupe aujourd'hui ;
+  // un bail qui n'a pas commencé n'occupe rien, même si sa création a déjà passé le lot à OCCUPE.
+  // Le statut saisi OCCUPE d'un lot sans aucun bail reste pris en compte (occupation déclarée).
+  const occupyingWhere = getOccupyingLeaseWhere(now);
   const buildingsRawPromise = prisma.building.findMany({
     where: { societyId: { in: societyIds } },
-    select: { name: true, lots: { select: { status: true } } },
+    select: {
+      name: true,
+      lots: {
+        select: { id: true, status: true, ...lotOccupancyRelationsSelect(now) },
+      },
+    },
   });
   // Impayés échus : règle unique (src/lib/invoice-unpaid.ts) — tous les statuts émis non
   // soldés (dont RELANCEE, LITIGIEUX, VALIDEE/ENVOYEE échues), reste dû net des avoirs.
@@ -115,9 +130,12 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     orderBy: { valuationDate: "desc" },
     select: { buildingId: true, estimatedValueMid: true },
   });
+  // Loyers en cours (A349) : baux qui occupent leur lot à la date du jour (règle des rapports),
+  // jamais un bail qui n'a pas commencé ; résultat refiltré par isLeaseOccupyingAt.
   const riskLeasesPromise = prisma.lease.findMany({
-    where: { societyId: { in: societyIds }, status: "EN_COURS" },
+    where: { societyId: { in: societyIds }, ...occupyingWhere },
     select: {
+      ...LEASE_OCCUPANCY_FIELDS,
       currentRentHT: true,
       rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect,
       paymentFrequency: true,
@@ -143,8 +161,8 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     where: { societyId: { in: societyIds }, status: "EN_COURS", endDate: { gte: now, lte: in90Days } },
   });
   const activeLeasesForRentPromise = prisma.lease.findMany({
-    where: { societyId: { in: societyIds }, status: "EN_COURS" },
-    select: { currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
+    where: { societyId: { in: societyIds }, ...occupyingWhere },
+    select: { ...LEASE_OCCUPANCY_FIELDS, currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
   });
   const recoverableChargesAggPromise = prisma.charge.aggregate({
     where: {
@@ -212,11 +230,11 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     buildingsRaw,
     overdueInvoiceCandidates,
     [buildingsForPatrimony, latestValuations],
-    riskLeases,
+    riskLeasesRaw,
     activeLeases,
     bankAgg,
     expiringLeaseCount,
-    activeLeasesForRent,
+    activeLeasesForRentRaw,
     recoverableChargesAgg,
     activeLoansForDebt,
     [totalBuildings, totalTenants, activeLeaseCount, expiringDiagnosticCount, openMaintenanceCount],
@@ -243,9 +261,13 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     amortizationLinesPromise,
   ]);
 
+  const riskLeases = riskLeasesRaw.filter((l) => isLeaseOccupyingAt(l, now));
+  const activeLeasesForRent = activeLeasesForRentRaw.filter((l) => isLeaseOccupyingAt(l, now));
+
   // 1. Revenus mensuels (périmètre revenu, nets des avoirs, par mois de rattachement)
   const monthlyMap = new Map<string, number>();
   const tenantRevenue = new Map<string, number>();
+  const buildingRevenue = new Map<string, number>();
   for (const invoice of revenueInvoices) {
     const amount = invoiceRevenueAmount(invoice, revenueWindow);
     const date = invoiceRevenueDate(invoice);
@@ -253,6 +275,8 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     const key = `${date.getFullYear()}-${date.getMonth()}`;
     monthlyMap.set(key, (monthlyMap.get(key) ?? 0) + amount);
     tenantRevenue.set(invoice.tenantId, (tenantRevenue.get(invoice.tenantId) ?? 0) + amount);
+    const buildingId = invoice.buildingId ?? invoice.lease?.lot?.buildingId ?? null;
+    if (buildingId) buildingRevenue.set(buildingId, (buildingRevenue.get(buildingId) ?? 0) + amount);
   }
   const monthlyRevenue: MonthlyRevenue[] = Array.from({ length: 12 }, (_, i) => {
     const d = new Date(now.getFullYear(), now.getMonth() - (11 - i), 1);
@@ -268,12 +292,15 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   const prevMonthRevenue = sumInvoiceRevenue(revenueInvoices, { from: prevMonthStart, to: prevMonthEnd });
   const revenueChange = calculateRevenueChange(currentMonthRevenue, prevMonthRevenue);
 
-  // 3. Taux d'occupation par immeuble
+  // 3. Taux d'occupation par immeuble, à la date du jour (A349, règle des rapports)
+  // Lot sans aucun bail rattaché : le statut saisi fait foi. Un lot OCCUPE par un bail futur ou
+  // terminé (statut posé à la création du bail) n'est pas occupé aujourd'hui.
+  const isLotOccupied = lotOccupancyPredicate(buildingsRaw.flatMap((b) => b.lots), now);
   const buildingOccupancy: BuildingOccupancy[] = buildingsRaw
     .filter((b) => b.lots.length > 0)
     .map((b) => {
       const total = b.lots.length;
-      const occupied = b.lots.filter((l) => l.status === "OCCUPE").length;
+      const occupied = b.lots.filter(isLotOccupied).length;
       return {
         name: truncateBuildingName(b.name),
         total, occupied, vacant: total - occupied,
@@ -394,12 +421,26 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   });
 
   // 8. Rendement brut (basé sur la valeur vénale actualisée) — revenus facturés des
-  // 12 derniers mois selon le périmètre revenu (ni brouillon, ni annulée, nets des avoirs)
+  // 12 derniers mois selon le périmètre revenu (ni brouillon, ni annulée, nets des avoirs).
+  // A348 : revenus et valeurs portent sur les MÊMES immeubles. Valorisation complète : tous
+  // les revenus. Valorisation incomplète : seuls les revenus rattachés aux immeubles valorisés
+  // (jamais les revenus de N immeubles divisés par la valeur de M < N) ; le périmètre couvert
+  // est transmis (valuationCoverage) et affiché. Aucun immeuble valorisé : pas de rendement.
   const annualRevenue = monthlyRevenue.reduce((s, m) => s + m.revenue, 0);
-  const totalPatrimony = buildingsForPatrimony.reduce((s, b) => {
-    return s + (buildingMarketValue({ aiValue: valuationMap.get(b.id), marketValue: b.marketValue, acquisitionPrice: b.acquisitionPrice }) ?? 0);
-  }, 0);
-  const grossYield = totalPatrimony > 0 ? Math.round((annualRevenue / totalPatrimony) * 1000) / 10 : null;
+  const valuedBuildingIds = new Set<string>();
+  let totalPatrimony = 0;
+  for (const b of buildingsForPatrimony) {
+    const value = buildingMarketValue({ aiValue: valuationMap.get(b.id), marketValue: b.marketValue, acquisitionPrice: b.acquisitionPrice });
+    if (value != null && value > 0) {
+      valuedBuildingIds.add(b.id);
+      totalPatrimony += value;
+    }
+  }
+  const valuationCoverage: ValuationCoverage = { valuedBuildings: valuedBuildingIds.size, totalBuildings: buildingsForPatrimony.length };
+  const yieldRevenue = valuedBuildingIds.size === buildingsForPatrimony.length
+    ? annualRevenue
+    : Math.round([...valuedBuildingIds].reduce((s, id) => s + (buildingRevenue.get(id) ?? 0), 0) * 100) / 100;
+  const grossYield = totalPatrimony > 0 ? Math.round((yieldRevenue / totalPatrimony) * 1000) / 10 : null;
 
   // 9. Trésorerie
   const availableCash = bankAgg._sum.currentBalance ?? 0;
@@ -542,7 +583,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
   }).length;
 
   return {
-    kpis: { currentMonthRevenue, prevMonthRevenue, revenueChange, occupancyRate, totalOverdueAmount, expiringLeaseCount, grossYield, availableCash, monthlyRentHT, recoverableCharges, initialLoanCapital, totalDebt, monthlyLoanPayment, principalAmortizedMonth, principalAmortizedYTD, activeLoanCount, patrimonyValue, ltv, totalBuildings, totalLots, occupiedLots, vacantLots, totalTenants, activeLeaseCount, expiringDiagnosticCount, openMaintenanceCount, unpaidInvoiceCount, unpaidDepositCount, unpaidDepositAmount, totalManagementFees, pendingRevisionCount, invoicesToIssueCount },
+    kpis: { currentMonthRevenue, prevMonthRevenue, revenueChange, occupancyRate, totalOverdueAmount, expiringLeaseCount, grossYield, valuationCoverage, availableCash, monthlyRentHT, recoverableCharges, initialLoanCapital, totalDebt, monthlyLoanPayment, principalAmortizedMonth, principalAmortizedYTD, activeLoanCount, patrimonyValue, ltv, totalBuildings, totalLots, occupiedLots, vacantLots, totalTenants, activeLeaseCount, expiringDiagnosticCount, openMaintenanceCount, unpaidInvoiceCount, unpaidDepositCount, unpaidDepositAmount, totalManagementFees, pendingRevisionCount, invoicesToIssueCount },
     monthlyRevenue, buildingOccupancy, overdueByAge, patrimonyPoints, topTenants, riskConcentration, leaseTimeline, lenderSummaries,
   };
 }
@@ -551,9 +592,10 @@ export async function getAnalyticsData(societyId: string, options: AnalyticsCore
   if (!(await getOptionalSocietyActionContext(societyId))) return null;
   const cacheKeySuffix = options.includeTopTenants ? "with-top-tenants" : "base";
   // v4 : dépôts de garantie séparés des impayés (unpaidDepositCount / unpaidDepositAmount)
+  // v5 : périmètre de valorisation du rendement brut (valuationCoverage, A348)
   return unstable_cache(
     () => fetchAnalyticsCore([societyId], options),
-    [`dashboard-analytics-${societyId}-${cacheKeySuffix}-v4`],
+    [`dashboard-analytics-${societyId}-${cacheKeySuffix}-v5`],
     { revalidate: 300, tags: [societyAnalyticsTag(societyId)] }
   )();
 }
@@ -578,8 +620,8 @@ export async function getConsolidatedAnalyticsData(proprietaireId?: string): Pro
   // Bump la clé pour invalider les entrées de cache antérieures dont l'objet
   // sérialisé ne contient pas encore ces champs (sinon fmt(undefined) → "NaN €").
   const cacheKey = proprietaireId
-    ? `owner-consolidated-${proprietaireId}-v4`
-    : `owner-consolidated-${context.userId}-v4`;
+    ? `owner-consolidated-${proprietaireId}-v5`
+    : `owner-consolidated-${context.userId}-v5`;
 
   return unstable_cache(
     () => fetchAnalyticsCore(societyIds),

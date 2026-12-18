@@ -339,6 +339,8 @@ export const createLeaseSchema = z.object({
   fixedAnnualIndexationRate: z.coerce.number().min(-50).max(50).optional().nullable(),
   /** Application du taux fixe (A194) : à chaque révision ou par année écoulée. */
   fixedRateMode: z.enum(["PAR_REVISION", "PAR_AN"]).optional(),
+  /** Colocation, sous-location : logement meublé (true) ou vide (false) — décision du 16/12/2026. */
+  isFurnished: z.boolean().optional().nullable(),
   billingAnchorMonth: z.coerce.number().int().min(1).max(12).optional().nullable(),
   billingAnchorDay: z.coerce.number().int().min(1).max(31).optional().nullable(),
   rentFreeMonths: z.coerce.number().min(0).default(0),
@@ -395,6 +397,8 @@ export const updateLeaseSchema = z.object({
   fixedAnnualIndexationRate: z.coerce.number().min(-50).max(50).optional().nullable(),
   /** Application du taux fixe (A194) : à chaque révision ou par année écoulée. */
   fixedRateMode: z.enum(["PAR_REVISION", "PAR_AN"]).optional(),
+  /** Colocation, sous-location : logement meublé (true) ou vide (false) — décision du 16/12/2026. */
+  isFurnished: z.boolean().optional().nullable(),
   billingAnchorMonth: z.coerce.number().int().min(1).max(12).optional().nullable(),
   billingAnchorDay: z.coerce.number().int().min(1).max(31).optional().nullable(),
   billingTerm: z.enum(["ECHU", "A_ECHOIR"]).optional(),

@@ -979,3 +979,40 @@ describe("getLeaseList (liste paginée côté serveur)", () => {
     expect(pageArgs.skip).toBe(25)
   })
 })
+
+describe("updateLease — case « Logement meublé » (décision du 16/12/2026)", () => {
+  const coloc = {
+    id: VALID_CUID, societyId: "society-1", status: "EN_COURS", leaseType: "COLOCATION", isFurnished: null,
+    baseRentHT: 800, depositAmount: 800, durationMonths: 12, paymentFrequency: "MENSUEL", billingTerm: "A_ECHOIR",
+    vatApplicable: false, indexType: null, indexationRegime: null, revisionFrequency: 12,
+  }
+  beforeEach(() => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.society.findFirst.mockResolvedValue({ legalForm: "SCI", naturalPersonLessor: false } as never)
+    prismaMock.lease.update.mockResolvedValue({} as never)
+  })
+  const written = () => prismaMock.lease.update.mock.calls.at(-1)?.[0]?.data as Record<string, unknown>
+
+  it("colocation complétée « meublé » : enregistrée", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue(coloc as never)
+    const r = await updateLease("society-1", { id: VALID_CUID, isFurnished: true })
+    expect(r.success).toBe(true)
+    expect(written().isFurnished).toBe(true)
+  })
+
+  it("colocation de 12 mois déclarée vide : refusée (durée minimale d'un bail vide), case à cocher indiquée", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue(coloc as never)
+    const r = await updateLease("society-1", { id: VALID_CUID, isFurnished: false })
+    expect(r.success).toBe(false)
+    expect(r.error).toContain("3 ans")
+    expect(r.error).toContain("« Logement meublé »")
+    expect(prismaMock.lease.update).not.toHaveBeenCalled()
+  })
+
+  it("passage à un autre type de bail : case remise à null", async () => {
+    prismaMock.lease.findFirst.mockResolvedValue({ ...coloc, isFurnished: true, durationMonths: 72 } as never)
+    const r = await updateLease("society-1", { id: VALID_CUID, leaseType: "HABITATION" })
+    expect(r.success).toBe(true)
+    expect(written().isFurnished).toBeNull()
+  })
+})

@@ -577,6 +577,15 @@ model Society {
   vatRegime    VatRegime
   fiscalRegime FiscalRegime? // Regime fiscal specifique (personne physique)
 
+  // Bailleur personne physique ou défini à l'article 13 de la loi du 6 juillet
+  // 1989 (ex. SCI familiale) — décision du 16/12/2026. Fixe la durée de la
+  // reconduction tacite d'un bail d'habitation vide et sa durée initiale
+  // minimale (art. 10 : 3 ans, sinon 6 ans). Défaut déduit de la forme
+  // juridique (`defaultNaturalPersonLessor`, src/lib/lessor-type.ts), modifiable
+  // sur la fiche de la société. Migration 20261216340000_bailleur_personne_physique
+  // (scripts/20261216_bailleur_personne_physique.sql).
+  naturalPersonLessor Boolean @default(false)
+
   // Expert-comptable
   accountantName  String?
   accountantFirm  String?
@@ -1203,6 +1212,11 @@ model Lease {
 
   // Type et durée
   leaseType      LeaseType
+  // Colocation, sous-location : logement meublé (true) ou vide (false) ; null =
+  // inconnu (baux antérieurs, imports) — décision du 16/12/2026. Règle de
+  // reconduction, durée minimale et gel DPE (src/lib/lease-furnished.ts).
+  // Migration 20261216340000_bailleur_personne_physique.
+  isFurnished    Boolean?
   destination    LeaseDestination? // Destination / usage des locaux
   status         LeaseStatus       @default(EN_COURS)
   startDate      DateTime
@@ -5069,4 +5083,17 @@ model WebhookDelivery {
   @@index([status, nextAttemptAt])
   @@index([webhookId, createdAt])
   @@index([societyId, createdAt])
+}
+
+/// Réglages de l'application, clé-valeur (une ligne par réglage). Valeur posée
+/// une seule fois (INSERT … ON CONFLICT DO NOTHING), jamais réécrite.
+/// - "sublease_late_penalty_cutover" : mise en ligne de la règle « pas de
+///   majoration de retard pour une sous-location » (ISO 8601), enregistrée au
+///   premier affichage d'une fiche de sous-location en production
+///   (src/lib/sublease-penalty-cutover.ts) ; borne de la seule reconnaissance
+///   sans motif d'une majoration déjà versée.
+model AppSetting {
+  key       String   @id
+  value     String
+  createdAt DateTime @default(now())
 }

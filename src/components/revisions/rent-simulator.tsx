@@ -9,6 +9,7 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
 import { getLeaseRentSimulation, type LeaseRentSimulation } from "@/actions/rent-simulation";
+import { parseSimulationAmount, parseSimulationPercent } from "@/lib/rent-simulation-input";
 import { formatCurrency, formatDate } from "@/lib/utils";
 
 const YEAR_OPTIONS = Array.from({ length: 9 }, (_, i) => ({
@@ -18,11 +19,47 @@ const YEAR_OPTIONS = Array.from({ length: 9 }, (_, i) => ({
 
 const fmtPct = (pct: number) => `${pct >= 0 ? "+" : ""}${pct.toFixed(2).replace(".", ",")} %`;
 
+const frequencyText = (months: number) => (months === 12 ? "révision annuelle" : `révision tous les ${months} mois`);
+
+/**
+ * Taux fixe : « par révision » ou « par an » selon le mode du bail (A441) ; la
+ * mention annuelle est réservée au taux annualisé.
+ */
+function hypothesisText(data: LeaseRentSimulation): string {
+  if (data.fixedRateMode === "PAR_REVISION") {
+    const annual =
+      data.frequencyMonths !== 12 && data.annualizedVariationPct !== null
+        ? `, soit ${fmtPct(data.annualizedVariationPct)} par an en équivalent annuel`
+        : "";
+    return `${fmtPct(data.annualVariationPct)} par révision (${frequencyText(data.frequencyMonths)}${annual})`;
+  }
+  if (data.fixedRateMode === "PAR_AN") {
+    return `${fmtPct(data.annualVariationPct)} par an, capitalisé entre deux révisions (${frequencyText(data.frequencyMonths)})`;
+  }
+  return `${fmtPct(data.annualVariationPct)} par an · ${frequencyText(data.frequencyMonths)}`;
+}
+
+function variationLabel(data: LeaseRentSimulation | null): string {
+  if (data?.fixedRateMode === "PAR_REVISION") return "Taux fixe appliqué à chaque révision (%)";
+  if (data?.fixedRateMode === "PAR_AN") return "Taux fixe annuel, capitalisé (%)";
+  return "Variation annuelle de l'indice (%)";
+}
+
 /**
  * Simulateur d'indexation (fiche bail) : projection du loyer sur 1 à 9 ans
  * selon une hypothèse de variation annuelle de l'indice. Le calcul est fait
  * côté serveur (getLeaseRentSimulation → src/lib/rent-simulation.ts).
  */
+/**
+ * Libellé de l'hypothèse tirée de l'historique de l'indice (A544, 16/12/2026) :
+ * nombre réel de variations annuelles utilisées, jamais « 3 ans » d'office.
+ */
+function indexAverageLabel(indexType: string, count: number | null): string {
+  if (count === 1) return `dernière variation annuelle de l'${indexType} (une seule disponible)`;
+  if (count && count > 1) return `moyenne des ${count} dernières variations annuelles de l'${indexType}`;
+  return `variation annuelle de l'${indexType}`;
+}
+
 export function RentSimulator({
   societyId,
   leaseId,
@@ -41,21 +78,40 @@ export function RentSimulator({
   const [loading, setLoading] = useState(false);
 
   async function run(opts: { years: string; variation: string; target: string }) {
+    // Saisies lues au format français (« 4,5 % », « 1 500,00 ») ; une saisie illisible
+    // n'est jamais remplacée par la valeur par défaut : message, et la dernière
+    // simulation calculée reste affichée (A442). Seul un champ vide prend le défaut.
+    const variationInput = parseSimulationPercent(opts.variation, "La variation saisie");
+    const targetInput = data?.isCommercial
+      ? parseSimulationAmount(opts.target, "La valeur locative saisie")
+      : ({ status: "empty" } as const);
+    const invalid = [variationInput, targetInput].flatMap((p) => (p.status === "invalid" ? [p.message] : []));
+    if (invalid.length > 0) {
+      // Premier calcul sans simulation affichée : rien à conserver, on demande de corriger.
+      setError(
+        `${invalid.join(" ")} ${
+          data
+            ? "La simulation affichée reste celle de la dernière hypothèse calculée."
+            : "Aucune simulation n'a encore été calculée : corrigez la saisie puis relancez le calcul."
+        }`,
+      );
+      return;
+    }
     setLoading(true);
-    const variationValue = opts.variation.trim() === "" ? null : Number(opts.variation.replace(",", "."));
-    const targetValue = opts.target.trim() === "" ? null : Number(opts.target.replace(",", "."));
     const result = await getLeaseRentSimulation(societyId, {
       leaseId,
       years: Number(opts.years),
-      annualVariationPct: variationValue !== null && Number.isFinite(variationValue) ? variationValue : null,
-      uncappedTargetRentHT: targetValue !== null && Number.isFinite(targetValue) && targetValue > 0 ? targetValue : null,
+      annualVariationPct: variationInput.status === "ok" ? variationInput.value : null,
+      uncappedTargetRentHT: targetInput.status === "ok" ? targetInput.value : null,
     });
     setLoading(false);
     if (result.success && result.data) {
       setData(result.data);
       setError(null);
     } else {
-      setError(result.error ?? "Simulation impossible");
+      setError(
+        `${result.error ?? "Simulation impossible"}${data ? " La simulation affichée reste celle de la dernière hypothèse calculée." : ""}`,
+      );
     }
   }
 
@@ -63,7 +119,7 @@ export function RentSimulator({
     data?.defaultVariationSource === "FIXED_RATE"
       ? "taux fixe du bail"
       : data?.defaultVariationSource === "INDEX_AVERAGE"
-        ? `moyenne des 3 dernières années de l'${data.indexType}`
+        ? indexAverageLabel(data.indexType, data.defaultVariationCount)
         : "valeur par défaut (historique d'indice insuffisant)";
 
   return (
@@ -90,11 +146,11 @@ export function RentSimulator({
             <NativeSelect id="sim-years" options={YEAR_OPTIONS} value={years} onChange={(e) => setYears(e.target.value)} />
           </div>
           <div className="space-y-1.5">
-            <Label htmlFor="sim-variation" className="text-xs">Variation annuelle de l&apos;indice (%)</Label>
+            <Label htmlFor="sim-variation" className="text-xs">{variationLabel(data)}</Label>
             <Input
               id="sim-variation"
               inputMode="decimal"
-              placeholder={data ? `${data.defaultVariationPct.toFixed(2)} (par défaut)` : "Moyenne 3 ans"}
+              placeholder={data ? `${data.defaultVariationPct.toFixed(2).replace(".", ",")} (par défaut)` : "Moyenne 3 ans"}
               value={variation}
               onChange={(e) => setVariation(e.target.value)}
             />
@@ -125,15 +181,59 @@ export function RentSimulator({
         {data && (
           <>
             <p className="text-xs text-muted-foreground">
-              Hypothèse : {fmtPct(data.annualVariationPct)} par an
-              {variation.trim() === "" ? ` (${sourceLabel})` : ""} · révision tous les {data.frequencyMonths} mois · loyer de
-              départ {formatCurrency(data.startRentHT)}
+              Hypothèse : {hypothesisText(data)}
+              {data.customVariation ? " · valeur saisie" : ` · ${sourceLabel}`} · loyer de départ{" "}
+              {formatCurrency(data.startRentHT)}
             </p>
+
+            {data.staleProposal && (
+              <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <p>
+                  Proposition de révision à recalculer : le loyer a changé depuis qu&apos;elle a été préparée. La simulation
+                  l&apos;ignore et part du loyer actuel ; rejetez-la puis recalculez la révision.
+                </p>
+              </div>
+            )}
+
+            {data.frozenPendingProposal && (
+              <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <p>
+                  Proposition de révision à réexaminer : une hausse est en attente alors que le loyer est gelé (logement
+                  classé F ou G). La simulation l&apos;ignore et part du loyer en vigueur ; rejetez-la.
+                </p>
+              </div>
+            )}
 
             {data.frozen && (
               <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
                 <AlertTriangle className="h-4 w-4 shrink-0" />
-                <p>Logement classé F ou G : loyer gelé, aucune hausse projetée.</p>
+                <p>
+                  Logement classé F ou G : loyer gelé, aucune hausse projetée (art. 17-1, III, loi du 6 juillet 1989).
+                </p>
+              </div>
+            )}
+
+            {data.exitDate && (
+              <div className="flex gap-2 rounded-md border border-info-border bg-info-soft p-3 text-xs text-info">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <p>
+                  Sortie du locataire enregistrée le {new Date(data.exitDate).toLocaleDateString("fr-FR", { timeZone: "UTC" })} :
+                  aucune échéance n&apos;est projetée après cette date.
+                </p>
+              </div>
+            )}
+
+            {!data.frozen && data.freezeFrom && (
+              <div className="flex gap-2 rounded-md border border-warning-border bg-warning-soft/50 p-3 text-xs text-warning">
+                <AlertTriangle className="h-4 w-4 shrink-0" />
+                <p>
+                  Logement classé F ou G : le contrat en cours a été conclu avant l&apos;entrée en vigueur du gel ; le loyer
+                  sera gelé à partir du {new Date(data.freezeFrom).toLocaleDateString("fr-FR")} (renouvellement ou
+                  reconduction tacite du bail), et aucune hausse n&apos;est projetée à partir de cette date (art. 17-1,
+                  III, loi du 6 juillet 1989).
+                </p>
               </div>
             )}
 
@@ -191,7 +291,7 @@ export function RentSimulator({
                 <AlertTriangle className="h-4 w-4 shrink-0" />
                 <p>
                   Au {formatDate(data.result.l145_39.date)}, le loyer ({formatCurrency(data.result.l145_39.rentHT)}) dépasserait de plus
-                  de 25 % le loyer de la dernière fixation (seuil {formatCurrency(data.result.l145_39.thresholdRentHT)}) : chaque
+                  de 25 % le loyer de la dernière fixation ({formatCurrency(data.result.l145_39.lastFixationRentHT)}) : chaque
                   partie pourrait demander la révision judiciaire du loyer (art. L. 145-39 du Code de commerce).
                 </p>
               </div>

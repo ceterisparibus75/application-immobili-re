@@ -31,6 +31,7 @@
 import { FIXED_RATE_MODES, type FixedRateMode } from "@/lib/fixed-rate-mode";
 import { getEstimatedReleaseDayKey, isIndexReleasedAt } from "@/lib/insee-release";
 import { addParisDays, formatDateFr, getParisDateParts, toParisDay, toParisDayKey } from "@/lib/paris-date";
+import { tacitRenewalPeriodMonths } from "@/lib/lease-term";
 import type {
   IndexationRegime,
   IndexType,
@@ -57,15 +58,172 @@ export const LOI_1989_LEASE_TYPES: ReadonlySet<LeaseType> = new Set<LeaseType>([
 export const COMPARISON_INDEX_MODES = ["PUBLIE_A_ECHEANCE", "MEME_TRIMESTRE_A_PARUTION"] as const;
 export type ComparisonIndexMode = (typeof COMPARISON_INDEX_MODES)[number];
 
-/** Gel des loyers des logements F/G (loi Climat et résilience, art. 159). */
+/**
+ * Gel des loyers des logements classés F ou G (vérifié sur Légifrance le
+ * 16/12/2026 ; Légifrance seul fait foi) :
+ * - loi n° 89-462 du 6 juillet 1989, art. 17-1, III
+ *   (https://www.legifrance.gouv.fr/loda/article_lc/LEGIARTI000043977085) :
+ *   « La révision et la majoration de loyer prévues aux I et II du présent
+ *   article ne peuvent pas être appliquées dans les logements de la classe F ou
+ *   de la classe G […] » ;
+ * - même loi, art. 25-9 (https://www.legifrance.gouv.fr/loda/article_lc/LEGIARTI000043977076) :
+ *   le III de l'art. 17-1 s'applique à la révision du loyer des meublés
+ *   (résidence principale) ;
+ * - loi n° 2021-1104 du 22 août 2021, art. 159, IV
+ *   (https://www.legifrance.gouv.fr/loda/article_lc/LEGIARTI000043957920) :
+ *   applicable aux contrats « conclus, renouvelés ou tacitement reconduits un
+ *   an après la publication de la présente loi » (publiée le 24/08/2021 →
+ *   24/08/2022) et, en Guadeloupe, Martinique, Guyane, à La Réunion et à
+ *   Mayotte, à ceux « conclus, renouvelés ou tacitement reconduits après le
+ *   1er juillet 2024 » (→ à partir du 02/07/2024).
+ */
 export const DPE_FREEZE_START = new Date(2022, 7, 24);
+/** Outre-mer (art. 159, IV, 2e phrase) : contrats conclus, renouvelés ou reconduits APRÈS le 01/07/2024. */
+export const DPE_FREEZE_START_OVERSEAS = new Date(2024, 6, 2);
 export const DPE_FROZEN_CLASSES: ReadonlySet<string> = new Set(["F", "G"]);
+
+/** Refus d'une hausse sur un logement au loyer gelé (formulation du 16/12/2026). */
+export const DPE_FREEZE_REFUSAL_MESSAGE =
+  "Hausse non applicable : logement classé F ou G (art. 17-1, III, loi du 6 juillet 1989)";
 
 /** Variation maximale acceptée sans saisie manuelle (M1). */
 export const MAX_AUTOMATIC_VARIATION = 0.5;
 
 /** Seuil d'alerte L145-39 : +25 % depuis la dernière fixation. */
 export const L145_39_THRESHOLD = 0.25;
+
+/**
+ * Règle UNIQUE du seuil L145-39 (audit A443), lue par le moteur, le courrier de
+ * révision et le simulateur : le loyer dépasse-t-il de plus de 25 % celui de la
+ * dernière fixation ? Comparaison en centimes entiers, sans arrondir le seuil :
+ * loyer (centimes) × 100 > fixation (centimes) × 125. Fixation 1 000,03 € → seuil
+ * exact 1 250,0375 € : 1 250,04 € le dépasse (l'ancien simulateur arrondissait le
+ * seuil à 1 250,04 € puis ne déclenchait rien). Sans fixation connue : jamais.
+ */
+export function exceedsL145_39Threshold(rentHT: number, lastFixationRentHT: number | null | undefined): boolean {
+  if (lastFixationRentHT == null || !(lastFixationRentHT > 0) || !Number.isFinite(rentHT)) return false;
+  const rentCents = Math.round(Number((rentHT * 100).toFixed(6)));
+  const fixationCents = Math.round(Number((lastFixationRentHT * 100).toFixed(6)));
+  return rentCents * 100 > fixationCents * Math.round((1 + L145_39_THRESHOLD) * 100);
+}
+
+/** Données du bail lues par la règle du gel DPE. */
+export interface DpeFreezeInput {
+  regime: IndexationRegime;
+  leaseType: LeaseType | string;
+  dpeClass: string | null | undefined;
+  /** Prise d'effet du bail (tient lieu de date de conclusion : aucune date de signature n'est enregistrée). */
+  startDate: Date;
+  /** Fin de la période contractuelle en cours (renouvellements compris) ; absente → contrat non déterminable. */
+  endDate?: Date | null;
+  durationMonths?: number | null;
+  /** Dates d'effet des renouvellements (avenants RENOUVELLEMENT). */
+  renewalDates?: Date[] | null;
+  /** Code postal de l'immeuble (département d'outre-mer ou non). */
+  postalCode?: string | null;
+  /**
+   * Bailleur personne physique ou défini à l'article 13 (`Society.naturalPersonLessor`) :
+   * durée de la reconduction tacite d'un bail vide, 3 ou 6 ans (art. 10). Inconnu alors
+   * que la durée en dépend → reconduction non calculable (voir ci-dessous).
+   */
+  naturalPersonLessor?: boolean | null;
+  /**
+   * Colocation, sous-location : logement meublé (`Lease.isFurnished`, décision du
+   * 16/12/2026) ; inconnu → règle antérieure (durée du bail, au moins un an), comme
+   * le terme du bail (`lease-term.ts`).
+   */
+  isFurnished?: boolean | null;
+}
+
+/** Guadeloupe (971), Martinique (972), Guyane (973), La Réunion (974), Mayotte (976). */
+export function isDpeFreezeOverseas(postalCode: string | null | undefined): boolean {
+  return /^97[12346]/.test((postalCode ?? "").replace(/\s/g, ""));
+}
+
+/**
+ * Date à partir de laquelle le gel DPE s'applique au bail, ou null s'il ne
+ * s'applique jamais (hors loi de 1989, classe autre que F ou G, contrat en
+ * cours conclu avant l'entrée en vigueur et non reconduit depuis).
+ *
+ * Le gel vise le contrat en cours à la date de la révision (art. 159, IV) :
+ * il s'applique si ce contrat a été conclu, renouvelé ou tacitement reconduit
+ * à partir du 24/08/2022 (après le 01/07/2024 dans les cinq départements
+ * d'outre-mer, `isDpeFreezeOverseas`). Débuts de contrat retenus :
+ * - `startDate` (conclusion) ;
+ * - chaque renouvellement enregistré (`renewalDates`) ;
+ * - chaque reconduction tacite : la première commence à `endDate` (fin de la
+ *   période contractuelle, renouvellements compris), les suivantes tous les
+ *   `tacitRenewalPeriodMonths(leaseType, durationMonths, naturalPersonLessor)`
+ *   mois — fonction unique de `lease-term.ts` (décision du 16/12/2026) :
+ *   habitation vide 3 ans (bailleur personne physique ou défini à l'article 13)
+ *   ou 6 ans (bailleur personne morale), quelle que soit la durée initiale
+ *   (art. 10) ; meublé 1 an ; aucune reconduction pour un bail étudiant ou
+ *   mobilité. Exemple : bail vide de 3 ans d'un bailleur personne physique du
+ *   01/01/2018 (fin 01/01/2021), reconduit le 01/01/2021 puis le 01/01/2024 →
+ *   gel à partir du 01/01/2024 ; même bail d'une SCI non familiale, reconduit
+ *   pour 6 ans le 01/01/2021 → prochaine reconduction le 01/01/2027.
+ *
+ * Limite connue (décision du 16/12/2026) : la date de conclusion retenue est
+ * la prise d'effet (`startDate`), aucune date de signature n'étant
+ * enregistrée. Un bail signé avant le 24/08/2022 qui prend effet après cette
+ * date est donc traité comme conclu après : il est gelé.
+ * Ces débuts ne font que se succéder : le gel, une fois applicable, l'est pour
+ * toutes les révisions suivantes. La date retenue est le premier début de
+ * contrat au moins égal au seuil.
+ *
+ * Données manquantes (aucune devinette) : sans `endDate`, la reconduction ne
+ * peut pas être calculée → seuil appliqué à la seule date de révision
+ * (comportement antérieur, gel le plus large) ; de même quand la qualité du
+ * bailleur est inconnue alors que la durée de reconduction en dépend ; en
+ * colocation et sous-location, caractère meublé inconnu → règle antérieure,
+ * reconduction pour la durée du bail, au moins un an (décision du 16/12/2026
+ * « ancienne règle + avertissement », comme `lease-term.ts`) ; sans code postal
+ * → seuil de métropole (le plus tôt).
+ */
+export function dpeFreezeStartDate(input: DpeFreezeInput): Date | null {
+  if (input.regime !== "LOI_1989") return null;
+  if (!input.dpeClass || !DPE_FROZEN_CLASSES.has(String(input.dpeClass).toUpperCase())) return null;
+  const threshold = isDpeFreezeOverseas(input.postalCode) ? DPE_FREEZE_START_OVERSEAS : DPE_FREEZE_START;
+  if (!input.endDate || !input.startDate) return threshold;
+
+  const candidates: Date[] = [toParisDay(input.startDate), ...(input.renewalDates ?? []).map(toParisDay)];
+  const leaseType = String(input.leaseType);
+  // Qualité du bailleur inconnue : toutes les valeurs possibles
+  // sont essayées ; seule une durée qui n'en dépend pas est retenue, sinon seuil.
+  const lessorValues = typeof input.naturalPersonLessor === "boolean" ? [input.naturalPersonLessor] : [true, false];
+  // Logement meublé inconnu : règle antérieure au 16/12/2026 (durée du bail), sans hypothèse
+  // (décision du 16/12/2026 « ancienne règle + avertissement »).
+  const furnishedValues: (boolean | null)[] = typeof input.isFurnished === "boolean" ? [input.isFurnished] : [null];
+  const periods = new Set<number | null>();
+  for (const lessor of lessorValues) {
+    for (const furnished of furnishedValues) {
+      periods.add(tacitRenewalPeriodMonths(leaseType, input.durationMonths, lessor, furnished));
+    }
+  }
+  if (periods.size > 1) return threshold;
+  const period = [...periods][0] ?? null;
+  if (period !== null && period > 0) {
+    let reconduction = input.endDate;
+    for (let guard = 0; guard < 400 && toParisDay(reconduction).getTime() < threshold.getTime(); guard++) {
+      reconduction = addMonthsClamped(reconduction, period);
+    }
+    candidates.push(toParisDay(reconduction));
+  }
+  const eligible = candidates.filter((d) => d.getTime() >= threshold.getTime()).sort((a, b) => a.getTime() - b.getTime());
+  return eligible[0] ?? null;
+}
+
+/**
+ * Le gel DPE s'applique-t-il à une révision prenant effet à `effectiveDate` ?
+ * Règle UNIQUE du moteur (motif DPE_FREEZE), du simulateur et de la
+ * validation, toujours évaluée à la date d'effet retenue à la validation
+ * (`computeValidatedEffectiveDate`).
+ */
+export function isDpeFreezeApplicable(input: DpeFreezeInput, effectiveDate: Date | null | undefined): boolean {
+  if (!effectiveDate) return false;
+  const from = dpeFreezeStartDate(input);
+  return from !== null && toParisDay(effectiveDate).getTime() >= from.getTime();
+}
 
 /** Fréquence minimale de la révision triennale (L145-38). */
 export const TRIENNIAL_MIN_FREQUENCY = 36;
@@ -505,6 +663,11 @@ export interface RevisionLeaseInput {
   baseRentHT?: number | null;
   startDate: Date;
   entryDate?: Date | null;
+  /** Fin de la période contractuelle en cours et durée (gel DPE : date du contrat en cours). */
+  endDate?: Date | null;
+  durationMonths?: number | null;
+  /** Colocation, sous-location : logement meublé ; null = inconnu (gel DPE). */
+  isFurnished?: boolean | null;
   revisionFrequency: number | null;
   revisionDateBasis?: RevisionDateBasis | string | null;
   revisionCustomMonth?: number | null;
@@ -547,6 +710,12 @@ export interface RevisionProposalContext {
   dpeSource?: "LOT" | "DIAGNOSTIC" | null;
   /** Territoire du logement pour les plafonds IRL */
   territory?: CapTerritory;
+  /** Code postal de l'immeuble (gel DPE : seuil de métropole ou d'outre-mer) */
+  postalCode?: string | null;
+  /** Dates d'effet des renouvellements du bail (gel DPE : date du contrat en cours) */
+  renewalDates?: Date[] | null;
+  /** Bailleur personne physique ou défini à l'article 13 (gel DPE : durée des reconductions, art. 10) */
+  naturalPersonLessor?: boolean | null;
   /** Loyer à la dernière fixation (L145-39) ; défaut : lease.baseRentHT */
   lastFixationRentHT?: number | null;
 }
@@ -697,19 +866,29 @@ export function computeRevisionProposal(lease: RevisionLeaseInput, ctx: Revision
     });
   }
 
-  // DPE F/G (I7)
-  if (
-    regime === "LOI_1989" &&
-    ctx.dpeClass &&
-    DPE_FROZEN_CLASSES.has(ctx.dpeClass.toUpperCase()) &&
-    scheduledDate.getTime() >= DPE_FREEZE_START.getTime()
-  ) {
+  // DPE F/G (I7) : règle unique, évaluée à la date d'effet que retiendrait la validation
+  // aujourd'hui (`result.effectiveDate` = `computeValidatedEffectiveDate` sans demande
+  // antérieure), comme le simulateur et la validation.
+  const dpeFreezeInput: DpeFreezeInput = {
+    regime,
+    leaseType: lease.leaseType,
+    dpeClass: ctx.dpeClass,
+    startDate: lease.startDate,
+    endDate: lease.endDate,
+    durationMonths: lease.durationMonths,
+    renewalDates: ctx.renewalDates,
+    postalCode: ctx.postalCode,
+    naturalPersonLessor: ctx.naturalPersonLessor,
+    isFurnished: lease.isFurnished ?? null,
+  };
+  if (ctx.dpeClass && isDpeFreezeApplicable(dpeFreezeInput, result.effectiveDate)) {
     if (ctx.dpeSource === "DIAGNOSTIC") {
       alerts.push({ code: "DPE_FROM_DIAGNOSTIC", message: "Classe DPE déduite du dernier diagnostic de l'immeuble." });
     }
+    const from = dpeFreezeStartDate(dpeFreezeInput);
     result.blockReason = block(
       "DPE_FREEZE",
-      `Logement classé ${ctx.dpeClass.toUpperCase()} au DPE : loyer gelé depuis le 24/08/2022 (loi Climat et résilience), aucune révision possible.`,
+      `${DPE_FREEZE_REFUSAL_MESSAGE} : classe ${ctx.dpeClass.toUpperCase()}, contrat en cours conclu, renouvelé ou reconduit le ${from ? fmtDateFr(from) : "?"} ou depuis ; aucune révision possible.`,
     );
     return result;
   }
@@ -954,7 +1133,7 @@ function finalize(
   }
   if (result.regime === "ECHELLE_MOBILE") {
     const fixation = ctx.lastFixationRentHT ?? lease.baseRentHT ?? null;
-    if (fixation && fixation > 0 && newRentHT > fixation * (1 + L145_39_THRESHOLD)) {
+    if (fixation && exceedsL145_39Threshold(newRentHT, fixation)) {
       result.alerts.push({
         code: "L145_39_THRESHOLD",
         message: `Loyer révisé supérieur de plus de 25 % au loyer de la dernière fixation (${fixation.toFixed(2)}) : révision judiciaire possible (art. L145-39).`,

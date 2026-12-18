@@ -7,11 +7,12 @@ import {
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyPredicate, lotOccupancyRelationsSelect, occupancyLeaseSelect } from "@/lib/reports/lease-scope";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { revalidatePath, unstable_cache } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
-import { buildingMarketValue } from "@/lib/building-market-value";
+import { buildingMarketValue, type ValuationCoverage } from "@/lib/building-market-value";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { INVOICE_REVENUE_SELECT, invoiceRevenueAmount, invoiceRevenueWhere } from "@/lib/invoice-revenue-scope";
 
@@ -79,6 +80,11 @@ export type OwnerAnalytics = {
   totalRecoverableCharges: number;
   totalPatrimonyValue: number;
   grossYield: number | null;
+  /**
+   * Immeubles dont le coût complet est connu (> 0) sur le total (A348) : le rendement
+   * brut ne porte que sur eux, revenus compris.
+   */
+  yieldCoverage: ValuationCoverage;
   consolidatedLTV: number | null;
   occupancyRate: number;
   overdueByAge: OverdueAgeBucket[];
@@ -111,7 +117,7 @@ const EMPTY_ANALYTICS: OwnerAnalytics = {
   totalPrincipalAmortizedMonth: 0, totalPrincipalAmortizedYTD: 0,
   totalMonthlyRentHT: 0, totalRecoverableCharges: 0,
   totalPatrimonyValue: 0,
-  grossYield: null, consolidatedLTV: null, occupancyRate: 0,
+  grossYield: null, yieldCoverage: { valuedBuildings: 0, totalBuildings: 0 }, consolidatedLTV: null, occupancyRate: 0,
   overdueByAge: [], expiringLeases: [], societies: [],
   lenderSummaries: [],
 };
@@ -146,6 +152,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       prisma.building.findMany({
         where: { societyId: { in: ids } },
         select: {
+          id: true,
           societyId: true,
           acquisitionPrice: true,
           acquisitionFees: true,
@@ -157,9 +164,10 @@ const _fetchOwnerAnalyticsData = unstable_cache(
           },
         },
       }),
+      // Occupation à la date du jour (A349) : règle des rapports, statut stocké jamais modifié.
       prisma.lot.findMany({
         where: { building: { societyId: { in: ids } } },
-        select: { status: true, building: { select: { societyId: true } } },
+        select: { id: true, status: true, building: { select: { societyId: true } }, ...lotOccupancyRelationsSelect(now) },
       }),
       prisma.lease.groupBy({
         by: ["societyId"],
@@ -170,7 +178,8 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       // ni brouillon, ni annulée, ni quittance, ni période future ; nets des avoirs émis.
       prisma.invoice.findMany({
         where: invoiceRevenueWhere({ societyId: ids, period: monthPeriod }),
-        select: { ...INVOICE_REVENUE_SELECT, societyId: true },
+        // Immeuble de rattachement (A348) : explicite, à défaut celui du lot du bail.
+        select: { ...INVOICE_REVENUE_SELECT, societyId: true, buildingId: true, lease: { select: { lot: { select: { buildingId: true } } } } },
       }),
       prisma.bankAccount.findMany({
         where: { societyId: { in: ids }, isActive: true },
@@ -216,10 +225,11 @@ const _fetchOwnerAnalyticsData = unstable_cache(
         orderBy: { endDate: "asc" },
         take: 10,
       }),
-      // Loyers en vigueur (une révision validée en avance ne compte qu'à sa date d'effet).
+      // Loyers en vigueur (une révision validée en avance ne compte qu'à sa date d'effet) des baux
+      // qui occupent leur lot aujourd'hui (A349) : jamais un bail qui n'a pas commencé.
       prisma.lease.findMany({
-        where: { societyId: { in: ids }, status: "EN_COURS", deletedAt: null },
-        select: { societyId: true, currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
+        where: { societyId: { in: ids }, ...getOccupyingLeaseWhere(now) },
+        select: { status: true, startDate: true, endDate: true, exitDate: true, deletedAt: true, societyId: true, currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
       }),
       prisma.charge.findMany({
         where: {
@@ -248,6 +258,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
 
     const bMap = new Map<string, number>();
     const patrimonyMap = new Map<string, number>();
+    const costedBuildingIds = new Set<string>();
     let totalPatrimonyValue = 0;
     for (const b of buildings) {
       bMap.set(b.societyId, (bMap.get(b.societyId) ?? 0) + 1);
@@ -260,28 +271,33 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       const buildingTotalCost = baseCost + additionalCost;
       patrimonyMap.set(b.societyId, (patrimonyMap.get(b.societyId) ?? 0) + buildingTotalCost);
       totalPatrimonyValue += buildingTotalCost;
+      if (buildingTotalCost > 0) costedBuildingIds.add(b.id);
     }
+    const isLotOccupied = lotOccupancyPredicate(lots, now);
     const lMap = new Map<string, { total: number; occupied: number }>();
     for (const l of lots) {
       const sid = l.building.societyId;
       const prev = lMap.get(sid) ?? { total: 0, occupied: 0 };
       lMap.set(sid, {
         total: prev.total + 1,
-        occupied: l.status === "OCCUPE" ? prev.occupied + 1 : prev.occupied,
+        occupied: isLotOccupied(l) ? prev.occupied + 1 : prev.occupied,
       });
     }
     const leaseMap = new Map(activeLeases.map((l) => [l.societyId, l._count.id]));
     const revMap = new Map<string, number>();
+    const buildingRevMap = new Map<string, number>();
     for (const inv of monthRevenueInvoices ?? []) {
       const amount = invoiceRevenueAmount(inv, monthPeriod);
       if (amount !== 0) revMap.set(inv.societyId, Math.round(((revMap.get(inv.societyId) ?? 0) + amount) * 100) / 100);
+      const buildingId = inv.buildingId ?? inv.lease?.lot?.buildingId ?? null;
+      if (amount !== 0 && buildingId) buildingRevMap.set(buildingId, (buildingRevMap.get(buildingId) ?? 0) + amount);
     }
     const overdueMap = new Map<string, number>();
     for (const inv of allOverdue) {
       overdueMap.set(inv.societyId, (overdueMap.get(inv.societyId) ?? 0) + invoiceRemainingDue(inv));
     }
     const rentMap = new Map<string, number>();
-    for (const l of rentLeases) {
+    for (const l of rentLeases.filter((lease) => isLeaseOccupyingAt(lease, now))) {
       // Loyer par échéance ramené au mois (règle unique src/lib/lease-periodicity.ts).
       rentMap.set(l.societyId, (rentMap.get(l.societyId) ?? 0) + monthlyEquivalent(rentInForce(l, now), l.paymentFrequency));
     }
@@ -408,7 +424,14 @@ const _fetchOwnerAnalyticsData = unstable_cache(
 
     const totalLots = societies.reduce((s, x) => s + x.lots, 0);
     const totalOccupied = societies.reduce((s, x) => s + x.occupiedLots, 0);
-    const annualRevenue = societies.reduce((s, x) => s + x.currentMonthRevenue, 0) * 12;
+    // Rendement brut (A348) : revenus et coûts des MÊMES immeubles. Coût complet connu pour tous :
+    // revenus du mois de toutes les sociétés. Sinon : revenus rattachés aux seuls immeubles dont le
+    // coût est connu, divisés par leur coût. Aucun coût connu : pas de rendement.
+    const yieldCoverage: ValuationCoverage = { valuedBuildings: costedBuildingIds.size, totalBuildings: buildings.length };
+    const yieldMonthRevenue = costedBuildingIds.size === buildings.length
+      ? societies.reduce((s, x) => s + x.currentMonthRevenue, 0)
+      : [...costedBuildingIds].reduce((s, id) => s + (buildingRevMap.get(id) ?? 0), 0);
+    const annualRevenue = Math.round(yieldMonthRevenue * 100) / 100 * 12;
 
     return {
       totalSocieties: ownedSocieties.length,
@@ -428,6 +451,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       totalRecoverableCharges: chargeAgg.reduce((sum, c) => sum + Number(c.amount ?? 0), 0),
       totalPatrimonyValue,
       grossYield: totalPatrimonyValue > 0 ? Math.round((annualRevenue / totalPatrimonyValue) * 1000) / 10 : null,
+      yieldCoverage,
       consolidatedLTV: totalPatrimonyValue > 0
         ? Math.round((societies.reduce((s, x) => s + x.totalDebt, 0) / totalPatrimonyValue) * 1000) / 10
         : null,
@@ -439,7 +463,8 @@ const _fetchOwnerAnalyticsData = unstable_cache(
     };
   },
   // v2 : ajout initialLoanCapital + principalAmortizedMonth/YTD aux sociétés et totaux
-  ["owner-analytics-data-v3"],
+  // v4 : périmètre du rendement (yieldCoverage, A348), occupation et loyers à la date du jour (A349)
+  ["owner-analytics-data-v4"],
   { revalidate: 60 },
 );
 
@@ -651,18 +676,22 @@ const _fetchConsolidatedBuildingsData = unstable_cache(
     const ids = await getOwnerSocietyIds(userId, proprietaireId ?? undefined);
     if (ids.length === 0) return [];
 
+    const occupancyDate = new Date();
     const buildings = await prisma.building.findMany({
       where: { societyId: { in: ids } },
       include: {
         society: { select: { id: true, name: true } },
+        // Occupation et loyer à la date du jour (A349, règle des rapports) : un bail qui n'a pas
+        // commencé n'occupe pas le lot et ne porte aucun loyer.
         lots: {
           select: {
+            id: true,
             status: true,
             area: true,
+            ...lotOccupancyRelationsSelect(occupancyDate),
             leases: {
-              where: { status: "EN_COURS", deletedAt: null },
-              select: { currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
-              take: 1,
+              where: getOccupyingLeaseWhere(occupancyDate),
+              select: { ...occupancyLeaseSelect, currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect },
             },
           },
         },
@@ -679,11 +708,14 @@ const _fetchConsolidatedBuildingsData = unstable_cache(
       orderBy: { name: "asc" },
     });
 
-    const now = new Date();
+    const now = occupancyDate;
     return buildings.map((b) => {
-      const occupied = b.lots.filter((l) => l.status === "OCCUPE").length;
+      const isLotOccupied = lotOccupancyPredicate(b.lots, now);
+      const occupied = b.lots.filter(isLotOccupied).length;
       const annualRent = b.lots.reduce((s, lot) => {
-        const lease = lot.leases[0];
+        const lease = lot.leases
+          .filter((l) => isLeaseOccupyingAt(l, now))
+          .sort((x, y) => new Date(y.startDate).getTime() - new Date(x.startDate).getTime())[0];
         if (!lease) return s;
         return s + rentInForce(lease, now) * (FREQ_MULT[lease.paymentFrequency] ?? 12);
       }, 0);

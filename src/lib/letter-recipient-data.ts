@@ -1,5 +1,5 @@
 import { prisma } from "@/lib/prisma";
-import { getLeaseTermStatus } from "@/lib/lease-term";
+import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import { getTenantDisplayName, getTenantMailingAddress } from "@/lib/tenant-format";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import type { AutoFillData } from "@/lib/letter-recipient-values";
@@ -45,11 +45,13 @@ const LEASE_SELECT = {
   endDate: true,
   durationMonths: true,
   exitDate: true,
+  isFurnished: true,
   currentRentHT: true,
   destination: true,
   tenant: { select: TENANT_SELECT },
   lot: { select: { building: { select: { addressLine1: true, city: true, postalCode: true } } } },
   chargeProvisions: { where: { isActive: true }, select: { monthlyAmount: true } },
+  society: { select: { naturalPersonLessor: true } },
 } as const;
 
 export async function loadSocietyLetterData(societyId: string): Promise<AutoFillData | null> {
@@ -122,10 +124,12 @@ type LeaseForLetter = {
   endDate: Date | null;
   durationMonths?: number | null;
   exitDate?: Date | null;
+  isFurnished?: boolean | null;
   currentRentHT: number;
   destination: string | null;
   lot: { building: { addressLine1: string | null; city: string | null; postalCode: string | null } };
   chargeProvisions: { monthlyAmount: number }[];
+  society: { naturalPersonLessor: boolean };
 };
 
 function fillFromLease(data: AutoFillData, lease: LeaseForLetter) {
@@ -140,9 +144,16 @@ function fillFromLease(data: AutoFillData, lease: LeaseForLetter) {
     endDate: lease.endDate,
     durationMonths: lease.durationMonths ?? null,
     exitDate: lease.exitDate ?? null,
+    naturalPersonLessor: naturalPersonLessorOf(lease),
+    isFurnished: lease.isFurnished ?? null,
   });
+  // A542 : une sortie programmée ne remplace pas ce terme ; elle a son propre champ.
   const termEnd = term.currentTermEnd ?? lease.endDate;
   data.leaseEnd = termEnd ? formatDate(termEnd) : "";
+  // Sous-location : date reconduite estimée (décision du 17/12/2026), signalée au formulaire.
+  data.leaseType = lease.leaseType ?? undefined;
+  data.leaseEndEstimated = lease.leaseType === "SOUS_LOCATION" && term.regime === "RECONDUCTION";
+  data.leaseExit = term.scheduledExit ? formatDate(term.scheduledExit) : "";
   data.rentAmount = formatCurrency(lease.currentRentHT);
   data.chargesAmount = formatCurrency(lease.chargeProvisions.reduce((sum, cp) => sum + cp.monthlyAmount, 0));
   if (lease.destination) data.destinationBien = DESTINATION_LABELS[lease.destination] ?? "logement";

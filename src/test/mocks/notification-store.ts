@@ -2,7 +2,7 @@ import { prismaMock } from "@/test/mocks/prisma";
 
 /**
  * Table `Notification` en mémoire branchée sur `prismaMock` (findFirst, findMany,
- * create, createMany) : permet de rejouer un cron sur l'état laissé par un passage
+ * create, createMany ; conditions `OR` et `message.contains`) : permet de rejouer un cron sur l'état laissé par un passage
  * précédent (A173, A174 : déduplication par objet et par destinataire).
  */
 export type StoredNotification = {
@@ -19,8 +19,11 @@ type Where = {
   userId?: string | { in: string[] };
   societyId?: string;
   type?: string;
-  link?: string;
+  link?: string | { in: string[] };
+  message?: { contains: string };
   createdAt?: { gte?: Date };
+  /** Au moins une des conditions (filtre d'occurrence des alertes d'échéance, 17/12/2026). */
+  OR?: Where[];
 };
 
 function matches(row: StoredNotification, where: Where = {}): boolean {
@@ -28,8 +31,11 @@ function matches(row: StoredNotification, where: Where = {}): boolean {
   if (where.userId && typeof where.userId === "object" && !where.userId.in.includes(row.userId)) return false;
   if (where.societyId !== undefined && row.societyId !== where.societyId) return false;
   if (where.type !== undefined && row.type !== where.type) return false;
-  if (where.link !== undefined && row.link !== where.link) return false;
+  if (typeof where.link === "string" && row.link !== where.link) return false;
+  if (where.link && typeof where.link === "object" && (row.link === null || !where.link.in.includes(row.link))) return false;
+  if (where.message && !row.message.includes(where.message.contains)) return false;
   if (where.createdAt?.gte && row.createdAt < where.createdAt.gte) return false;
+  if (where.OR && !where.OR.some((condition) => matches(row, condition))) return false;
   return true;
 }
 

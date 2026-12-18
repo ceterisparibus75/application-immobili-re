@@ -117,10 +117,12 @@ function setupCoreMocks({
   prismaMock.propertyValuation.findMany.mockResolvedValueOnce(latestValuations as never);
 
   // lease.findMany: #1 riskLeases, #2 activeLeases, #3 activeLeasesForRent
+  // Loyers en cours : baux commencés qui occupent leur lot (A349) — valeurs par défaut des mocks.
+  const occupying = (l: unknown) => ({ status: "EN_COURS", startDate: new Date(2020, 0, 1), endDate: null, exitDate: null, deletedAt: null, ...(l as object) });
   prismaMock.lease.findMany
-    .mockResolvedValueOnce(riskLeases as never)
+    .mockResolvedValueOnce(riskLeases.map(occupying) as never)
     .mockResolvedValueOnce(activeLeases as never)
-    .mockResolvedValueOnce(activeLeasesForRent as never)
+    .mockResolvedValueOnce(activeLeasesForRent.map(occupying) as never)
     .mockResolvedValueOnce(activeUnmanagedLeasesForIssue as never);
 
   prismaMock.bankAccount.aggregate.mockResolvedValueOnce({ _sum: { currentBalance: bankBalance } } as never);
@@ -620,5 +622,130 @@ describe("revenus facturés — périmètre revenu", () => {
     });
     const result = await getAnalyticsData(S);
     expect(result!.kpis.grossYield).toBe(6);
+  });
+});
+
+// ─── Audit du 15/12/2026 : A348 (périmètre du rendement) et A349 (bail à effet futur) ───
+
+describe("rendement brut — périmètre de la valorisation (A348)", () => {
+  beforeEach(() => {
+    mockAuthSession("GESTIONNAIRE", S);
+  });
+
+  const at = (monthOffset: number) => {
+    const now = new Date();
+    return new Date(now.getFullYear(), now.getMonth() + monthOffset, 2);
+  };
+  const asset = (id: string, marketValue: number | null) => ({
+    id, acquisitionDate: null, marketValue, acquisitionPrice: null, acquisitionFees: null,
+    acquisitionTaxes: null, acquisitionOtherCosts: null, worksCost: null, additionalAcquisitions: [],
+  });
+  // 12 mois × 1 000 € par immeuble, rattachés à l'immeuble par le lot du bail (ou explicitement).
+  const revenueOf = (buildingId: string, explicit = false) =>
+    Array.from({ length: 12 }, (_, i) => ({
+      invoiceType: "APPEL_LOYER", status: "ENVOYEE", totalTTC: 1000, periodStart: at(-i), issueDate: at(-i),
+      creditNoteFor: null, tenantId: `t-${buildingId}`,
+      buildingId: explicit ? buildingId : null,
+      lease: explicit ? null : { lot: { buildingId } },
+    }));
+
+  it("valorisation complète : 24 000 € sur 400 000 € → 6 %, périmètre complet", async () => {
+    setupCoreMocks({ revenueInvoices: [...revenueOf("A"), ...revenueOf("B")], buildingsForPatrimony: [asset("A", 200000), asset("B", 200000)] });
+    const { kpis } = (await getAnalyticsData(S))!;
+    expect(kpis.grossYield).toBe(6);
+    expect(kpis.valuationCoverage).toEqual({ valuedBuildings: 2, totalBuildings: 2 });
+  });
+
+  it("valeur du second immeuble manquante : 6 % sur le seul immeuble valorisé, et non 12 %", async () => {
+    setupCoreMocks({ revenueInvoices: [...revenueOf("A"), ...revenueOf("B", true)], buildingsForPatrimony: [asset("A", 200000), asset("B", null)] });
+    const { kpis } = (await getAnalyticsData(S))!;
+    expect(kpis.grossYield).not.toBe(12);
+    expect(kpis.grossYield).toBe(6); // 12 000 € de A / 200 000 € de A
+    expect(kpis.valuationCoverage).toEqual({ valuedBuildings: 1, totalBuildings: 2 });
+    expect(kpis.patrimonyValue).toBe(200000);
+  });
+
+  it("scénario de l'audit (revenus non rattachés, une valeur manquante) : jamais 12 %", async () => {
+    const monthlyRaw = Array.from({ length: 12 }, (_, i) => ({ month: at(-i), revenue: 2000 }));
+    setupCoreMocks({ monthlyRaw, buildingsForPatrimony: [asset("A", 200000), asset("B", null)], totalBuildings: 2 });
+    const { kpis } = (await getAnalyticsData(S))!;
+    expect(kpis.grossYield).not.toBe(12);
+    expect(kpis.valuationCoverage).toEqual({ valuedBuildings: 1, totalBuildings: 2 });
+  });
+
+  it("aucun immeuble valorisé : pas de rendement", async () => {
+    setupCoreMocks({ revenueInvoices: revenueOf("A"), buildingsForPatrimony: [asset("A", null)] });
+    const { kpis } = (await getAnalyticsData(S))!;
+    expect(kpis.grossYield).toBeNull();
+    expect(kpis.valuationCoverage).toEqual({ valuedBuildings: 0, totalBuildings: 1 });
+  });
+
+  it("charge l'immeuble de rattachement des factures (explicite ou par le lot du bail)", async () => {
+    setupCoreMocks();
+    await getAnalyticsData(S);
+    const select = prismaMock.invoice.findMany.mock.calls[0]![0]!.select as Record<string, unknown>;
+    expect(select).toMatchObject({ buildingId: true, lease: { select: { lot: { select: { buildingId: true } } } } });
+  });
+});
+
+describe("bail qui n'a pas commencé (A349)", () => {
+  beforeEach(() => {
+    mockAuthSession("GESTIONNAIRE", S);
+  });
+
+  const now = new Date();
+  const future = new Date(now.getFullYear() + 1, 0, 1);
+  const past = new Date(now.getFullYear() - 2, 0, 1);
+  const lease = (id: string, startDate: Date, lotId = "lot-1") => ({
+    id, lotId, status: "EN_COURS", startDate, endDate: null, exitDate: null, deletedAt: null, leaseLots: [{ lotId }], amendments: [],
+    currentRentHT: 1000, paymentFrequency: "MENSUEL", rentRevisions: [],
+    tenant: { entityType: "PERSONNE_MORALE", companyName: "SCI", firstName: null, lastName: null },
+    lot: { building: { name: "A" } },
+  });
+
+  it("au jour du calcul, un bail à effet futur n'apporte ni occupation ni loyer en cours", async () => {
+    const futureLease = lease("l-futur", future);
+    setupCoreMocks({
+      // Lot passé à OCCUPE par la création du bail futur : la base ne renvoie aucun bail en cours.
+      buildingsRaw: [{ name: "A", lots: [{ id: "lot-1", status: "OCCUPE", leases: [], leaseLots: [], _count: { leases: 1, leaseLots: 1 } }] }] as never,
+      riskLeases: [futureLease],
+      activeLeasesForRent: [futureLease],
+    });
+    const { kpis, riskConcentration } = (await getAnalyticsData(S))!;
+    expect(kpis.occupancyRate).toBe(0);
+    expect(kpis.monthlyRentHT).toBe(0);
+    expect(riskConcentration.byBuilding).toEqual([]);
+
+    // Requêtes : règle d'occupation des rapports (bail commencé, non sorti).
+    const rentQuery = prismaMock.lease.findMany.mock.calls.find(([a]) => a?.select?.currentRentHT && a?.select?.paymentFrequency && !a?.select?.id);
+    expect(rentQuery?.[0]?.where).toMatchObject({ societyId: { in: [S] }, deletedAt: null, startDate: { lte: expect.any(Date) } });
+    expect(rentQuery?.[0]?.where).not.toEqual({ societyId: { in: [S] }, status: "EN_COURS" });
+  });
+
+  it("un bail commencé occupe son lot principal et ses lots secondaires", async () => {
+    const current = { ...lease("l-1", past), leaseLots: [{ lotId: "lot-1" }, { lotId: "lot-2" }] };
+    setupCoreMocks({
+      buildingsRaw: [{
+        name: "A",
+        lots: [
+          { id: "lot-1", status: "OCCUPE", leases: [current], leaseLots: [{ lease: current }], _count: { leases: 1, leaseLots: 1 } },
+          { id: "lot-2", status: "OCCUPE", leases: [], leaseLots: [{ lease: current }], _count: { leases: 0, leaseLots: 1 } },
+          { id: "lot-3", status: "VACANT", leases: [], leaseLots: [], _count: { leases: 0, leaseLots: 0 } },
+        ],
+      }] as never,
+      activeLeasesForRent: [current],
+    });
+    const { kpis } = (await getAnalyticsData(S))!;
+    expect(kpis.occupiedLots).toBe(2);
+    expect(kpis.vacantLots).toBe(1);
+    expect(kpis.monthlyRentHT).toBe(1000);
+  });
+
+  it("un lot déclaré OCCUPE sans aucun bail reste occupé (statut saisi)", async () => {
+    setupCoreMocks({
+      buildingsRaw: [{ name: "A", lots: [{ id: "lot-1", status: "OCCUPE", leases: [], leaseLots: [], _count: { leases: 0, leaseLots: 0 } }] }] as never,
+    });
+    const { kpis } = (await getAnalyticsData(S))!;
+    expect(kpis.occupancyRate).toBe(100);
   });
 });
