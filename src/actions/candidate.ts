@@ -212,6 +212,9 @@ export async function updateCandidate(
     // conversion, un rejet ou une réouverture validés entre-temps font
     // échouer cette mise à jour au lieu d'être écrasés.
     const statusChanges = Boolean(data.status && current.status !== data.status);
+    // A604 : un formulaire complet peut répéter le statut lu. Ne jamais le
+    // réécrire lors d'une simple édition si un rejet a eu lieu entre-temps.
+    if (!statusChanges) delete updateData.status;
     const applied = await prisma.$transaction(async (tx) => {
       if (statusChanges) {
         const updated = await tx.candidate.updateMany({

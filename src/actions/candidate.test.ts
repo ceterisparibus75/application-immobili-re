@@ -213,6 +213,16 @@ describe("createCandidate", () => {
 // ─── updateCandidate ──────────────────────────────────────────────────────────
 
 describe("updateCandidate", () => {
+  it("A604 — ne renvoie pas le statut initial lors d’une édition du téléphone", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.candidate.findFirst.mockResolvedValue({ id: CANDIDATE_ID, status: "NEW" } as never);
+    const result = await updateCandidate(SOCIETY_ID, { id: CANDIDATE_ID, phone: "0612345678", status: "NEW" });
+    expect(result.success).toBe(true);
+    const data = prismaMock.candidate.update.mock.calls[0][0].data;
+    expect(data.phone).toBe("0612345678");
+    expect(data).not.toHaveProperty("status");
+  });
+
   const validInput = { id: CANDIDATE_ID, status: "CONTACTED" as const };
 
   it("erreur si non authentifié", async () => {
