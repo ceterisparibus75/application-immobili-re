@@ -1541,4 +1541,3 @@ describe("appel de loyer pendant une fusion de locataires (createRentCallUnderLe
     expect(prismaMock.invoice.create).not.toHaveBeenCalled();
   });
 });
-

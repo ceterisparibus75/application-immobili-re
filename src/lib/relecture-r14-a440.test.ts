@@ -24,4 +24,3 @@ describe("TVA d'une sous-location", () => {
     expect(getLeaseLegalIssues({ ...sub, isFurnished: null }).errorCodes).not.toContain("VAT");
   });
 });
-

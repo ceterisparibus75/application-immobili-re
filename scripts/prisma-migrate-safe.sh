@@ -42,8 +42,8 @@ FAILED_CANDIDATES=(
   # Bailleur personne physique (16/12/2026) : colonne ajoutée après contrôle du
   # catalogue, rejouable après échec (lock_timeout de 5 s dépassé).
   "20261216340000_bailleur_personne_physique"
-  "20261218060000_lease_is_furnished"
   "20261217010000_reglement_agence"
+  "20261218060000_lease_is_furnished"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do
