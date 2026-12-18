@@ -154,6 +154,9 @@ export default function LocatifPage() {
         <p>
           Elle affiche aussi un bloc <strong>Documents</strong> avec le nombre de pièces rattachées au locataire, un accès direct à la GED filtrée et un raccourci pour ajouter un document déjà associé à ce locataire.
         </p>
+        <p>
+          <strong>Supprimer</strong> archive le locataire (sans bail en cours) : il disparaît des listes et son accès au portail est fermé ; ses factures et baux sont conservés. Sa fiche, ouverte depuis un lien (par exemple depuis la candidature qui l&apos;a créé), indique « Locataire archivé » et propose <strong>Restaurer le locataire</strong> (gestionnaire ou administrateur, après confirmation) : il réapparaît dans les listes, mais l&apos;accès au portail reste fermé — invitez-le de nouveau depuis sa fiche. Le locataire restauré redevient <strong>actif</strong>, même s&apos;il avait été désactivé avant l&apos;archivage (sa fiche dans l&apos;annuaire des contacts reste, elle, inactive) ; tant qu&apos;il reste actif, il n&apos;est plus visé par l&apos;anonymisation automatique au terme de la durée de conservation. Les relances des anciennes factures impayées reprennent après la restauration. Si un locataire actif a déjà le même courriel, la restauration a lieu et un avertissement vous invite à vérifier le doublon. Un locataire anonymisé au titre du RGPD, ou visé par une demande d&apos;effacement non refusée (reconnue par son courriel principal ou son courriel de facturation), ne peut pas être restauré.
+        </p>
 
         <p className="font-semibold text-foreground mt-6 mb-2">Indicateurs de risque :</p>
         <ul className="list-disc pl-5 space-y-1">

@@ -158,10 +158,19 @@ describe("addActivitySchema", () => {
   });
 
   it("accepte tous les types d'activité valides", () => {
-    const types = ["NOTE", "EMAIL_SENT", "CALL", "VISIT", "DOCUMENT_RECEIVED", "STATUS_CHANGE", "SCORE_UPDATE"];
+    const types = ["NOTE", "EMAIL_SENT", "CALL", "VISIT", "DOCUMENT_RECEIVED", "SCORE_UPDATE"];
     for (const type of types) {
       expect(addActivitySchema.safeParse({ candidateId: VALID_CUID, type }).success).toBe(true);
     }
+  });
+
+  it("A566 (relecture) : STATUS_CHANGE est réservé au serveur — refusé à la saisie", () => {
+    const result = addActivitySchema.safeParse({
+      candidateId: VALID_CUID,
+      type: "STATUS_CHANGE",
+      content: "Statut changé : DOSSIER_VALIDATED → REJECTED",
+    });
+    expect(result.success).toBe(false);
   });
 
   it("rejette un contenu trop long (> 5000 chars)", () => {

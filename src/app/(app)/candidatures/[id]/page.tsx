@@ -2,7 +2,7 @@ import type { Metadata } from "next";
 import type React from "react";
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
-import { requireSocietyAccess } from "@/lib/permissions";
+import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -28,6 +28,9 @@ import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { CandidateStatusBadge } from "@/components/ui/status-badge";
 import { CandidateActions } from "./candidate-actions";
+import { candidateLeaseHref } from "./candidate-lease-href";
+import { ANONYMIZED_LABEL, isAnonymizedEmail } from "@/lib/rgpd-anonymize";
+import { isCandidateClosed } from "@/lib/candidate-status";
 
 export const metadata: Metadata = { title: "Candidature" };
 
@@ -54,7 +57,10 @@ export default async function CandidatureDetailPage({
   const societyId = cookieStore.get("active-society-id")?.value;
   if (!societyId) redirect("/");
 
-  await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
+  const access = await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
+  // Restauration d'un locataire archivé et réouverture d'un dossier clos :
+  // même niveau que les actions (GESTIONNAIRE).
+  const canEdit = Boolean(access?.role && hasMinRole(access.role, "GESTIONNAIRE"));
 
   const { id } = await params;
   const candidate = await prisma.candidate.findFirst({
@@ -70,6 +76,7 @@ export default async function CandidatureDetailPage({
     ? await prisma.lot.findFirst({
         where: { id: candidate.lotId, building: { societyId } },
         select: {
+          id: true,
           number: true,
           lotType: true,
           area: true,
@@ -77,6 +84,36 @@ export default async function CandidatureDetailPage({
           building: { select: { id: true, name: true, city: true } },
         },
       })
+    : null;
+
+  // A369 : état du locataire créé — une fiche archivée n'est plus accessible.
+  const convertedTenant = candidate.convertedTenantId
+    ? await prisma.tenant.findFirst({
+        where: { id: candidate.convertedTenantId, societyId },
+        select: { id: true, deletedAt: true, email: true, displayName: true },
+      })
+    : null;
+  const activeTenantId = convertedTenant && !convertedTenant.deletedAt ? convertedTenant.id : null;
+  const convertedTenantArchivedAt = candidate.convertedTenantId && !activeTenantId
+    ? (convertedTenant?.deletedAt ?? null)
+    : null;
+  // Fiche introuvable (supprimée ou hors société) : libellé distinct de l'archivage.
+  const convertedTenantMissing = Boolean(candidate.convertedTenantId && !convertedTenant);
+  const convertedTenantArchived = Boolean(convertedTenant?.deletedAt);
+  // Restauration proposée seulement pour une fiche archivée encore présente et
+  // non anonymisée (RGPD) ; l'action refait tous les contrôles sous verrou.
+  const restorableTenantId = convertedTenant?.deletedAt
+    && !isAnonymizedEmail(convertedTenant.email)
+    && convertedTenant.displayName !== ANONYMIZED_LABEL
+    ? convertedTenant.id
+    : null;
+
+  // A370 : le bail complet est prérempli avec le lot visé et le locataire créé.
+  const leaseHref = candidateLeaseHref({ lotId: lot?.id ?? null, tenantId: activeTenantId });
+
+  // A566 : dossier refusé ou désisté — conversion masquée, réouverture proposée.
+  const closedStatus = isCandidateClosed(candidate.status)
+    ? (candidate.status as "REJECTED" | "WITHDRAWN")
     : null;
 
   const tags = jsonStringArray(candidate.tags);
@@ -123,7 +160,7 @@ export default async function CandidatureDetailPage({
             </Link>
           </Button>
           <Button asChild variant="outline" className="gap-1.5">
-            <Link href="/baux/nouveau/complet">
+            <Link href={leaseHref}>
               <FileText className="h-4 w-4" />
               Préparer un bail
             </Link>
@@ -245,10 +282,16 @@ export default async function CandidatureDetailPage({
                   phone: candidate.phone,
                   company: candidate.company,
                 }}
-                convertedTenantId={candidate.convertedTenantId}
+                convertedTenantId={activeTenantId}
+                convertedTenantArchived={convertedTenantArchived}
+                convertedTenantMissing={convertedTenantMissing}
+                convertedTenantArchivedAt={convertedTenantArchivedAt ? formatDate(convertedTenantArchivedAt) : null}
+                restorableTenantId={restorableTenantId}
+                canEdit={canEdit}
+                closedStatus={closedStatus}
               />
               <Button asChild variant="outline" className="w-full">
-                <Link href="/baux/nouveau/complet">Créer un bail complet</Link>
+                <Link href={leaseHref}>Créer un bail complet</Link>
               </Button>
             </CardContent>
           </Card>

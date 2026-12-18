@@ -43,7 +43,10 @@ export type CreatePipelineInput = z.infer<typeof createPipelineSchema>;
 
 export const addActivitySchema = z.object({
   candidateId: z.string().cuid(),
-  type: z.enum(["NOTE", "EMAIL_SENT", "CALL", "VISIT", "DOCUMENT_RECEIVED", "STATUS_CHANGE", "SCORE_UPDATE"]),
+  // STATUS_CHANGE est réservé aux écritures du serveur (création, changement
+  // de statut, conversion, réouverture) : une saisie manuelle orienterait
+  // l'étape rendue par « Rouvrir le dossier » (reopenTargetStatus, A566).
+  type: z.enum(["NOTE", "EMAIL_SENT", "CALL", "VISIT", "DOCUMENT_RECEIVED", "SCORE_UPDATE"]),
   content: z.string().max(5000).optional(),
 });
 
