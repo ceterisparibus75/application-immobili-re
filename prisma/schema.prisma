@@ -910,6 +910,7 @@ model User {
   createdApiKeys    ApiKey[]         @relation("ApiKeyCreatedBy")
   revokedApiKeys    ApiKey[]         @relation("ApiKeyRevokedBy")
   createdWebhooks   Webhook[]        @relation("WebhookCreatedBy")
+  coproBudgetDecisions CoproBudgetDecision[] @relation("CoproBudgetDecisionAuthor")
 
   @@index([email])
 }
@@ -4212,6 +4213,7 @@ model CoproBudget {
   approvedByAssemblyId String?
 
   copropriete Copropriete @relation(fields: [coproprieteId], references: [id], onDelete: Cascade)
+  decisions   CoproBudgetDecision[]
 
   @@unique([coproprieteId, year])
   @@index([coproprieteId])
@@ -4219,6 +4221,36 @@ model CoproBudget {
 
 enum CoproBudgetStatus {
   DRAFT
+  SUBMITTED
+  APPROVED
+  REJECTED
+}
+
+/// Décision sur un budget de copropriété (décision de l'utilisateur du
+/// 17/12/2026, « historique des décisions ») : soumission, approbation ou
+/// rejet, jamais modifiée ni supprimée (sauf avec le budget). Un budget rejeté
+/// peut être réapprouvé par une assemblée ultérieure ; la trace du rejet reste.
+model CoproBudgetDecision {
+  id          String                  @id @default(cuid())
+  createdAt   DateTime                @default(now())
+  budgetId    String
+  decision    CoproBudgetDecisionType
+  decidedAt   DateTime
+  assemblyId  String?
+  decidedById String?
+  /// Décision reprise de l'état du budget à la création de l'historique.
+  isBackfill  Boolean                 @default(false)
+
+  budget    CoproBudget    @relation(fields: [budgetId], references: [id], onDelete: Cascade)
+  assembly  CoproAssembly? @relation(fields: [assemblyId], references: [id], onDelete: SetNull)
+  decidedBy User?          @relation("CoproBudgetDecisionAuthor", fields: [decidedById], references: [id], onDelete: SetNull)
+
+  @@index([budgetId, decidedAt])
+  @@index([assemblyId])
+  @@index([decidedById])
+}
+
+enum CoproBudgetDecisionType {
   SUBMITTED
   APPROVED
   REJECTED
@@ -4251,6 +4283,7 @@ model CoproAssembly {
 
   copropriete Copropriete       @relation(fields: [coproprieteId], references: [id], onDelete: Cascade)
   resolutions CoproResolution[]
+  budgetDecisions CoproBudgetDecision[]
 
   @@index([coproprieteId])
   @@index([date])

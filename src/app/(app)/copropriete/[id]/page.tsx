@@ -12,6 +12,8 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { requirePageSocietyAccess } from "@/lib/active-society";
+import { BudgetDecisionButtons } from "./budget-decision-buttons";
+import { MarkAssemblyHeldButton } from "./mark-assembly-held-button";
 
 interface PageProps {
   params: Promise<{ id: string }>;
@@ -30,7 +32,23 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
     where: { id, societyId },
     include: {
       lots: { orderBy: { lotNumber: "asc" } },
-      budgets: { orderBy: { year: "desc" } },
+      budgets: {
+        orderBy: { year: "desc" },
+        include: {
+          // Historique des décisions (soumission, approbation, rejet).
+          decisions: {
+            orderBy: { decidedAt: "asc" },
+            select: {
+              id: true,
+              decision: true,
+              decidedAt: true,
+              isBackfill: true,
+              assembly: { select: { title: true, date: true } },
+              decidedBy: { select: { name: true, firstName: true, lastName: true, email: true } },
+            },
+          },
+        },
+      },
       assemblies: {
         orderBy: { date: "desc" },
         include: {
@@ -168,12 +186,13 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                         variant={ag.status === "COMPLETED" ? "success" : ag.status === "IN_PROGRESS" ? "default" : "outline"}
                         className="text-xs"
                       >
-                        {ag.status === "COMPLETED" ? "Terminée" : ag.status === "IN_PROGRESS" ? "En cours" : ag.status === "CONVOCATION_SENT" ? "Convoquée" : "Prévue"}
+                        {ag.status === "COMPLETED" ? "Terminée" : ag.status === "IN_PROGRESS" ? "En cours" : ag.status === "CONVOCATION_SENT" ? "Convoquée" : ag.status === "CANCELLED" ? "Annulée" : "Prévue"}
                       </Badge>
                     </div>
                     <p className="text-xs text-muted-foreground">
                       {formatDate(ag.date)} · {ag.type} {ag.isOnline && "· En ligne"}
                     </p>
+                    <MarkAssemblyHeldButton assemblyId={ag.id} title={ag.title} status={ag.status} />
                     {ag.resolutions.length > 0 && (
                       <div className="mt-2 space-y-1">
                         {ag.resolutions.map((res) => (
@@ -245,6 +264,40 @@ export default async function CoproprieteDetailPage({ params }: PageProps) {
                         );
                       })}
                     </div>
+                    {budget.decisions.length > 0 && (
+                      <div className="mt-3 border-t pt-2">
+                        <p className="text-xs font-medium text-muted-foreground mb-1">Historique des décisions</p>
+                        <ul className="space-y-0.5 text-xs">
+                          {budget.decisions.map((d) => {
+                            const author = d.decidedBy
+                              ? [d.decidedBy.firstName, d.decidedBy.lastName].filter(Boolean).join(" ") || d.decidedBy.name || d.decidedBy.email
+                              : null;
+                            return (
+                              <li key={d.id}>
+                                <span className="font-medium">
+                                  {d.decision === "APPROVED" ? "Approuvé" : d.decision === "REJECTED" ? "Rejeté" : "Soumis"}
+                                </span>{" "}
+                                le {formatDate(d.decidedAt)}
+                                {d.assembly && <> par l&apos;assemblée « {d.assembly.title} » du {formatDate(d.assembly.date)}</>}
+                                {author && <> — {author}</>}
+                                {d.isBackfill && <span className="text-muted-foreground"> (repris de l&apos;état du budget, auteur non enregistré)</span>}
+                              </li>
+                            );
+                          })}
+                        </ul>
+                      </div>
+                    )}
+                    <BudgetDecisionButtons
+                      budgetId={budget.id}
+                      year={budget.year}
+                      status={budget.status}
+                      assemblies={copro.assemblies.map((a) => ({
+                        id: a.id,
+                        title: a.title,
+                        date: a.date.toISOString(),
+                        status: a.status,
+                      }))}
+                    />
                     {/* Per-lot share */}
                     {budget.status === "APPROVED" && copro.lots.length > 0 && (
                       <p className="text-xs text-muted-foreground mt-2">

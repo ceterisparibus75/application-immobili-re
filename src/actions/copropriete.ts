@@ -1,6 +1,8 @@
 "use server";
 
 import { prisma } from "@/lib/prisma";
+import { startOfAccountingDay } from "@/lib/accounting-dates";
+import { assemblyNotHeldMessage, formatParisDay } from "@/lib/copro-assembly-held";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
@@ -143,14 +145,14 @@ async function findCoproLotInSociety(lotId: string, societyId: string) {
 async function findCoproBudgetInSociety(budgetId: string, societyId: string) {
   return prisma.coproBudget.findFirst({
     where: { id: budgetId, copropriete: { societyId } },
-    select: { id: true, coproprieteId: true },
+    select: { id: true, coproprieteId: true, status: true },
   });
 }
 
 async function findAssemblyInSociety(assemblyId: string, societyId: string) {
   return prisma.coproAssembly.findFirst({
     where: { id: assemblyId, copropriete: { societyId } },
-    select: { id: true, coproprieteId: true },
+    select: { id: true, coproprieteId: true, date: true, status: true },
   });
 }
 
@@ -293,32 +295,130 @@ export async function createCoproBudget(
   }
 }
 
-export async function approveBudget(
+/**
+ * Décisions sur un budget de copropriété (A586 et décision de l'utilisateur
+ * du 17/12/2026, « historique des décisions ») : chaque soumission,
+ * approbation ou rejet est conservé dans `CoproBudgetDecision` (date,
+ * assemblée, auteur). Transitions autorisées :
+ *  - soumission : brouillon → soumis ;
+ *  - approbation : brouillon, soumis ou rejeté → approuvé. Un budget rejeté
+ *    n'est réapprouvé que par une assemblée ULTÉRIEURE à celle du rejet ;
+ *    la trace du rejet reste. Un budget approuvé ne l'est qu'une fois : sa
+ *    décision (assemblée et date) n'est jamais remplacée ;
+ *  - rejet : brouillon ou soumis → rejeté.
+ * Assemblée indiquée pour une approbation ou un rejet (décision de
+ * l'utilisateur du 17/12/2026, « assemblée déjà tenue ») : elle doit avoir
+ * été tenue — clôturée, ou date passée — et ne pas être annulée ; une
+ * assemblée à venir est refusée.
+ * Écriture conditionnée au statut lu (une seule ligne, atomique) et décision
+ * enregistrée dans la même transaction : deux demandes simultanées ne
+ * produisent qu'une décision.
+ */
+const BUDGET_TRANSITIONS = {
+  SUBMITTED: ["DRAFT"],
+  APPROVED: ["DRAFT", "SUBMITTED", "REJECTED"],
+  REJECTED: ["DRAFT", "SUBMITTED"],
+} as const;
+
+type BudgetDecision = keyof typeof BUDGET_TRANSITIONS;
+
+const DECISION_LABELS: Record<BudgetDecision, { verb: string; done: string; error: string }> = {
+  SUBMITTED: { verb: "soumis", done: "soumis", error: "Erreur lors de la soumission" },
+  APPROVED: { verb: "approuvé", done: "approuvé", error: "Erreur lors de l'approbation" },
+  REJECTED: { verb: "rejeté", done: "rejeté", error: "Erreur lors du rejet" },
+};
+
+function refusedTransitionMessage(decision: BudgetDecision, status: string | undefined): string {
+  if (status === "APPROVED") {
+    return decision === "APPROVED"
+      ? "Ce budget est déjà approuvé : la décision initiale (assemblée et date) est conservée"
+      : "Ce budget est approuvé : sa décision ne peut plus être modifiée";
+  }
+  if (status === decision) return `Ce budget est déjà ${DECISION_LABELS[decision].done}`;
+  return `Ce budget ne peut pas être ${DECISION_LABELS[decision].verb} dans son état actuel`;
+}
+
+async function recordBudgetDecision(
   societyId: string,
   budgetId: string,
-  assemblyId?: string
+  decision: BudgetDecision,
+  assemblyId: string | undefined,
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, decision === "SUBMITTED" ? "GESTIONNAIRE" : "ADMIN_SOCIETE");
 
     const budget = await findCoproBudgetInSociety(budgetId, societyId);
     if (!budget) return { success: false, error: "Budget introuvable" };
 
+    let assembly: Awaited<ReturnType<typeof findAssemblyInSociety>> = null;
     if (assemblyId) {
-      const assembly = await findAssemblyInSociety(assemblyId, societyId);
+      assembly = await findAssemblyInSociety(assemblyId, societyId);
       if (!assembly || assembly.coproprieteId !== budget.coproprieteId) {
         return { success: false, error: "Assemblée générale introuvable" };
       }
     }
 
-    await prisma.coproBudget.update({
-      where: { id: budget.id },
-      data: {
-        status: "APPROVED",
-        approvedAt: new Date(),
-        approvedByAssemblyId: assemblyId,
-      },
+    // Une assemblée ne décide qu'une fois tenue (approbation initiale comprise).
+    if (assembly) {
+      if (assembly.status === "CANCELLED") {
+        return { success: false, error: "L'assemblée générale est annulée : elle ne peut pas décider du budget" };
+      }
+      const notHeld = assemblyNotHeldMessage(assembly, new Date());
+      if (notHeld) return { success: false, error: notHeld };
+    }
+
+    const allowed: readonly string[] = BUDGET_TRANSITIONS[decision];
+    if (!allowed.includes(budget.status)) {
+      return { success: false, error: refusedTransitionMessage(decision, budget.status) };
+    }
+
+    // Réapprobation d'un budget rejeté : par une assemblée ultérieure au rejet.
+    if (decision === "APPROVED" && budget.status === "REJECTED") {
+      if (!assembly) {
+        return { success: false, error: "Un budget rejeté ne peut être réapprouvé que par une assemblée générale ultérieure : indiquez l'assemblée" };
+      }
+      const rejection = await prisma.coproBudgetDecision.findFirst({
+        where: { budgetId: budget.id, decision: "REJECTED" },
+        orderBy: { decidedAt: "desc" },
+        select: { decidedAt: true, assembly: { select: { id: true, date: true } } },
+      });
+      const reference = rejection?.assembly?.date ?? rejection?.decidedAt ?? null;
+      if (rejection?.assembly?.id === assembly.id || (reference && assembly.date.getTime() <= reference.getTime())) {
+        return { success: false, error: "Un budget rejeté ne peut être réapprouvé que par une assemblée générale tenue après le rejet" };
+      }
+    }
+
+    const now = new Date();
+    const recorded = await prisma.$transaction(async (tx) => {
+      const updated = await tx.coproBudget.updateMany({
+        // Statut lu ci-dessus : une décision concurrente fait échouer celle-ci.
+        where: { id: budget.id, status: budget.status },
+        data: decision === "APPROVED"
+          ? { status: "APPROVED", approvedAt: now, approvedByAssemblyId: assemblyId ?? null }
+          : { status: decision },
+      });
+      if (updated.count === 0) return false;
+      await tx.coproBudgetDecision.create({
+        data: {
+          budgetId: budget.id,
+          decision,
+          decidedAt: now,
+          assemblyId: assemblyId ?? null,
+          decidedById: context.userId,
+        },
+      });
+      return true;
     });
+    if (!recorded) {
+      // Course perdue : une autre décision vient d'être enregistrée.
+      const current = await prisma.coproBudget.findFirst({ where: { id: budget.id }, select: { status: true } });
+      return {
+        success: false,
+        error: current?.status === decision
+          ? refusedTransitionMessage(decision, current.status)
+          : "Le budget a été modifié entre-temps : rechargez la page",
+      };
+    }
 
     await createAuditLog({
       societyId,
@@ -326,6 +426,7 @@ export async function approveBudget(
       action: "UPDATE",
       entity: "CoproBudget",
       entityId: budgetId,
+      details: { decision, assemblyId: assemblyId ?? null },
     });
 
     revalidatePath("/copropriete");
@@ -333,9 +434,32 @@ export async function approveBudget(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
-    console.error("[approveBudget]", error);
-    return { success: false, error: "Erreur lors de l'approbation" };
+    console.error(`[budgetDecision:${decision}]`, error);
+    return { success: false, error: DECISION_LABELS[decision].error };
   }
+}
+
+/** Soumet un budget brouillon au vote (rôle gestionnaire). */
+export async function submitBudget(societyId: string, budgetId: string): Promise<ActionResult<void>> {
+  return recordBudgetDecision(societyId, budgetId, "SUBMITTED", undefined);
+}
+
+/** Approuve un budget (A586 : une seule approbation, décision conservée). */
+export async function approveBudget(
+  societyId: string,
+  budgetId: string,
+  assemblyId?: string
+): Promise<ActionResult<void>> {
+  return recordBudgetDecision(societyId, budgetId, "APPROVED", assemblyId);
+}
+
+/** Rejette un budget brouillon ou soumis ; il pourra être réapprouvé par une assemblée ultérieure. */
+export async function rejectBudget(
+  societyId: string,
+  budgetId: string,
+  assemblyId?: string
+): Promise<ActionResult<void>> {
+  return recordBudgetDecision(societyId, budgetId, "REJECTED", assemblyId);
 }
 
 /* ─── Assemblées Générales ──────────────────────────────────────────── */
@@ -411,6 +535,68 @@ export async function updateAssembly(
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[updateAssembly]", error);
     return { success: false, error: "Erreur lors de la mise à jour" };
+  }
+}
+
+/**
+ * « Marquer comme tenue » (administrateur) : passe l'assemblée au statut
+ * terminée (`COMPLETED`). Refusé pour une assemblée annulée, déjà terminée,
+ * dont le jour (Paris) n'est pas encore arrivé, ou dont une résolution reste
+ * ouverte (`PENDING`, comptée dans la transaction de l'écriture). Écriture conditionnée au statut :
+ * deux demandes simultanées n'en enregistrent qu'une. Comme toute assemblée
+ * terminée, ses votes ne peuvent plus être modifiés.
+ */
+export async function markAssemblyHeld(societyId: string, assemblyId: string): Promise<ActionResult<void>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const assembly = await findAssemblyInSociety(assemblyId, societyId);
+    if (!assembly) return { success: false, error: "Assemblée générale introuvable" };
+    if (assembly.status === "CANCELLED") return { success: false, error: "L'assemblée générale est annulée : elle ne peut pas être marquée comme tenue" };
+    if (assembly.status === "COMPLETED") return { success: false, error: "L'assemblée générale est déjà marquée comme tenue" };
+    if (startOfAccountingDay(assembly.date).getTime() > Date.now()) {
+      return { success: false, error: `L'assemblée générale du ${formatParisDay(assembly.date)} n'a pas encore eu lieu : elle ne peut pas être marquée comme tenue avant ce jour` };
+    }
+    // Résolutions ouvertes (décision de l'utilisateur du 18/12/2026, « refuser
+    // si ouvertes ») : comptées dans la transaction de l'écriture, juste avant.
+    const outcome = await prisma.$transaction(async (tx) => {
+      const open = await tx.coproResolution.count({ where: { assemblyId: assembly.id, status: "PENDING" } });
+      if (open > 0) return { open, count: 0 };
+      const updated = await tx.coproAssembly.updateMany({
+        where: { id: assembly.id, status: assembly.status },
+        data: { status: "COMPLETED" },
+      });
+      return { open: 0, count: updated.count };
+    });
+    if (outcome.open > 0) {
+      return {
+        success: false,
+        error: outcome.open === 1
+          ? "Une résolution de cette assemblée est encore ouverte : clôturez-la (adoptée, rejetée ou ajournée) avant de marquer l'assemblée comme tenue"
+          : `${outcome.open} résolutions de cette assemblée sont encore ouvertes : clôturez-les (adoptées, rejetées ou ajournées) avant de marquer l'assemblée comme tenue`,
+      };
+    }
+    if (outcome.count === 0) {
+      // Course perdue : la relecture distingue un marquage simultané d'une autre modification.
+      const current = await findAssemblyInSociety(assembly.id, societyId);
+      if (current?.status === "COMPLETED") return { success: false, error: "L'assemblée générale est déjà marquée comme tenue" };
+      return { success: false, error: "L'assemblée générale a été modifiée entre-temps : rechargez la page" };
+    }
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "CoproAssembly",
+      entityId: assembly.id,
+      details: { status: "COMPLETED" },
+    });
+    revalidatePath("/copropriete");
+    return { success: true };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[markAssemblyHeld]", error);
+    return { success: false, error: "Erreur lors de la mise à jour de l'assemblée générale" };
   }
 }
 

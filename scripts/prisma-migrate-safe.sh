@@ -46,6 +46,8 @@ FAILED_CANDIDATES=(
   "20261216340000_bailleur_personne_physique"
   "20261216460000_societe_date_rattachement"
   "20261217010000_reglement_agence"
+  # Historique des budgets de copropriété (17/12/2026) : idempotente.
+  "20261217080000_historique_budgets_copro"
   "20261218060000_lease_is_furnished"
 )
 
