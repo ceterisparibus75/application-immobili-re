@@ -79,6 +79,31 @@ describe("updatePortalTenantContact", () => {
     );
   });
 
+  it("recopie la fiche d'annuaire liée depuis le locataire mis à jour (revue R17, M5)", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(baseTenant);
+    prismaMock.tenant.update.mockResolvedValue({
+      ...baseTenantData, firstName: "Jean", lastName: "Martin", phone: "0612345678",
+    } as never);
+
+    const result = await updatePortalTenantContact({ phone: "0612345678" });
+
+    expect(result.success).toBe(true);
+    expect(prismaMock.contact.updateMany).toHaveBeenCalledWith({
+      where: { tenantId: "tenant-1" },
+      data: {
+        contactType: "LOCATAIRE", name: "Jean Martin", company: null,
+        email: "tenant@test.fr", phone: "0612345678", mobile: "0600000000",
+      },
+    });
+  });
+
+  it("une adresse seule ne touche pas l'annuaire (champ non repris)", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(baseTenant);
+    prismaMock.tenant.update.mockResolvedValue({ id: "tenant-1" } as never);
+    expect((await updatePortalTenantContact({ address: "1 rue Neuve" })).success).toBe(true);
+    expect(prismaMock.contact.updateMany).not.toHaveBeenCalled();
+  });
+
   it("rejette si aucun champ fourni", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue(baseTenant);
 

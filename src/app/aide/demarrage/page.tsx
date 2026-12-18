@@ -58,6 +58,7 @@ export default function DemarragePage() {
         </HelpStep>
         <HelpStep number={4} title="Configurez votre compte bancaire">
           <p>Renseignez l'IBAN et le BIC de votre compte principal. Ces informations sont chiffrées en AES-256-GCM et apparaîtront sur vos factures et mandats SEPA.</p>
+          <p>Dans la liste <strong>Prise en main</strong> du tableau de bord, l'étape « Ajoutez un compte bancaire » est validée par un compte bancaire <strong>actif</strong> de la rubrique Banque, relié à votre banque (synchronisation automatique) ou saisi à la main (import des relevés). Un compte archivé ne compte pas.</p>
         </HelpStep>
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>

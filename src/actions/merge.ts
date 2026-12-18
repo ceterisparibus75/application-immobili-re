@@ -12,6 +12,12 @@ import {
 } from "@/lib/action-society";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { MergeConflictError } from "@/lib/merge-relations";
+import { activeTenantIds, lockContactsOfTenants, lockLeasesOfTenants, lockTenants } from "@/lib/tenant-locks";
+import {
+  describeContactMerge,
+  planContactMerge,
+  type TenantContactMergeOutcome,
+} from "@/lib/tenant-contact-merge";
 import type { Prisma } from "@/generated/prisma/client";
 
 type Tx = Prisma.TransactionClient;
@@ -35,12 +41,17 @@ async function assertNothingLeft(checks: Array<[string, Promise<number> | number
   }
 }
 
-function mergeErrorResult(error: unknown, scope: string, fallback: string): ActionResult {
+function mergeErrorResult<T = void>(error: unknown, scope: string, fallback: string): ActionResult<T> {
   if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
   if (error instanceof ForbiddenError) return { success: false, error: error.message };
   if (error instanceof MergeConflictError) return { success: false, error: error.message };
   console.error(scope, error);
   return { success: false, error: fallback };
+}
+
+/** Nombre de lignes d'un `updateMany` (0 si le client de test ne renvoie rien). */
+function countOf(result: { count: number } | undefined): number {
+  return result?.count ?? 0;
 }
 
 /**
@@ -283,17 +294,30 @@ export async function mergeLots(
   }
 }
 
+function tenantLabel(tenant: {
+  entityType: string;
+  companyName?: string | null;
+  firstName?: string | null;
+  lastName?: string | null;
+}): string {
+  return tenant.entityType === "PERSONNE_MORALE"
+    ? (tenant.companyName ?? "")
+    : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
+}
+
 /**
  * Fusionne un locataire source dans un locataire cible.
  * Chaque relation est transférée ou fusionnée selon `TENANT_MERGE_RELATIONS`
- * (src/lib/merge-relations.ts), accès au portail compris, puis le locataire
- * source est archivé — le tout dans une seule transaction.
+ * (src/lib/merge-relations.ts), accès au portail et fiche d'annuaire compris
+ * (D1, src/lib/tenant-contact-merge.ts), puis le locataire source est
+ * archivé — le tout dans une seule transaction. `data.annuaire` décrit ce que
+ * la fiche d'annuaire conservée a repris (absent : aucune fiche).
  */
 export async function mergeTenants(
   societyId: string,
   sourceId: string,
   targetId: string
-): Promise<ActionResult> {
+): Promise<ActionResult<{ annuaire: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
@@ -307,7 +331,24 @@ export async function mergeTenants(
     if (!source) return { success: false, error: "Locataire source introuvable" };
     if (!target) return { success: false, error: "Locataire cible introuvable" };
 
+    let contactOutcome: TenantContactMergeOutcome = { kind: "aucune" };
     await prisma.$transaction(async (tx: Tx) => {
+      // Concurrence (A587-A588) : les deux locataires puis leurs baux sont
+      // verrouillés FOR NO KEY UPDATE par identifiant croissant (ordre unique
+      // de src/lib/tenant-locks.ts, quel que soit le sens de la fusion), puis
+      // relus sous verrou. Une fusion en sens inverse, un archivage ou une
+      // autre fusion validés depuis la lecture initiale font refuser celle-ci ;
+      // un ajout de mandataire (même verrou) attend ou est refusé.
+      await lockTenants(tx, [sourceId, targetId]);
+      await lockLeasesOfTenants(tx, [sourceId, targetId]);
+      const stillActive = await activeTenantIds(tx, societyId, [sourceId, targetId]);
+      const gone = [source, target].filter((t) => !stillActive.has(t.id));
+      if (gone.length > 0) {
+        throw new MergeConflictError(
+          `Fusion impossible : ${gone.map((t) => `le locataire « ${tenantLabel(t)} »`).join(" et ")} ${gone.length > 1 ? "ont été archivés ou fusionnés" : "a été archivé ou fusionné"} entre-temps (autre fusion ou archivage en cours). Rechargez la page et vérifiez la fiche conservée avant de recommencer.`
+        );
+      }
+
       const move = { where: { tenantId: sourceId }, data: { tenantId: targetId } };
       await tx.lease.updateMany(move);
       await tx.leaseTenantHistory.updateMany(move);
@@ -366,14 +407,41 @@ export async function mergeTenants(
         }
       }
 
-      // Fiche de l'annuaire (une par locataire) : transférée si la cible
-      // n'en a pas, sinon conservée et liée au locataire archivé.
+      // Fiche de l'annuaire (une par locataire), décision D1 du 17/12/2026 :
+      // verrouillées après les locataires (même ordre que la mise à jour d'un
+      // locataire et de sa fiche), puis relues.
+      await lockContactsOfTenants(tx, [sourceId, targetId]);
+      const contactSelect = { id: true, name: true, notes: true, addressLine1: true, city: true, postalCode: true } as const;
       const [sourceContact, targetContact] = await Promise.all([
-        tx.contact.findUnique({ where: { tenantId: sourceId }, select: { id: true } }),
-        tx.contact.findUnique({ where: { tenantId: targetId }, select: { id: true } }),
+        tx.contact.findUnique({ where: { tenantId: sourceId }, select: contactSelect }),
+        tx.contact.findUnique({ where: { tenantId: targetId }, select: contactSelect }),
       ]);
       if (sourceContact && !targetContact) {
+        // La cible n'en a pas : la fiche de la source lui est rattachée.
         await tx.contact.update({ where: { id: sourceContact.id }, data: { tenantId: targetId } });
+        contactOutcome = { kind: "rattachee", sourceName: sourceContact.name };
+      } else if (sourceContact && targetContact) {
+        // Les deux en ont une : ce qui est rattaché à la fiche de la source
+        // passe sur celle de la cible (TENANT_CONTACT_MERGE_RELATIONS), notes
+        // libres ajoutées, adresse reprise seulement si la cible n'en a pas.
+        // La fiche de la source reste liée au locataire archivé, retirée de
+        // l'annuaire actif (A589) : un seul contact actif par locataire actif.
+        const moveContact = { where: { contactId: sourceContact.id }, data: { contactId: targetContact.id } };
+        const moved = {
+          notes: countOf(await tx.contactNote.updateMany(moveContact)),
+          maintenances: countOf(await tx.maintenance.updateMany(moveContact)),
+          managedLeases: countOf(await tx.lease.updateMany({
+            where: { managingContactId: sourceContact.id },
+            data: { managingContactId: targetContact.id },
+          })),
+          statements: countOf(await tx.thirdPartyStatement.updateMany(moveContact)),
+        };
+        const { data: contactData, ...plan } = planContactMerge(targetContact, sourceContact);
+        if (Object.keys(contactData).length > 0) {
+          await tx.contact.update({ where: { id: targetContact.id }, data: contactData });
+        }
+        await tx.contact.update({ where: { id: sourceContact.id }, data: { isActive: false } });
+        contactOutcome = { kind: "fusionnee", sourceName: sourceContact.name, targetName: targetContact.name, moved, plan };
       }
 
       // En dernier : archivage du locataire source (RGPD + piste d'audit).
@@ -391,12 +459,9 @@ export async function mergeTenants(
     // Effets externes (journal, caches) après validation de la transaction.
     // La fusion n'envoie aucun courriel et ne touche à aucun compte
     // d'authentification externe (le portail s'authentifie par code).
-    const sourceName = source.entityType === "PERSONNE_MORALE"
-      ? (source.companyName ?? "")
-      : `${source.firstName ?? ""} ${source.lastName ?? ""}`.trim();
-    const targetName = target.entityType === "PERSONNE_MORALE"
-      ? (target.companyName ?? "")
-      : `${target.firstName ?? ""} ${target.lastName ?? ""}`.trim();
+    const sourceName = tenantLabel(source);
+    const targetName = tenantLabel(target);
+    const annuaire = describeContactMerge(contactOutcome);
 
     await createAuditLog({
       societyId,
@@ -408,16 +473,19 @@ export async function mergeTenants(
         action: "merge",
         mergedFrom: { id: sourceId, name: sourceName },
         mergedInto: { id: targetId, name: targetName },
+        ...(annuaire ? { annuaire } : {}),
       },
     });
 
     revalidatePath("/locataires");
     revalidatePath(`/locataires/${targetId}`);
+    revalidatePath("/contacts");
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true };
+    // `data` seulement si une fiche d'annuaire a été rattachée ou fusionnée.
+    return annuaire ? { success: true, data: { annuaire } } : { success: true };
   } catch (error) {
-    return mergeErrorResult(error, "[mergeTenants]", "Erreur lors de la fusion des locataires");
+    return mergeErrorResult<{ annuaire: string }>(error, "[mergeTenants]", "Erreur lors de la fusion des locataires");
   }
 }
 

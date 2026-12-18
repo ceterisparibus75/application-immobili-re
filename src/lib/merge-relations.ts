@@ -124,8 +124,22 @@ export const TENANT_MERGE_RELATIONS: MergeRelationMap = {
   "Contact.tenantId": {
     action: "fusion",
     libelle: "fiche de l'annuaire",
-    regle: "Transférée si la cible n'en a pas ; sinon elle reste dans l'annuaire, liée au locataire archivé.",
+    regle: "Transférée si la cible n'en a pas. Sinon, ses notes, interventions, baux suivis et relevés de tiers passent sur la fiche de la cible, ses notes libres sont ajoutées à la suite, son adresse n'est reprise que si la cible n'en a pas ; elle reste liée au locataire archivé, retirée de l'annuaire.",
   },
+};
+
+/**
+ * Relations de la fiche d'annuaire (`Contact`) transférées de la fiche de la
+ * source vers celle de la cible quand les deux locataires en ont une
+ * (décision D1 du 17/12/2026, src/lib/tenant-contact-merge.ts). Le test
+ * d'exhaustivité vérifie que chaque clé étrangère vers `Contact` y figure
+ * (hors `Contact.tenantId`, traité ci-dessus).
+ */
+export const TENANT_CONTACT_MERGE_RELATIONS: MergeRelationMap = {
+  "ContactNote.contactId": { action: "transfert", libelle: "notes de la fiche d'annuaire" },
+  "Maintenance.contactId": { action: "transfert", libelle: "interventions" },
+  "Lease.managingContactId": { action: "transfert", libelle: "baux suivis par ce contact" },
+  "ThirdPartyStatement.contactId": { action: "transfert", libelle: "relevés de tiers (syndic, agence)" },
 };
 
 /** Libellés des données réellement transférées, pour l'interface. */

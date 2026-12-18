@@ -2,6 +2,7 @@
 
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
+import { contactDataFromTenant } from "@/lib/tenant-contact-sync";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { createAuditLog } from "@/lib/audit";
@@ -53,10 +54,20 @@ export async function updatePortalTenantContact(
     if (parsed.data.mobile) { before.mobile = tenant.mobile ?? null; after.mobile = parsed.data.mobile; }
     if (parsed.data.address) { before.address = currentAddress; after.address = parsed.data.address; }
 
-    await prisma.tenant.update({
+    const updated = await prisma.tenant.update({
       where: { id: tenant.id },
       data: updateData,
     });
+
+    // Fiche d'annuaire liée recopiée depuis le locataire, comme `updateTenant`
+    // (revue R17, M5) : sinon la synchronisation suivante annoncerait le
+    // remplacement des anciens téléphones.
+    if (parsed.data.phone || parsed.data.mobile) {
+      await prisma.contact.updateMany({
+        where: { tenantId: tenant.id },
+        data: contactDataFromTenant(updated),
+      });
+    }
 
     await createAuditLog({
       societyId: tenant.societyId,

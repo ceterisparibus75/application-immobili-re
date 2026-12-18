@@ -449,6 +449,27 @@ describe("convertCandidateToTenant", () => {
     expect([a.data?.alreadyConverted, b.data?.alreadyConverted].filter(Boolean)).toHaveLength(1);
   });
 
+  it("revue R17 (I3) : la fiche d'annuaire reprend les valeurs du locataire, la société déclarée va dans les notes", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.candidate.findFirst.mockResolvedValue({ ...candidate, company: "Atelier Dupont" } as never);
+
+    expect((await convertCandidateToTenant(SOCIETY_ID, CANDIDATE_ID)).success).toBe(true);
+
+    expect(prismaMock.contact.create).toHaveBeenCalledWith({
+      data: {
+        societyId: SOCIETY_ID,
+        tenantId: "tenant-1",
+        contactType: "LOCATAIRE",
+        name: "Marie Dupont",
+        company: null,
+        email: "marie.dupont@example.com",
+        phone: "0612345678",
+        mobile: null,
+        notes: "Créé depuis une candidature (société indiquée : Atelier Dupont)",
+      },
+    });
+  });
+
   it("A130 : une candidature déjà convertie renvoie le locataire existant", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.candidate.findFirst.mockResolvedValue({

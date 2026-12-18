@@ -252,7 +252,13 @@ export default function LocatifPage() {
           Les contacts sont affichés sous forme de cartes classées par type, avec un code couleur par catégorie. Vous pouvez rechercher et filtrer par type ou par spécialité.
         </p>
         <p>
-          Le bouton <strong>Synchroniser les locataires</strong> importe automatiquement tous les locataires actifs dans le carnet de contacts, pour les retrouver facilement.
+          Le bouton <strong>Synchroniser les locataires</strong> importe automatiquement tous les locataires actifs dans le carnet de contacts, pour les retrouver facilement, et retire du carnet les fiches des locataires archivés ou fusionnés (elles restent conservées, mais ne sont plus affichées). Si des fiches doivent être retirées ou ont des valeurs différentes de celles du locataire, une fenêtre s&apos;ouvre avant toute modification : elle annonce les fiches créées et retirées, puis liste chaque fiche de contact dont une valeur diffère de celle du locataire (valeur actuelle, puis nouvelle) avec une case <strong>Remplacer</strong> : seules les fiches cochées prennent les valeurs du locataire, les autres sont gardées telles quelles ; créations et retraits annoncés se font dans tous les cas. Si une fiche a changé entre l&apos;annonce et votre réponse, rien n&apos;est remplacé pour elle : la fenêtre vous la présente à nouveau avec ses nouvelles valeurs. Sinon, les fiches manquantes sont créées directement, sans fenêtre.
+        </p>
+        <p>
+          La fiche de contact d&apos;un locataire reprend son type (« Locataire »), son nom, son courriel, ses téléphones et, pour une société, le nom de son représentant légal (champ « Société ») : ces informations se modifient sur la <strong>fiche du locataire</strong> (lien « Modifier la fiche du locataire » dans la modification du contact), jamais sur le contact. Les notes, l&apos;adresse et la spécialité restent modifiables sur le contact.
+        </p>
+        <p>
+          Si une fiche de contact contient une valeur différente de celle du locataire (par exemple un courriel retiré à la main), la synchronisation n&apos;écrit rien : elle affiche les valeurs qui seraient remplacées et attend votre confirmation (<strong>Remplacer et synchroniser</strong>). Annulez pour corriger d&apos;abord la fiche du locataire.
         </p>
       </HelpSection>
 
@@ -326,7 +332,15 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment synchroniser les locataires dans le carnet de contacts ?</p>
-            <p>Rendez-vous sur la page <strong>Contacts</strong> et cliquez sur le bouton <strong>Synchroniser les locataires</strong>. Tous les locataires actifs seront automatiquement importés dans votre carnet de contacts.</p>
+            <p>Rendez-vous sur la page <strong>Contacts</strong> et cliquez sur le bouton <strong>Synchroniser les locataires</strong>. Tous les locataires actifs sont importés dans votre carnet de contacts. Si des valeurs saisies sur des fiches de contact diffèrent de celles des locataires, chaque fiche vous est présentée avec une case <strong>Remplacer</strong> : cochez celles à aligner sur le locataire, les autres restent inchangées.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Que devient la fiche de contact d&apos;un locataire fusionné ?</p>
+            <p>Si le locataire conservé n&apos;a pas de fiche de contact, celle du locataire fusionné lui est rattachée. S&apos;il en a une, les notes, interventions, baux suivis et relevés de syndic ou d&apos;agence de la fiche du locataire fusionné passent sur elle, et ses notes libres sont toujours ajoutées à la suite, sous la mention « Notes reprises de la fiche … ». L&apos;adresse de la fiche conservée n&apos;est jamais remplacée ; si elle n&apos;en avait pas, celle de la fiche fusionnée est reprise. Le message de fin de fusion indique ce qui a été repris et quelle adresse a été gardée ; la fiche du locataire fusionné est ensuite retirée du carnet. Une intervention, une note, un relevé ou un bail suivi enregistré sur cette fiche pendant la fusion elle-même (ou juste après) y reste rattaché : vérifiez la fiche retirée (elle n&apos;apparaît plus dans la liste des contacts, mais la recherche la retrouve) et reportez-le sur la fiche conservée si besoin.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Pourquoi l&apos;ajout d&apos;un mandataire est-il refusé après une fusion de locataires ?</p>
+            <p>Si la fiche du locataire a été fusionnée avec une autre (ou archivée) pendant que vous ajoutiez le mandataire, l&apos;ajout est refusé pour ne pas le rattacher à une fiche archivée. Ouvrez la fiche du locataire conservé et ajoutez-y le mandataire. Un mandataire ajouté juste avant la fusion est transféré automatiquement.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment ajouter un garant ou une caution pour un locataire ?</p>

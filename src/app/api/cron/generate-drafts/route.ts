@@ -12,6 +12,7 @@ import {
   invoiceGenerationExclusionWhere,
 } from "@/lib/invoice-generation-exclusion";
 import { RENT_CALL_GUARD_SELECT, rentCallGuardWhere } from "@/lib/rent-call-guard";
+import { createRentCallUnderLeaseLock } from "@/lib/tenant-locks";
 
 export async function GET(req: NextRequest) {
   const authHeader = req.headers.get("authorization");
@@ -201,7 +202,8 @@ async function generateDraftInvoices() {
 
         const dueDate = lease.billingTerm === "A_ECHOIR" ? periodStart : new Date(partEnd.getTime() + 86400000);
 
-        const draft = await prisma.invoice.create({
+        // Bail verrouillé FOR SHARE et titulaire relu (revue R17, M1).
+        const draft = await createRentCallUnderLeaseLock(lease.id, lease.tenantId, (tx) => tx.invoice.create({
           data: {
             societyId: lease.societyId,
             tenantId: part.tenantId,
@@ -217,7 +219,7 @@ async function generateDraftInvoices() {
             totalTTC,
             lines: { create: invoiceLines },
           },
-        });
+        }));
 
         const holder = part.tenantId === lease.tenantId
           ? lease.tenant

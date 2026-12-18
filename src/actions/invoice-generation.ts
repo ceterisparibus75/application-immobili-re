@@ -23,6 +23,7 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
+import { createRentCallUnderLeaseLock, LeaseTenantChangedError } from "@/lib/tenant-locks";
 import {
   computeLines,
   computePeriodDates,
@@ -320,41 +321,47 @@ export async function generateInvoiceFromLease(
         ? computeIssueDueDate(part.periodStart, part.periodEnd, lease.billingTerm)
         : computeIssueDueDate(periodStart, periodEnd, lease.billingTerm);
 
-      const invoice = await prisma.invoice.create({
-        data: {
-          societyId,
-          tenantId: part.tenantId,
-          leaseId: lease.id,
-          invoiceType: "APPEL_LOYER",
-          status: "BROUILLON",
-          issueDate,
-          dueDate,
-          periodStart: part.split ? part.periodStart : periodStart,
-          periodEnd: part.split ? part.periodEnd : periodEnd,
-          totalHT: partHT,
-          totalVAT: partVAT,
-          totalTTC: partTTC,
-          note: lease.tenant?.defaultInvoiceNote ?? null,
-          lines: { create: invoiceLines },
-        },
+      // Bail verrouillé FOR SHARE et titulaire relu (revue R17, M1) : une
+      // fusion de locataires en cours est attendue, puis l'appel est refusé si
+      // le titulaire a changé.
+      const invoice = await createRentCallUnderLeaseLock(lease.id, lease.tenantId, async (tx) => {
+        const created = await tx.invoice.create({
+          data: {
+            societyId,
+            tenantId: part.tenantId,
+            leaseId: lease.id,
+            invoiceType: "APPEL_LOYER",
+            status: "BROUILLON",
+            issueDate,
+            dueDate,
+            periodStart: part.split ? part.periodStart : periodStart,
+            periodEnd: part.split ? part.periodEnd : periodEnd,
+            totalHT: partHT,
+            totalVAT: partVAT,
+            totalTTC: partTTC,
+            note: lease.tenant?.defaultInvoiceNote ?? null,
+            lines: { create: invoiceLines },
+          },
+        });
+
+        if (lease.isThirdPartyManaged) {
+          const fee = computeManagementFee(lease, rentHT, chargesHT, partTTC);
+          if (fee.feeTTC > 0) {
+            await tx.invoice.update({
+              where: { id: created.id },
+              data: {
+                isThirdPartyManaged: true,
+                managementFeeHT: fee.feeHT,
+                managementFeeVAT: fee.feeVAT,
+                managementFeeTTC: fee.feeTTC,
+                expectedNetAmount: Math.round((partTTC - fee.feeTTC) * 100) / 100,
+              },
+            });
+          }
+        }
+        return created;
       });
       createdIds.push(invoice.id);
-
-      if (lease.isThirdPartyManaged) {
-        const fee = computeManagementFee(lease, rentHT, chargesHT, partTTC);
-        if (fee.feeTTC > 0) {
-          await prisma.invoice.update({
-            where: { id: invoice.id },
-            data: {
-              isThirdPartyManaged: true,
-              managementFeeHT: fee.feeHT,
-              managementFeeVAT: fee.feeVAT,
-              managementFeeTTC: fee.feeTTC,
-              expectedNetAmount: Math.round((partTTC - fee.feeTTC) * 100) / 100,
-            },
-          });
-        }
-      }
     }
     const invoice = { id: createdIds[0]! };
 
@@ -382,6 +389,8 @@ export async function generateInvoiceFromLease(
     if (error instanceof UnauthenticatedActionError)
       return { success: false, error: error.message };
     if (error instanceof ForbiddenError)
+      return { success: false, error: error.message };
+    if (error instanceof LeaseTenantChangedError)
       return { success: false, error: error.message };
     console.error("[generateInvoiceFromLease]", error);
     return { success: false, error: "Erreur lors de la génération de la facture" };
@@ -543,7 +552,7 @@ export async function generateBatchInvoices(
 
           const { totalHT, totalVAT, totalTTC } = invoiceTotalsFromLines(invoiceLines);
 
-          await prisma.invoice.create({
+          await createRentCallUnderLeaseLock(lease.id, lease.tenantId, (tx) => tx.invoice.create({
             data: {
               societyId,
               tenantId: part.tenantId,
@@ -560,7 +569,7 @@ export async function generateBatchInvoices(
               note: lease.tenant?.defaultInvoiceNote ?? null,
               lines: { create: invoiceLines },
             },
-          });
+          }));
 
           created++;
         }
