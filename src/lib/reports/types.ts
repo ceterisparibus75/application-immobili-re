@@ -35,6 +35,19 @@ export interface ReportResult {
   buffer: Buffer;
   filename: string;
   contentType: string;
+  /**
+   * Rapport « vide » au sens de la décision du 17/12/2026 (rapports programmés : un
+   * rapport vide n'est pas envoyé) — défini par chaque générateur sur ses propres
+   * données (CLAUDE.md › send-reports) :
+   * - situation locative : aucun immeuble ;
+   * - vacance locative : aucun lot ;
+   * - état des impayés, balance âgée : aucune créance restant due à la date ;
+   * - compte rendu de gestion : ni facture, ni règlement, ni charge dans l'exercice,
+   *   ni reprise de solde ouverte à l'arrêté ;
+   * - suivi mensuel : ni facture de revenu, ni règlement, ni charge dans l'exercice.
+   * Absent (`undefined`) = jamais considéré comme vide.
+   */
+  isEmpty?: boolean;
 }
 
 export type ColAlign = "left" | "right" | "center";

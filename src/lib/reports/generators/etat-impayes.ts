@@ -130,7 +130,8 @@ export async function generateEtatImpayes(opts: ReportOptions): Promise<ReportRe
     p.drawText("Aucune facture impayée", { x: 41, y, size: 10, font: ctx.bold, color: GREEN });
     y -= 16;
     p.drawText("Toutes les factures sont à jour.", { x: 41, y, size: 9, font: ctx.reg, color: GREEN });
-    return { buffer: await ctx.save(), filename: `impayes-${today.toISOString().slice(0, 10)}.pdf`, contentType: "application/pdf" };
+    // Décision du 17/12/2026 : aucune créance restant due = rapport vide.
+    return { buffer: await ctx.save(), filename: `impayes-${today.toISOString().slice(0, 10)}.pdf`, contentType: "application/pdf", isEmpty: true };
   }
 
   // Pie chart: debt by age bucket

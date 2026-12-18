@@ -37,6 +37,7 @@ beforeEach(() => {
     { createdAt: new Date("2026-12-15T10:00:00.000Z"), viewerName: "Banque", viewerEmail: "v@z.fr" },
   ] as never);
   prismaMock.$executeRaw.mockResolvedValue(1 as never);
+  prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never);
   sendDataroomReportEmail.mockResolvedValue({ success: true });
 });
 
@@ -65,7 +66,10 @@ describe("sendDueDataroomReports", () => {
   it("envoie les statistiques à chaque destinataire puis pose la date du dernier envoi", async () => {
     const summary = await sendDueDataroomReports(NOW);
 
-    expect(summary).toEqual({ due: 1, sent: 1, skipped: 0, errors: 0, emailsSent: 2, emailsFailed: 0 });
+    expect(summary).toEqual({
+      due: 1, sent: 1, skipped: 0, errors: 0, partial: 0,
+      emailsSent: 2, emailsFailed: 0, emailsAlreadySent: 0, emailsRejected: 0,
+    });
     expect(prismaMock.dataroom.findMany).toHaveBeenCalledWith(expect.objectContaining({
       where: expect.objectContaining({ status: "ACTIF", reportSettings: { path: ["enabled"], equals: true } }),
     }));
@@ -107,5 +111,93 @@ describe("sendDueDataroomReports", () => {
     const summary = await sendDueDataroomReports(NOW);
     expect(summary.errors).toBe(1);
     expect(reportError).toHaveBeenCalled();
+  });
+});
+
+describe("Audit A444, A445, A447 — preuves d'envoi par dataroom, période et destinataire", () => {
+  type Proof = { entityType: string; entityId: string; recipientEmail: string; status: string };
+  let proofs: Proof[];
+
+  beforeEach(() => {
+    proofs = [];
+    prismaMock.emailDeliveryProof.findMany.mockImplementation((async ({ where }: { where: { entityType: string; entityId: string } }) =>
+      proofs.filter((p) => p.entityType === where.entityType && p.entityId === where.entityId)) as never);
+    // sendMail crée la preuve hors transaction, avant l'appel à la messagerie : simulée ici.
+    sendDataroomReportEmail.mockImplementation(async (params: { to: string; proofContext?: { entityType: string; entityId: string } }) => {
+      if (params.proofContext) proofs.push({ ...params.proofContext, recipientEmail: params.to, status: "SENT" });
+      return { success: true };
+    });
+  });
+
+  it("A447 — panne d'écriture après acceptation des courriels : la reprise du lendemain ne renvoie pas", async () => {
+    prismaMock.$executeRaw.mockRejectedValueOnce(new Error("panne de persistance simulée"));
+    const first = await sendDueDataroomReports(NOW);
+    const second = await sendDueDataroomReports(new Date("2026-12-17T08:00:00Z"));
+    expect(first.errors).toBe(1);
+    expect(sendDataroomReportEmail.mock.calls.map(([r]) => r.to)).toEqual(["a@x.fr", "b@y.fr"]);
+    // Reprise : période soldée sans nouvel envoi.
+    expect(second).toMatchObject({ sent: 1, emailsSent: 0, emailsAlreadySent: 2 });
+    expect(prismaMock.$executeRaw).toHaveBeenCalledTimes(2);
+  });
+
+  it("A447 — chaque envoi porte une preuve et une clé d'idempotence stables pour la période", async () => {
+    await sendDueDataroomReports(NOW);
+    await sendDueDataroomReports(NOW);
+    const [first] = sendDataroomReportEmail.mock.calls;
+    expect(first[0]).toMatchObject({
+      proofContext: { societyId: "soc-1", entityType: "DATAROOM_REPORT", entityId: "dr-1:W:2026-W51" },
+      idempotencyKey: expect.stringMatching(/^dataroom-report:dr-1:W:2026-W51:[0-9a-f]{32}$/),
+    });
+    const keys = sendDataroomReportEmail.mock.calls.map(([r]) => r.idempotencyKey);
+    expect(new Set(keys).size).toBe(2);
+  });
+
+  it("A447 — envoi incertain (réponse perdue) : compté comme remis, signalé, non renvoyé", async () => {
+    sendDataroomReportEmail.mockImplementationOnce(async (params: { to: string; proofContext?: { entityType: string; entityId: string } }) => {
+      proofs.push({ ...params.proofContext!, recipientEmail: params.to, status: "SENDING" });
+      return { success: false, error: "Unable to fetch data", uncertain: true };
+    });
+    const summary = await sendDueDataroomReports(NOW);
+    expect(summary).toMatchObject({ sent: 1, emailsSent: 1, emailsAlreadySent: 1, emailsFailed: 0 });
+    expect(reportError).toHaveBeenCalledWith("cron/send-reports.dataroom-uncertain-delivery", expect.any(Error), expect.objectContaining({ recipients: ["a@x.fr"] }));
+  });
+
+  it("A444 — seul un rejet connu : ni envoyé ni daté, période soldée, rejet compté et signalé", async () => {
+    prismaMock.dataroom.findUnique.mockResolvedValue(room({ recipients: "a@x.fr" }) as never);
+    proofs.push({ entityType: "DATAROOM_REPORT", entityId: "dr-1:W:2026-W51", recipientEmail: "a@x.fr", status: "BOUNCED" });
+    const summary = await sendDueDataroomReports(NOW);
+    expect(sendDataroomReportEmail).not.toHaveBeenCalled();
+    expect(summary).toMatchObject({ sent: 0, errors: 1, emailsRejected: 1, emailsAlreadySent: 0 });
+    const sql = (prismaMock.$executeRaw.mock.calls[0][0] as unknown as string[]).join("?");
+    expect(sql).toContain("'lastSentPeriod'");
+    expect(sql).not.toContain("'lastSentAt'");
+    expect(reportError).toHaveBeenCalledWith("cron/send-reports.dataroom-rejected-recipients", expect.any(Error), expect.objectContaining({ recipients: ["a@x.fr"] }));
+  });
+
+  it("A445 — un destinataire refusé sur deux : dataroom envoyée et partielle", async () => {
+    sendDataroomReportEmail.mockResolvedValueOnce({ success: false, error: "refus" });
+    const summary = await sendDueDataroomReports(NOW);
+    expect(summary).toMatchObject({ sent: 1, partial: 1, emailsSent: 1, emailsFailed: 1 });
+  });
+});
+
+describe("Audit A448 — rapport mensuel sur le mois civil précédent", () => {
+  it("une consultation du 1er janvier à midi figure dans le rapport du 1er février", async () => {
+    prismaMock.dataroom.findUnique.mockResolvedValue(room({ frequency: "MONTHLY", recipients: "a@x.fr" }) as never);
+    const access = new Date("2026-01-01T12:00:00Z");
+    for (const day of ["2026-01-01", "2026-02-01"]) {
+      const now = new Date(`${day}T08:00:00Z`);
+      prismaMock.dataroomAccess.count.mockImplementation((async ({ where }: { where: { createdAt?: { gte: Date; lt?: Date } } }) =>
+        Number(access <= now && (!where.createdAt || (access >= where.createdAt.gte && (!where.createdAt.lt || access < where.createdAt.lt))))) as never);
+      await sendDueDataroomReports(now);
+    }
+    const sent = sendDataroomReportEmail.mock.calls.map(([x]) => [x.stats.totalAccesses, x.stats.accessesSince, x.periodLabel]);
+    expect(sent).toEqual([
+      [0, 0, "le mois de décembre 2025 (du 1er au 31)"],
+      [1, 1, "le mois de janvier 2026 (du 1er au 31)"],
+    ]);
+    expect(prismaMock.dataroomAccess.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: { dataroomId: "dr-1", createdAt: { gte: new Date("2025-12-31T23:00:00.000Z"), lt: new Date("2026-01-31T23:00:00.000Z") } },
+    }));
   });
 });

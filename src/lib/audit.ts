@@ -22,7 +22,14 @@ interface AuditLogParams {
  * purge d'un an les supprime comme le reste. Valeurs recopiées ici (pas
  * d'import, pour éviter un cycle) — égalité vérifiée par `audit.test.ts`.
  */
-export const TECHNICAL_AUDIT_ENTITIES = ["EInvoicingSyncCursor", "DailyDigest", "InvoiceOverdueEventHandled"] as const;
+export const TECHNICAL_AUDIT_ENTITIES = [
+  "EInvoicingSyncCursor",
+  "DailyDigest",
+  "InvoiceOverdueEventHandled",
+  // Échéance d'origine d'une réservation d'envoi de rapport (relecture R18,
+  // `REPORT_SCHEDULE_CLAIM_ENTITY`, src/lib/reports/schedule-claim.ts).
+  "ReportScheduleClaim",
+] as const;
 
 /** Condition à ajouter au `where` de toute lecture du journal destinée à la société. */
 const HIDE_TECHNICAL_ENTITIES = { entity: { notIn: [...TECHNICAL_AUDIT_ENTITIES] } };

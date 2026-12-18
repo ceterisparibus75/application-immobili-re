@@ -68,6 +68,8 @@ describe("generateBalanceAgee", () => {
       society: { name: "Ma Société" },
     });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(true);
     expect(result.contentType).toBe("application/pdf");
     expect(result.filename).toMatch(/^balance-agee-\d{4}-\d{2}-\d{2}\.pdf$/);
     expect(helperMocks.drawKpiRow).toHaveBeenCalledWith(
@@ -96,6 +98,8 @@ describe("generateBalanceAgee", () => {
 
     const result = await generateBalanceAgee({ societyId: "society-1", type: "BALANCE_AGEE" });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(false);
     expect(result.contentType).toBe("application/pdf");
     expect(helperMocks.drawTableRow).toHaveBeenCalledWith(
       expect.anything(),

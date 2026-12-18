@@ -75,3 +75,26 @@ export function compareParisDays(a: Date, b: Date): number {
 export function formatDateFr(date: Date, options: Intl.DateTimeFormatOptions = {}): string {
   return date.toLocaleDateString("fr-FR", { ...options, timeZone: PARIS_TIME_ZONE });
 }
+
+const clockFormatter = new Intl.DateTimeFormat("en-CA", {
+  timeZone: PARIS_TIME_ZONE,
+  year: "numeric",
+  month: "2-digit",
+  day: "2-digit",
+  hour: "2-digit",
+  minute: "2-digit",
+  hourCycle: "h23",
+});
+
+/**
+ * Instant (UTC) de minuit à Paris le 1er du mois `month` (1–12, débordement accepté :
+ * 13 = janvier suivant, 0 = décembre précédent) — bornes d'un mois civil parisien (A448).
+ * Aucun changement d'heure n'a lieu un 1er à minuit : le décalage lu à minuit UTC vaut.
+ */
+export function parisMonthStart(year: number, month: number): Date {
+  const utcMidnight = Date.UTC(year, month - 1, 1);
+  const parts = clockFormatter.formatToParts(new Date(utcMidnight));
+  const get = (type: "year" | "month" | "day" | "hour" | "minute") => Number(parts.find((p) => p.type === type)?.value);
+  const parisClock = Date.UTC(get("year"), get("month") - 1, get("day"), get("hour"), get("minute"));
+  return new Date(utcMidnight - (parisClock - utcMidnight));
+}

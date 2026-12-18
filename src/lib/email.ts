@@ -320,6 +320,11 @@ interface EmailResult {
   emailId?: string;
   proofId?: string;
   proofError?: string;
+  /**
+   * Résultat incertain (A362) : réponse de la messagerie perdue (aucun code HTTP)
+   * sur un envoi à clé d'idempotence stable ; la preuve reste « en cours d'envoi ».
+   */
+  uncertain?: boolean;
 }
 
 async function createProofSafely(input: Parameters<typeof createEmailDeliveryProof>[0]): Promise<{ proofId?: string; proofError?: string }> {
@@ -349,6 +354,15 @@ async function updateProofSafely(update: () => Promise<void>): Promise<string | 
 export type SendMailOptions = {
   /** Tags Resend supplémentaires (renvoyés dans les événements du webhook). */
   tags?: Array<{ name: string; value: string }>;
+  /**
+   * Clé d'idempotence stable fournie par l'appelant (A362, rapports programmés :
+   * `report:<planification>:<période>:<destinataire>` ; A447, rapports de dataroom :
+   * `dataroom-report:<dataroom>:<période>:<empreinte>`), à la place de la clé par
+   * preuve. Avec elle, une réponse perdue (aucun code HTTP, ou exception pendant
+   * l'appel) laisse la preuve « en cours d'envoi » (SENDING) : résultat incertain,
+   * compté comme remis par l'appelant et jamais renvoyé.
+   */
+  idempotencyKey?: string;
 };
 
 /**
@@ -377,6 +391,7 @@ export async function sendMail(
 ): Promise<EmailResult> {
   let proofId: string | undefined;
   let proofError: string | undefined;
+  let sendAttempted = false;
   try {
     // Priorité : param explicite > societyId du contexte de preuve.
     // Ainsi tous les envois "métier" (facture, quittance, relance, courrier,
@@ -421,6 +436,7 @@ export async function sendMail(
         ? [{ name: EMAIL_PROOF_PENDING_TAG, value: "1" }]
         : [];
     const tags = [...proofTag, ...(options?.tags ?? [])];
+    sendAttempted = true;
     const sendResult = await withRetry(() =>
       getResend().emails.send(
         {
@@ -435,13 +451,20 @@ export async function sendMail(
             : {}),
           ...(tags.length > 0 ? { tags } : {}),
         },
-        ...(proofId ? [{ idempotencyKey: `mygestia-proof-${proofId}` }] : [])
+        ...(options?.idempotencyKey
+          ? [{ idempotencyKey: options.idempotencyKey }]
+          : proofId ? [{ idempotencyKey: `mygestia-proof-${proofId}` }] : [])
       )
     );
     const { data, error } = sendResult;
     if (error) {
       console.error("[sendMail] Resend error:", error);
       const errorMessage = (error as { message?: string }).message ?? String(error);
+      const statusCode = (error as { statusCode?: number | null }).statusCode;
+      if (options?.idempotencyKey && proofId && statusCode == null) {
+        // Réponse perdue : la messagerie a peut-être accepté le courriel. Preuve laissée en SENDING.
+        return { success: false, error: errorMessage, proofId, uncertain: true };
+      }
       if (proofId) {
         const updateError = await updateProofSafely(() => markEmailDeliveryProofFailed(proofId!, errorMessage));
         return { success: false, error: errorMessage, proofId, proofError: updateError };
@@ -466,6 +489,10 @@ export async function sendMail(
     return { success: true, emailId: data?.id, proofId, proofError };
   } catch (error) {
     console.error("[sendMail] exception:", error);
+    if (proofId && options?.idempotencyKey && sendAttempted) {
+      // Exception pendant l'appel à la messagerie : résultat incertain, preuve laissée en SENDING.
+      return { success: false, error: String(error), proofId, proofError, uncertain: true };
+    }
     if (proofId) {
       const failedId = proofId;
       await updateProofSafely(() => markEmailDeliveryProofFailed(failedId, String(error)));
@@ -1167,7 +1194,7 @@ export interface DataroomReportEmailParams {
   societyName: string;
   dataroomName: string;
   frequencyLabel: string;
-  /** Ex. « 7 derniers jours ». */
+  /** Complément de « sur … » : « les 7 derniers jours », « le mois de novembre 2026 (du 1er au 30) » (A448). */
   periodLabel: string;
   stats: {
     totalAccesses: number;
@@ -1180,6 +1207,10 @@ export interface DataroomReportEmailParams {
   lastAccessedAt: string | null;
   recentAccesses: Array<{ date: string; visitor: string }>;
   dataroomUrl: string;
+  /** Preuve d'envoi par dataroom, période et destinataire (A447). */
+  proofContext?: EmailDeliveryProofContext;
+  /** Clé d'idempotence stable par dataroom, période et destinataire (A447). */
+  idempotencyKey?: string;
 }
 
 export async function sendDataroomReportEmail(params: DataroomReportEmailParams): Promise<EmailResult> {
@@ -1189,7 +1220,7 @@ export async function sendDataroomReportEmail(params: DataroomReportEmailParams)
   const content = `
     ${heading(`Rapport de consultation — ${params.frequencyLabel}`)}
     ${para("Bonjour,")}
-    ${para(`Voici la consultation de la dataroom <strong>${esc(params.dataroomName)}</strong> (${esc(params.societyName)}) sur les ${esc(params.periodLabel)}.`)}
+    ${para(`Voici la consultation de la dataroom <strong>${esc(params.dataroomName)}</strong> (${esc(params.societyName)}) sur ${esc(params.periodLabel)}.`)}
     ${infoTable([
       { label: "Consultations sur la période", value: String(params.stats.accessesSince), bold: true },
       { label: "Visiteurs identifiés sur la période", value: String(params.stats.visitorsSince) },
@@ -1213,8 +1244,9 @@ export async function sendDataroomReportEmail(params: DataroomReportEmailParams)
     undefined,
     undefined,
     undefined,
-    undefined,
-    params.societyId
+    params.proofContext,
+    params.societyId,
+    params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined
   );
 }
 
@@ -1534,6 +1566,13 @@ interface ConsolidatedReportEmailParams {
   failedReportLabels?: string[];
   societyName: string;
   attachment: { filename: string; content: Buffer };
+  /**
+   * Preuve d'envoi (A362, 16/12/2026) : créée avant l'appel à la messagerie, elle
+   * sert de suivi par destinataire et par période des rapports programmés.
+   */
+  proofContext?: EmailDeliveryProofContext;
+  /** Clé d'idempotence stable par planification, période et destinataire (A362). */
+  idempotencyKey?: string;
 }
 
 export async function sendConsolidatedReportEmail(params: ConsolidatedReportEmailParams): Promise<EmailResult> {
@@ -1558,7 +1597,12 @@ export async function sendConsolidatedReportEmail(params: ConsolidatedReportEmai
     params.to,
     `${params.scheduleName} — ${params.societyName}`,
     baseTemplate("Rapport consolidé", content, { societyName: params.societyName }),
-    [params.attachment]
+    [params.attachment],
+    undefined,
+    undefined,
+    params.proofContext,
+    undefined,
+    params.idempotencyKey ? { idempotencyKey: params.idempotencyKey } : undefined
   );
 }
 

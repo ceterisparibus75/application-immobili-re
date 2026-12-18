@@ -175,6 +175,8 @@ describe("generateCompteRenduGestion", () => {
       society: { name: "Ma Société" },
     });
 
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(false);
     expect(result.contentType).toBe("application/pdf");
     expect(result.filename).toBe("compte-rendu-gestion-2026.pdf");
     expect(helperMocks.drawKpiRow).toHaveBeenCalledWith(
@@ -369,11 +371,13 @@ describe("generateCompteRenduGestion", () => {
       },
     ] as never);
 
-    await generateCompteRenduGestion({
+    const result = await generateCompteRenduGestion({
       societyId: "society-1",
       type: "COMPTE_RENDU_GESTION",
       year: 2026,
     });
+    // Décision du 17/12/2026 : une reprise de solde ouverte à l'arrêté suffit (rapport non vide).
+    expect(result.isEmpty).toBe(false);
 
     expect(helperMocks.drawKpiRow).toHaveBeenCalledWith(
       { id: "page-1" },
@@ -423,6 +427,8 @@ describe("generateCompteRenduGestion", () => {
       type: "COMPTE_RENDU_GESTION",
       year: 2026,
     });
+    // Décision du 17/12/2026 : définition du rapport vide (rapports programmés).
+    expect(result.isEmpty).toBe(true);
     expect(result.contentType).toBe("application/pdf");
     expect(helperMocks.drawEmptyMessage).toHaveBeenCalled();
   });
