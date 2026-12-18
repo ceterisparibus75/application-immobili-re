@@ -217,7 +217,8 @@ describe("GET /api/cron/generate-drafts", () => {
     expect(body).toMatchObject({ success: true, created: 1, notified: 1 });
     // Réservation avant l'envoi : marque lue → NULL (revue R12).
     expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
-      where: { id: "invoice-1", draftNotificationPendingAt: new Date("2026-04-25T12:00:00.000Z") },
+      // Réservation : marque ET échec réel lus (relecture R24 ; colonne absente = NULL).
+      where: { id: "invoice-1", draftNotificationPendingAt: new Date("2026-04-25T12:00:00.000Z"), draftNotificationFailedAt: null },
       data: { draftNotificationPendingAt: null },
     });
     expect(sendDraftsReadyEmail).toHaveBeenCalledWith(
