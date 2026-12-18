@@ -9,17 +9,18 @@ import { Label } from "@/components/ui/label";
 import { Loader2, Mail, KeyRound, ArrowLeft } from "lucide-react";
 import { registerUser } from "@/actions/register";
 
-const PLAN_LABELS: Record<string, string> = {
-  STARTER: "Starter — 19€/mois",
-  PRO: "Pro — 79€/mois",
-  ENTERPRISE: "Enterprise — 199€/mois",
-};
+import { plans } from "@/components/landing/data";
+import { resolveTrialPlan } from "@/lib/trial-plan";
 
 function SignupForm() {
   const searchParams = useSearchParams();
   const router = useRouter();
-  const plan = searchParams.get("plan")?.toUpperCase() || "STARTER";
-  const planLabel = PLAN_LABELS[plan] || PLAN_LABELS.STARTER;
+  const plan = resolveTrialPlan(searchParams.get("plan")?.toUpperCase());
+  const offer = plans.find((item) => item.name.toUpperCase() === plan) ?? plans[0];
+  const yearly = searchParams.get("billing") === "yearly";
+  const planLabel = yearly
+    ? `${offer.name} — ${offer.priceYearly}€/an`
+    : `${offer.name} — ${offer.price}€/mois`;
 
   const [name, setName] = useState("");
   const [firstName, setFirstName] = useState("");
@@ -40,7 +41,7 @@ function SignupForm() {
         email,
         name,
         firstName,
-        plan: plan as "STARTER" | "PRO" | "ENTERPRISE",
+        plan,
       });
       if (result.success && result.data) {
         router.push(`/signup/confirm?email=${encodeURIComponent(result.data.email)}`);

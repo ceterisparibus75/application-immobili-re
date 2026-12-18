@@ -79,6 +79,11 @@ export function openCookieSettings(): void {
 
 function hideZendeskMessenger(): void {
   try {
+    window.zE?.("webWidget", "hide");
+  } catch {
+    // Une ancienne session peut encore utiliser Messaging.
+  }
+  try {
     window.zE?.("messenger", "hide");
     window.zE?.("messenger", "close");
   } catch {

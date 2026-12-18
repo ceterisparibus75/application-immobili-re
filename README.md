@@ -112,7 +112,8 @@ Toutes les variables sont validées au démarrage via `src/lib/env.ts` (Zod). Un
 | `SUPABASE_SERVICE_ROLE_KEY` | Clé service Supabase (server-side uniquement) |
 | `NEXT_PUBLIC_SENTRY_DSN` | Monitoring Sentry (production) |
 | `SENTRY_ORG` / `SENTRY_PROJECT` | Sentry organisation/projet pour source maps |
-| `NEXT_PUBLIC_ZENDESK_KEY` | Widget support Zendesk |
+| `NEXT_PUBLIC_ZENDESK_KEY` | Clé du widget Classic. Avec la clé seule, Aide ouvre le formulaire de contact. |
+| `NEXT_PUBLIC_ZENDESK_ENABLED` | Laisser à false tant que le compte est indisponible. Après vérification du chat Classic en préproduction, passer à true et reconstruire le site. |
 
 ### Intégrations optionnelles
 
