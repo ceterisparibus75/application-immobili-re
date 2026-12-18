@@ -36,6 +36,9 @@ const line = (code: string, amount: number): Line => ({ accountId: code, debit: 
 function matches(entry: Entry, where: Record<string, unknown>): boolean {
   return Object.entries(where).every(([key, value]) => {
     if (key === "societyId") return true;
+    if (key === "reference" && value && typeof value === "object" && "startsWith" in value) {
+      return String(entry.reference ?? "").startsWith(String(value.startsWith));
+    }
     if (value && typeof value === "object" && "not" in value) {
       return (entry as Record<string, unknown>)[key] !== (value as { not: unknown }).not;
     }
@@ -566,4 +569,17 @@ describe("Décision du 17/12/2026 « Accepter si annulées » — écritures AN 
     expect([a.data?.alreadyExists, b.data?.alreadyExists].sort()).toEqual([false, true]);
     expect(b.error).toBeUndefined();
   });
+});
+
+it("A599 — la reprise importée après génération ne double pas les soldes", async () => {
+  await plan({ "512000": "5", "101000": "1" });
+  source = [line("512000", 7500), line("101000", -7500)];
+  expect((await generateOpeningEntries(SOCIETY, "2025")).success).toBe(true);
+  const result = await bulkImportJournalEntries(SOCIETY, [{
+    journalType: "AN", entryDate: "2026-01-01", piece: "REPRISE-EXTERNE", label: "Ouverture",
+    lines: source.map((l) => ({ accountCode: l.accountId, debit: l.debit, credit: l.credit })),
+  }]);
+  expect(result.data?.imported).toBe(0);
+  expect(result.data?.errors.join(" ")).toMatch(/déjà générés/);
+  expect((await report("2026")).actif).toBe(7500);
 });
