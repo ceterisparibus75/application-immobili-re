@@ -104,4 +104,21 @@ describe("sendMail avec le vrai SDK Resend", () => {
     )
     expect((await send(false)).success).toBe(true)
   })
+
+  it("503 sans l'option : échec certain, preuve FAILED, jamais `uncertain`", async () => {
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () =>
+        new Response(JSON.stringify({ name: "internal_server_error", message: "Service indisponible", statusCode: 503 }), {
+          status: 503,
+          headers: { "content-type": "application/json" },
+        }),
+      ),
+    )
+    const r = await send(false)
+    expect(r.success).toBe(false)
+    expect(r.uncertain).toBeUndefined()
+    expect(proofMocks.markEmailDeliveryProofFailed).toHaveBeenCalledWith("proof-1", "Service indisponible")
+    expect(proofMocks.markEmailDeliveryProofUncertain).not.toHaveBeenCalled()
+  })
 })

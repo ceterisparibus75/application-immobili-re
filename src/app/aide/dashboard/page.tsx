@@ -120,7 +120,7 @@ export default function DashboardPage() {
 
       <HelpSection id="digest-quotidien" title="Digest quotidien par email">
         <p>
-          Chaque matin, le <strong>digest quotidien</strong> (activable dans <strong>Paramètres</strong>) résume ce qui est à traiter sur vos sociétés : brouillons à valider, impayés échus, révisions, baux qui arrivent à échéance, documents à renouveler et emails non livrés. Rien à signaler, pas d'email. Il peut être remplacé par un résumé hebdomadaire, envoyé le lundi, dans les préférences de notification (décision du 16/12/2026).
+          Chaque matin, le <strong>digest quotidien</strong> (activable dans <strong>Paramètres</strong>) résume ce qui est à traiter sur vos sociétés : brouillons à valider, impayés échus, révisions, baux qui arrivent à échéance, documents à renouveler et emails non livrés. Rien à signaler, pas d'email. Il peut être remplacé par un résumé hebdomadaire, envoyé le lundi, dans les préférences de notification.
         </p>
         <ul className="list-disc pl-5 space-y-2">
           <li><strong>Un seul digest par jour</strong> : même si l'envoi est relancé, vous ne recevez pas deux fois le digest du même jour. Si l'envoi échoue, il pourra être repris le jour même.</li>
@@ -134,9 +134,9 @@ export default function DashboardPage() {
           La cloche de l&apos;en-tête et la page <strong>Notifications</strong> affichent la même liste, mise à jour en temps réel. Les plus récentes sont toujours en tête.
         </p>
         <ul className="list-disc pl-5 space-y-2">
-          <li><strong>Filtre « Urgent »</strong> : les 20 alertes urgentes non lues les plus récentes (rejets de prélèvement SEPA, factures impayées), même si elles sont plus anciennes que les notifications affichées par la cloche. Une alerte marquée lue quitte le filtre ; la cloche reste rouge tant qu&apos;une alerte urgente n&apos;est pas lue (décision du 16/12/2026).</li>
+          <li><strong>Filtre « Urgent »</strong> : les 20 alertes urgentes non lues les plus récentes (rejets de prélèvement SEPA, factures impayées), même si elles sont plus anciennes que les notifications affichées par la cloche. Une alerte marquée lue quitte le filtre ; la cloche reste rouge tant qu&apos;une alerte urgente n&apos;est pas lue.</li>
           <li><strong>Marquer comme lu</strong> : une notification ne passe en « lue » qu&apos;une fois l&apos;enregistrement confirmé. En cas d&apos;échec, elle reste non lue et un message propose de réessayer.</li>
-          <li><strong>Préférences</strong> (roue dentée de la cloche, décision du 16/12/2026) : pour chaque type de notification, cochez ou décochez l&apos;application et l&apos;email ; par défaut tout est activé. Choisissez aussi le résumé par email : quotidien (même réglage que le digest des Paramètres), hebdomadaire (chaque lundi, une seule fois par semaine) ou aucun. « Préférences enregistrées à … » ne s&apos;affiche qu&apos;après relecture de l&apos;enregistrement.</li>
+          <li><strong>Préférences</strong> (roue dentée de la cloche) : pour chaque type de notification, cochez ou décochez l&apos;application et l&apos;email ; par défaut tout est activé. Choisissez aussi le résumé par email : quotidien (même réglage que le digest des Paramètres), hebdomadaire (chaque lundi, une seule fois par semaine) ou aucun. « Préférences enregistrées à … » ne s&apos;affiche qu&apos;après relecture de l&apos;enregistrement.</li>
           <li><strong>Alertes obligatoires</strong> : rejet de prélèvement SEPA, trop-perçu sur un paiement en ligne, échéance d&apos;un bail (date limite du congé), diagnostic arrivant à expiration, consentement bancaire à renouveler, webhook désactivé et messages de vos automatisations. Elles restent toujours envoyées.</li>
         </ul>
       </HelpSection>
