@@ -2333,6 +2333,11 @@ model Invoice {
   // Index partiel hors schéma Prisma et hors migrations : "Invoice_draftNotificationPendingAt_idx"
   // (WHERE "draftNotificationPendingAt" IS NOT NULL), créé par scripts/20261216_brouillons_notification_a_reprendre.sql.
   draftNotificationPendingAt DateTime?
+  // Dernier échec d'envoi réel du courriel « Brouillons prêts » pour ce brouillon
+  // (« Colonne dédiée », décision du 17/12/2026) : texte de reprise « Le courriel
+  // précédent n'a pas pu être envoyé ». Remis à NULL à l'annonce, au solde et à
+  // l'abandon ; NULL pour les marques posées avant le 17/12/2026 (pas un échec réel).
+  draftNotificationFailedAt DateTime?
   // Brouillon d'appel de loyer créé par la tâche generate-drafts (décision du
   // 16/12/2026, « Trace + avertissement ») : sa suppression par un gestionnaire est
   // enregistrée dans RentCallDraftDeletion. NULL = pièce créée à la main ou avant le
