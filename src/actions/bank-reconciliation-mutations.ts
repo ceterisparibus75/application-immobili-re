@@ -22,6 +22,7 @@ import { runAfterResponse } from "@/lib/after-response";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
 import { invoiceCreditedAmount } from "@/lib/invoice-outstanding";
 import {
+  agencyCollectedInvoiceIds,
   BankEntryConflictError,
   buildBankAccountFallback,
   buildSupplierAccountFallback,
@@ -127,6 +128,17 @@ export async function autoReconcile(
     let matched = 0;
     const usedPaymentIds = new Set<string>();
     const usedTransactionIds = new Set<string>();
+    // Factures de compte rendu encaissées par l'agence (écriture
+    // `invoice:<id>:agence`) : seules à bénéficier de la tolérance d'un
+    // centime (net ajusté par l'arrondi, « Sur le net »), et seulement à défaut
+    // de montant exact et avec un seul candidat.
+    const reportInvoiceIds = await agencyCollectedInvoiceIds(
+      prisma,
+      societyId,
+      payments.map((p) => ({ payment: { invoice: p.invoice } })),
+    );
+    const isReportPayment = (p: (typeof payments)[number]) => Boolean(p.invoice?.id && reportInvoiceIds.has(p.invoice.id));
+    const sameCents = (a: number, b: number) => toCents(a) === toCents(b);
 
     for (const tx of transactions) {
       if (usedTransactionIds.has(tx.id)) continue;
@@ -139,7 +151,7 @@ export async function autoReconcile(
           p.reference &&
           tx.reference &&
           p.reference === tx.reference &&
-          Math.abs(p.amount - tx.amount) < 0.01
+          sameCents(p.amount, tx.amount)
       );
 
       if (exactMatch) {
@@ -154,16 +166,16 @@ export async function autoReconcile(
         continue;
       }
 
-      // Passe 2 : match approximatif montant ±0.01€ + date ±3 jours
-      const approxMatch = payments.find((p) => {
-        if (usedPaymentIds.has(p.id)) return false;
-        const amountMatch = withinOneCent(p.amount, tx.amount);
-        if (!amountMatch) return false;
-        const txDate = tx.transactionDate.getTime();
-        const pDate = new Date(p.paidAt).getTime();
-        const diffDays = Math.abs(txDate - pDate) / (1000 * 60 * 60 * 24);
-        return diffDays <= 3;
-      });
+      // Passe 2 : montant exact + date ±3 jours ; à défaut, un seul
+      // règlement de compte rendu à un centime près (même fenêtre de dates).
+      const nearDate = (p: (typeof payments)[number]) =>
+        Math.abs(tx.transactionDate.getTime() - new Date(p.paidAt).getTime()) / (1000 * 60 * 60 * 24) <= 3;
+      const free = payments.filter((p) => !usedPaymentIds.has(p.id));
+      const exactNear = free.find((p) => sameCents(p.amount, tx.amount) && nearDate(p));
+      const toleratedNear = exactNear
+        ? []
+        : free.filter((p) => isReportPayment(p) && withinOneCent(p.amount, tx.amount) && nearDate(p));
+      const approxMatch = exactNear ?? (toleratedNear.length === 1 ? toleratedNear[0] : undefined);
 
       if (approxMatch) {
         if (!(await reconcileOrSkipConflict(() => createReconciliationRecord(tx.id, approxMatch.id, approxMatch.amount, true, undefined, context.userId, {
@@ -177,12 +189,16 @@ export async function autoReconcile(
         continue;
       }
 
-      // Passe 3 : match montant NET pour baux en gestion tiers
-      const netMatch = payments.find((p) => {
-        if (usedPaymentIds.has(p.id)) return false;
-        if (!p.invoice?.isThirdPartyManaged || !p.invoice?.expectedNetAmount) return false;
-        return withinOneCent(p.invoice.expectedNetAmount, tx.amount);
-      });
+      // Passe 3 : montant NET attendu exact pour baux en gestion tiers ; à
+      // défaut, un seul règlement de compte rendu à un centime près.
+      const netCandidates = payments.filter(
+        (p) => !usedPaymentIds.has(p.id) && p.invoice?.isThirdPartyManaged && p.invoice?.expectedNetAmount,
+      );
+      const exactNet = netCandidates.find((p) => sameCents(p.invoice!.expectedNetAmount!, tx.amount));
+      const toleratedNet = exactNet
+        ? []
+        : netCandidates.filter((p) => isReportPayment(p) && withinOneCent(p.invoice!.expectedNetAmount!, tx.amount));
+      const netMatch = exactNet ?? (toleratedNet.length === 1 ? toleratedNet[0] : undefined);
 
       if (netMatch) {
         if (!(await reconcileOrSkipConflict(() => createReconciliationRecord(tx.id, netMatch.id, netMatch.amount, true, undefined, context.userId, {
@@ -203,7 +219,7 @@ export async function autoReconcile(
       // sinon la situation est ambigüe et on laisse la main à l'utilisateur.
       const sameAmountMatches = payments.filter((p) => {
         if (usedPaymentIds.has(p.id)) return false;
-        return Math.abs(p.amount - tx.amount) < 0.01;
+        return sameCents(p.amount, tx.amount);
       });
       // Groupes d'un même compte rendu de même somme (passe 5), cherchés
       // avant : un virement qui correspond à la fois à un règlement seul et à
@@ -331,7 +347,13 @@ export async function manualReconcile(
         error: "Ce règlement correspond à la part retenue par l'agence : aucune somme n'est arrivée en banque, il ne se rapproche pas",
       };
     }
-    if (!withinOneCent(transaction.amount, payment.amount)) {
+    // Montant exact ; un centime d'écart n'est toléré que pour le règlement
+    // d'un compte rendu encaissé par l'agence (net ajusté par l'arrondi).
+    const sameAmount = toCents(transaction.amount) === toCents(payment.amount);
+    const toleratedReport = !sameAmount
+      && withinOneCent(transaction.amount, payment.amount)
+      && (await agencyCollectedInvoiceIds(prisma, societyId, [{ payment: { invoice: payment.invoice } }])).size > 0;
+    if (!sameAmount && !toleratedReport) {
       return { success: false, error: "Le montant de la transaction ne correspond pas au paiement sélectionné" };
     }
 
@@ -494,6 +516,7 @@ async function deleteAgencyShareEntries(
   tx: Prisma.TransactionClient,
   societyId: string,
   agencyPaymentIds: string[],
+  alsoLockEntryIds: string[] = [],
 ): Promise<void> {
   if (agencyPaymentIds.length === 0) return;
   const entries = (await tx.journalEntry.findMany({
@@ -502,16 +525,29 @@ async function deleteAgencyShareEntries(
   })) ?? [];
   const ids = entries.map((e) => e.id);
   if (ids.length === 0) return;
+  const refusal = new PaymentConflictError(
+    "Annulation impossible : l'écriture des honoraires gardés par l'agence sur cette facture est validée, clôturée ou lettrée. Dévalidez-la ou retirez son lettrage, puis recommencez.",
+  );
+  const all = [...new Set([...ids, ...alsoLockEntryIds])];
   try {
-    await lockDraftJournalEntries(tx, societyId, ids, "supprimer");
-    await lockEntryLines(tx, ids);
+    // Un seul appel : exercices FOR SHARE, puis toutes les écritures (triées),
+    // puis toutes leurs lignes.
+    await lockDraftJournalEntries(tx, societyId, all, "supprimer");
+  } catch (error) {
+    if (error instanceof JournalEntryNotEditableError) {
+      const states = (await tx.journalEntry.findMany({
+        where: { id: { in: ids } },
+        select: { id: true, status: true, isValidated: true, fiscalYearId: true, fiscalYear: { select: { isClosed: true } } },
+      })) ?? [];
+      if (states.some((e) => e.status !== "BROUILLON" || e.isValidated || e.fiscalYear?.isClosed)) throw refusal;
+    }
+    throw error;
+  }
+  await lockEntryLines(tx, all);
+  try {
     await assertEntriesNotLettered(tx, ids);
   } catch (error) {
-    if (error instanceof JournalEntryNotEditableError || error instanceof LetteredLineError) {
-      throw new PaymentConflictError(
-        "Annulation impossible : l'écriture des honoraires gardés par l'agence sur cette facture est validée, clôturée ou lettrée. Dévalidez-la ou retirez son lettrage, puis recommencez.",
-      );
-    }
+    if (error instanceof LetteredLineError) throw refusal;
     throw error;
   }
   const deleted = await tx.journalEntry.deleteMany({ where: { id: { in: ids }, societyId, status: "BROUILLON" } });
@@ -618,9 +654,18 @@ export async function unreconcile(
       const group = reconciliation.notes === GROUPED_RECONCILIATION_NOTE
         ? await tx.bankReconciliation.findMany({
             where: { transactionId: reconciliation.transactionId, notes: GROUPED_RECONCILIATION_NOTE },
-            select: { id: true, paymentId: true },
+            select: { id: true, paymentId: true, payment: { select: { invoiceId: true } } },
           })
         : [];
+      // Factures verrouillées juste après la transaction bancaire (même ordre
+      // que reconcileWithInvoice, reconcileWithStatement) et avant de relire
+      // leurs règlements : une saisie manuelle simultanée (`recordPayment`,
+      // facture FOR UPDATE) attend, ou est attendue, au lieu de solder la
+      // facture sur un règlement en cours de suppression.
+      await lockInvoices(tx, [
+        payment.invoice.id,
+        ...(group ?? []).map((g) => g.payment?.invoiceId).filter((id): id is string => Boolean(id)),
+      ]);
       if (group.length > 1) {
         groupSize = group.length;
         await tx.bankReconciliation.deleteMany({ where: { id: { in: group.map((g) => g.id) } } });
@@ -633,7 +678,9 @@ export async function unreconcile(
       }
       if (deleteAutoPayment) {
         await tx.payment.delete({ where: { id: payment.id } });
-        const invoice = payment.invoice;
+        // Statut relu sous verrou (une saisie a pu le changer avant le verrou).
+        const current = await tx.invoice.findFirst({ where: { id: payment.invoice.id }, select: { status: true } });
+        const invoice = { ...payment.invoice, status: current?.status ?? payment.invoice.status };
         const remaining = await tx.payment.findMany({
           where: { invoiceId: invoice.id },
           select: { id: true, amount: true, collectedByAgency: true },
@@ -653,6 +700,9 @@ export async function unreconcile(
             tx,
             societyId,
             (remaining ?? []).filter((p) => p.collectedByAgency).map((p) => p.id),
+            // Écriture de banque verrouillée dans le même appel (exercices,
+            // écritures, puis lignes), avant d'être supprimée plus bas.
+            locked.journalEntryId && !linkedIsOwnPaymentEntry ? [locked.journalEntryId] : [],
           );
           await tx.payment.deleteMany({ where: { invoiceId: invoice.id, collectedByAgency: true } });
         }
