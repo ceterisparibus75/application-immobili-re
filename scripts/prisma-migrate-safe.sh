@@ -45,6 +45,9 @@ FAILED_CANDIDATES=(
   # 16/12/2026) : colonnes nullables de "Invoice" et "Lease", table
   # "RentCallDraftDeletion", blocs DO idempotents.
   "20261216380000_brouillons_notification_a_reprendre"
+  # Appels de loyer automatiques (« Colonne dédiée », décision du 17/12/2026) :
+  # colonne nullable "Invoice"."draftNotificationFailedAt", bloc DO idempotent.
+  "20261217090000_echec_annonce_brouillons"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do
