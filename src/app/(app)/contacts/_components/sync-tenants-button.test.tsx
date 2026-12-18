@@ -149,4 +149,3 @@ describe("« Synchroniser les locataires » — fiche par fiche (décisions D2 e
     );
   });
 });
-

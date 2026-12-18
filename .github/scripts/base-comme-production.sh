@@ -24,7 +24,13 @@ sha() { if command -v sha256sum >/dev/null; then sha256sum | cut -c1-64; else sh
 
 echo "1. Structure complète depuis prisma/schema.prisma"
 npx prisma migrate diff --from-empty --to-schema prisma/schema.prisma --script -o "$TMP/schema.sql"
-$PSQL -f "$TMP/schema.sql" 2>&1 | grep -v NOTICE || true
+$PSQL -f "$TMP/schema.sql"
+# Prisma ne décrit pas l’index partiel FEC. Une base déjà complète
+# le possède après le script comptable. Le contrôle de catalogue doit
+# conserver sa définition exacte et détecter tout changement inattendu.
+$PSQL -c 'CREATE UNIQUE INDEX "JournalEntry_fiscalYearId_fecEcritureNum_key"
+  ON "JournalEntry" ("fiscalYearId", "fecEcritureNum")
+  WHERE "fecEcritureNum" IS NOT NULL'
 
 echo "2. État de la production : index tronqué, RLS sur toutes les tables"
 $PSQL -c 'ALTER INDEX "InvoiceGenerationExclusion_societyId_leaseId_periodStart_pe_key" RENAME TO "InvoiceGenerationExclusion_societyId_leaseId_periodStart_period"'
