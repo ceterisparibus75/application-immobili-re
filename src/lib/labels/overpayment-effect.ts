@@ -50,7 +50,7 @@ export const OVERPAYMENT_CONFIRMATION_RISKS: Record<OverpaymentConfirmableStatus
  */
 export const OVERPAYMENT_CONFIRMATION_EXPLANATIONS: Partial<Record<OverpaymentConfirmableStatus, string>> = {
   RESTE_REVENDIQUE:
-    "Le virement n'est pas entièrement affecté aux factures : son reste est déjà compté au crédit de ce locataire, seul bénéficiaire. Un autre locataire porte aussi une ancienne reprise sur ce reste. La suppression retire le crédit en double de ce locataire, dont le solde change comme indiqué ; l'autre locataire garde sa reprise et son solde ne change pas.",
+    "Le virement n'est pas entièrement affecté aux factures : son reste est déjà compté au crédit de ce locataire, seul bénéficiaire. Un autre locataire porte aussi une ancienne reprise sur ce reste. La suppression retire la reprise de ce locataire, avec l'effet sur son solde indiqué ci-dessous ; l'autre locataire garde sa reprise et son solde ne change pas.",
 };
 
 /** Risque affiché dans la confirmation d'un groupe de lignes du même motif. */

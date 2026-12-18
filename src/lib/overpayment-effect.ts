@@ -10,6 +10,7 @@ import {
   type ShareReconciliation,
 } from "@/lib/tenant-bank-share";
 import type { OverpaymentEffectStatus } from "@/lib/labels/overpayment-effect";
+import { echoReferences } from "@/lib/payment-echo";
 
 export type { OverpaymentEffectStatus } from "@/lib/labels/overpayment-effect";
 
@@ -233,13 +234,12 @@ function balanceCalculator(data: OverpaymentEffectData) {
     return { raw, removedFlows };
   };
 
-  /** Références des virements comptés : un paiement « virement » de même référence est écarté (écho). */
+  /** Références des virements comptés : un paiement « virement » de même référence est écarté (écho, `payment-echo.ts`). */
   const flowRefs = (tenantId: string, removedFlows: Set<string>) =>
-    new Set(
+    echoReferences(
       (data.components.get(tenantId)?.flows ?? [])
         .filter((txId) => !removedFlows.has(txId))
-        .map((txId) => data.txById.get(txId)?.reference?.trim())
-        .filter((r): r is string => Boolean(r)),
+        .map((txId) => data.txById.get(txId)?.reference),
     );
 
   return { balanceWithout, flowRefs };
@@ -319,9 +319,12 @@ export function evaluateOverpaymentLines(
     // part », relecture R20 cas R2) — supprimable après une confirmation propre.
     const lineKeepsRemainder = before.implicitTo.has(line.tenantId) && after.implicitTo.has(line.tenantId);
 
+    // Un paiement manuel ne réapparaît que si le virement de la ligne quitte les virements
+    // comptés du locataire ; or « reste revendiqué » exige qu'il le compte encore après la
+    // suppression : les deux ne peuvent pas se cumuler (relecture R21).
     if (lost) refuse("CREDIT_REEL");
     else if (otherChanged) refuse("AUTRE_LOCATAIRE");
-    else if (otherClaims && (!lineKeepsRemainder || Math.abs(echo) > EPS)) refuse("AUTRE_LOCATAIRE");
+    else if (otherClaims && !lineKeepsRemainder) refuse("AUTRE_LOCATAIRE");
     else if (otherClaims) refuse("RESTE_REVENDIQUE");
     else if (Math.abs(echo) > EPS) refuse("PAIEMENT_LIE");
     else {

@@ -482,6 +482,28 @@ describe("nettoyage des trop-perçus : confirmation spécifique", () => {
     expect([line.balanceBefore, line.balanceAfter]).toEqual([4635.15, 4645.15]);
   });
 
+  it("R21 (règle de la liste) : écho d'un virement négatif ou sans part — même solde dans la liste et le « Solde précédent »", async () => {
+    const d = empty();
+    // Virement de montant négatif (REF1) rapproché d'une facture de A, paiement manuel « Virement » REF1 de 48,06 €.
+    d.tx!.push({ id: "xn", amount: -50, reference: "REF1" });
+    paidInvoice(d, "tA", "xn", -50);
+    d.invoices!.push({ id: "i-e1", societyId: S, tenantId: "tA", totalTTC: 200, invoiceType: "APPEL_LOYER", status: "PARTIELLEMENT_PAYE" });
+    d.payments!.push({ id: "p-e1", invoiceId: "i-e1", amount: 48.06, method: "Virement", reference: "REF1" });
+    // Reprise créditrice rapprochée de B sur un virement qui ne lui donne aucune part (REF2), paiement manuel REF2.
+    d.tx!.push({ id: "x2", amount: 300, reference: "REF2" });
+    paidInvoice(d, "tC", "x2", 300);
+    d.adj!.push(ghost("tB", "x2", -100, { isReconciled: true, label: "Surplus désigné", source: "MANUAL" }));
+    d.invoices!.push({ id: "i-e2", societyId: S, tenantId: "tB", totalTTC: 200, invoiceType: "APPEL_LOYER", status: "PARTIELLEMENT_PAYE" });
+    d.payments!.push({ id: "p-e2", invoiceId: "i-e2", amount: 85.18, method: "Virement", reference: "REF2" });
+    installDb(d);
+    for (const t of ["tA", "tB"]) {
+      expect(await computeInvoicePreviousBalance(S, t)).toBe(await balance(t));
+    }
+    // Paiements de même référence écartés : A = −50 + 200 (part nulle du virement négatif) ; B = 200 − 100 (part nulle).
+    expect(await balance("tA")).toBe(150);
+    expect(await balance("tB")).toBe(100);
+  });
+
   it("« Crédit réel » et « Crédit désigné » restent refusés même avec une confirmation", async () => {
     const d = empty();
     d.tx!.push({ id: "x1", amount: 1000, reference: null });

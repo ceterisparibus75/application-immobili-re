@@ -29,6 +29,7 @@ import {
 } from "lucide-react";
 import { TenantContactsSection } from "./contacts-section";
 import { TenantAccount } from "./tenant-account";
+import { signedBalance } from "@/lib/money-cents";
 import { DeleteTenantButton } from "./delete-tenant-button";
 import { InviteTenantButton } from "./invite-tenant-button";
 import { SendMagicLinkButton } from "./send-magic-link-button";
@@ -128,12 +129,17 @@ export default async function LocataireDetailPage({
   // KPIs
   // Quittances écartées : un reçu ne facture rien et ne porte plus de paiement propre
   // (15/12/2026) — les compter doublait le facturé et, avant reprise, le payé.
-  const totalFacture = accountData?.invoices
-    .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE")
-    .reduce((s, i) => s + i.totalTTC, 0) ?? 0;
-  const totalPaye = accountData?.invoices
-    .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "QUITTANCE")
-    .reduce((s, i) => s + i.payments.reduce((ps, p) => ps + p.amount, 0), 0) ?? 0;
+  // Totaux en centimes (règle unique `signedBalance`) : chaque montant arrondi au centime.
+  const totalFacture = signedBalance(
+    (accountData?.invoices ?? [])
+      .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE")
+      .map((i) => i.totalTTC),
+  );
+  const totalPaye = signedBalance(
+    (accountData?.invoices ?? [])
+      .filter((i) => i.status !== "ANNULEE" && i.invoiceType !== "QUITTANCE")
+      .flatMap((i) => i.payments.map((p) => p.amount)),
+  );
   const unpaidCount = accountData?.invoices.filter(
     (i) => i.status !== "ANNULEE" && i.status !== "PAYE" && i.invoiceType !== "AVOIR" && i.invoiceType !== "QUITTANCE"
   ).length ?? 0;
@@ -388,6 +394,10 @@ export default async function LocataireDetailPage({
                 transactionDate: f.transactionDate.toISOString(),
               }))}
               manualPayments={accountData.manualPayments.map((p) => ({
+                ...p,
+                paidAt: p.paidAt.toISOString(),
+              }))}
+              echoPayments={accountData.echoPayments.map((p) => ({
                 ...p,
                 paidAt: p.paidAt.toISOString(),
               }))}
