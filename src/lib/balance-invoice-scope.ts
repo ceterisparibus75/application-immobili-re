@@ -2,9 +2,11 @@
  * Règle unique des pièces comptées dans le solde d'un locataire (décision du
  * 18/12/2026 « Le relevé suit la liste », relecture R24).
  *
- * Une pièce hors solde est ignorée ENTIÈREMENT, montant facturé comme
- * règlements : ses paiements manuels ne sont pas déduits et les virements
- * rapprochés de ses paiements ne sont pas comptés au crédit du locataire.
+ * Une pièce hors solde est ignorée ENTIÈREMENT : ni son montant, ni ses
+ * règlements, ni ses rapprochements. Ses paiements manuels ne sont pas déduits,
+ * les virements rapprochés de ses paiements ne sont pas comptés au crédit du
+ * locataire, et ces rapprochements n'entrent dans la part d'aucun locataire
+ * (décision du 18/12/2026 « Les ignorer », `tenant-bank-share.ts`).
  * Sont hors solde :
  *   - les factures annulées (ANNULEE) et en brouillon (BROUILLON) ;
  *   - les quittances (QUITTANCE) : un reçu ne facture rien, ses paiements
@@ -13,8 +15,8 @@
  *
  * Utilisée par le solde de la liste (`computeTenantBalanceContext`), le
  * « Solde précédent » des PDF (`computeInvoicePreviousBalance`), le relevé du
- * compte (`getTenantAccountStatement`, donc la fiche et le relevé PDF) et les
- * totaux de la fiche. Module pur, utilisable côté client.
+ * compte (`getTenantAccountStatement`, donc la fiche et le relevé PDF), les
+ * totaux de la fiche et la part des virements (`loadBankTransactionShareInputs`). Module pur, utilisable côté client.
  */
 
 import { isNeutralizedCreditNote } from "@/lib/credit-note-neutralized";

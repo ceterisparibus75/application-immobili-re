@@ -513,7 +513,12 @@ export async function getTenantAccountStatement(
   }
 
   // Règlements des pièces hors solde (décision « Le relevé suit la liste ») :
-  // signalés dans un encadré de la fiche, hors mouvements et totaux. Tous ceux
+  // signalés dans un encadré de la fiche, hors mouvements et totaux. Ils sont
+  // réellement hors solde : un paiement manuel d'une pièce hors solde n'est
+  // jamais déduit, et un rapprochement vers une telle pièce n'entre dans la part
+  // d'aucun locataire et ne libère aucun reste du virement (décision D2 « Les
+  // ignorer », `tenant-bank-share.ts`), même quand le virement est aussi
+  // rapproché d'une facture comptée. Tous ceux
   // d'une facture annulée ou en brouillon ; pour une quittance, seulement ceux
   // rapprochés d'un virement (les paiements auto-créés d'une quittance doublent
   // celui de la facture d'origine et restent ignorés sans mention).
