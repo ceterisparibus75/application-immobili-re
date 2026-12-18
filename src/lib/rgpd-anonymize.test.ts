@@ -14,7 +14,10 @@ vi.mock("@/lib/env", () => ({
 
 import {
   ANONYMIZED_LABEL,
-  wholeTermPattern,
+  ANONYMIZE_TRANSACTION_OPTIONS,
+  KEPT_FILE_LABEL,
+  buildTraceReplacer,
+  rewriteJsonStrings,
   ERASED_FILE_LABEL,
   NOMINATIVE_EVIDENCE_KEYS,
   anonymizeTenant,
@@ -170,14 +173,22 @@ describe("anonymizeTenant", () => {
     (prismaMock.rgpdStorageDeletion.createMany.mock.calls[0][0]!.data as Array<{ storagePath: string }>).map((r) => r.storagePath);
   const sqlCalls = () =>
     prismaMock.$executeRaw.mock.calls.map((call) => ({ sql: (call[0] as unknown as string[]).join("?"), values: call.slice(1) }));
-  // Cibles d'une réécriture du journal : couples « entité:identifiant » (tableaux parallèles).
-  const journalTargets = (call: { values: unknown[] }) => {
-    const arrays = call.values.filter((v): v is string[] => Array.isArray(v));
-    const entities = arrays.find((a) => a.includes("Tenant"))!;
-    const entityIds = arrays[arrays.indexOf(entities) + 1];
-    return entities.map((e, i) => `${e}:${entityIds[i]}`);
+  // Journal : entrées renvoyées par la lecture des entrées ciblées, cibles lues (couples
+  // « entité:identifiant ») et entrées réécrites (identifiant → JSON).
+  const auditRows = (rows: Array<{ id: string; details: unknown }>) => prismaMock.$queryRaw.mockResolvedValue(rows as never);
+  const journalTargets = () =>
+    prismaMock.$queryRaw.mock.calls.flatMap((call) => {
+      const [, entities, entityIds] = call.slice(1) as [string, string[], string[]];
+      return entities.map((e, i) => `${e}:${entityIds[i]}`);
+    });
+  const rewritten = () => {
+    const out = new Map<string, unknown>();
+    for (const c of sqlCalls().filter((c) => c.sql.includes('UPDATE "AuditLog" AS a'))) {
+      const [ids, texts] = c.values as [string[], string[]];
+      ids.forEach((id, i) => out.set(id, JSON.parse(texts[i])));
+    }
+    return out;
   };
-  const journalCalls = () => sqlCalls().filter((c) => c.sql.includes('"AuditLog"') && c.sql.includes("unnest("));
   // Preuves de révision du locataire (source 1) ; la recherche des preuves « du locataire » pour
   // l'effacement des destinataires renvoie la preuve proof-1.
   const revisionProofsOf = (rows: Array<{ entityId: string; attachmentStoragePath: string }>) =>
@@ -189,6 +200,7 @@ describe("anonymizeTenant", () => {
     prismaMock.rentRevision.findMany.mockResolvedValue([] as never); // le bail appartient au repreneur
     prismaMock.lease.findMany.mockResolvedValue([] as never);
     revisionProofsOf([{ entityId: "rev-cede", attachmentStoragePath: LETTER_1 }]);
+    auditRows([{ id: "log-rev", details: { letter: LETTER_1, autre: "sans rapport" } }]);
 
     await anonymizeTenant("soc-1", "t-1");
 
@@ -207,9 +219,8 @@ describe("anonymizeTenant", () => {
       data: { attachmentStoragePath: null },
     });
     // Le journal de la révision cédée est réécrit (elle concerne ce locataire).
-    const journal = journalCalls().filter((c) => c.values.includes(ERASED_FILE_LABEL));
-    expect(journal.length).toBeGreaterThan(0);
-    expect(journal.every((c) => journalTargets(c).includes("RentRevision:rev-cede"))).toBe(true);
+    expect(journalTargets()).toContain("RentRevision:rev-cede");
+    expect(rewritten().get("log-rev")).toEqual({ letter: ERASED_FILE_LABEL, autre: "sans rapport" });
   });
 
   it("C2 envois successifs : l'ancien et le nouveau courrier sont tous deux effacés et déliés", async () => {
@@ -280,69 +291,111 @@ describe("anonymizeTenant", () => {
       { id: "av-cede-pendant", leaseId: "lease-cede", effectiveDate: new Date("2020-01-01") },
       { id: "av-cede-apres", leaseId: "lease-cede", effectiveDate: new Date("2022-01-01") },
     ] as never);
+    // Objets du bail cédé : retenus pendant sa période de titulaire seulement.
+    prismaMock.depositMovement.findMany.mockResolvedValue([
+      { id: "dep-pendant", leaseId: "lease-cede", createdAt: new Date("2018-02-01") },
+      { id: "dep-apres", leaseId: "lease-cede", createdAt: new Date("2021-09-01") },
+    ] as never);
+    prismaMock.inspection.findMany.mockResolvedValue([
+      { id: "edl-sortie", leaseId: "lease-cede", performedAt: new Date("2021-06-30") },
+      { id: "edl-repreneur", leaseId: "lease-cede", performedAt: new Date("2024-01-01") },
+    ] as never);
+    prismaMock.chargeRegularization.findMany.mockResolvedValue([
+      { id: "reg-2021", leaseId: "lease-cede", periodStart: new Date("2021-01-01"), periodEnd: new Date("2021-12-31") },
+      { id: "reg-2023", leaseId: "lease-cede", periodStart: new Date("2023-01-01"), periodEnd: new Date("2023-12-31") },
+    ] as never);
+    prismaMock.leaseRentStep.findMany.mockResolvedValue([
+      { id: "palier-ouvert", leaseId: "lease-cede", startDate: new Date("2017-01-01"), endDate: null },
+      { id: "palier-repreneur", leaseId: "lease-cede", startDate: new Date("2022-01-01"), endDate: new Date("2023-01-01") },
+    ] as never);
+    prismaMock.chargeProvision.findMany.mockResolvedValue([
+      { id: "prov-pendant", leaseId: "lease-cede", startDate: new Date("2019-01-01"), endDate: new Date("2019-12-31") },
+      { id: "prov-repreneur", leaseId: "lease-cede", startDate: new Date("2022-01-01"), endDate: null },
+    ] as never);
 
     await anonymizeTenant("soc-1", "t-1");
 
     expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { societyId: "soc-1", tenantId: "t-1" } }));
     expect(prismaMock.payment.findMany).toHaveBeenCalledWith(expect.objectContaining({ where: { invoiceId: { in: ["inv-1", "quit-1"] } } }));
-    const calls = journalCalls();
-    expect(calls.length).toBeGreaterThan(0);
-    for (const call of calls) {
-      expect(call.sql).toContain('"societyId" = ?');
-      expect(call.values).toContain("soc-1");
-      const targets = journalTargets(call);
-      expect(targets).toEqual(
-        expect.arrayContaining([
-          "Tenant:t-1",
-          "TenantContact:tc-1",
-          "TenantMandataire:tm-1",
-          "Lease:lease-1",
-          "Lease:lease-cede",
-          "RentRevision:rev-1",
-          "EmailDeliveryProof:proof-1",
-          "Document:doc-1",
-          "Invoice:inv-1",
-          "Invoice:quit-1",
-          "Payment:pay-1",
-          "Guarantee:g-1",
-          "LeaseAmendment:av-1",
-          "LeaseAmendment:av-cede-pendant",
-        ])
-      );
-      // Avenant d'un bail cédé pris après son départ : objet du repreneur, non touché.
-      expect(targets).not.toContain("LeaseAmendment:av-cede-apres");
+    expect(prismaMock.$queryRaw.mock.calls.every((call) => call.slice(1)[0] === "soc-1")).toBe(true);
+    const targets = journalTargets();
+    expect(targets).toEqual(
+      expect.arrayContaining([
+        "Tenant:t-1",
+        "TenantContact:tc-1",
+        "TenantMandataire:tm-1",
+        "Lease:lease-1",
+        "Lease:lease-cede",
+        "RentRevision:rev-1",
+        "EmailDeliveryProof:proof-1",
+        "Document:doc-1",
+        "Invoice:inv-1",
+        "Invoice:quit-1",
+        "Payment:pay-1",
+        "Guarantee:g-1",
+        "LeaseAmendment:av-1",
+        "LeaseAmendment:av-cede-pendant",
+        "DepositMovement:dep-pendant",
+        "Inspection:edl-sortie",
+        "ChargeRegularization:reg-2021",
+        "LeaseRentStep:palier-ouvert",
+        "ChargeProvision:prov-pendant",
+      ])
+    );
+    // Objets d'un bail cédé postérieurs à son départ : ceux du repreneur, non touchés.
+    for (const other of ["LeaseAmendment:av-cede-apres", "DepositMovement:dep-apres", "Inspection:edl-repreneur", "ChargeRegularization:reg-2023", "LeaseRentStep:palier-repreneur", "ChargeProvision:prov-repreneur"]) {
+      expect(targets).not.toContain(other);
     }
-    const fileRewrites = calls.filter((c) => c.values.includes(ERASED_FILE_LABEL));
-    expect(fileRewrites.some((c) => c.values.includes(wholeTermPattern(LETTER_1)))).toBe(true);
   });
 
-  it("journal : noms de fichiers des documents supprimés et des preuves (lus avant nettoyage) et forme simplifiée du nom", async () => {
+  it("transaction d'anonymisation avec délais explicites (locataire volumineux)", async () => {
     mockTenant();
-    prismaMock.document.findMany.mockResolvedValue([
-      { id: "doc-1", storagePath: "documents/soc-1/1798_x_CNI_Alice_Martin.pdf", fileUrl: null, fileName: "CNI_Alice_Martin.pdf" },
-    ] as never);
-    prismaMock.emailDeliveryProof.findMany.mockImplementation((async (args: { where: Record<string, unknown> }) =>
-      args.where.entityType === "RentRevision"
-        ? []
-        : [
-            {
-              id: "proof-1",
-              leaseId: "lease-9",
-              attachmentFileName: "revision-loyer_2027-01-01_Lot_A1_Alice_Martin.pdf",
-              evidence: { pdfFileName: "revision-loyer_2027-01-01_Lot_A1_Alice_Martin.pdf", filename: "Relance_Alice_Martin.pdf", sender: "x" },
-            },
-          ]) as never);
+    await anonymizeTenant("soc-1", "t-1");
+    expect(prismaMock.$transaction).toHaveBeenCalledWith(expect.any(Function), ANONYMIZE_TRANSACTION_OPTIONS);
+    expect(ANONYMIZE_TRANSACTION_OPTIONS).toEqual({ maxWait: 10_000, timeout: 60_000 });
+  });
+
+  it("journal : fichiers supprimés « [fichier effacé] », pièces conservées « [pièce conservée] », formes du nom", async () => {
+    mockTenant();
+    prismaMock.document.findMany.mockImplementation((async (args: { where: Record<string, unknown> }) => {
+      if (args.where.OR) {
+        return [{ id: "doc-1", storagePath: "documents/soc-1/1798_x_CNI_Alice_Martin.pdf", fileUrl: null, fileName: "CNI_Alice_Martin.pdf" }];
+      }
+      if (args.where.storagePath) return [];
+      return [
+        { id: "doc-1", storagePath: "documents/soc-1/1798_x_CNI_Alice_Martin.pdf", fileName: "CNI_Alice_Martin.pdf" },
+        { id: "doc-bail", storagePath: "documents/soc-1/1700_b_Bail_Alice_Martin.pdf", fileName: "Bail_Alice_Martin.pdf" },
+      ];
+    }) as never);
+    prismaMock.emailDeliveryProof.findMany.mockImplementation((async (args: { where: Record<string, unknown> }) => {
+      if (args.where.entityType === "RentRevision") return [{ entityId: "rev-1", attachmentStoragePath: LETTER_1 }];
+      if (args.where.attachmentStoragePath) return [];
+      return [
+        {
+          id: "proof-1",
+          leaseId: "lease-9",
+          attachmentStoragePath: LETTER_1,
+          attachmentFileName: "revision-loyer_2027-01-01_Lot_A1_Alice_Martin.pdf",
+          evidence: { pdfFileName: "revision-loyer_2027-01-01_Lot_A1_Alice_Martin.pdf", sender: "x" },
+        },
+        { id: "proof-2", leaseId: "lease-9", attachmentStoragePath: null, attachmentFileName: "Facture_F2026-001.pdf", evidence: { pdfFileName: "Facture_F2026-001.pdf" } },
+      ];
+    }) as never);
+    auditRows([
+      { id: "log-doc", details: { fileName: "CNI_Alice_Martin.pdf" } },
+      { id: "log-rev", details: { pdfFileName: "revision-loyer_2027-01-01_Lot_A1_Alice_Martin.pdf", note: "Envoyé à Alice Martin\nAlice_Martin" } },
+      { id: "log-inv", details: { attachment: "Facture_F2026-001.pdf", bail: "Bail_Alice_Martin.pdf" } },
+      { id: "log-intact", details: { adresse: "12 rue Saint-Martin", nom: "Martinez" } },
+    ]);
 
     await anonymizeTenant("soc-1", "t-1");
 
-    const patterns = journalCalls().map((c) => ({ pattern: c.values[0], replacement: c.values[1], targets: journalTargets(c) }));
-    const replaced = (term: string) => patterns.find((p) => p.pattern === wholeTermPattern(term))?.replacement;
-    expect(replaced("CNI_Alice_Martin.pdf")).toBe(ERASED_FILE_LABEL);
-    expect(replaced("revision-loyer_2027-01-01_Lot_A1_Alice_Martin.pdf")).toBe(ERASED_FILE_LABEL);
-    expect(replaced("Relance_Alice_Martin.pdf")).toBe(ERASED_FILE_LABEL);
-    expect(replaced("Alice_Martin")).toBe(ANONYMIZED_LABEL);
-    expect(replaced("Alice Martin")).toBe(ANONYMIZED_LABEL);
-    expect(patterns[0].targets).toContain("Lease:lease-9");
+    const rows = rewritten();
+    expect(rows.get("log-doc")).toEqual({ fileName: ERASED_FILE_LABEL });
+    expect(rows.get("log-rev")).toEqual({ pdfFileName: ERASED_FILE_LABEL, note: `Envoyé à ${ANONYMIZED_LABEL}\n${ANONYMIZED_LABEL}` });
+    expect(rows.get("log-inv")).toEqual({ attachment: KEPT_FILE_LABEL, bail: KEPT_FILE_LABEL });
+    expect(rows.has("log-intact")).toBe(false);
+    expect(journalTargets()).toContain("Lease:lease-9");
   });
 
   it("C4 anonymisation du repreneur : le courrier adressé au cédant n'est ni effacé ni délié", async () => {
@@ -372,7 +425,7 @@ describe("anonymizeTenant", () => {
       where: { lease: { societyId: "soc-1" }, notificationFileUrl: { in: [LETTER_1] } },
       data: { notificationFileUrl: null },
     });
-    for (const call of journalCalls()) expect(journalTargets(call)).not.toContain("RentRevision:rev-cedant");
+    expect(journalTargets()).not.toContain("RentRevision:rev-cedant");
   });
 
   it("A252 — un échec du stockage laisse les fichiers dans la file et le signale (filesPending)", async () => {
@@ -546,6 +599,20 @@ describe("tenantTraceTerms", () => {
     expect(terms.some((t) => t.term === "Al")).toBe(false);
   });
 
+  it("deux libellés : fichier supprimé prioritaire sur la même pièce conservée", () => {
+    const terms = tenantTraceTerms({
+      isNaturalPerson: false,
+      names: [],
+      paths: ["documents/soc-1/x_CNI.pdf"],
+      fileNames: ["CNI.pdf"],
+      keptPaths: ["documents/soc-1/y_Facture.pdf"],
+      keptFileNames: ["CNI.pdf", "Facture.pdf"],
+    });
+    expect(terms).toContainEqual({ term: "CNI.pdf", replacement: ERASED_FILE_LABEL });
+    expect(terms).toContainEqual({ term: "Facture.pdf", replacement: KEPT_FILE_LABEL });
+    expect(terms).toContainEqual({ term: "documents/soc-1/y_Facture.pdf", replacement: KEPT_FILE_LABEL });
+  });
+
   it("personne morale : raison sociale conservée ; termes avec guillemet ou barre oblique inverse écartés", () => {
     const terms = tenantTraceTerms({ isNaturalPerson: false, names: ["SARL Dupont"], paths: ['leases/soc-1/revisions/a"b.pdf'] });
     expect(terms).toEqual([]);
@@ -559,15 +626,43 @@ describe("tenantTraceTerms", () => {
         { term: "Élodie Dupré-Léger", replacement: ANONYMIZED_LABEL },
         { term: "Elodie Dupre-Leger", replacement: ANONYMIZED_LABEL },
         { term: "Elodie_Dupre-Leger", replacement: ANONYMIZED_LABEL },
+        { term: "Élodie_Dupré-Léger", replacement: ANONYMIZED_LABEL },
       ])
     );
   });
 });
 
-describe("wholeTermPattern", () => {
-  it("terme entier : ni lettre, chiffre ou trait d'union avant ou après ; le tiret bas sépare", () => {
-    expect(wholeTermPattern("Martin")).toBe("(?<![[:alnum:]À-ÖØ-öø-ÿ-])Martin(?![[:alnum:]À-ÖØ-öø-ÿ-])");
-    expect(wholeTermPattern("a.b")).toContain("a\\.b");
+describe("buildTraceReplacer", () => {
+  const replace = buildTraceReplacer(
+    tenantTraceTerms({ isNaturalPerson: true, names: ["Élodie Dupré", "Martin", "Anne De", "Anne De la Tour"], paths: [] })
+  );
+
+  it("terme entier : « Saint-Martin », « Martinez », « Martin-Pêcheur » intacts ; tiret bas, ponctuation et début de ligne séparent", () => {
+    expect(replace("12 rue Saint-Martin, Martinez, Martin-Pêcheur")).toBe("12 rue Saint-Martin, Martinez, Martin-Pêcheur");
+    expect(replace("M. Martin.")).toBe(`M. ${ANONYMIZED_LABEL}.`);
+    expect(replace("Lot_A1_Martin.pdf")).toBe(`Lot_A1_${ANONYMIZED_LABEL}.pdf`);
+    expect(replace("ligne 1\nMartin\tMARTIN")).toBe(`ligne 1\n${ANONYMIZED_LABEL}\t${ANONYMIZED_LABEL}`);
+  });
+
+  it("accents : forme décomposée (Mac), sans accents, tirets bas avec ou sans accents", () => {
+    const nfd = "Élodie Dupré".normalize("NFD");
+    expect(replace(`Note de ${nfd}`)).toBe(`Note de ${ANONYMIZED_LABEL}`);
+    expect(replace("ELODIE DUPRE / Élodie_Dupré / Elodie_Dupre")).toBe(`${ANONYMIZED_LABEL} / ${ANONYMIZED_LABEL} / ${ANONYMIZED_LABEL}`);
+    expect(replace("texte sans nom")).toBe("texte sans nom");
+  });
+
+  it("le terme le plus long l'emporte ; limite : un nom court suivi d'un autre mot est remplacé seul", () => {
+    expect(replace("Anne De la Tour")).toBe(ANONYMIZED_LABEL);
+    expect(replace("Anne De Vries")).toBe(`${ANONYMIZED_LABEL} Vries`);
+  });
+
+  it("valeurs JSON décodées : chaînes réécrites, clés, nombres et booléens gardés", () => {
+    expect(rewriteJsonStrings({ Martin: "Martin", n: 3, ok: true, list: ["Martin", null] }, replace)).toEqual({
+      Martin: ANONYMIZED_LABEL,
+      n: 3,
+      ok: true,
+      list: [ANONYMIZED_LABEL, null],
+    });
   });
 });
 
