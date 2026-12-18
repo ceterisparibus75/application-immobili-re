@@ -3,6 +3,7 @@
 // action serveur (M9). Seule la route /api/cron/rent-revisions l'utilise.
 
 import { prisma } from "@/lib/prisma";
+import { filterRecipientsByPreference } from "@/lib/notification-preferences-server";
 import { createAuditLog } from "@/lib/audit";
 import { checkSubscriptionActive } from "@/lib/plan-limits";
 import {
@@ -184,11 +185,17 @@ async function createProposedRevision(lease: DetectionLease, proposal: RevisionP
   const buildingName = lease.lot?.building?.name ?? "—";
   const lotNumber = lease.lot?.number ?? "—";
   const message = `${buildingName} — Lot ${lotNumber} (${tenantLabel(lease.tenant)}) : révision prévue le ${formatDateFr(data.effectiveDate)}. Nouveau loyer proposé : ${data.newRentHT.toFixed(2)} € HT.`;
-  // Une seule écriture pour tous les gestionnaires de la société.
-  if (lease.society.userSocieties.length > 0) {
+  // Une seule écriture pour tous les gestionnaires de la société qui n'ont pas refusé
+  // ce type dans l'application (préférences, décision du 16/12/2026).
+  const recipients = await filterRecipientsByPreference(
+    lease.society.userSocieties.map((userSociety) => userSociety.userId),
+    "RENT_REVISION",
+    "inApp",
+  );
+  if (recipients.length > 0) {
     await prisma.notification.createMany({
-      data: lease.society.userSocieties.map((userSociety) => ({
-        userId: userSociety.userId,
+      data: recipients.map((userId) => ({
+        userId,
         societyId: lease.societyId,
         type: "RENT_REVISION" as const,
         title: "Révision de loyer à valider",

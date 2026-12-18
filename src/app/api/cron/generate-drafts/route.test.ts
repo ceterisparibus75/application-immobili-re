@@ -1,4 +1,4 @@
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, describe, expect, it, vi, type Mock } from "vitest";
 
 import { leaseHoldersForTests, prismaMock } from "@/test/mocks/prisma";
 
@@ -18,6 +18,21 @@ vi.mock("@/lib/email", () => ({
 
 import { GET } from "./route";
 
+
+/**
+ * Pièces déjà émises vues par la garde de chevauchement (relecture R13) : la tâche
+ * relit, sous verrou, les appels qui chevauchent chaque période candidate.
+ */
+function existingPieces(pieces: Array<{ periodStart: Date; periodEnd: Date }>): (args: { where?: Record<string, unknown> }) => Promise<unknown[]> {
+  return (async (args: { where?: Record<string, unknown> }) => {
+    const where = (args?.where ?? {}) as { periodStart?: { lte?: Date }; periodEnd?: { gte?: Date } };
+    const lte = where.periodStart?.lte;
+    const gte = where.periodEnd?.gte;
+    if (!lte || !gte) return [];
+    return pieces.filter((p) => p.periodStart <= lte && p.periodEnd >= gte);
+  });
+}
+
 describe("GET /api/cron/generate-drafts", () => {
   beforeEach(() => {
     vi.useFakeTimers();
@@ -26,7 +41,9 @@ describe("GET /api/cron/generate-drafts", () => {
     process.env.CRON_SECRET = "cron-secret";
     getNextInvoiceNumber.mockResolvedValue("AJHOLD-2026-0007");
     prismaMock.invoice.findFirst.mockResolvedValue(null);
-    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.invoice.findMany.mockImplementation(existingPieces([{ periodStart: new Date(2026, 3, 1), periodEnd: new Date(2026, 3, 30) }]) as never);
+    // Bail facturé jusqu'en avril (décision du 16/12/2026 : la tâche part de la dernière pièce).
+    (prismaMock.invoice.groupBy as unknown as Mock).mockResolvedValue([{ leaseId: "lease-1", _max: { periodEnd: new Date(2026, 3, 30) } }] as never);
     prismaMock.rentRevision.findFirst.mockResolvedValue(null);
     prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) =>
       fn(prismaMock)
@@ -208,6 +225,25 @@ describe("GET /api/cron/generate-drafts", () => {
     prismaMock.userSociety.findMany.mockResolvedValue([
       { user: { email: "gestionnaire@aj.fr", firstName: "Marie", lastName: "Martin" } },
     ] as never);
+    prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 } as never);
+    // A520 : le récapitulatif part des brouillons marqués « courriel à envoyer ».
+    prismaMock.invoice.findMany.mockImplementation((async (args: { where?: Record<string, unknown> }) =>
+      args?.where && "draftNotificationPendingAt" in args.where
+        ? [{
+            id: "invoice-1",
+            societyId: "society-1",
+            status: "BROUILLON",
+            invoiceNumber: null,
+            totalTTC: 1000,
+            dueDate: new Date("2026-05-01T00:00:00.000Z"),
+            draftNotificationPendingAt: new Date("2026-04-25T12:00:00.000Z"),
+            issueDate: new Date("2026-04-25T12:00:00.000Z"),
+            leaseId: "lease-1",
+            periodStart: new Date(2026, 4, 1),
+            tenant: { entityType: "PERSONNE_PHYSIQUE", companyName: null, firstName: "Jean", lastName: "Dupont" },
+            lease: { startDate: new Date(2024, 0, 1), entryDate: null, lot: { number: "Lot 2", building: { name: "41 Rue de Paris" } } },
+          }]
+        : existingPieces([{ periodStart: new Date(2026, 3, 1), periodEnd: new Date(2026, 3, 30) }])(args)) as never);
 
     const response = await GET(
       new Request("http://localhost/api/cron/generate-drafts", {
@@ -217,6 +253,12 @@ describe("GET /api/cron/generate-drafts", () => {
     const body = await response.json();
 
     expect(body).toMatchObject({ success: true, created: 1, notified: 1 });
+    // Réservation avant l'envoi : marque lue → NULL (revue R12).
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+      // Réservation : marque ET échec réel lus (relecture R24 ; colonne absente = NULL).
+      where: { id: "invoice-1", draftNotificationPendingAt: new Date("2026-04-25T12:00:00.000Z"), draftNotificationFailedAt: null },
+      data: { draftNotificationPendingAt: null },
+    });
     expect(sendDraftsReadyEmail).toHaveBeenCalledWith(
       expect.objectContaining({
         to: "gestionnaire@aj.fr",

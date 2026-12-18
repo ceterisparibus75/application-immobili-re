@@ -120,12 +120,24 @@ export default function DashboardPage() {
 
       <HelpSection id="digest-quotidien" title="Digest quotidien par email">
         <p>
-          Chaque matin, le <strong>digest quotidien</strong> (activable dans <strong>Paramètres</strong>) résume ce qui est à traiter sur vos sociétés : brouillons à valider, impayés échus, révisions, baux qui arrivent à échéance, documents à renouveler et emails non livrés. Rien à signaler, pas d'email.
+          Chaque matin, le <strong>digest quotidien</strong> (activable dans <strong>Paramètres</strong>) résume ce qui est à traiter sur vos sociétés : brouillons à valider, impayés échus, révisions, baux qui arrivent à échéance, documents à renouveler et emails non livrés. Rien à signaler, pas d'email. Il peut être remplacé par un résumé hebdomadaire, envoyé le lundi, dans les préférences de notification (décision du 16/12/2026).
         </p>
         <ul className="list-disc pl-5 space-y-2">
           <li><strong>Un seul digest par jour</strong> : même si l'envoi est relancé, vous ne recevez pas deux fois le digest du même jour. Si l'envoi échoue, il pourra être repris le jour même.</li>
           <li><strong>Baux qui arrivent à échéance</strong> : comptés d'après le terme de la période en cours, après reconduction tacite — la même échéance que les alertes des baux. Un meublé arrivé à son terme le 31/12/2025 et reconduit jusqu'au 31/12/2026 est signalé dans les 30 jours qui précèdent le 31/12/2026. Un bail dont la sortie du locataire est programmée avant ce terme n&apos;est pas compté : il se termine par la sortie.</li>
           <li><strong>Emails non livrés</strong> : rejets et échecs d'envoi survenus depuis le digest précédent (24 heures), d'après la date du rejet et non celle de l'envoi : un rejet arrivé aujourd'hui pour un email envoyé il y a deux jours est signalé. Le lien ouvre les preuves d'envoi filtrées sur ces mêmes statuts (rejetés ou en échec).</li>
+        </ul>
+      </HelpSection>
+
+      <HelpSection id="notifications" title="Notifications (cloche)">
+        <p>
+          La cloche de l&apos;en-tête et la page <strong>Notifications</strong> affichent la même liste, mise à jour en temps réel. Les plus récentes sont toujours en tête.
+        </p>
+        <ul className="list-disc pl-5 space-y-2">
+          <li><strong>Filtre « Urgent »</strong> : les 20 alertes urgentes non lues les plus récentes (rejets de prélèvement SEPA, factures impayées), même si elles sont plus anciennes que les notifications affichées par la cloche. Une alerte marquée lue quitte le filtre ; la cloche reste rouge tant qu&apos;une alerte urgente n&apos;est pas lue (décision du 16/12/2026).</li>
+          <li><strong>Marquer comme lu</strong> : une notification ne passe en « lue » qu&apos;une fois l&apos;enregistrement confirmé. En cas d&apos;échec, elle reste non lue et un message propose de réessayer.</li>
+          <li><strong>Préférences</strong> (roue dentée de la cloche, décision du 16/12/2026) : pour chaque type de notification, cochez ou décochez l&apos;application et l&apos;email ; par défaut tout est activé. Choisissez aussi le résumé par email : quotidien (même réglage que le digest des Paramètres), hebdomadaire (chaque lundi, une seule fois par semaine) ou aucun. « Préférences enregistrées à … » ne s&apos;affiche qu&apos;après relecture de l&apos;enregistrement.</li>
+          <li><strong>Alertes obligatoires</strong> : rejet de prélèvement SEPA, trop-perçu sur un paiement en ligne, échéance d&apos;un bail (date limite du congé), diagnostic arrivant à expiration, consentement bancaire à renouveler, webhook désactivé et messages de vos automatisations. Elles restent toujours envoyées.</li>
         </ul>
       </HelpSection>
 

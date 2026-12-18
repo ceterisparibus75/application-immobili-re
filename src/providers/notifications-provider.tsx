@@ -9,6 +9,15 @@
  * retour sur l'onglet. Une page qui a besoin de plus d'éléments que la cloche (20) le
  * demande par `requestLimit` : la liste est alors relue une fois avec la limite la plus
  * haute demandée, et la cloche n'en affiche que les premiers.
+ *
+ * Audit A498-A500 (16/12/2026) :
+ * - une lecture marquée refusée par le serveur (HTTP ≠ 2xx ou panne réseau) ne change ni la
+ *   liste ni les compteurs ; l'erreur est exposée (`actionError`, avec « Réessayer ») et, en cas
+ *   de succès, les compteurs sont ceux relus par le serveur après l'écriture ;
+ * - les alertes urgentes sont lues à part (`urgentNotifications`, `urgentUnreadCount`) : le filtre
+ *   « Urgent » de la cloche ne dépend plus de la position de l'alerte dans la liste ;
+ * - la fusion du flux se fait par identifiant, triée par date décroissante (puis identifiant),
+ *   avant d'appliquer la limite.
  */
 
 import {
@@ -22,6 +31,7 @@ import {
 } from "react";
 import { useSociety } from "@/providers/society-provider";
 import type { Notification } from "@/generated/prisma/client";
+import { compareNotificationsDesc, notificationUrgency } from "@/lib/notification-urgency";
 
 /** Nombre d'éléments lus par défaut (ceux de la cloche). */
 export const DEFAULT_NOTIFICATIONS_LIMIT = 20;
@@ -30,35 +40,60 @@ export const MAX_NOTIFICATIONS_LIMIT = 100;
 
 const FALLBACK_POLL_MS = 30_000;
 
+/** Échec d'une action (lecture marquée) : message affiché et nouvelle tentative. */
+export interface NotificationsActionError {
+  message: string;
+  retry: () => void;
+}
+
+export const MARK_READ_ERROR_MESSAGE =
+  "La notification n'a pas pu être marquée comme lue : elle reste non lue. Réessayez.";
+export const MARK_ALL_READ_ERROR_MESSAGE =
+  "Les notifications n'ont pas pu être marquées comme lues : elles restent non lues. Réessayez.";
+
 interface NotificationsContextValue {
   notifications: Notification[];
   unreadCount: number;
+  /** Alertes urgentes (lues à part par le serveur, puis complétées par le flux). */
+  urgentNotifications: Notification[];
+  /** Nombre d'alertes urgentes non lues côté serveur. */
+  urgentUnreadCount: number;
+  /** Dernier échec d'une action, `null` sinon. */
+  actionError: NotificationsActionError | null;
+  dismissActionError: () => void;
   /** Vrai dès que la liste a été lue avec au moins la limite demandée. */
   loaded: boolean;
   /** Limite avec laquelle la liste affichée a été lue. */
   loadedLimit: number;
   /** Demande une liste d'au moins `limit` éléments (relue une fois si nécessaire). */
   requestLimit: (limit: number) => void;
-  markRead: (id: string) => Promise<void>;
-  markAllRead: () => Promise<void>;
+  /** Vrai si le serveur a confirmé l'écriture ; sinon l'état est inchangé et `actionError` est renseigné. */
+  markRead: (id: string) => Promise<boolean>;
+  markAllRead: () => Promise<boolean>;
   refresh: () => Promise<void>;
 }
 
 const NotificationsContext = createContext<NotificationsContextValue | null>(null);
 
 /**
- * Ajoute en tête les notifications reçues par le flux qui ne sont pas déjà dans la liste,
- * dans l'ordre du plus récent au plus ancien, sans dépasser `limit`.
+ * Fusionne la liste connue et les notifications reçues : par identifiant (la version déjà
+ * connue est gardée, avec son état de lecture local), triée de la plus récente à la plus
+ * ancienne (date puis identifiant), PUIS limitée à `limit`. Audit A500 : les éléments reçus
+ * étaient placés en tête sans tri, et des notifications anciennes écartaient les récentes.
  */
 export function mergeStreamNotifications(
   previous: Notification[],
   incoming: Notification[],
   limit: number,
 ): Notification[] {
-  const known = new Set(previous.map((n) => n.id));
-  // Le flux envoie les nouvelles notifications de la plus ancienne à la plus récente.
-  const fresh = incoming.filter((n) => !known.has(n.id)).reverse();
-  return [...fresh, ...previous].slice(0, limit);
+  const byId = new Map<string, Notification>();
+  for (const n of incoming) byId.set(n.id, n);
+  for (const n of previous) byId.set(n.id, n);
+  return [...byId.values()].sort(compareNotificationsDesc).slice(0, limit);
+}
+
+interface MarkReadResponse {
+  meta?: { unreadCount?: number; urgentUnreadCount?: number };
 }
 
 export function NotificationsProvider({ children }: { children: React.ReactNode }) {
@@ -66,6 +101,10 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   const societyId = activeSociety?.id ?? null;
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [unreadCount, setUnreadCount] = useState(0);
+  const [urgentNotifications, setUrgentNotifications] = useState<Notification[]>([]);
+  const [urgentUnreadCount, setUrgentUnreadCount] = useState(0);
+  // Dernière action refusée (l'erreur affichée et « Réessayer » en sont dérivés).
+  const [failedAction, setFailedAction] = useState<{ kind: "one"; id: string } | { kind: "all" } | null>(null);
   const [loadedLimit, setLoadedLimit] = useState(0);
   // Limite demandée : lue par la lecture au moment où elle part (une page montée en même
   // temps que la cloche fixe la limite avant la première lecture, d'où une seule lecture).
@@ -79,9 +118,15 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     try {
       const res = await fetch(`/api/notifications?limit=${limit}`);
       if (!res.ok) return;
-      const json = (await res.json()) as { data: Notification[]; meta: { unreadCount: number } };
+      const json = (await res.json()) as {
+        data: Notification[];
+        urgent?: Notification[];
+        meta: { unreadCount: number; urgentUnreadCount?: number };
+      };
       setNotifications(json.data);
       setUnreadCount(json.meta.unreadCount);
+      setUrgentNotifications(json.urgent ?? json.data.filter((n) => !n.isRead && notificationUrgency(n.type) === "urgent"));
+      if (json.meta.urgentUnreadCount !== undefined) setUrgentUnreadCount(json.meta.urgentUnreadCount);
       setLoadedLimit(limit);
     } catch {
       /* silencieux : la cloche garde la liste précédente */
@@ -107,11 +152,21 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     const es = new EventSource("/api/notifications/stream");
     esRef.current = es;
     es.onmessage = (e) => {
-      const data = JSON.parse(e.data) as { type: string; unreadCount?: number; notifications?: Notification[] };
+      const data = JSON.parse(e.data) as {
+        type: string;
+        unreadCount?: number;
+        urgentUnreadCount?: number;
+        notifications?: Notification[];
+      };
       if (data.unreadCount !== undefined) setUnreadCount(data.unreadCount);
+      if (data.urgentUnreadCount !== undefined) setUrgentUnreadCount(data.urgentUnreadCount);
       if (data.notifications?.length) {
         const incoming = data.notifications;
         setNotifications((prev) => mergeStreamNotifications(prev, incoming, limitRef.current));
+        const urgent = incoming.filter((n) => notificationUrgency(n.type) === "urgent");
+        if (urgent.length) {
+          setUrgentNotifications((prev) => mergeStreamNotifications(prev, urgent, DEFAULT_NOTIFICATIONS_LIMIT));
+        }
       }
     };
     // Le serveur ferme volontairement le flux avant la limite Vercel ;
@@ -139,30 +194,86 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     };
   }, [societyId, fetchNotifications]);
 
-  const markAllRead = useCallback(async () => {
-    await fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "mark_all_read" }),
-    });
-    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
-    setUnreadCount(0);
+  /**
+   * Envoie la lecture au serveur et ne modifie l'état partagé que si elle est confirmée
+   * (HTTP 2xx) : un refus (503…) ou une panne réseau laisse liste et compteurs inchangés et
+   * renseigne `actionError` (A498). Les compteurs renvoyés par le serveur remplacent ensuite
+   * le calcul local (réconciliation).
+   */
+  const patchRead = useCallback(
+    async (body: { action: "mark_read"; ids: string[] } | { action: "mark_all_read" }) => {
+      try {
+        const res = await fetch("/api/notifications", {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        });
+        if (!res.ok) return null;
+        const json = (await res.json().catch(() => ({}))) as MarkReadResponse;
+        return json.meta ?? {};
+      } catch {
+        return null;
+      }
+    },
+    [],
+  );
+
+  const applyServerCounts = useCallback((meta: MarkReadResponse["meta"]) => {
+    if (meta?.unreadCount !== undefined) setUnreadCount(meta.unreadCount);
+    if (meta?.urgentUnreadCount !== undefined) setUrgentUnreadCount(meta.urgentUnreadCount);
   }, []);
 
-  const markRead = useCallback(async (id: string) => {
-    await fetch("/api/notifications", {
-      method: "PATCH",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ action: "mark_read", ids: [id] }),
-    });
-    setNotifications((prev) => prev.map((n) => (n.id === id ? { ...n, isRead: true } : n)));
-    setUnreadCount((c) => Math.max(0, c - 1));
-  }, []);
+  const markAllRead = useCallback(async (): Promise<boolean> => {
+    const meta = await patchRead({ action: "mark_all_read" });
+    if (!meta) {
+      setFailedAction({ kind: "all" });
+      return false;
+    }
+    setFailedAction(null);
+    setNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setUrgentNotifications((prev) => prev.map((n) => ({ ...n, isRead: true })));
+    setUnreadCount(0);
+    setUrgentUnreadCount(0);
+    applyServerCounts(meta);
+    return true;
+  }, [patchRead, applyServerCounts]);
+
+  const markRead = useCallback(async (id: string): Promise<boolean> => {
+    const meta = await patchRead({ action: "mark_read", ids: [id] });
+    if (!meta) {
+      setFailedAction({ kind: "one", id });
+      return false;
+    }
+    setFailedAction(null);
+    const update = (list: Notification[]) => list.map((n) => (n.id === id ? { ...n, isRead: true } : n));
+    setNotifications(update);
+    setUrgentNotifications(update);
+    // Les compteurs relus par le serveur après l'écriture font foi ; repli sur l'ancien
+    // calcul local si la réponse ne les contient pas.
+    if (meta.unreadCount === undefined) setUnreadCount((c) => Math.max(0, c - 1));
+    applyServerCounts(meta);
+    return true;
+  }, [patchRead, applyServerCounts]);
+
+  const dismissActionError = useCallback(() => setFailedAction(null), []);
+
+  const actionError = useMemo<NotificationsActionError | null>(() => {
+    if (!failedAction) return null;
+    if (failedAction.kind === "all") {
+      return { message: MARK_ALL_READ_ERROR_MESSAGE, retry: () => void markAllRead() };
+    }
+    const { id } = failedAction;
+    return { message: MARK_READ_ERROR_MESSAGE, retry: () => void markRead(id) };
+  }, [failedAction, markRead, markAllRead]);
 
   const value = useMemo<NotificationsContextValue>(
     () => ({
       notifications,
       unreadCount,
+      urgentNotifications,
+      urgentUnreadCount,
+      actionError,
+      dismissActionError,
       loaded: loadedLimit > 0,
       loadedLimit,
       requestLimit,
@@ -170,7 +281,19 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
       markAllRead,
       refresh: fetchNotifications,
     }),
-    [notifications, unreadCount, loadedLimit, requestLimit, markRead, markAllRead, fetchNotifications],
+    [
+      notifications,
+      unreadCount,
+      urgentNotifications,
+      urgentUnreadCount,
+      actionError,
+      dismissActionError,
+      loadedLimit,
+      requestLimit,
+      markRead,
+      markAllRead,
+      fetchNotifications,
+    ],
   );
 
   return <NotificationsContext.Provider value={value}>{children}</NotificationsContext.Provider>;

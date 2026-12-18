@@ -328,6 +328,8 @@ async function notifyStripeExcess(alert: StripeExcessAlert) {
           ? `Un paiement en ligne de ${alert.excess.toFixed(2)} € a été reçu pour la facture ${alert.invoiceNumber ?? ""}, ${alert.notPayableLabel} : le montant est inscrit au crédit du locataire, la facture est inchangée.`
           : `Le paiement en ligne de la facture ${alert.invoiceNumber ?? ""} dépasse le reste dû de ${alert.excess.toFixed(2)} € : l'excédent est inscrit au crédit du locataire.`,
         link: `/facturation/${alert.invoiceId}`,
+        // Alerte non désactivable (décision du 16/12/2026), distincte de « Prélèvement confirmé ».
+        preferenceKey: "PAYMENT_EXCESS",
       });
     }
   } catch (error) {

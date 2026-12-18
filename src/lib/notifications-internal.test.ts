@@ -50,7 +50,7 @@ describe("createInternalNotification", () => {
     prismaMock.notification.create.mockResolvedValue(expected as never);
 
     const result = await createInternalNotification(validInput);
-    expect(result.id).toBe("notif-2");
+    expect(result?.id).toBe("notif-2");
   });
 });
 

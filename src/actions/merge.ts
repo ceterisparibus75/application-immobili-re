@@ -365,6 +365,8 @@ export async function mergeTenants(
       await tx.ticket.updateMany(move);
       await tx.supplierInvoice.updateMany(move);
       await tx.signatureRequest.updateMany(move);
+      // Traces de brouillons automatiques supprimés (décision du 16/12/2026) : titulaire à jour.
+      await tx.rentCallDraftDeletion.updateMany(move);
       await tx.message.updateMany({ where: { linkedTenantId: sourceId }, data: { linkedTenantId: targetId } });
       await tx.candidate.updateMany({ where: { convertedTenantId: sourceId }, data: { convertedTenantId: targetId } });
 
