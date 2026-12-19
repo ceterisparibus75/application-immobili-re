@@ -465,3 +465,53 @@ describe("revisionCalendarToCsv", () => {
     expect(lines[3]).toContain("480,00");
   });
 });
+
+describe("computeIndexationGap — clauses particulières", () => {
+  it("sans clause : résultat inchangé (variation cumulée)", () => {
+    expect(computeIndexationGap(gapInput()).theoreticalRentHT).toBe(1060);
+  });
+
+  it("plafond contractuel appliqué à chaque révision", () => {
+    // 104/100 = +4 % → +3 % ; 106/104 = +1,92 % (sous le plafond).
+    const gap = computeIndexationGap(gapInput({ capPct: 3 }));
+    expect(gap.theoreticalRentHT).toBe(1049.81);
+    expect(gap.referenceLabel).toContain("plafond contractuel");
+  });
+
+  it("plancher contractuel appliqué à chaque révision", () => {
+    // +4 % puis +1,92 % → porté à +2 %.
+    const gap = computeIndexationGap(gapInput({ floorPct: 2 }));
+    expect(gap.theoreticalRentHT).toBe(1060.8);
+    expect(gap.referenceLabel).toContain("plancher contractuel");
+  });
+
+  it("hausse uniquement : la baisse d'une révision est neutralisée, pas la hausse suivante", () => {
+    const indices = [
+      { quarter: 1, year: 2023, value: 100 },
+      { quarter: 1, year: 2024, value: 98 },
+      { quarter: 1, year: 2025, value: 99 },
+    ];
+    expect(computeIndexationGap(gapInput({ indices })).theoreticalRentHT).toBe(990);
+    const gap = computeIndexationGap(gapInput({ indices, upOnly: true }));
+    expect(gap.theoreticalRentHT).toBe(1010.2);
+    expect(gap.referenceLabel).toContain("hausse uniquement");
+  });
+
+  it("habitation : plancher ignoré, l'IRL s'applique", () => {
+    const indices = [
+      { quarter: 1, year: 2023, value: 100 },
+      { quarter: 1, year: 2024, value: 98 },
+      { quarter: 1, year: 2025, value: 99 },
+    ];
+    const gap = computeIndexationGap(gapInput({ regime: "LOI_1989", indices, floorPct: 1, upOnly: true }));
+    expect(gap.theoreticalRentHT).toBe(990);
+  });
+
+  it("taux fixe : plafond contractuel composé sur les échéances", () => {
+    const gap = computeIndexationGap(
+      gapInput({ indexType: "POURCENTAGE_FIXE", fixedAnnualIndexationRate: 4, initialIndexQuarter: null, capPct: 2 }),
+    );
+    expect(gap.theoreticalRentHT).toBe(1040.4);
+    expect(gap.referenceLabel).toContain("plafond contractuel");
+  });
+});

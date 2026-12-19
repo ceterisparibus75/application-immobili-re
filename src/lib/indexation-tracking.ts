@@ -16,6 +16,7 @@
 
 import type { IndexationRegime } from "@/generated/prisma/client";
 import {
+  applyContractualIndexationClauses,
   computeRevisionProposal,
   fixedRateExponent,
   fixedRateFactor,
@@ -109,6 +110,10 @@ export interface IndexationGapInput {
   indices: IndexRow[];
   territory?: CapTerritory;
   tenantIsSme?: boolean;
+  /** Clauses particulières du bail (hausse uniquement, plancher, plafond par révision) */
+  upOnly?: boolean | null;
+  floorPct?: number | null;
+  capPct?: number | null;
   /** Proposition du service unique : ce qui est récupérable aujourd'hui */
   proposal: Pick<RevisionProposal, "isDue" | "newRentHT" | "blockReason" | "pendingRevision">;
   now: Date;
@@ -152,9 +157,84 @@ function emptyGap(reason: string, perYear: number): IndexationGap {
 
 const fmtIndex = (v: number) => v.toLocaleString("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
 
+type ClauseKind = "UP_ONLY" | "FLOOR" | "CAP";
+
+function clauseLabel(kind: ClauseKind): string {
+  return kind === "UP_ONLY" ? " · clause hausse uniquement" : kind === "FLOOR" ? " · plancher contractuel" : " · plafond contractuel";
+}
+
+/**
+ * Facteur théorique avec clauses particulières : chaque échéance échue est
+ * une révision distincte (variation de l'indice applicable depuis la
+ * précédente, plafonds légaux annuels, puis plancher / plafond / hausse
+ * uniquement, comme dans `computeRevisionProposal`).
+ */
+function clauseAwareIndexChain(
+  indexType: string,
+  q: number,
+  start: { value: number; year: number },
+  dueDates: Date[],
+  input: IndexationGapInput,
+  clauseOpts: { regime: IndexationRegime; upOnly: boolean; floorPct: number | null; capPct: number | null },
+): { factor: number; refYear: number; refValue: number; legalCapped: boolean; bounds: Set<ClauseKind> } | string {
+  const find = (y: number) => input.indices.find((i) => i.quarter === q && i.year === y) ?? null;
+  const capOpts = { territory: input.territory ?? "METROPOLE", tenantIsSme: Boolean(input.tenantIsSme) };
+  let factor = 1;
+  let prevYear = start.year;
+  let prevValue = start.value;
+  let legalCapped = false;
+  const bounds = new Set<ClauseKind>();
+
+  for (const due of dueDates) {
+    let y = resolveApplicableIndexYear(indexType, q, due, input.indices);
+    // Indice pas encore importé : dernier indice connu du même trimestre.
+    while (y > prevYear && !find(y)) y--;
+    if (y <= prevYear) continue;
+
+    let stepFactor = 1;
+    let ceiling: number | null = null;
+    let prev = prevValue;
+    for (let yy = prevYear + 1; yy <= y; yy++) {
+      const row = find(yy);
+      const cap = getLegalIndexCap(indexType, q, yy, capOpts);
+      if (!row) {
+        if (cap) return `Indice ${indexType} ${formatIndexQuarter(q, yy)} manquant (plafond légal)`;
+        continue;
+      }
+      let f = row.value / prev;
+      if (cap) {
+        const max = 1 + cap.maxAnnualVariationPct / 100;
+        ceiling = (ceiling ?? 1) * max;
+        if (f > max) {
+          f = max;
+          legalCapped = true;
+        }
+      } else if (ceiling !== null) {
+        ceiling *= f;
+      }
+      stepFactor *= f;
+      prev = row.value;
+    }
+
+    const clause = applyContractualIndexationClauses({ ...clauseOpts, factor: stepFactor, revisionCount: 1, legalCeiling: ceiling });
+    if (clause.bound) bounds.add(clause.bound.kind as ClauseKind);
+    factor *= clause.factor;
+    prevYear = y;
+    prevValue = (find(y) as IndexRow).value;
+  }
+  return { factor, refYear: prevYear, refValue: prevValue, legalCapped, bounds };
+}
+
 export function computeIndexationGap(input: IndexationGapInput): IndexationGap {
   const perYear = periodsPerYear(input.paymentFrequency);
   if (!input.indexType) return emptyGap("Bail sans indexation", perYear);
+  const clauseOpts = {
+    regime: input.regime,
+    upOnly: input.upOnly ?? false,
+    floorPct: input.floorPct ?? null,
+    capPct: input.capPct ?? null,
+  };
+  const hasClauses = Boolean(clauseOpts.upOnly) || clauseOpts.floorPct !== null || clauseOpts.capPct !== null;
 
   const today = toParisDay(input.now);
   // Point de départ : dernier avenant de loyer en vigueur, sinon loyer de base du bail.
@@ -186,11 +266,26 @@ export function computeIndexationGap(input: IndexationGapInput): IndexationGap {
     const n = dueDates.length;
     // Règle unique du taux fixe (A194), partagée avec le moteur de révision et le simulateur.
     const fixedMode = { revisionCount: n, frequencyMonths: input.schedule.frequencyMonths, mode: input.fixedRateMode };
-    theoretical = n === 0 ? round2(startRent) : round2(startRent * fixedRateFactor({ ratePct: rate, ...fixedMode }));
+    let fixedFactor = n === 0 ? 1 : fixedRateFactor({ ratePct: rate, ...fixedMode });
+    let fixedClause = "";
+    if (n > 0 && hasClauses) {
+      const clause = applyContractualIndexationClauses({
+        ...clauseOpts,
+        factor: fixedFactor,
+        revisionCount: n,
+        legalCeiling: null,
+      });
+      if (clause.bound) {
+        fixedFactor = clause.factor;
+        fixedClause = clauseLabel(clause.bound.kind);
+      }
+    }
+    theoretical = round2(startRent * fixedFactor);
     referenceLabel =
       input.fixedRateMode === "PAR_AN" && n > 0
         ? `+${rate} %/an × ${String(Math.round(fixedRateExponent(fixedMode) * 100) / 100).replace(".", ",")} an(s)`
-        : `+${rate} % × ${n} échéance${n > 1 ? "s" : ""}`;
+        : `+${rate} % × ${n} échéance${n > 1 ? "s" : ""}`
+    referenceLabel += fixedClause;
   } else {
     const initialQuarter = parseIndexQuarter(input.initialIndexQuarter);
     if (!initialQuarter) return emptyGap("Indice initial du bail non renseigné", perYear);
@@ -210,6 +305,16 @@ export function computeIndexationGap(input: IndexationGapInput): IndexationGap {
       start = { value: input.initialIndexValue, year: initialQuarter.year };
     }
 
+    if (hasClauses) {
+      // Clauses par révision : chaîne reconstituée échéance par échéance.
+      const chain = clauseAwareIndexChain(input.indexType, q, start, dueDates, input, clauseOpts);
+      if (typeof chain === "string") return emptyGap(chain, perYear);
+      theoretical = round2(startRent * chain.factor);
+      referenceLabel =
+        chain.refYear <= start.year
+          ? `${input.indexType} ${formatIndexQuarter(q, start.year)} (aucune variation échue)`
+          : `${input.indexType} ${formatIndexQuarter(q, chain.refYear)} (${fmtIndex(chain.refValue)}) / ${formatIndexQuarter(q, start.year)} (${fmtIndex(start.value)})${chain.legalCapped ? " · plafond légal" : ""}${chain.bounds.size > 0 ? [...chain.bounds].map(clauseLabel).join("") : ""}`;
+    } else {
     let refYear = lastDue ? resolveApplicableIndexYear(input.indexType, q, lastDue, input.indices) : start.year;
     // Indice pas encore importé : dernier indice connu du même trimestre.
     while (refYear > start.year && !find(refYear)) refYear--;
@@ -240,6 +345,7 @@ export function computeIndexationGap(input: IndexationGapInput): IndexationGap {
       theoretical = round2(startRent * factor);
       referenceLabel = `${input.indexType} ${formatIndexQuarter(q, refYear)} (${fmtIndex(ref.value)}) / ${formatIndexQuarter(q, start.year)} (${fmtIndex(start.value)})${cappedYears.length > 0 ? " · plafond légal" : ""}`;
     }
+  }
   }
 
   const gap = round2(theoretical - input.currentRentHT);

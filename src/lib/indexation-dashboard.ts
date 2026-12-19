@@ -229,6 +229,9 @@ export async function loadIndexationDashboard(
       indices,
       territory,
       tenantIsSme: lease.tenantIsSme,
+      upOnly: lease.indexationUpOnly,
+      floorPct: lease.indexationFloorPct,
+      capPct: lease.indexationCapPct,
       proposal,
       now,
     });
