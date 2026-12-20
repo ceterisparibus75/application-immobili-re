@@ -334,6 +334,16 @@ describe("POST /api/webhooks/stripe-connect — account.application.deauthorized
     process.env.STRIPE_CONNECT_WEBHOOK_SECRET = "whsec_test";
   });
 
+  it("confirme la déconnexion distante même si la société est déjà détachée", async () => {
+    prismaMock.society.findFirst.mockResolvedValue(null);
+    constructEvent.mockReturnValue({ type: "account.application.deauthorized", account: "acct_bailleur", data: { object: {} } });
+    expect((await POST(webhookRequest())).status).toBe(200);
+    expect(prismaMock.stripeFollowUp.updateMany).toHaveBeenCalledWith({
+      where:{disconnectId:"acct_bailleur",connected:false},data:{disconnectId:null}
+    });
+    expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
+  });
+
   it("revue A299 — oublie les sessions mémorisées des factures de la société", async () => {
     prismaMock.society.findFirst.mockResolvedValue({ id: "soc-1" } as never);
     constructEvent.mockReturnValue({ type: "account.application.deauthorized", account: "acct_bailleur", data: { object: {} } });

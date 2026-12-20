@@ -354,6 +354,12 @@ async function handleAccountUpdated(account: Stripe.Account, eventAccount: strin
 
 async function handleAccountDeauthorized(stripeAccountId: string | null | undefined) {
   if (!stripeAccountId) return;
+  // La notification signée confirme le retrait distant même si le traitement
+  // horaire a été interrompu entre la réponse Stripe et son écriture locale.
+  await prisma.stripeFollowUp.updateMany({
+    where: {disconnectId:stripeAccountId,connected:false},
+    data: {disconnectId:null},
+  });
   const society = await prisma.society.findFirst({
     where: { stripeConnectId: stripeAccountId },
     select: { id: true },

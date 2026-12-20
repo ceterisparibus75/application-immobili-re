@@ -48,5 +48,6 @@ it("un échec distant reste à réessayer",async()=>{
  prismaMock.stripeFollowUp.updateMany.mockResolvedValue({count:1});
  mocks.deauthorize.mockRejectedValueOnce(Error("offline"));
  expect(await applyStripe()).toBe(1);
+ expect(mocks.deauthorize).toHaveBeenCalledWith("acct_test","job");
  expect(prismaMock.stripeFollowUp.delete).not.toHaveBeenCalled();
 });

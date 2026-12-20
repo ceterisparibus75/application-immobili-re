@@ -84,6 +84,7 @@ export async function GET(req: NextRequest) {
         take: SYNC_BATCH_SIZE,
         select: {
           id: true,
+          updatedAt: true,
           societyId: true,
           stripeSubscriptionId: true,
           planId: true,
@@ -96,6 +97,11 @@ export async function GET(req: NextRequest) {
       });
 
       for (const sub of liveSubscriptions) {
+        // Un webhook peut résilier ou reprogrammer le même abonnement pendant l’appel Stripe.
+        const unchanged = {
+          id: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, updatedAt: sub.updatedAt,
+          status: sub.status, cancelAt: sub.cancelAt,
+        };
         try {
           const stripeSub = await stripe.subscriptions.retrieve(sub.stripeSubscriptionId!);
           const state = stripeSubscriptionState(stripeSub, sub.planId);
@@ -105,7 +111,7 @@ export async function GET(req: NextRequest) {
           // entre-temps, l'état de l'ancien abonnement n'est pas recopié.
           const write = () =>
             prisma.subscription.updateMany({
-              where: { id: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId },
+              where: unchanged,
               data: {
                 planId: state.planId,
                 status: state.status,
@@ -126,7 +132,7 @@ export async function GET(req: NextRequest) {
           if ((err as { code?: unknown })?.code === "resource_missing") {
             const result = await prisma.subscription
               .updateMany({
-                where: { id: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, status: { not: "CANCELED" } },
+                where: { ...unchanged, NOT: { status:"CANCELED" } },
                 data: { status: "CANCELED" },
               })
               .catch((error) => {
@@ -141,7 +147,7 @@ export async function GET(req: NextRequest) {
               // Même une résiliation déjà connue doit quitter la tête du lot.
               try {
                 await prisma.subscription.updateMany({
-                  where: { id: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, status: "CANCELED" },
+                  where: unchanged,
                   data: { updatedAt: now },
                 });
               } catch (error) {
@@ -162,7 +168,7 @@ export async function GET(req: NextRequest) {
           // Tentative datée même en échec : l'abonnement passe en fin de file et ne
           // bloque pas le lot des jours suivants.
           await prisma.subscription
-            .updateMany({ where: { id: sub.id }, data: { updatedAt: new Date() } })
+            .updateMany({ where: unchanged, data: { updatedAt: new Date() } })
             .catch(() => undefined);
         }
       }

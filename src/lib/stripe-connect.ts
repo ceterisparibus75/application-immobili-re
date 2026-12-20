@@ -61,13 +61,13 @@ export async function exchangeConnectOAuthCode(code: string): Promise<{
  * Le locataire ne pourra plus payer via ce compte tant qu'une nouvelle
  * connexion n'est pas établie.
  */
-export async function deauthorizeConnectAccount(stripeAccountId: string): Promise<void> {
+export async function deauthorizeConnectAccount(stripeAccountId: string, requestId: string): Promise<void> {
   const clientId = env.STRIPE_CONNECT_CLIENT_ID;
   if (!clientId) throw new Error("STRIPE_CONNECT_CLIENT_ID est requis");
   await getStripe().oauth.deauthorize({
     client_id: clientId,
     stripe_user_id: stripeAccountId,
-  });
+  }, { idempotencyKey: "mygestia-disconnect-" + requestId });
 }
 
 /**

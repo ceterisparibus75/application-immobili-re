@@ -89,7 +89,7 @@ describe("GET /api/cron/sync-subscriptions", () => {
     expect(body.stripeUpdated).toBe(1);
     expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1" },
+        where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1", status:"TRIALING", cancelAt:null },
         data: expect.objectContaining({ status: "ACTIVE" }),
       })
     );
@@ -149,7 +149,7 @@ describe("GET /api/cron/sync-subscriptions", () => {
     );
     // Écriture conditionnelle : l'abonnement courant n'a pas changé entre-temps.
     expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith({
-      where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1" },
+      where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1", status:"ACTIVE", cancelAt:null },
       data: expect.objectContaining({
         currentPeriodEnd: new Date("2027-01-01T00:00:00.000Z"),
         cancelAt: new Date("2027-01-01T00:00:00.000Z"),
@@ -180,7 +180,7 @@ describe("GET /api/cron/sync-subscriptions", () => {
     const body = await response.json();
     expect(body.stripeUpdated).toBe(1);
     expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1" },
+      where: { id: "sub-1", stripeSubscriptionId: "sub_stripe_1", status:"CANCELED", cancelAt:null },
       data: expect.objectContaining({ status: "ACTIVE" }),
     }));
     delete process.env.STRIPE_SECRET_KEY;
@@ -204,11 +204,11 @@ describe("GET /api/cron/sync-subscriptions", () => {
     const body = await response.json();
     expect(body.stripeFailed).toBe(1);
     expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith({
-      where: { id: "sub-1", stripeSubscriptionId: "sub_absent", status: { not: "CANCELED" } },
+      where: { id: "sub-1", stripeSubscriptionId: "sub_absent", status:"ACTIVE", cancelAt:null, NOT: { status: "CANCELED" } },
       data: { status: "CANCELED" },
     });
     expect(prismaMock.subscription.updateMany).toHaveBeenCalledWith({
-      where: { id: "sub-2" },
+      where: { id: "sub-2", stripeSubscriptionId:"sub_panne",status:"ACTIVE",cancelAt:null },
       data: { updatedAt: expect.any(Date) },
     });
     delete process.env.STRIPE_SECRET_KEY;
@@ -279,4 +279,31 @@ it("T06 — une résiliation déjà enregistrée quitte la tête du lot", async 
     where: { id: "s1", stripeSubscriptionId: "sub_absent", status: "CANCELED" },
     data: { updatedAt: expect.any(Date) },
   });
+});
+
+it("T19 préserve la résiliation reçue pendant la lecture du même abonnement", async () => {
+  process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
+  const updatedAt = new Date("2026-04-25T10:00:00Z");
+  const sub = { id:"s1", societyId:"s", stripeSubscriptionId:"sub_same", status:"ACTIVE",
+    planId:"PRO", updatedAt, cancelAt:null, trialEnd:null, currentPeriodEnd:null, stripePriceId:null };
+  prismaMock.subscription.findMany.mockResolvedValue([sub] as never);
+  const current = { ...sub };
+  getStripe.mockReturnValue({subscriptions:{retrieve:async () => {
+    current.status = "CANCELED";
+    current.updatedAt = new Date(+updatedAt+1000);
+    return {status:"active",trial_end:null};
+  }}});
+  prismaMock.subscription.updateMany.mockImplementation((({where, data}: {where:Partial<typeof sub>,data:Partial<typeof sub>})=>{
+    if (where.id !== sub.id || Object.entries(where).some(([k,v])=>current[k as keyof typeof sub] !== v)) return Promise.resolve({count:0});
+    Object.assign(current,data);
+    return Promise.resolve({count:1});
+  }) as never);
+  const res = await GET(new Request("http://localhost/api/cron/sync-subscriptions", {
+    headers:{Authorization:"Bearer cron-secret"}
+  }) as never);
+  expect(res.status).toBe(200);
+  expect(current.status).toBe("CANCELED");
+  expect(prismaMock.subscription.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
+    where:{id:"s1",stripeSubscriptionId:"sub_same",updatedAt,status:"ACTIVE",cancelAt:null}
+  }));
 });

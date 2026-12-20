@@ -73,7 +73,7 @@ export async function applyStripe(now = new Date()) {
         data:{retryAt:new Date(now.getTime()+15*60000)}});
       if (!claim.count) continue;
       if (job.disconnectId) {
-        await deauthorizeConnectAccount(job.disconnectId);
+        await deauthorizeConnectAccount(job.disconnectId, job.id);
         await prisma.stripeFollowUp.update({where,data:{disconnectId:null}});
       }
       if (!await alertStripeConnectChange({ societyId:job.societyId, event:job.connected?"connected":"disconnected", actorUserId:job.actor })) throw new Error();
