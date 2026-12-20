@@ -1,3 +1,4 @@
+import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { NextRequest, NextResponse } from "next/server";
 import { getFullSession } from "@/lib/auth-session";
 import { renderToBuffer } from "@react-pdf/renderer";
@@ -123,6 +124,7 @@ export async function POST(req: NextRequest) {
   const refusal = await previewAccessRefusal(session.user.id, societyId);
   if (refusal) return refusal;
 
+  if (unsafeInvoiceText(body.pdfData as InvoicePdfData)) return NextResponse.json({ error: { code: "BANK_TEXT", message: BANK_TEXT_ERROR } }, { status: 409 });
   const token = crypto.randomUUID();
   await storeEntry(token, {
     // Validé par le type de l'aperçu produit côté serveur (computeInvoicePreview).

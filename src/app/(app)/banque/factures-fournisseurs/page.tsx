@@ -36,7 +36,7 @@ interface PageProps {
 
 export default async function FacturesFournisseursPage({ searchParams }: PageProps) {
   const h = await headers();
-  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"), "GESTIONNAIRE");
   if (!societyId) redirect("/societes");
 
   const resolvedParams = await searchParams;
@@ -69,7 +69,9 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
   const [invoices, total, kpis, paymentDashboard, pendingInbound] = await Promise.all([
     prisma.supplierInvoice.findMany({
       where,
-      include: {
+      select: {
+        id: true, invoiceNumber: true, supplierName: true, createdAt: true, dueDate: true,
+        amountTTC: true, status: true, paymentStatus: true, reference: true, invoiceDate: true,
         building: { select: { name: true } },
       },
       orderBy: { createdAt: "desc" },

@@ -1,4 +1,5 @@
 "use client";
+import { formatLetterHtml } from "@/lib/letter-html";
 
 import { useState, useRef, useCallback } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -285,7 +286,7 @@ function LetterGeneratorTab() {
 
   const copyHtml = () => {
     if (!letter) return;
-    navigator.clipboard.writeText(letter.bodyHtml);
+    navigator.clipboard.writeText(formatLetterHtml(letter.bodyHtml));
     setCopied(true);
     setTimeout(() => setCopied(false), 2000);
   };
@@ -432,7 +433,7 @@ function LetterGeneratorTab() {
                 <p className="font-medium mb-3">{letter.subject}</p>
                 <div
                   className="prose prose-sm max-w-none text-sm"
-                  dangerouslySetInnerHTML={{ __html: letter.bodyHtml }}
+                  dangerouslySetInnerHTML={{ __html: formatLetterHtml(letter.bodyHtml) }}
                 />
               </div>
 

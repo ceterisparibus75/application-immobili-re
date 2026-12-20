@@ -24,18 +24,13 @@ async function hasAccessToStoragePath(userId: string, cleanPath: string): Promis
   // Whitelist explicite des préfixes connus. Tout préfixe inconnu est
   // refusé (closed by default) — empêche qu'un objet hors conventions
   // (`secret/...`) soit téléchargeable.
-  const SOCIETY_ID_FOLDERS = new Set([
-    "documents",
-    "logos",
-    "invoices",
-    "quittances",
-    "leases",
-    "diagnostics",
-    "portal",
-  ]);
+  const minimum = {
+    documents: "GESTIONNAIRE", invoices: "COMPTABLE", quittances: "COMPTABLE",
+    leases: "GESTIONNAIRE", diagnostics: "GESTIONNAIRE", portal: "GESTIONNAIRE", logos: "LECTURE",
+  } as const;
 
-  if (SOCIETY_ID_FOLDERS.has(rootFolder)) {
-    const member = await requireSocietyAccess(userId, secondSegment);
+  if (Object.hasOwn(minimum, rootFolder)) {
+    const member = await requireSocietyAccess(userId, secondSegment, minimum[rootFolder as keyof typeof minimum]);
     if (rootFolder === "documents" && !["ADMIN_SOCIETE", "SUPER_ADMIN"].includes(member.role)) {
       if (isBankDocument({ storagePath: cleanPath })) return false;
       const matches = await prisma.document.findMany({
@@ -52,7 +47,7 @@ async function hasAccessToStoragePath(userId: string, cleanPath: string): Promis
     if (secondSegment === userId) {
       return true;
     }
-    await requireSocietyAccess(userId, secondSegment);
+    await requireSocietyAccess(userId, secondSegment, "LECTURE");
     return true;
   }
 

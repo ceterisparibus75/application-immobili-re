@@ -4,6 +4,7 @@
   "installCommand": "npm install --legacy-peer-deps",
   "buildCommand": "npm run build",
   "crons": [
+    { "path": "/api/cron/security-monitor", "schedule": "*/5 * * * *" },
     {
       "path": "/api/cron/ai-retry",
       "schedule": "0 * * * *"

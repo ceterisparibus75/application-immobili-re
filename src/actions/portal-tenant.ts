@@ -10,9 +10,9 @@ import type { ActionResult } from "@/actions/society";
 
 const updateContactSchema = z
   .object({
-    phone: z.string().min(1).optional(),
-    mobile: z.string().min(1).optional(),
-    address: z.string().min(1).optional(),
+    phone: z.string().trim().min(1).max(40).regex(/^[^<>]+$/, "Les chevrons sont interdits").optional(),
+    mobile: z.string().trim().min(1).max(40).regex(/^[^<>]+$/, "Les chevrons sont interdits").optional(),
+    address: z.string().trim().min(1).max(500).regex(/^[^<>]+$/, "Les chevrons sont interdits").optional(),
   })
   .refine((d) => d.phone || d.mobile || d.address, {
     message: "Au moins un champ est requis",

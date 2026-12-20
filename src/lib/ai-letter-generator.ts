@@ -1,3 +1,4 @@
+import { formatLetterHtml } from "@/lib/letter-html";
 import Anthropic from "@anthropic-ai/sdk";
 import { env } from "@/lib/env";
 import { jsonrepair } from "jsonrepair";
@@ -119,7 +120,7 @@ export async function generateLetter(input: LetterGenerationInput): Promise<Gene
 
   return {
     subject: parsed.subject ?? "Courrier",
-    bodyHtml: parsed.bodyHtml ?? "<p>Le courrier n'a pas pu être généré.</p>",
+    bodyHtml: formatLetterHtml(parsed.bodyHtml) || "<p>Le courrier n'a pas pu être généré.</p>",
     legalReferences: Array.isArray(parsed.legalReferences) ? parsed.legalReferences : [],
     tone: (["amiable", "ferme", "formel", "urgent"].includes(parsed.tone ?? "") ? parsed.tone : "formel") as GeneratedLetter["tone"],
     summary: parsed.summary ?? "",

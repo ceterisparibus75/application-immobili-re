@@ -191,6 +191,7 @@ export async function POST(
 
     // ── Analyse IA ────────────────────────────────────────────────────────
     // Seule la saisie manuelle réauthentifiée peut proposer un compte de règlement.
+    // Ne jamais réécrire aiRawMetadata ici. Ce champ conserve la provenance et les confirmations.
     const result = { ...await analyzeSupplierInvoice(buffer, invoice.mimeType ?? "application/pdf"), supplierIban: null };
     const extractedFieldsCount = countExtractedFields(result);
 
@@ -201,8 +202,6 @@ export async function POST(
           aiConfidence: 0,
           aiAnalyzedAt: new Date(),
           aiStatus: "error",
-          // eslint-disable-next-line @typescript-eslint/no-explicit-any
-          aiRawMetadata: result as any,
         },
       });
 
@@ -246,8 +245,6 @@ export async function POST(
         aiConfidence: result.confidence,
         aiAnalyzedAt: new Date(),
         aiStatus: "done",
-        // eslint-disable-next-line @typescript-eslint/no-explicit-any
-        aiRawMetadata: result as any,
       },
     });
     if (persisted.count !== 1) {

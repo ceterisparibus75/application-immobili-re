@@ -1,4 +1,6 @@
 ﻿"use server";
+import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
+
 
 import {
   computeCreditNoteSurplus,
@@ -341,6 +343,8 @@ export async function sendInvoiceToTenant(
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
 
+    if (invoice.status === "BROUILLON" || !invoice.invoiceNumber) return { success: false, error: "Validez la facture avant envoi." };
+    if (unsafeInvoiceText(invoice)) return { success: false, error: BANK_TEXT_ERROR };
     const to = invoice.tenant.billingEmail || invoice.tenant.email;
     if (!to) return { success: false, error: "Le locataire n'a pas d'adresse email" };
 
@@ -548,10 +552,11 @@ export async function validateInvoice(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId, status: "BROUILLON" },
-      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
+      select: { note: true, lines: { select: { label: true } }, id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable ou déjà validée" };
 
+    if (unsafeInvoiceText(invoice)) return { success: false, error: BANK_TEXT_ERROR };
     // Garde-fous des avoirs : montant négatif ; surplus sur la facture d'origine confirmé explicitement.
     const controle = await controlerAvoirAvantValidation(societyId, invoice);
     if ("error" in controle) return { success: false, error: controle.error };
@@ -689,7 +694,7 @@ export async function validateBatchInvoices(
 
     const drafts = await prisma.invoice.findMany({
       where: { id: { in: invoiceIds }, societyId, status: "BROUILLON" },
-      select: { id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
+      select: { note: true, lines: { select: { label: true } }, id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
       // Numéros attribués dans l'ordre de création des brouillons (ordre stable et lisible).
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
@@ -700,6 +705,7 @@ export async function validateBatchInvoices(
     const aValider: typeof drafts = [];
     const appelsValides = new Set<string>();
     for (const draft of drafts) {
+      if (unsafeInvoiceText(draft)) { ecartes.push({ id: draft.id, motif: BANK_TEXT_ERROR }); continue; }
       const controle = await controlerAvoirAvantValidation(societyId, draft);
       const doublon = "error" in controle || controle.surplus ? null : await controlerDoublonAppelAvantValidation(societyId, draft, appelsValides);
       if ("error" in controle) ecartes.push({ id: draft.id, motif: controle.error });
@@ -1061,10 +1067,11 @@ export async function updateInvoiceNote(
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     }
 
-    await prisma.invoice.update({
-      where: { id: invoiceId, societyId },
+    const updated = await prisma.invoice.updateMany({
+      where: { id: invoiceId, societyId, status: "BROUILLON" },
       data: { note: parsed.data.note ?? null },
     });
+    if (updated.count !== 1) return { success: false, error: "Seule la note d’un brouillon peut être modifiée." };
 
     await createAuditLog({
       societyId,

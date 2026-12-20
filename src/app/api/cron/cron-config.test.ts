@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import config from "../../../../vercel.json";
 
 const expectedBusinessCrons = new Map([
+  ["/api/cron/security-monitor", "*/5 * * * *"],
   ["/api/cron/ai-retry", "0 * * * *"],
   ["/api/cron/bank-watch", "40 * * * *"],
   ["/api/cron/apply-pending-bank-changes", "20 * * * *"],

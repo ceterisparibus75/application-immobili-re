@@ -1,4 +1,5 @@
-﻿import { z } from "zod";
+﻿import { BANK_TEXT_ERROR, containsBankCoordinates } from "@/lib/bank-coordinates-detection";
+import { z } from "zod";
 
 export const createInvoiceSchema = z.object({
   leaseId: z.string().cuid().optional().nullable(),
@@ -17,7 +18,7 @@ export const createInvoiceSchema = z.object({
   lines: z
     .array(
       z.object({
-        label: z.string().min(1),
+        label: z.string().min(1).refine(text => !containsBankCoordinates(text), BANK_TEXT_ERROR),
         quantity: z.coerce.number().positive().default(1),
         unitPrice: z.coerce.number(),
         vatRate: z.coerce.number().min(0).max(100).default(20),
@@ -59,17 +60,17 @@ export const generateBatchInvoicesSchema = z.object({
 export const createCreditNoteSchema = z.object({
   originalInvoiceId: z.string().cuid(),
   dueDate: z.string().min(1, "La date d'échéance est requise"),
-  reason: z.string().optional().nullable(),
+  reason: z.string().refine(text => !containsBankCoordinates(text), BANK_TEXT_ERROR).optional().nullable(),
 });
 
 export const cancelInvoiceSchema = z.object({
   invoiceId: z.string().cuid(),
-  reason: z.string().optional().nullable(),
+  reason: z.string().refine(text => !containsBankCoordinates(text), BANK_TEXT_ERROR).optional().nullable(),
 });
 
 export const updateInvoiceNoteSchema = z.object({
   invoiceId: z.string().cuid(),
-  note: z.string().max(2000).optional().nullable(),
+  note: z.string().max(2000).refine(text => !containsBankCoordinates(text), BANK_TEXT_ERROR).optional().nullable(),
 });
 
 export const validateBatchSchema = z.object({
@@ -93,7 +94,7 @@ export const updateDraftInvoiceSchema = z.object({
   lines: z
     .array(
       z.object({
-        label: z.string().min(1, "La désignation est requise"),
+        label: z.string().min(1, "La désignation est requise").refine(text => !containsBankCoordinates(text), BANK_TEXT_ERROR),
         quantity: z.coerce.number().positive().default(1),
         unitPrice: z.coerce.number(),
         vatRate: z.coerce.number().min(0).max(100).default(20),

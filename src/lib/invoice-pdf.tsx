@@ -1,3 +1,4 @@
+import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import React from "react";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
@@ -126,6 +127,7 @@ function TenantAddress({ address }: { address: string }) {
 }
 
 export function InvoicePdf({ data }: { data: InvoicePdfData }) {
+  if (unsafeInvoiceText(data)) throw new Error(BANK_TEXT_ERROR);
   const soc = data.society;
   const paid = data.payments.reduce((sum, p) => sum + p.amount, 0);
   // Un avoir se SOUSTRAIT du solde du compte locataire, il ne s'y ajoute pas.

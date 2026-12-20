@@ -1,4 +1,5 @@
 "use client";
+import { previewHtml } from "@/lib/letter-html";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
@@ -883,16 +884,4 @@ export default function GenerateLetterPage() {
       </div>
     </div>
   );
-}
-
-/** Prévisualise le HTML en remplaçant les variables par les valeurs saisies ou des placeholders */
-function previewHtml(bodyHtml: string, values: Record<string, string>, isBuildingMode: boolean, tenantKeys: string[]): string {
-  return bodyHtml.replace(/\{\{(\w+)\}\}/g, (_, key) => {
-    if (isBuildingMode && tenantKeys.includes(key)) {
-      return `<span class="text-muted-foreground italic">[par locataire]</span>`;
-    }
-    const val = values[key];
-    if (val) return `<strong class="text-primary">${val}</strong>`;
-    return `<span class="text-muted-foreground italic">[${key}]</span>`;
-  });
 }

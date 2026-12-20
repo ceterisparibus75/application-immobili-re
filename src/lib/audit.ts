@@ -83,7 +83,14 @@ export async function createAuditLogsForUserSocieties(params: UserSocietyAuditLo
         })
       ).map((membership) => membership.societyId);
 
-    const uniqueSocietyIds = [...new Set(societyIds)].filter(Boolean);
+    // Les propriétaires peuvent administrer sans ligne UserSociety.
+    const owned = params.action === "LOGIN"
+      ? await prisma.society.findMany({
+          where: { OR: [{ ownerId: params.userId }, { proprietaire: { userId: params.userId } }] },
+          select: { id: true },
+        }).catch(() => [])
+      : [];
+    const uniqueSocietyIds = [...new Set([...societyIds, ...owned.map(row => row.id)])].filter(Boolean);
     if (uniqueSocietyIds.length === 0) return;
 
     await Promise.allSettled(

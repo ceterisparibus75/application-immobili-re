@@ -84,7 +84,6 @@ interface InvoiceData {
   emailSubject: string | null;
   receivedAt: string | null;
   fileName: string | null;
-  fileUrl: string | null;
   fileSize: number | null;
   supplierName: string | null;
   supplierSiret: string | null;
@@ -119,7 +118,6 @@ interface InvoiceData {
   paymentReference: string | null;
   bankAccountId: string | null;
   qontoTransferId: string | null;
-  sepaXmlUrl: string | null;
   rejectedAt: string | null;
   rejectionReason: string | null;
   validatedAt: string | null;

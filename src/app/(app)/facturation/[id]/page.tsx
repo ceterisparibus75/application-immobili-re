@@ -543,11 +543,11 @@ export default async function FactureDetailPage({
           )}
 
           {/* Note */}
-          <NoteEditor
+          {isDraft ? <NoteEditor
             invoiceId={invoice.id}
             societyId={societyId}
             initialNote={invoice.note ?? null}
-          />
+          /> : invoice.note ? <p className="whitespace-pre-wrap">{invoice.note}</p> : null}
 
           <EmailDeliveryProofsCard
             proofs={deliveryProofs.map((proof) => ({

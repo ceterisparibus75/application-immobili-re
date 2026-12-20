@@ -106,6 +106,17 @@ describe("storage routes", () => {
   });
 
   describe("GET /api/storage/view", () => {
+    it.each([
+      ["documents", "GESTIONNAIRE"], ["leases", "GESTIONNAIRE"], ["portal", "GESTIONNAIRE"],
+      ["diagnostics", "GESTIONNAIRE"], ["invoices", "COMPTABLE"], ["quittances", "COMPTABLE"], ["logos", "LECTURE"],
+    ])("contrôle le rôle avant le stockage pour %s", async (folder, role) => {
+      requireSocietyAccess.mockRejectedValueOnce(new Error("refus"));
+      const res = await viewFile(new NextRequest("http://localhost/api/storage/view?path=" + folder + "/society-1/test.pdf"));
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", role);
+      expect(res.status).toBe(403);
+      expect(downloadMock).not.toHaveBeenCalled();
+    });
+
     it("réserve les RIB identifiés aux administrateurs", async () => {
       requireSocietyAccess.mockResolvedValueOnce({ role: "GESTIONNAIRE" });
       const res = await viewFile(new NextRequest("http://localhost/api/storage/view?path=documents/society-1/RIB.pdf"));
@@ -163,7 +174,7 @@ describe("storage routes", () => {
       );
 
       expect(res.status).toBe(200);
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1");
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "LECTURE");
     });
 
     it("contrôle l'accès société pour les quittances générées", async () => {
@@ -172,7 +183,7 @@ describe("storage routes", () => {
       );
 
       expect(res.status).toBe(200);
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1");
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "COMPTABLE");
     });
 
     it("relaie le fichier via une URL signée si le download direct échoue (sans redirection)", async () => {

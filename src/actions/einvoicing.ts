@@ -1,4 +1,6 @@
 "use server";
+import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
+
 
 /**
  * Server Actions — Facturation Électronique
@@ -161,7 +163,8 @@ export async function submitInvoice(
       },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
-    if (!invoice.invoiceNumber) return { success: false, error: "Impossible de soumettre un brouillon non validé" };
+    if (unsafeInvoiceText(invoice)) return { success: false, error: BANK_TEXT_ERROR };
+    if (invoice.status === "BROUILLON" || !invoice.invoiceNumber) return { success: false, error: "Impossible de soumettre un brouillon non validé" };
 
     const soc = invoice.society;
     if (!soc?.siret) return { success: false, error: "SIRET de la société requis" };

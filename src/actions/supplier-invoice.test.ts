@@ -122,6 +122,13 @@ describe("uploadSupplierInvoice", () => {
 });
 
 describe("getSupplierInvoicesPaginated", () => {
+  it.each(["LECTURE", "COMPTABLE"] as const)("refuse les lectures détaillées au rôle %s", async role => {
+    mockAuthSession(role, SOCIETY_ID);
+    expect(await getSupplierInvoicesPaginated(SOCIETY_ID)).toEqual({ data: [], total: 0 });
+    expect(await getSupplierInvoiceById(SOCIETY_ID, INVOICE_ID)).toBeNull();
+    expect(prismaMock.supplierInvoice.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.supplierInvoice.findFirst).not.toHaveBeenCalled();
+  });
   it("retourne { data: [], total: 0 } si non authentifié", async () => {
     mockUnauthenticated();
     const result = await getSupplierInvoicesPaginated(SOCIETY_ID);

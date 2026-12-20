@@ -1,3 +1,5 @@
+import { formatLetterHtml } from "@/lib/letter-html";
+import { escapeHtml } from "./escape-html";
 /**
  * Bibliothèque de courriers types prédéfinis pour la gestion immobilière.
  * Chaque modèle utilise des variables {{NOM_VARIABLE}} remplacées à la génération.
@@ -397,11 +399,7 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
  * Remplace les variables {{CLE}} dans le HTML par les valeurs fournies.
  */
 export function interpolateTemplate(bodyHtml: string, values: Record<string, string>): string {
-  let result = bodyHtml;
-  for (const [key, value] of Object.entries(values)) {
-    result = result.replace(new RegExp(`\\{\\{${key}\\}\\}`, "g"), value);
-  }
-  // Remplacer les variables non renseignées par leur valeur par défaut connue
-  result = result.replace(/\{\{DESTINATION_BIEN\}\}/g, "logement");
-  return result;
+  return formatLetterHtml(bodyHtml).replace(/\{\{(\w+)\}\}/g, (original, key) =>
+    Object.hasOwn(values, key) ? escapeHtml(values[key]) : key === "DESTINATION_BIEN" ? "logement" : original
+  );
 }

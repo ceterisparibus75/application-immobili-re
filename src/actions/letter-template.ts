@@ -1,4 +1,6 @@
 "use server";
+import { formatLetterHtml } from "@/lib/letter-html";
+
 
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -420,7 +422,7 @@ export async function saveCustomTemplate(
         societyId,
         name: parsed.data.name,
         subject: parsed.data.subject,
-        bodyHtml: parsed.data.bodyHtml,
+        bodyHtml: formatLetterHtml(parsed.data.bodyHtml),
         variables: parsed.data.variables,
       },
     });

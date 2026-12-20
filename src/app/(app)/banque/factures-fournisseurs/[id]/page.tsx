@@ -18,7 +18,7 @@ interface PageProps {
 export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
   const { id } = await params;
   const h = await headers();
-  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
+  const societyId = await requirePageSocietyAccess(h.get("x-society-id"), "GESTIONNAIRE");
   if (!societyId) redirect("/societes");
 
   const [invoice, buildings, bankAccounts, categories, tenants, accountingAccounts] = await Promise.all([
@@ -55,7 +55,7 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
   // Vérifier si un IBAN est présent (sans l'exposer côté client)
   const bank = await prisma.supplierInvoice.findFirst({
     where: { id, societyId },
-    select: { supplierIbanEncrypted: true, pendingBankRequestId: true, pendingBankEffectiveAt: true, pendingBankAlertSentAt: true },
+    select: { storagePath: true, supplierIbanEncrypted: true, pendingBankRequestId: true, pendingBankEffectiveAt: true, pendingBankAlertSentAt: true },
   });
   const hasIban = !!bank?.supplierIbanEncrypted;
 
@@ -72,7 +72,6 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
     emailSubject: invoice.emailSubject,
     receivedAt: invoice.receivedAt?.toISOString() ?? null,
     fileName: invoice.fileName,
-    fileUrl: invoice.fileUrl,
     fileSize: invoice.fileSize,
     supplierName: invoice.supplierName,
     supplierSiret: invoice.supplierSiret,
@@ -107,7 +106,6 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
     paymentReference: invoice.paymentReference,
     bankAccountId: invoice.bankAccountId,
     qontoTransferId: invoice.qontoTransferId,
-    sepaXmlUrl: invoice.sepaXmlUrl,
     rejectedAt: invoice.rejectedAt?.toISOString() ?? null,
     rejectionReason: invoice.rejectionReason,
     validatedAt: invoice.validatedAt?.toISOString() ?? null,
@@ -141,10 +139,10 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
             </p>
           </div>
         </div>
-        {invoice.fileUrl && (
+        {bank?.storagePath && (
           <Button asChild variant="outline" size="sm" className="gap-1.5">
             <a
-            href={`/api/storage/view?path=${encodeURIComponent(invoice.fileUrl)}`}
+            href={`/api/storage/view?path=${encodeURIComponent(bank?.storagePath)}`}
             target="_blank"
             rel="noopener noreferrer"
           >
@@ -172,10 +170,10 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
       >
         {/* Visionneuse PDF (60%) — hauteur 100% de la grille */}
         <div className="lg:col-span-3 h-full">
-          {invoice.fileUrl ? (
+          {bank?.storagePath ? (
             <div className="rounded-xl border border-border/60 overflow-hidden bg-muted/30 h-full">
               <iframe
-                src={`/api/storage/view?path=${encodeURIComponent(invoice.fileUrl)}`}
+                src={`/api/storage/view?path=${encodeURIComponent(bank?.storagePath)}`}
                 className="w-full h-full"
                 title="Aperçu de la facture"
               />

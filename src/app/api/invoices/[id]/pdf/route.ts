@@ -1,3 +1,4 @@
+import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { NextRequest, NextResponse } from "next/server";
 import { loadReceiptPayments } from "@/lib/receipt-payments";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -55,6 +56,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (!invoice.invoiceNumber && !isPreview)
       return NextResponse.json({ error: { code: "DRAFT", message: "Impossible de générer un PDF pour un brouillon non validé" } }, { status: 400 });
 
+    if (unsafeInvoiceText(invoice)) return NextResponse.json({ error: { code: "BANK_TEXT", message: BANK_TEXT_ERROR } }, { status: 409 });
     const soc = invoice.society;
 
     // 5. Coordonnées bancaires — substitution éventuelle par celles de

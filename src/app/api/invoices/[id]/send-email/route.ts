@@ -1,3 +1,4 @@
+import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { NextRequest, NextResponse } from "next/server";
 import { loadReceiptPayments, receiptPaidAt } from "@/lib/receipt-payments";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -74,6 +75,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     if (!to)
       return NextResponse.json({ error: { code: "NO_EMAIL", message: "Le locataire n'a pas d'adresse email" } }, { status: 400 });
 
+    if (unsafeInvoiceText(invoice)) return NextResponse.json({ error: { code: "BANK_TEXT", message: BANK_TEXT_ERROR } }, { status: 409 });
     const soc = invoice.society;
 
     // Coordonnées bancaires (substitution usufruitier si démembrement)

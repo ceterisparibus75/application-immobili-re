@@ -181,11 +181,8 @@ export async function getSupplierInvoicesPaginated(
     search?: string;
     sortOrder?: "asc" | "desc";
   } = {}
-): Promise<{
-  data: Awaited<ReturnType<typeof prisma.supplierInvoice.findMany>>;
-  total: number;
-}> {
-  if (!(await getOptionalSocietyActionContext(societyId))) return { data: [], total: 0 };
+) {
+  if (!(await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE"))) return { data: [], total: 0 };
 
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 20;
@@ -208,7 +205,9 @@ export async function getSupplierInvoicesPaginated(
   const [data, total] = await Promise.all([
     prisma.supplierInvoice.findMany({
       where,
-      include: {
+      select: {
+        id: true, invoiceNumber: true, supplierName: true, createdAt: true, dueDate: true,
+        amountTTC: true, status: true, paymentStatus: true, reference: true, invoiceDate: true,
         building: { select: { name: true } },
         lease: { select: { lot: { select: { number: true } } } },
       },
@@ -227,7 +226,7 @@ export async function getSupplierPaymentDashboard(
   referenceDate: Date = new Date(),
   options: { bankAccountIds?: string[] } = {}
 ): Promise<SupplierPaymentDashboard> {
-  if (!(await getOptionalSocietyActionContext(societyId))) return EMPTY_SUPPLIER_PAYMENT_DASHBOARD;
+  if (!(await getOptionalSocietyActionContext(societyId, "COMPTABLE"))) return EMPTY_SUPPLIER_PAYMENT_DASHBOARD;
 
   const startOfDay = new Date(referenceDate);
   startOfDay.setHours(0, 0, 0, 0);
@@ -298,7 +297,7 @@ export async function getSupplierInvoiceById(
   societyId: string,
   invoiceId: string
 ) {
-  if (!(await getOptionalSocietyActionContext(societyId))) return null;
+  if (!(await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE"))) return null;
 
   return prisma.supplierInvoice.findFirst({
     where: { id: invoiceId, societyId },
@@ -314,8 +313,6 @@ export async function getSupplierInvoiceById(
       emailSubject: true,
       receivedAt: true,
       fileName: true,
-      fileUrl: true,
-      storagePath: true,
       fileSize: true,
       mimeType: true,
       supplierName: true,
@@ -336,7 +333,6 @@ export async function getSupplierInvoiceById(
       periodEnd: true,
       aiAnalyzedAt: true,
       aiConfidence: true,
-      aiRawMetadata: true,
       aiStatus: true,
       buildingId: true,
       leaseId: true,
@@ -351,8 +347,6 @@ export async function getSupplierInvoiceById(
       paymentExecutedAt: true,
       paymentReference: true,
       bankAccountId: true,
-      sepaXmlUrl: true,
-      sepaXmlStoragePath: true,
       qontoTransferId: true,
       bankJournalEntryId: true,
       rejectedAt: true,

@@ -201,3 +201,10 @@ describe("updatePortalTenantContact — accès portail révoqué", () => {
     expect(prismaMock.tenant.update).not.toHaveBeenCalled();
   });
 });
+
+it("refuse les chevrons et les coordonnées de contact démesurées", async () => {
+  requirePortalAuth.mockResolvedValue({ user: { id: "fixture" } });
+  for (const data of [{ phone: "<b>Essai</b>" }, { address: "x".repeat(501) }, { mobile: "x".repeat(41) }]) {
+    expect((await updatePortalTenantContact(data)).success).toBe(false);
+  }
+});

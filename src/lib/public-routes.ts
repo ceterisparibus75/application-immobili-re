@@ -35,6 +35,7 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
     pathname === "/sw.js" ||
     // Tunnel Sentry (tunnelRoute de next.config.ts) : les erreurs des pages publiques
     // (connexion comprise) étaient redirigées vers /login et perdues.
+    pathname === "/api/security-health" ||
     pathname === "/api/bank-job-health" ||
     pathname === "/monitoring" ||
     pathname === "/offline.html" ||
