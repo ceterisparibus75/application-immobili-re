@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { loadReceiptPayments, receiptPaidAt } from "@/lib/receipt-payments";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
-import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
+import { resolveInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { prisma } from "@/lib/prisma";
 import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
@@ -129,9 +129,10 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         ? invoice.tenant.companyAddress
         : invoice.tenant.personalAddress;
 
-    const previousBalance = await computeInvoicePreviousBalance(
-      context.societyId, invoice.tenantId, { excludeInvoiceId: invoice.id },
-    );
+    // Premier envoi : solde du compte locataire du jour, figé ensuite sur la
+    // facture. Renvoi : on reprend le solde figé pour envoyer le même document.
+    const previousBalance = await resolveInvoicePreviousBalance(context.societyId, invoice);
+    const snapshotPreviousBalance = !invoice.sentAt && invoice.previousBalanceSnapshot === null;
 
     // Quittance : règlements lus sur l'appel de loyer constaté, jamais sur un paiement
     // propre (décision du 15/12/2026, src/lib/receipt-payments.ts).
@@ -341,6 +342,9 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       data: {
         ...(uploadedStoragePath ? { fileUrl: uploadedStoragePath } : {}),
         sentAt: wasAlreadySent ? invoice.sentAt : sentAt,
+        ...(snapshotPreviousBalance
+          ? { previousBalanceSnapshot: previousBalance, previousBalanceSnapshotAt: sentAt }
+          : {}),
         sentBy: wasAlreadySent ? (invoice.sentBy ?? to) : to,
         ...(emailResult.emailId ? { resendEmailId: emailResult.emailId } : {}),
         emailDeliveryStatus: null,

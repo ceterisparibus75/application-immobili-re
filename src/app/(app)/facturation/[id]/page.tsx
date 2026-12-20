@@ -1,6 +1,6 @@
 ﻿export const maxDuration = 30;
 
-import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
+import { resolveInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { computeAccountSituation } from "@/lib/invoice-pdf-format";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { loadReceiptPayments } from "@/lib/receipt-payments";
@@ -122,7 +122,8 @@ export default async function FactureDetailPage({
     invoice.lease?.lot.id
       ? resolveActiveOwnership(societyId, invoice.lease.lot.id, invoice.issueDate)
       : null,
-    isReceipt ? 0 : computeInvoicePreviousBalance(societyId, invoice.tenantId, { excludeInvoiceId: invoice.id }),
+    // Solde figé au premier envoi, sinon solde du compte locataire du jour.
+    isReceipt ? 0 : resolveInvoicePreviousBalance(societyId, invoice),
     // Appel de loyer payé sans quittance pour la période → bouton de rattrapage.
     invoice.invoiceType === "APPEL_LOYER" && isPaid
       ? prisma.invoice.findFirst({

@@ -13,7 +13,7 @@
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
-import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
+import { resolveInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { prisma } from "@/lib/prisma";
 import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
@@ -139,10 +139,8 @@ export async function GET(
       }
     }
 
-    // 7. Solde précédent (factures impayées + reprises de solde hors facture)
-    const previousBalance = await computeInvoicePreviousBalance(
-      context.societyId, invoice.tenantId, { excludeInvoiceId: invoice.id },
-    );
+    // 7. Solde précédent : figé au premier envoi, sinon solde du compte locataire du jour.
+    const previousBalance = await resolveInvoicePreviousBalance(context.societyId, invoice);
 
     // 8. Construction des données PDF
     const lot = invoice.lease?.lot;

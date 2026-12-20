@@ -7,7 +7,7 @@ import { renderToBuffer } from "@react-pdf/renderer";
 import { InvoicePdf } from "@/lib/invoice-pdf";
 import { tenantSiren } from "@/lib/einvoicing-data";
 import { createClient } from "@supabase/supabase-js";
-import { computeInvoicePreviousBalance } from "@/lib/tenant-balances";
+import { resolveInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { createAuditLog } from "@/lib/audit";
 import * as nodePath from "path";
 import { env } from "@/lib/env";
@@ -111,11 +111,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     // Utilise la même logique que /locataires/[id] pour rester cohérent
     // (inclut avoirs, ajustements non réconciliés, surplus bancaires non
     // affectés — donc un locataire ayant trop versé apparaîtra en négatif).
-    const previousBalance = await computeInvoicePreviousBalance(
-      context.societyId,
-      invoice.tenantId,
-      { excludeInvoiceId: invoice.id },
-    );
+    // Une facture déjà envoyée reprend le solde figé à son premier envoi.
+    const previousBalance = await resolveInvoicePreviousBalance(context.societyId, invoice);
 
     // Quittance : règlements lus sur l'appel de loyer constaté, jamais sur un paiement
     // propre (décision du 15/12/2026, src/lib/receipt-payments.ts).

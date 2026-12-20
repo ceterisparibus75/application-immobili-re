@@ -408,3 +408,16 @@ export async function computeInvoicePreviousBalance(
   }
   return signedBalance(amounts);
 }
+
+/**
+ * Solde précédent à imprimer sur une facture : le solde figé au premier
+ * envoi s'il existe, sinon le solde du compte locataire à l'instant présent
+ * (brouillons, factures validées non envoyées, envois antérieurs au figeage).
+ */
+export async function resolveInvoicePreviousBalance(
+  societyId: string,
+  invoice: { id: string; tenantId: string; previousBalanceSnapshot: number | null },
+): Promise<number> {
+  if (invoice.previousBalanceSnapshot !== null) return invoice.previousBalanceSnapshot;
+  return computeInvoicePreviousBalance(societyId, invoice.tenantId, { excludeInvoiceId: invoice.id });
+}

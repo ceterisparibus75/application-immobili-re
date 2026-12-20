@@ -2347,6 +2347,11 @@ model Invoice {
   totalVAT Float
   totalTTC Float
 
+  // Solde du compte locataire (hors cette facture) figé au premier envoi :
+  // les renvois et réimpressions reprennent ce solde au lieu du solde du jour.
+  previousBalanceSnapshot   Float?
+  previousBalanceSnapshotAt DateTime?
+
   fileUrl             String? // PDF généré
   sentAt              DateTime?
   sentBy              String? // email destinataire
