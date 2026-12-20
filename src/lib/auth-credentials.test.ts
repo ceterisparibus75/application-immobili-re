@@ -174,7 +174,10 @@ describe("authorizeCredentials — verrouillage compte", () => {
     compareSyncMock.mockReturnValue(false);
     prismaMock.user.update.mockResolvedValue({} as never);
 
+    const alert = vi.spyOn(console, "error").mockImplementation(() => {});
     await authorizeCredentials({ email: "alice@example.com", password: "wrong" });
+    expect(alert).toHaveBeenCalledWith("[SECURITY] ACCOUNT_LOCKED");
+    alert.mockRestore();
 
     expect(auditMock).toHaveBeenCalledWith(
       expect.objectContaining({

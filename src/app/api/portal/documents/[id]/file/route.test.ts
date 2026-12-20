@@ -62,6 +62,10 @@ describe("GET /api/portal/documents/[id]/file (A221)", () => {
     const response = await call("doc-1");
 
     expect(response.status).toBe(200);
+    expect(prismaMock.auditLog.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      societyId: "soc-1", entityId: "doc-1",
+      details: { event: "PORTAL_VIEW", tenantId: "tenant-1", result: "served" },
+    }) });
     expect(storage.download).toHaveBeenCalledWith("documents/soc-1/tenants/tenant-1/1_bail.pdf");
     expect(fetchSpy).not.toHaveBeenCalled();
     expect(response.headers.get("Cache-Control")).toBe("private, no-store");

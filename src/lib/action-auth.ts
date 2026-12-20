@@ -20,9 +20,10 @@ export type AuthenticatedActionContext = {
  * Session complète uniquement : une session « à moitié ouverte » (mot de passe vérifié,
  * second facteur en attente) est traitée comme non authentifiée.
  */
-export async function requireAuthenticatedActionContext(): Promise<AuthenticatedActionContext> {
+export async function requireAuthenticatedActionContext(allowEnrollment = false): Promise<AuthenticatedActionContext> {
   const session = await auth();
-  if (!session?.user?.id || isHalfLoggedSession(session)) {
+  const enrolling = allowEnrollment && (session as { enrollmentRequired?: boolean } | null)?.enrollmentRequired === true && !session?.twoFactorNonce;
+  if (!session?.user?.id || (isHalfLoggedSession(session) && !enrolling)) {
     throw new UnauthenticatedActionError();
   }
 

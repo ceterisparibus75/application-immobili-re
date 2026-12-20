@@ -263,7 +263,7 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                     </div>
                     <div>
                       <Label htmlFor="dr-password">Mot de passe</Label>
-                      <Input id="dr-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="Optionnel" />
+                      <Input id="dr-password" type="password" value={password} onChange={(e) => setPassword(e.target.value)} placeholder="12 caractères min. pour activer" />
                     </div>
                     <div>
                       <Label>Mode d'accès</Label>

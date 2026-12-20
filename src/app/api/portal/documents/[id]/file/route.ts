@@ -1,3 +1,4 @@
+import { createAuditLog } from "@/lib/audit";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant, type PortalTenantContext } from "@/lib/portal-tenant";
@@ -24,5 +25,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   if (!file) return NextResponse.json({ error: "Document introuvable" }, { status: 404 });
 
   const download = new URL(req.url).searchParams.get("dl") === "1";
-  return servePortalFile(file, portal.societyId, { download });
+  const response = await servePortalFile(file, portal.societyId, { download });
+  if (response.ok) {
+    await createAuditLog({
+      societyId: portal.societyId, action: "EXPORT", entity: "Document", entityId: id,
+      details: { event: download ? "PORTAL_DOWNLOAD" : "PORTAL_VIEW", tenantId: portal.tenantId, result: "served" },
+    });
+  }
+  return response;
 }

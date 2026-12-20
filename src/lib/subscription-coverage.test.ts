@@ -515,11 +515,11 @@ describe("2FA obligatoire selon la formule effective (relecture R12, point 10)",
     expect(await requiresTwoFactor("u2")).toBe(true);
   });
 
-  it("fiche propre Enterprise mais impayée et non couverte : pas d'obligation", async () => {
+  it("fiche propre Enterprise mais impayée et non couverte : maintien d'obligation", async () => {
     societies = [{ id: "A", name: "SCI A", ownerId: "u1", createdAt: day(1) }];
     subs = [sub("A", "ENTERPRISE", "PAST_DUE", { stripeSubscriptionId: "sub_A" })];
     memberOf(["A"]);
-    expect(await requiresTwoFactor("u1")).toBe(false);
+    expect(await requiresTwoFactor("u1")).toBe(true);
   });
 
   it("rôle non administrateur : pas d'obligation, même couvert par un Enterprise", async () => {

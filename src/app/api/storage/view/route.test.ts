@@ -14,12 +14,13 @@ vi.mock("@/lib/env", () => ({
   },
 }));
 
-const { createClient } = vi.hoisted(() => {
+const { createClient, downloadFn } = vi.hoisted(() => {
   // Simule un fichier introuvable côté Supabase — on teste seulement l'ACL.
   const downloadFn = vi.fn().mockResolvedValue({ data: null, error: { message: "not found" } });
   const createSignedUrlFn = vi.fn().mockResolvedValue({ data: null, error: { message: "not found" } });
   const fromFn = vi.fn(() => ({ download: downloadFn, createSignedUrl: createSignedUrlFn }));
   return {
+    downloadFn,
     createClient: vi.fn(() => ({ storage: { from: fromFn } })),
   };
 });
@@ -67,6 +68,18 @@ describe("GET /api/storage/view", () => {
     const r = await callGet("/etc/passwd");
     // Le sanitizer enlève le `/` initial → `etc/passwd`. rootFolder "etc" non whitelisté → 403.
     expect([400, 403]).toContain(r.status);
+  });
+
+  it.each([["0", "DOCUMENT_VIEW"], ["1", "DOCUMENT_DOWNLOAD"]])("trace la remise sans chemin privé ni contenu %s", async (dl, event) => {
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: USER_A, proprietaire: null } as never);
+    downloadFn.mockResolvedValueOnce({ data: new Blob(["test"]), error: null } as never);
+    const r = await GET(new NextRequest("https://app.test/api/storage/view?path=documents/society-1/confidentiel.pdf&dl=" + dl));
+    expect(r.status).toBe(200);
+    expect(r.headers.get("cache-control")).toContain("no-store");
+    expect(prismaMock.auditLog.create.mock.calls[0][0].data).toMatchObject({
+      societyId: "society-1", userId: USER_A, entityId: expect.stringMatching(/^[a-f0-9]{64}$/),
+      details: { event, result: "served" },
+    });
   });
 
   it("autorise documents/<societyId>/file.pdf si l'utilisateur a accès", async () => {

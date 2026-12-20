@@ -112,6 +112,12 @@ export default auth(async (req) => {
     return applyPublicCsp(NextResponse.next(), pathname);
   }
 
+  if ((req.auth as { enrollmentRequired?: boolean } | null)?.enrollmentRequired) {
+    if (pathname === "/login/enroll") return NextResponse.next();
+    if (pathname.startsWith("/api/")) return NextResponse.json({ error: "2FA requise" }, { status: 401 });
+    return NextResponse.redirect(new URL("/login/enroll", req.url));
+  }
+
   // Page 2FA - accessible uniquement si session partielle avec 2FA requis
   if (pathname.startsWith("/login/two-factor")) {
     if (!req.auth) {

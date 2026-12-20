@@ -31,8 +31,8 @@ const room = {
   societyId: "s1",
   name: "Cession",
   status: "ACTIF",
-  expiresAt: null,
-  password: null,
+  expiresAt: new Date("2099-01-01"),
+  password: "hash",
   accessMode: "EMAIL_REQUIRED",
   shareToken: hashDataroomShareToken(TOKEN),
   society: { name: "SCI A" },
@@ -41,7 +41,7 @@ const room = {
 function post(path: string, body: unknown, headers: Record<string, string> = {}) {
   return new NextRequest(`https://app.test/api/dataroom/${TOKEN}/${path}`, {
     method: "POST",
-    headers: { "x-forwarded-for": "10.0.0.1", ...headers },
+    headers: { "x-dataroom-password": "correct", "x-forwarded-for": "10.0.0.1", ...headers },
     body: JSON.stringify(body),
   });
 }
@@ -51,6 +51,7 @@ describe("vérification d'adresse d'une dataroom (revue du 20/12/2026, constat 6
   beforeEach(() => {
     vi.clearAllMocks();
     for (const l of [mocks.ipLimit, mocks.codeLimit, mocks.verifyLimit, mocks.roomLimit]) l.mockResolvedValue({ success: true });
+    mocks.compare.mockResolvedValue(true);
     mocks.quota.mockResolvedValue(null);
     mocks.send.mockResolvedValue({ success: true });
     prismaMock.dataroom.findUnique.mockResolvedValue(room as never);

@@ -121,7 +121,7 @@ describe("createDataroom", () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.dataroom.create.mockResolvedValue(buildDataroom() as never);
 
-    await createDataroom(SOCIETY_ID, { ...validInput, password: "secret123" });
+    await createDataroom(SOCIETY_ID, { ...validInput, password: "secret123456" });
 
     const callArg = prismaMock.dataroom.create.mock.calls[0][0];
     // Le mot de passe doit être haché (commence par $2b$ pour bcrypt)
@@ -233,7 +233,15 @@ describe("activateDataroom", () => {
     expect(r.success).toBe(false);
   });
 
+  it.each([{ password: null, expiresAt: new Date("2099-01-01") }, { password: "hash", expiresAt: null }])("refuse une protection incomplète %o", async protection => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom(protection) as never);
+    expect((await activateDataroom(SOCIETY_ID, DATAROOM_ID)).success).toBe(false);
+    expect(prismaMock.dataroom.update).not.toHaveBeenCalled();
+  });
+
   it("active la dataroom", async () => {
+    prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom({ password: "hash", expiresAt: new Date("2099-01-01") }) as never);
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await activateDataroom(SOCIETY_ID, DATAROOM_ID);
     expect(r.success).toBe(true);
@@ -586,16 +594,16 @@ describe("getDataroomMeta", () => {
     expect(r).toBeNull();
   });
 
-  it("retourne les métadonnées d'une dataroom active sans mot de passe", async () => {
+  it("retourne les métadonnées d'une dataroom active protégée", async () => {
     prismaMock.dataroom.findUnique.mockResolvedValue({
-      name: "Dossier Vente", status: "ACTIF", expiresAt: null, password: null,
+      name: "Dossier Vente", status: "ACTIF", expiresAt: new Date("2099-01-01"), password: "hash",
       description: "Desc", purpose: "VENTE",
       society: { name: "Ma Société", logoUrl: null },
     } as never);
     const r = await getDataroomMeta(SHARE_TOKEN);
     expect(r).not.toBeNull();
     expect(r?.name).toBe("Dossier Vente");
-    expect(r?.hasPassword).toBe(false);
+    expect(r?.hasPassword).toBe(true);
   });
 
   it("retourne null si la dataroom est expirée (ligne 502)", async () => {
@@ -838,7 +846,7 @@ describe("updateDataroom — branches restantes", () => {
   });
 
   it("hash le nouveau mot de passe dans updateDataroom (B15 arm0)", async () => {
-    const r = await updateDataroom(SOCIETY_ID, DATAROOM_ID, { password: "nouveau123" });
+    const r = await updateDataroom(SOCIETY_ID, DATAROOM_ID, { password: "nouveau12345" });
     expect(r.success).toBe(true);
     const callArg = prismaMock.dataroom.update.mock.calls[0][0];
     expect(callArg.data.password).toMatch(/^\$2[ab]\$/);
@@ -847,7 +855,7 @@ describe("updateDataroom — branches restantes", () => {
   it("met à jour description, status, purpose, recipientEmail, recipientName (B17-B21 arm1)", async () => {
     const r = await updateDataroom(SOCIETY_ID, DATAROOM_ID, {
       description: "Nouvelle description",
-      status: "ACTIF",
+      status: "ACTIF", password: "partage-test-123", expiresAt: "2099-01-01",
       purpose: "VENTE",
       recipientEmail: "contact@example.com",
       recipientName: "Jean Dupont",
@@ -978,7 +986,7 @@ describe("Modifications simultanées et expiration", () => {
     expect(prismaMock.dataroom.update).not.toHaveBeenCalled();
     await getDataroomsForDocument(SOCIETY_ID);
     expect(prismaMock.dataroom.findMany).toHaveBeenCalledWith(expect.objectContaining({
-      where: expect.objectContaining({ OR: [{ expiresAt: null }, { expiresAt: { gt: expect.any(Date) } }] }),
+      where: expect.objectContaining({ password: { not: null }, expiresAt: { gt: expect.any(Date) } }),
     }));
   });
 

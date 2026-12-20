@@ -177,7 +177,7 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 
 ## Sécurité
 
-- **2FA TOTP** : activable par utilisateur, codes 6 chiffres / 30s, codes de récupération
+- **2FA TOTP** : obligatoire pour les administrateurs de toute formule, facultative pour les autres utilisateurs, codes 6 chiffres / 30s, codes de récupération
 - **Verrouillage compte** : 5 tentatives échouées → verrouillage 15 min
 - **Chiffrement AES-256-GCM** : IBAN, BIC, codes 2FA chiffrés en base
 - **Rate limiting** : login (3/10s), API (60/10s par utilisateur connecté, 10/10s par IP sinon), IA (5/min), 2FA (5/60s), portail (5/5min), webhooks, API publique v1 (100 lectures / 30 écritures par minute et par clé) — via Upstash Redis avec fallback mémoire
@@ -255,6 +255,6 @@ Les tickets utilisent une séquence annuelle globale. Le premier message est enr
 
 ## Dataroom
 
-Les ajouts individuels et groupés partagent le même traitement. Une pièce déjà présente ne déclenche aucun email. Le partage exige une dataroom active non expirée. Les questions et les déplacements sont sérialisés par dossier. Les anciennes positions identiques sont départagées lors du prochain déplacement.
+Les ajouts individuels et groupés partagent le même traitement. Une pièce déjà présente ne déclenche aucun email. Le partage exige une dataroom active, un mot de passe (12 caractères minimum à la saisie) et une échéance future. Les questions et les déplacements sont sérialisés par dossier. Les anciennes positions identiques sont départagées lors du prochain déplacement.
 
 Le [mode opératoire de sauvegarde sur Mac](docs/pra-storage.md#exploitation-sur-mac-avec-google-drive) précise les alertes et les limites de la synchronisation Drive.

@@ -97,3 +97,13 @@ describe("session à moitié ouverte (second facteur en attente)", () => {
     expect((await requireAuthenticatedActionContext()).userId).toBe("u");
   });
 });
+
+it("inscription administrateur limitée au paramétrage, sans accès métier ni validation de connexion", async () => {
+  authMock.mockResolvedValue({ user: { id: "admin" }, requires2FA: true, enrollmentRequired: true });
+  await expect(requireAuthenticatedActionContext()).rejects.toThrow();
+  expect(await getOptionalAuthenticatedActionContext()).toBeNull();
+  await expect(requirePendingTwoFactorActionContext()).rejects.toThrow();
+  expect((await requireAuthenticatedActionContext(true)).userId).toBe("admin");
+  authMock.mockResolvedValue({ user: { id: "admin" }, requires2FA: true, twoFactorNonce: "nonce" });
+  await expect(requireAuthenticatedActionContext(true)).rejects.toThrow();
+});

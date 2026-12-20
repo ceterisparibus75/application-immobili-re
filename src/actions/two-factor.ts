@@ -16,7 +16,7 @@ import { claimTotpStep } from "@/lib/totp-replay";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { compareSync } from "bcryptjs";
-import { createAuditLog } from "@/lib/audit";
+import { createAuditLogsForUserSocieties } from "@/lib/audit";
 import { requiresTwoFactor } from "@/lib/plan-limits";
 import { env } from "@/lib/env";
 import { getTotpAttemptRatelimit } from "@/lib/rate-limit";
@@ -36,7 +36,7 @@ export async function getTwoFactorStatus(): Promise<ActionResult<{ enabled: bool
 
 export async function initSetupTwoFactor(): Promise<ActionResult<{ qrCode: string; secret: string }>> {
   try {
-    const context = await requireAuthenticatedActionContext();
+    const context = await requireAuthenticatedActionContext(true);
 
     const user = await prisma.user.findUnique({
       where: { id: context.userId },
@@ -52,7 +52,7 @@ export async function initSetupTwoFactor(): Promise<ActionResult<{ qrCode: strin
 
     // Stocker le secret temporaire chiffre en DB (pas dans le JWT)
     await prisma.user.update({
-      where: { id: context.userId },
+      where: { id: context.userId, isActive: true, twoFactorEnabled: false },
       data: { pendingTwoFactorSecret: encryptTOTPSecret(secret) },
     });
 
@@ -68,7 +68,7 @@ export async function initSetupTwoFactor(): Promise<ActionResult<{ qrCode: strin
 
 export async function confirmSetupTwoFactor(code: string): Promise<ActionResult<{ recoveryCodes: string[] }>> {
   try {
-    const context = await requireAuthenticatedActionContext();
+    const context = await requireAuthenticatedActionContext(true);
 
     // Lire le secret temporaire depuis la DB (chiffre)
     const user = await prisma.user.findUnique({
@@ -103,7 +103,7 @@ export async function confirmSetupTwoFactor(code: string): Promise<ActionResult<
     const encryptedRecoveryCodes = encryptRecoveryCodes(recoveryCodes);
 
     await prisma.user.update({
-      where: { id: context.userId },
+      where: { id: context.userId, isActive: true, twoFactorEnabled: false, pendingTwoFactorSecret: user.pendingTwoFactorSecret },
       data: {
         twoFactorEnabled: true,
         twoFactorSecret: encryptedSecret,
@@ -112,9 +112,8 @@ export async function confirmSetupTwoFactor(code: string): Promise<ActionResult<
       },
     });
 
-    revalidatePath("/settings/security");
-    await createAuditLog({
-      societyId: "system",
+    // Garder le formulaire monté jusqu’à la sauvegarde des codes de secours.
+    await createAuditLogsForUserSocieties({
       userId: context.userId,
       action: "UPDATE",
       entity: "User",
@@ -146,7 +145,7 @@ export async function disableTwoFactor(password: string): Promise<ActionResult<v
     if (mandatory) {
       return {
         success: false,
-        error: "L'authentification à deux facteurs est obligatoire pour les comptes Enterprise.",
+        error: "L'authentification à deux facteurs est obligatoire pour les administrateurs.",
       };
     }
 
@@ -160,8 +159,7 @@ export async function disableTwoFactor(password: string): Promise<ActionResult<v
     });
 
     revalidatePath("/settings/security");
-    await createAuditLog({
-      societyId: "system",
+    await createAuditLogsForUserSocieties({
       userId: context.userId,
       action: "UPDATE",
       entity: "User",

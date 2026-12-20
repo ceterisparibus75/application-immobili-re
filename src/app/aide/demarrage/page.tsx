@@ -187,7 +187,7 @@ export default function DemarragePage() {
               "Vérifier la génération automatique des factures (lendemain 7h)",
               "Inviter vos collaborateurs (Mon compte > Utilisateurs)",
               "Configurer les relances automatiques si souhaité",
-              "Activer la double authentification (2FA) pour la sécurité",
+              "Activer la double authentification (2FA), obligatoire pour les administrateurs. Sauvegarder les codes de secours avant de se reconnecter.",
             ].map((item) => (
               <li key={item} className="flex items-start gap-3">
                 <div className="mt-0.5 h-5 w-5 rounded border-2 border-muted-foreground/30 shrink-0" />

@@ -110,7 +110,7 @@ export function TwoFactorSection({ twoFactorEnabled: initialEnabled, twoFactorRe
           <div className="flex items-start gap-3 rounded-md border border-info-border bg-info-soft p-4">
             <Info className="h-4 w-4 text-info mt-0.5 shrink-0" />
             <p className="text-sm text-info">
-              L&apos;authentification à deux facteurs est obligatoire pour votre offre Enterprise.
+              L&apos;authentification à deux facteurs est obligatoire pour les administrateurs.
               {!enabled && " Veuillez l'activer pour continuer à utiliser l'application."}
             </p>
           </div>
@@ -207,13 +207,17 @@ export function TwoFactorSection({ twoFactorEnabled: initialEnabled, twoFactorRe
             </div>
             <Button
               onClick={() => {
+                if (twoFactorRequired) {
+                  void import("next-auth/react").then(({ signOut }) => signOut({ redirectTo: "/login" }));
+                  return;
+                }
                 setEnabled(true);
                 setStep("idle");
                 setRecoveryCodes([]);
                 toast.success("Authentification 2FA activée avec succès");
               }}
             >
-              J’ai sauvegarde mes codes
+              J’ai sauvegardé mes codes
             </Button>
           </div>
         )}

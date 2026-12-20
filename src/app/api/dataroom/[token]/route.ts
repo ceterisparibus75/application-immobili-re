@@ -7,6 +7,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@supabase/supabase-js";
 import bcrypt from "bcryptjs";
+import { createAuditLog } from "@/lib/audit";
 import { sendDataroomAccessEmail } from "@/lib/email";
 import { getApiRatelimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
@@ -68,7 +69,7 @@ export async function GET(
   })
     : null;
 
-  if (!dataroom || dataroom.status !== "ACTIF") {
+  if (!dataroom?.password || !dataroom.expiresAt || dataroom.status !== "ACTIF") {
     return NextResponse.json({ error: "Dataroom introuvable ou inactive" }, { status: 404 });
   }
 
@@ -113,7 +114,9 @@ export async function GET(
     }
   }
 
-  // Générer des URLs signées courte durée (1h) pour chaque document
+  // Durée bornée par la fin du partage, y compris pour les téléchargements.
+  const secondsLeft = Math.floor((new Date(dataroom.expiresAt).getTime() - Date.now()) / 1000);
+  if (!(secondsLeft > 0)) return NextResponse.json({ error: "Partage expiré" }, { status: 410 });
   const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
   const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
@@ -134,7 +137,7 @@ export async function GET(
         // Sans droit de téléchargement, l'URL ne sert qu'à la consultation : durée réduite.
         const { data } = await supabase.storage
           .from(bucket)
-          .createSignedUrl(dd.document.storagePath, documentAllowsDownload ? 3600 : 600);
+          .createSignedUrl(dd.document.storagePath, Math.min(secondsLeft, documentAllowsDownload ? 3600 : 600));
         signedUrl = data?.signedUrl ?? null;
       }
 
@@ -178,6 +181,11 @@ export async function GET(
     }),
   ]);
 
+  await createAuditLog({
+    societyId: dataroom.societyId, action: "EXPORT", entity: "Dataroom", entityId: dataroom.id,
+    details: { event: "SHARE_VIEW", viewerEmailVerified, signedUrlsIssued: documents.filter(d => d.signedUrl).length },
+  });
+
   // Notifier le créateur par email (non bloquant) — dans la limite du plafond
   // quotidien de la société (un visiteur ne peut pas inonder sa boîte).
   if (dataroom.creator?.email && !(await consumeEmailQuota(dataroom.societyId))) {
@@ -202,5 +210,5 @@ export async function GET(
     allowDownload: dataroom.allowDownload,
     watermarkEnabled: dataroom.watermarkEnabled,
     documents,
-  });
+  }, { headers: { "Cache-Control": "private, no-store" } });
 }

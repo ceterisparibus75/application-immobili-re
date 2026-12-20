@@ -52,7 +52,7 @@ export async function loadEmailRequiredDataroom(
         },
       })
     : null;
-  if (!room || room.status !== "ACTIF" || (room.expiresAt && room.expiresAt <= new Date())) {
+  if (!room?.password || !room.expiresAt || room.status !== "ACTIF" || (room.expiresAt && room.expiresAt <= new Date())) {
     return NextResponse.json({ error: "Dataroom introuvable ou inactive" }, { status: 404 });
   }
   if (room.accessMode !== "EMAIL_REQUIRED") {

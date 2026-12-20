@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+import { createAuditLog } from "@/lib/audit";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedRouteContext } from "@/lib/api-auth";
 import { createClient } from "@supabase/supabase-js";
@@ -89,7 +91,7 @@ export async function GET(req: NextRequest) {
 
   let ab: ArrayBuffer;
   if (error || !blob) {
-    console.error("[storage/view] download error:", error?.message, "path:", cleanPath, "bucket:", bucket);
+    console.error("[storage/view] download error:", error?.name);
     // Repli : lecture via une URL signée, toujours relayée par cette route (pas de
     // redirection : le type de contenu servi resterait celui du stockage).
     const { data: signed, error: signedErr } = await supabase.storage.from(bucket).createSignedUrl(cleanPath, 3600);
@@ -106,7 +108,7 @@ export async function GET(req: NextRequest) {
 
   const headers: Record<string, string> = {
     "Content-Type": served.contentType,
-    "Cache-Control": "private, max-age=3600",
+    "Cache-Control": "private, no-store",
     "Content-Length": String(ab.byteLength),
     "X-Content-Type-Options": "nosniff",
   };
@@ -114,5 +116,13 @@ export async function GET(req: NextRequest) {
     headers["Content-Disposition"] = `attachment; filename="${encodeURIComponent(fileName)}"`;
   }
 
+  const [folder, societyId] = cleanPath.split("/");
+  if (!(folder === "temp" && societyId === context.userId)) {
+    await createAuditLog({
+      societyId, userId: context.userId, action: "EXPORT", entity: "StorageObject",
+      entityId: createHash("sha256").update(cleanPath).digest("hex"),
+      details: { event: served.attachment ? "DOCUMENT_DOWNLOAD" : "DOCUMENT_VIEW", result: "served" },
+    });
+  }
   return new NextResponse(ab, { headers });
 }

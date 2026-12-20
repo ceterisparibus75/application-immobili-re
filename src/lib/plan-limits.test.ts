@@ -277,7 +277,7 @@ describe("requiresTwoFactor", () => {
 // ── requiresTwoFactor — statut null ──────────────────────────────
 
 describe("requiresTwoFactor — statut null → B38 arm1 L305", () => {
-  it("retourne false si subscription.status est null → B38 arm1 (?? '')", async () => {
+  it("admin obligatoire même si subscription.status est null → B38 arm1 (?? '')", async () => {
     prismaMock.userSociety.findMany.mockResolvedValue([
       {
         userId: USER_ID,
@@ -289,7 +289,7 @@ describe("requiresTwoFactor — statut null → B38 arm1 L305", () => {
       },
     ] as never);
     const result = await requiresTwoFactor(USER_ID);
-    expect(result).toBe(false);
+    expect(result).toBe(true);
   });
 });
 

@@ -521,18 +521,18 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                     type="password"
                     value={editPassword}
                     onChange={(e) => setEditPassword(e.target.value)}
-                    placeholder={dataroom.hasPassword ? "Laisser vide pour conserver" : "Laisser vide pour aucun"}
+                    placeholder={dataroom.hasPassword ? "Laisser vide pour conserver" : "12 caractères minimum pour activer"}
                     disabled={editRemovePassword}
                   />
-                  {dataroom.hasPassword && (
+                  {dataroom.hasPassword && dataroom.status !== "ACTIF" && (
                     <label className="mt-2 flex items-center gap-2 text-sm">
                       <Checkbox checked={editRemovePassword} onCheckedChange={(checked) => setEditRemovePassword(checked === true)} />
-                      Retirer le mot de passe (le lien s&apos;ouvrira sans mot de passe)
+                      Retirer le mot de passe avant de préparer un nouveau partage
                     </label>
                   )}
                 </div>
                 <div>
-                  <Label>Date d'expiration</Label>
+                  <Label>Date d'expiration obligatoire pour activer</Label>
                   <Input type="date" value={editExpires} onChange={(e) => setEditExpires(e.target.value)} />
                 </div>
                 <div>

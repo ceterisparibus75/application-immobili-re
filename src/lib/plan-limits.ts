@@ -519,56 +519,13 @@ async function refreshFromStripe(subscription: SubscriptionRow): Promise<{ row: 
   }
 }
 
-/**
- * Le 2FA est-il obligatoire pour cet utilisateur ? Oui s'il administre (ADMIN_SOCIETE ou
- * SUPER_ADMIN) une société dont la formule EFFECTIVE est Enterprise : société couverte
- * par l'abonnement Enterprise de son propriétaire (`computeOwnerCoverage`, relecture R12
- * point 10), ou essai en cours inscrit en Enterprise sur sa propre fiche.
- */
+/** Le rôle administratif impose le second facteur, indépendamment de la formule. */
 export async function requiresTwoFactor(userId: string): Promise<boolean> {
-  // Lecture ciblée (appelée par le gabarit de chaque page tant que le 2FA n'est pas
-  // activé) : rôle, propriétaire et abonnement seulement.
   const memberships = await prisma.userSociety.findMany({
     where: { userId },
-    select: {
-      role: true,
-      societyId: true,
-      society: {
-        select: {
-          ownerId: true,
-          isDemo: true,
-          subscription: { select: { planId: true, status: true, stripeSubscriptionId: true, trialEnd: true } },
-        },
-      },
-    },
+    select: { role: true },
   });
-
-  // L'obligation 2FA Enterprise ne s'applique qu'aux rôles d'administration
-  // (ADMIN_SOCIETE / SUPER_ADMIN). Les COMPTABLE, GESTIONNAIRE et LECTURE
-  // ne sont pas forcés à activer le 2FA, même si une de leurs sociétés
-  // est sous plan Enterprise.
-  const admin = (memberships ?? []).filter((m) => ["ADMIN_SOCIETE", "SUPER_ADMIN"].includes(m.role) && !m.society?.isDemo);
-  const scopes = new Map<string, OwnerScope>();
-  for (const m of admin) {
-    const own = (m.society?.subscription ?? null) as CoverageSociety["subscription"];
-    // Essai en cours inscrit en Enterprise sur la fiche de la société.
-    if (own?.planId === "ENTERPRISE" && isImplicitTrialRunning(own)) return true;
-    const societyId = m.societyId ?? "";
-    const ownerId = m.society?.ownerId ?? null;
-    let coverage: OwnerCoverage;
-    if (ownerId) {
-      if (!scopes.has(ownerId)) scopes.set(ownerId, await loadOwnerScopeForUser(ownerId));
-      coverage = scopes.get(ownerId)!.coverage;
-      // Société absente du périmètre (exemptée) : sa propre fiche seule.
-      if (!coverage.societies.some((l) => l.societyId === societyId)) {
-        coverage = computeOwnerCoverage(own ? [{ id: societyId, name: "", createdAt: new Date(0), subscription: own }] : []);
-      }
-    } else {
-      coverage = computeOwnerCoverage(own ? [{ id: societyId, name: "", createdAt: new Date(0), subscription: own }] : []);
-    }
-    if (coverage.planId === "ENTERPRISE" && coverage.coveredIds.has(societyId)) return true;
-  }
-  return false;
+  return memberships.some(m => m.role === "ADMIN_SOCIETE" || m.role === "SUPER_ADMIN");
 }
 
 /**

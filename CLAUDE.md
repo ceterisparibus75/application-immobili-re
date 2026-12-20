@@ -330,7 +330,7 @@ La logique middleware est dans `src/proxy.ts` (exportée depuis `middleware.ts`)
 
 1. Authentification via NextAuth wrapper
 2. Redirige vers `/login` si non authentifié (sauf routes publiques de `src/lib/public-routes.ts` : `/`, `/locaux`, `/contact`, les pages SEO `/logiciel-…` de `SEO_LANDING_SLUGS`, `/mentions-legales`, `/politique-confidentialite`, `/manifest.json`, `/llms.txt`, `/llms-full.txt`, `/a-propos` (chemins exacts), `/api/public`, `/api/auth`, `/dataroom/share/<jeton>`, `/api/webhooks`, `/api/v1/*` — API publique authentifiée par clé dans la route…)
-3. **2FA** : si l'utilisateur a 2FA activé, redirige vers `/login/two-factor` tant que non vérifié
+3. **2FA** : depuis le 20/12/2026, tous les ADMIN_SOCIETE et SUPER_ADMIN doivent activer le second facteur, indépendamment de la formule. /login/enroll ne permet que la configuration et la déconnexion. Les anciens critères Enterprise sont remplacés. Si l'utilisateur a 2FA activé, redirige vers `/login/two-factor` tant que non vérifié
 4. **Rate limiting** via Upstash Redis (si configuré) — fallback mémoire si Redis absent :
    - Login : 3 req/10s ; 2FA : 5 req/60s ; Portal : 5 req/5min ; inscription 10 req/min — par IP (`selectPreAuthRateLimit`, avant les routes publiques)
    - **API (politique du 15/12/2026, `selectApiRateLimit` / `rateLimitUserId` / `preAuthRateLimitKey` dans `src/lib/rate-limit-routes.ts`, testées)** : utilisateur connecté (session complète lue dans le jeton déjà décodé par le proxy, aucune requête en base) → **60 req/10s par utilisateur** (`getUserApiRatelimit`, préfixe Upstash `rl:api-user`, clé `user:<id>`) ; sans session ou session à moitié ouverte → 10 req/10s par IP (`rl:api`). La limite par IP comptait ensemble tout un cabinet derrière la même adresse et chaque onglet ouvert. IA : `/api/ai/*` et analyses `/api/documents|supplier-invoices/<id>/analyze` → 5 req/min, par utilisateur s'il est connecté, sinon par IP ; une analyse appelée avec le secret `x-cron-secret` (relance horaire `/api/cron/ai-retry` qui en enchaîne 20, analyse lancée après un dépôt) n'est pas limitée (elle butait sur 5/min). Non limités par le proxy : `/api/storage/*`, `/api/documents/register` ; routes publiques sorties avant (webhooks — limite propre `enforceWebhookRateLimit` par fournisseur et IP —, `/api/cron/*` authentifiées par secret, `/api/public/*` — limite propre par IP —, `/api/v1/*` — API publique, limite propre par clé API —, portail locataire). Compteurs : Upstash Redis si configuré (production), sinon mémoire de l'instance.
@@ -1601,3 +1601,11 @@ A592. Pour les lots de reprises non rapprochées dont les virements restent comp
 ### Exploitation PRA sur Mac
 
 L'agent local `scripts/pra-mac.mjs` travaille hors de Vercel. Voir `docs/pra-storage.md` pour le contrôle des copies Drive et les notifications. Ne jamais versionner la configuration locale, la clé privée ou les archives. Mettre à jour la copie installée après toute évolution de cet agent.
+
+## Contrôles de sécurité du 20 décembre 2026
+
+Les administrateurs enregistrent leurs codes de secours puis se reconnectent avec un nouveau code TOTP. Les autres rôles gardent le libre choix. Les partages actifs exigent mot de passe et échéance future. Pour réouvrir un partage archivé, configurer ses protections et régénérer le lien. Transmettre les éléments séparément.
+
+Les événements DOCUMENT_VIEW et DOCUMENT_DOWNLOAD distinguent la réponse intégrée de la pièce jointe. Le chemin du fichier est remplacé par son empreinte. PORTAL_VIEW et PORTAL_DOWNLOAD indiquent la remise d’un document au portail. SHARE_VIEW décompte les URL signées émises. La lecture effective par le destinataire reste inconnue.
+
+Le journal applicatif est purgé après un an par data-retention-cleanup. Réserver son export aux administrateurs de la société. Pour une alerte de verrouillage, filtrer les journaux serveur sur [SECURITY] ACCOUNT_LOCKED et rapprocher l’heure des événements du journal applicatif. Vérifier les droits et les connexions récentes. Ne transmettre aucun secret dans les tickets.

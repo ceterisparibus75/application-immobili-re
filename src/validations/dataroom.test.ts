@@ -15,7 +15,7 @@ describe("createDataroomSchema", () => {
       ...validDataroom,
       description: "Documents pour due diligence",
       expiresAt: "2025-12-31",
-      password: "secret123",
+      password: "secret123456",
       recipientEmail: "investisseur@example.com",
       recipientName: "M. Dupont",
       purpose: "Cession immeuble",

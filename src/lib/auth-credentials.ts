@@ -66,6 +66,9 @@ export async function authorizeCredentials(
             : {}),
         },
       });
+      if (newAttempts >= ACCOUNT_LOCK_THRESHOLD) {
+        console.error("[SECURITY] ACCOUNT_LOCKED");
+      }
       await createAuditLogsForUserSocieties({
         societyIds: user.userSocieties.map((membership) => membership.societyId),
         userId: user.id,
@@ -101,7 +104,8 @@ export async function authorizeCredentials(
         entity: "User",
         entityId: user.id,
         details: {
-          event: "LOGIN_SUCCESS",
+          event: user.userSocieties.some(m => m.role === "ADMIN_SOCIETE" || m.role === "SUPER_ADMIN")
+            ? "MFA_ENROLLMENT_REQUIRED" : "LOGIN_SUCCESS",
           email: user.email,
         },
       });

@@ -345,8 +345,9 @@ export async function updateDataroom(
     }
     const expiry = parsed.data.expiresAt === undefined ? dr.expiresAt
       : parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null;
-    if (parsed.data.status === "ACTIF" && expiry && expiry <= new Date()) {
-      return { success: false, error: "Modifiez la date d’expiration avant activation." };
+    const protectedRoom = parsed.data.password === undefined ? dr.password : parsed.data.password;
+    if ((parsed.data.status ?? dr.status) === "ACTIF" && (!protectedRoom || !expiry || !(expiry > new Date()))) {
+      return { success: false, error: "Mot de passe et date d’expiration future obligatoires avant activation." };
     }
 
     // Handle password: empty string = remove password, non-empty = set new hash, undefined = don't change
@@ -359,7 +360,7 @@ export async function updateDataroom(
 
     await prisma.dataroom.update({
       where: {
-        id: dataroomId, societyId,
+        id: dataroomId, societyId, updatedAt: dr.updatedAt,
         ...(parsed.data.status === "ACTIF" && parsed.data.expiresAt === undefined
           ? { OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] }
           : {}),
@@ -842,7 +843,7 @@ export async function getDataroomsForDocument(societyId: string) {
   if (!context) return [];
 
   return prisma.dataroom.findMany({
-    where: { societyId, status: "ACTIF", OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+    where: { societyId, status: "ACTIF", password: { not: null }, expiresAt: { gt: new Date() } },
     select: { id: true, name: true, status: true },
     orderBy: { name: "asc" },
   });
@@ -858,12 +859,12 @@ export async function activateDataroom(
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
 
-    if (dr.expiresAt && dr.expiresAt <= new Date()) {
-      return { success: false, error: "Modifiez la date d’expiration avant activation." };
+    if (!dr.password || !dr.expiresAt || !(dr.expiresAt > new Date())) {
+      return { success: false, error: "Mot de passe et date d’expiration future obligatoires avant activation." };
     }
 
     await prisma.dataroom.update({
-      where: { id: dataroomId, societyId, OR: [{ expiresAt: null }, { expiresAt: { gt: new Date() } }] },
+      where: { id: dataroomId, societyId, updatedAt: dr.updatedAt, password: { not: null }, expiresAt: { gt: new Date() } },
       data: { status: "ACTIF" },
     });
 
@@ -994,7 +995,7 @@ export async function getDataroomMeta(token: string) {
     },
   });
 
-  if (!dataroom || dataroom.status !== "ACTIF") return null;
+  if (!dataroom?.password || !dataroom.expiresAt || dataroom.status !== "ACTIF") return null;
   if (dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date()) return null;
 
   return {

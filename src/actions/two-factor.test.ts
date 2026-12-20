@@ -1,7 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
-vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/audit", () => ({ createAuditLogsForUserSocieties: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/plan-limits", () => ({
   checkSubscriptionActive: vi.fn().mockResolvedValue({ active: true }),
   checkLotLimit: vi.fn().mockResolvedValue({ allowed: true }),

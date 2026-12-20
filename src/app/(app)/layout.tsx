@@ -49,7 +49,7 @@ export default async function AppLayout({
     redirect("/login/two-factor");
   }
 
-  // Verifier si le 2FA est obligatoire (plan Enterprise) mais pas encore active
+  // Verifier si le 2FA est obligatoire (administrateurs) mais pas encore active
   const isSecurityPage = pathname.startsWith("/settings/security");
 
   // Lectures indépendantes lancées ensemble (elles s'enchaînaient : 4 à 5 allers-retours
