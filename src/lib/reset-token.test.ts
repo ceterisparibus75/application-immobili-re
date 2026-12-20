@@ -59,9 +59,9 @@ describe("jetons de réinitialisation (revue de sécurité du 20/12/2026)", () =
     expect(resetTokenLookupValues(stored, RESET_LINK_SCOPE)).toEqual([]);
   });
 
-  it("accepte pendant la transition une valeur stockée en clair avant le correctif", () => {
-    expect(resetTokenMatches(LINK, LINK, RESET_LINK_SCOPE)).toBe(true);
-    expect(resetTokenLookupValues(LINK, RESET_LINK_SCOPE)).toEqual([hashResetToken(LINK, RESET_LINK_SCOPE), LINK]);
+  it("transition close (20/12/2026) : une valeur stockée en clair n'est plus acceptée", () => {
+    expect(resetTokenMatches(LINK, LINK, RESET_LINK_SCOPE)).toBe(false);
+    expect(resetTokenLookupValues(LINK, RESET_LINK_SCOPE)).toEqual([hashResetToken(LINK, RESET_LINK_SCOPE)]);
   });
 
   it("refuse une valeur stockée vide", () => {

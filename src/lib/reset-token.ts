@@ -14,12 +14,12 @@ import { createHmac, timingSafeEqual } from "node:crypto";
  * servir de lien de réinitialisation, et deux inscriptions qui tirent le même code
  * n'entrent plus en collision sur l'index unique `User_resetToken_key`.
  *
- * Période de transition : les valeurs écrites avant ce correctif sont en clair (sans
- * préfixe). Elles restent acceptées jusqu'à leur expiration (72 h au plus) —
- * `LEGACY_PLAIN_RESET_TOKENS_ACCEPTED` est à passer à `false` ensuite.
+ * Période de transition close le 20/12/2026 (décision de l'utilisateur, le jour du
+ * déploiement) : les valeurs écrites en clair avant le correctif ne sont plus acceptées.
+ * Liens d'invitation et codes d'inscription envoyés avant : à renvoyer.
  */
 export const RESET_TOKEN_HASH_PREFIX = "h1:";
-export const LEGACY_PLAIN_RESET_TOKENS_ACCEPTED = true;
+export const LEGACY_PLAIN_RESET_TOKENS_ACCEPTED = false;
 
 function resetTokenSecret(): string {
   // Même lecture que src/lib/auth-jwt.ts : `env` refuse un secret de test court.

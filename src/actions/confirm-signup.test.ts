@@ -171,10 +171,10 @@ describe("confirmSignup", () => {
     expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
   });
 
-  it("transition : un code stocké en clair avant le correctif est encore accepté", async () => {
+  it("transition close (20/12/2026) : un code stocké en clair n'est plus accepté", async () => {
     prismaMock.user.findUnique.mockResolvedValue(makeUser({ resetToken: "123456" }) as never);
-    prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
-    expect((await confirmSignup(validInput)).success).toBe(true);
+    expect((await confirmSignup(validInput)).success).toBe(false);
+    expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
   });
 });
 
