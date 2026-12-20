@@ -525,7 +525,10 @@ export async function requiresTwoFactor(userId: string): Promise<boolean> {
     where: { userId },
     select: { role: true },
   });
-  return memberships.some(m => m.role === "ADMIN_SOCIETE" || m.role === "SUPER_ADMIN");
+  if (memberships.some(m => m.role === "ADMIN_SOCIETE" || m.role === "SUPER_ADMIN")) return true;
+  return !!await prisma.society.findFirst({
+    where: { OR: [{ ownerId: userId }, { proprietaire: { userId } }] }, select: { id: true },
+  });
 }
 
 /**

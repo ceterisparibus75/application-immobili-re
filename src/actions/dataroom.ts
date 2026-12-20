@@ -1,5 +1,6 @@
 "use server";
 
+import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -73,6 +74,8 @@ export async function getDataroom(societyId: string, dataroomId: string) {
               id: true,
               fileName: true,
               fileUrl: true,
+              aiSummary: true, aiTags: true, userTags: true,
+              parentDocument: { select: bankMetadata }, versions: { select: bankMetadata },
               fileSize: true,
               mimeType: true,
               category: true,
@@ -101,6 +104,9 @@ export async function getDataroom(societyId: string, dataroomId: string) {
   const { password, ...room } = dataroom;
   return {
     ...room,
+    documents: room.documents?.filter(d => !isBankDocument(d.document)).map(d => ({
+      ...d, document: { ...d.document, versions: undefined, parentDocument: undefined, aiSummary: undefined, aiTags: undefined, userTags: undefined },
+    })),
     hasPassword: password !== null,
     accessStats: {
       totalAccesses: stats.totalAccesses,
@@ -479,8 +485,9 @@ export async function addDocumentsToDataroom(
       }
       const docs = await tx.document.findMany({
         where: { id: { in: ids }, societyId, deletedAt: null },
-        select: { id: true, fileName: true },
+        select: { id: true, ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata } },
       });
+      if (docs.some(isBankDocument)) return { error: "Pièce bancaire non partageable" };
       if (docs.length !== ids.length) return { error: "Document introuvable" };
 
       const last = await tx.dataroomDocument.findFirst({

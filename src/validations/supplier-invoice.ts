@@ -23,6 +23,7 @@ export type UploadSupplierInvoiceInput = z.infer<typeof uploadSupplierInvoiceSch
 export const updateSupplierInvoiceDataSchema = z.object({
   id: z.string().cuid(),
   supplierName: z.string().min(1).max(200).optional().nullable(),
+  currentPassword: z.string().optional(),
   supplierIban: z
     .string()
     .regex(/^[A-Z]{2}\d{2}[A-Z0-9]{4,}$/, "IBAN invalide")

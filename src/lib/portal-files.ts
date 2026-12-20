@@ -1,3 +1,4 @@
+import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { currentDocumentFile } from "@/lib/document-current-version";
@@ -33,7 +34,7 @@ export function leaseHasFile(lease: { leaseFileStoragePath?: string | null; leas
 
 export type PortalFile = { path: string; fileName: string };
 
-const VERSION_SELECT = { id: true, fileName: true, fileUrl: true, storagePath: true, versionNumber: true, mimeType: true };
+const VERSION_SELECT = { ...bankMetadata, id: true, fileUrl: true, versionNumber: true, mimeType: true };
 
 /**
  * Fichier actuel (dernière version, `currentDocumentFile`) d'un document visible par
@@ -58,7 +59,7 @@ export async function resolvePortalDocumentFile(
     },
     select: { ...VERSION_SELECT, versions: { where: { deletedAt: null }, select: VERSION_SELECT } },
   });
-  if (!doc) return null;
+  if (!doc || isBankDocument(doc)) return null;
   const current = currentDocumentFile(doc);
   const path = current.storagePath ?? extractSocietyStoragePath(current.fileUrl, portal.societyId);
   return path ? { path, fileName: current.fileName } : null;

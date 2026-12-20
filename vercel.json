@@ -45,6 +45,10 @@
       "schedule": "0 * * * *"
     },
     {
+      "path": "/api/cron/bank-watch",
+      "schedule": "40 * * * *"
+    },
+    {
       "path": "/api/cron/apply-pending-bank-changes",
       "schedule": "20 * * * *"
     },

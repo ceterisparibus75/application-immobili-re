@@ -113,17 +113,12 @@ describe("createSociety", () => {
     );
   });
 
-  it("chiffre l'IBAN si fourni", async () => {
+  it("réserve la saisie du IBAN au parcours protégé", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
-    prismaMock.society.create.mockResolvedValue(makeSociety() as never);
-    prismaMock.userSociety.create.mockResolvedValue({} as never);
-    prismaMock.subscription.create.mockResolvedValue({} as never);
-
-    await createSociety({ ...validCreateInput, iban: "FR7630006000011234567890189" });
-
-    const { encrypt } = await import("@/lib/encryption");
-    expect(vi.mocked(encrypt)).toHaveBeenCalledWith("FR7630006000011234567890189");
+    const result = await createSociety({ ...validCreateInput, iban: "TEST" });
+    expect(result.success).toBe(false);
+    expect(prismaMock.society.create).not.toHaveBeenCalled();
   });
 
   it("continue si le SIRET est unique (if existing arm1 — ligne 56)", async () => {
@@ -136,15 +131,12 @@ describe("createSociety", () => {
     expect(result.success).toBe(true);
   });
 
-  it("chiffre le BIC si fourni (data.bic arm0 — ligne 63)", async () => {
+  it("réserve la saisie du BIC au parcours protégé", async () => {
     mockAuthUser();
     prismaMock.society.findUnique.mockResolvedValue(null);
-    prismaMock.society.create.mockResolvedValue(makeSociety() as never);
-    prismaMock.userSociety.create.mockResolvedValue({} as never);
-    prismaMock.subscription.create.mockResolvedValue({} as never);
-    await createSociety({ ...validCreateInput, bic: "BNPAFRPP" });
-    const { encrypt } = await import("@/lib/encryption");
-    expect(vi.mocked(encrypt)).toHaveBeenCalledWith("BNPAFRPP");
+    const result = await createSociety({ ...validCreateInput, bic: "TEST" });
+    expect(result.success).toBe(false);
+    expect(prismaMock.society.create).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur générique si la BDD échoue dans createSociety (lignes 136-137)", async () => {
@@ -296,7 +288,7 @@ describe("updateSociety", () => {
     expect(prismaMock.society.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
         where: expect.objectContaining({ id: SOCIETY_ID, ibanEncrypted: null, bicEncrypted: null }),
-        data: expect.objectContaining({ ibanEncrypted: null, bicEncrypted: null }),
+        data: expect.objectContaining({ pendingIbanEncrypted: null, pendingBicEncrypted: null }),
       })
     );
   });

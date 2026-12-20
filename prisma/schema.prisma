@@ -589,6 +589,9 @@ model Society {
   pendingBankRequestedBy String?
   /// Première alerte acceptée pour le changement en attente : sans elle, rien n'est appliqué.
   pendingBankAlertSentAt DateTime?
+  pendingBankRequestId String?
+  pendingBankApprovedBy String?
+  pendingBankApprovalSociety String?
 
   // Fiscalité
   taxRegime    TaxRegime
@@ -803,6 +806,9 @@ model Proprietaire {
   pendingBankRequestedBy String?
   /// Première alerte acceptée pour le changement en attente : sans elle, rien n'est appliqué.
   pendingBankAlertSentAt DateTime?
+  pendingBankRequestId String?
+  pendingBankApprovedBy String?
+  pendingBankApprovalSociety String?
 
   // Lien vers l'utilisateur créateur
   userId String
@@ -4976,6 +4982,12 @@ model SupplierInvoice {
   supplierName          String?
   supplierSiret         String?
   supplierAddress       String?   @db.Text
+  pendingIbanEncrypted String?
+  pendingBankRequestId String?
+  pendingBankEffectiveAt DateTime?
+  pendingBankRequestedBy String?
+  pendingBankAlertSentAt DateTime?
+  supplierIbanSetBy String?
   supplierIbanEncrypted String? // IBAN chiffré AES-256
   supplierBic           String?
   invoiceNumber         String?
@@ -5275,4 +5287,10 @@ model AppSetting {
   key       String   @id
   value     String
   createdAt DateTime @default(now())
+}
+
+model BankJobStatus {
+  id String @id
+  checkedAt DateTime
+  healthy Boolean
 }

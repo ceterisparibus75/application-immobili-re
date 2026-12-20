@@ -97,14 +97,17 @@ export async function authorizeCredentials(
       },
     });
     if (!user.twoFactorEnabled) {
+      const owned = await prisma.society.findMany({
+        where: { OR: [{ ownerId: user.id }, { proprietaire: { userId: user.id } }] }, select: { id: true },
+      }) ?? [];
       await createAuditLogsForUserSocieties({
-        societyIds: user.userSocieties.map((membership) => membership.societyId),
+        societyIds: [...new Set([...user.userSocieties.map(m => m.societyId), ...owned.map(s => s.id)])],
         userId: user.id,
         action: "LOGIN",
         entity: "User",
         entityId: user.id,
         details: {
-          event: user.userSocieties.some(m => m.role === "ADMIN_SOCIETE" || m.role === "SUPER_ADMIN")
+          event: owned.length > 0 || user.userSocieties.some(m => m.role === "ADMIN_SOCIETE" || m.role === "SUPER_ADMIN")
             ? "MFA_ENROLLMENT_REQUIRED" : "LOGIN_SUCCESS",
           email: user.email,
         },

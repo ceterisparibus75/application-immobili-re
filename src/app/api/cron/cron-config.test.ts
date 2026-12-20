@@ -3,6 +3,7 @@ import config from "../../../../vercel.json";
 
 const expectedBusinessCrons = new Map([
   ["/api/cron/ai-retry", "0 * * * *"],
+  ["/api/cron/bank-watch", "40 * * * *"],
   ["/api/cron/apply-pending-bank-changes", "20 * * * *"],
   ["/api/cron/bank-consent-expiration", "0 8 * * *"],
   ["/api/cron/daily-digest", "30 7 * * *"],

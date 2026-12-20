@@ -53,10 +53,11 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
   if (!invoice) notFound();
 
   // Vérifier si un IBAN est présent (sans l'exposer côté client)
-  const hasIban = !!(await prisma.supplierInvoice.findFirst({
+  const bank = await prisma.supplierInvoice.findFirst({
     where: { id, societyId },
-    select: { supplierIbanEncrypted: true },
-  }))?.supplierIbanEncrypted;
+    select: { supplierIbanEncrypted: true, pendingBankRequestId: true, pendingBankEffectiveAt: true, pendingBankAlertSentAt: true },
+  });
+  const hasIban = !!bank?.supplierIbanEncrypted;
 
   // Contrôle « changement de RIB » (IBAN masqué seulement)
   const ibanCheck = hasIban ? await checkSupplierInvoiceIban(societyId, id) : null;
@@ -78,6 +79,8 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
     supplierAddress: invoice.supplierAddress,
     supplierBic: invoice.supplierBic,
     hasIban,
+    bankRequest: bank?.pendingBankRequestId ?? null,
+    bankDate: bank?.pendingBankAlertSentAt ? bank.pendingBankEffectiveAt?.toLocaleString("fr-FR", { timeZone: "Europe/Paris" }) : null,
     invoiceNumber: invoice.invoiceNumber,
     invoiceDate: invoice.invoiceDate?.toISOString() ?? null,
     dueDate: invoice.dueDate?.toISOString() ?? null,

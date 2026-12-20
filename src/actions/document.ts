@@ -1,5 +1,6 @@
 "use server";
 
+import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
 import { hasUnconfirmedSignatureSend, TRASH_BLOCKED_BY_SIGNATURE_MESSAGE } from "@/lib/signature-transitions";
 import type { Prisma } from "@/generated/prisma/client";
@@ -99,7 +100,7 @@ type DocumentListFilters = {
 export async function getDocuments(societyId: string, filters?: DocumentListFilters) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return [];
-  return findSocietyDocuments(societyId, filters);
+  return findSocietyDocuments(societyId, context.userId, filters);
 }
 
 /**
@@ -115,15 +116,15 @@ export async function reloadDocuments(
   try {
     const context = await getOptionalSocietyActionContext(societyId);
     if (!context) return { success: false, error: "Accès refusé ou session expirée. Rechargez la page." };
-    return { success: true, data: await findSocietyDocuments(societyId, filters) };
+    return { success: true, data: await findSocietyDocuments(societyId, context.userId, filters) };
   } catch (error) {
     console.error("[reloadDocuments]", error);
     return { success: false, error: "Erreur lors de la lecture des documents" };
   }
 }
 
-async function findSocietyDocuments(societyId: string, filters?: DocumentListFilters) {
-  return prisma.document.findMany({
+async function findSocietyDocuments(societyId: string, userId: string, filters?: DocumentListFilters) {
+  const docs = await prisma.document.findMany({
     // Recherche sur serveur (décision du 16/12/2026) : le texte extrait (jusqu'à
     // 100 000 caractères par document) et les métadonnées IA ne partent plus vers
     // la page ; la recherche dans le contenu passe par GET /api/documents/search.
@@ -155,13 +156,16 @@ async function findSocietyDocuments(societyId: string, filters?: DocumentListFil
         orderBy: { versionNumber: "desc" },
         // Lecture IA de chaque version (A547) : la fiche affiche celle de la version « Actuel ».
         select: {
-          id: true, fileName: true, versionNumber: true, createdAt: true, fileUrl: true, storagePath: true, mimeType: true,
+          id: true, fileName: true, category: true, userTags: true, versionNumber: true, createdAt: true, fileUrl: true, storagePath: true, mimeType: true,
           fileSize: true, aiSummary: true, aiTags: true, aiStatus: true, aiRetryCount: true,
         },
       },
     },
     orderBy: { createdAt: "desc" },
   });
+  if (!docs.some(isBankDocument)) return docs;
+  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  return admin?.userId === userId ? docs : docs.filter(doc => !isBankDocument(doc));
 }
 
 export async function updateDocument(
@@ -179,9 +183,10 @@ export async function updateDocument(
     const data = documentEditData(fields);
     if (Object.keys(data).length === 0) return { success: false, error: "Aucune modification à enregistrer" };
 
-    const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null } });
+    const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null }, include: { parentDocument: { select: bankMetadata }, versions: { select: bankMetadata } } });
     if (!doc) return { success: false, error: "Document introuvable" };
 
+    if (isBankDocument(doc)) await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
     // Écriture conditionnée à la société, à l'absence de suppression (revue R13)
     // et, si fournies, aux valeurs attendues (revue R15) : un seul ordre SQL.
     const written = await prisma.document.updateMany({

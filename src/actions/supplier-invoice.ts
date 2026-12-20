@@ -1,5 +1,10 @@
 "use server";
 
+import { randomUUID } from "node:crypto";
+import { BANK_CHANGE_DELAY_MS, verifyUserPassword, sendBankChangeAlerts } from "@/lib/bank-change";
+import { recentAdminRefusal } from "@/lib/security-alerts";
+import { alertSupplierRequest, clearSupplierRequest } from "@/lib/supplier-bank-change";
+
 import { isSocietyDocumentPath } from "@/lib/storage-paths";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
@@ -380,7 +385,7 @@ export async function getSupplierInvoiceById(
 export async function updateSupplierInvoiceData(
   societyId: string,
   input: UpdateSupplierInvoiceDataInput
-): Promise<ActionResult> {
+): Promise<ActionResult<{ alerted: boolean }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -412,15 +417,24 @@ export async function updateSupplierInvoiceData(
     await assertAccountingAccountInSociety(societyId, parsed.data.accountingAccountId);
 
     // Extraire supplierIban pour chiffrement, ne pas le stocker en clair
-    const { id, supplierIban, invoiceDate, dueDate, periodStart, periodEnd, ...rest } =
+    const { id, currentPassword, supplierIban, invoiceDate, dueDate, periodStart, periodEnd, ...rest } =
       parsed.data;
 
     // Construire l'objet de mise à jour
     const updateData: Record<string, unknown> = { ...rest };
 
-    if (supplierIban !== undefined) {
-      updateData.supplierIbanEncrypted =
-        supplierIban != null ? encrypt(supplierIban) : null;
+    const request = supplierIban !== undefined ? randomUUID() : null;
+    if (request) {
+      if (existing.status !== "PENDING_REVIEW") return { success: false, error: SUPPLIER_INVOICE_LOCKED_MESSAGE };
+      const refusal = await verifyUserPassword(context.userId, currentPassword)
+        || await recentAdminRefusal(context.userId, societyId);
+      if (refusal) return { success: false, error: refusal };
+      if (existing.pendingBankRequestId) return { success: false, error: "Annulez d’abord la demande en cours." };
+      Object.assign(updateData, {
+        pendingIbanEncrypted: supplierIban ? encrypt(supplierIban) : null,
+        pendingBankRequestId: request, pendingBankRequestedBy: context.userId,
+        pendingBankAlertSentAt: null, pendingBankEffectiveAt: new Date(Date.now() + BANK_CHANGE_DELAY_MS),
+      });
     }
 
     if (invoiceDate !== undefined) {
@@ -441,7 +455,7 @@ export async function updateSupplierInvoiceData(
       // lecture ci-dessus fait échouer l'écriture (count = 0) au lieu de
       // modifier une facture déjà comptabilisée.
       const updated = await prisma.supplierInvoice.updateMany({
-        where: { id, societyId, status: { in: [...SUPPLIER_INVOICE_EDITABLE_STATUSES] } },
+        where: { id, societyId, ...(request ? { pendingBankRequestId: null, updatedAt: existing.updatedAt } : {}), status: { in: [...SUPPLIER_INVOICE_EDITABLE_STATUSES] } },
         data: updateData,
       });
       if (updated.count !== 1) {
@@ -466,7 +480,7 @@ export async function updateSupplierInvoiceData(
     });
 
     revalidatePath(REVALIDATE_PATH);
-    return { success: true };
+    return request ? { success: true, data: { alerted: await alertSupplierRequest(societyId, id, request) } } : { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
@@ -497,6 +511,7 @@ export async function validateSupplierInvoice(
       include: { category: { select: { name: true, nature: true } } },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
+    if (invoice.pendingBankRequestId) return { success: false, error: "Changement bancaire en attente. Attendez son application ou annulez-le." };
     if (invoice.status !== "PENDING_REVIEW") {
       return { success: false, error: "Seules les factures en attente de révision peuvent être validées" };
     }
@@ -536,7 +551,7 @@ export async function validateSupplierInvoice(
       // seule obtient count = 1, l'autre ne crée rien (A42).
       const validatedAt = new Date();
       const claimed = await tx.supplierInvoice.updateMany({
-        where: { id: invoiceId, societyId, status: "PENDING_REVIEW" },
+        where: { id: invoiceId, societyId, status: "PENDING_REVIEW", pendingBankRequestId: null },
         data: { status: "VALIDATED", validatedAt, validatedBy: context.userId },
       });
       if (claimed.count !== 1) {
@@ -693,8 +708,8 @@ export async function rejectSupplierInvoice(
     });
     if (!existing) return { success: false, error: "Facture introuvable" };
 
-    await prisma.supplierInvoice.update({
-      where: { id: invoiceId },
+    const rejected = await prisma.supplierInvoice.updateMany({
+      where: { id: invoiceId, societyId, status: "PENDING_REVIEW", pendingBankRequestId: null },
       data: {
         status: "REJECTED",
         rejectedAt: new Date(),
@@ -702,6 +717,7 @@ export async function rejectSupplierInvoice(
         rejectionReason: reason,
       },
     });
+    if (!rejected.count) return { success: false, error: "Facture déjà traitée ou demande bancaire à annuler." };
 
     await createAuditLog({
       societyId,
@@ -969,4 +985,21 @@ export async function initiateQontoPayment(
     console.error("[initiateQontoPayment]", error);
     return { success: false, error: "Erreur lors de l'initiation du virement Qonto" };
   }
+}
+
+export async function cancelSupplierRequest(societyId: string, id: string, request: string): Promise<ActionResult<{ alerted: boolean }>> {
+  const { userId } = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+  if (!request) return { success: false, error: "Demande invalide" };
+  const where = { id, societyId, pendingBankRequestId: request, status: { in: [...SUPPLIER_INVOICE_EDITABLE_STATUSES] } };
+  const row = await prisma.supplierInvoice.findFirst({ where });
+  if (!row || !(await prisma.supplierInvoice.updateMany({ where, data: clearSupplierRequest })).count)
+    return { success: false, error: "Demande déjà traitée" };
+  await createAuditLog({ societyId, userId, action: "UPDATE", entity: "SupplierInvoice", entityId: id, details: { event: "BANK_CANCELLED" } });
+  const alerted = await sendBankChangeAlerts({
+    holder: { kind: "society", id: societyId, label: "Facture fournisseur " + row.reference, supplierInvoiceId: id },
+    actorUserId: userId, event: "cancelled", oldIbanEncrypted: row.supplierIbanEncrypted,
+    newIbanEncrypted: row.pendingIbanEncrypted, effectiveAt: new Date(),
+  });
+  revalidatePath(REVALIDATE_PATH);
+  return { success: true, data: { alerted: alerted > 0 } };
 }

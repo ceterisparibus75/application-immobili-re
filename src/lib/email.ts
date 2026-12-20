@@ -1193,9 +1193,9 @@ export async function sendBankDetailsChangeAlertEmail(params: BankDetailsChangeE
           : "Changement d'IBAN annulé";
   const intro =
     params.event === "pending"
-      ? `Un changement des coordonnées bancaires de <strong>${esc(params.holderLabel)}</strong> a été demandé par <strong>${esc(params.actorLabel)}</strong>. Il ne prendra effet que le <strong>${esc(when ?? "")}</strong> : d'ici là, les factures gardent l'ancien IBAN.`
+      ? `Un changement des coordonnées bancaires de <strong>${esc(params.holderLabel)}</strong> a été demandé par <strong>${esc(params.actorLabel)}</strong>. Il ne pourra prendre effet qu’après confirmation des alertes, au plus tôt le <strong>${esc(when ?? "")}</strong> . Les coordonnées actuelles restent inchangées en attendant.`
       : params.event === "applied"
-        ? `Le nouvel IBAN de <strong>${esc(params.holderLabel)}</strong> est désormais imprimé sur les factures.`
+        ? `Modification bancaire appliquée pour <strong>${esc(params.holderLabel)}</strong>. Vérifiez les coordonnées et l’accord d’affichage avant facturation ou paiement.`
         : params.event === "consent"
           ? `<strong>${esc(params.actorLabel)}</strong> a autorisé l'impression de l'IBAN du propriétaire <strong>${esc(params.holderLabel)}</strong> sur les factures des locataires des lots dont il est usufruitier.`
           : `Le changement d'IBAN de <strong>${esc(params.holderLabel)}</strong> a été annulé par <strong>${esc(params.actorLabel)}</strong>. L'ancien IBAN reste en vigueur.`;

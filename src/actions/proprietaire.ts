@@ -94,6 +94,7 @@ export type ProprietaireDetail = {
   /** Changement d'IBAN en attente (délai de 48 h), masqué. */
   pendingIbanMasked: string | null;
   pendingBankEffectiveAt: Date | null;
+  pendingBankAlertSentAt?: Date | null;
   // Associés
   associes: ProprietaireAssocie[];
   /**
@@ -267,6 +268,7 @@ export async function getProprietaire(proprietaireId: string): Promise<ActionRes
       bicEncrypted: true,
       invoiceIbanConsentAt: true,
       pendingIbanEncrypted: true,
+      pendingBankAlertSentAt: true,
       pendingBankEffectiveAt: true,
       associes: {
         select: {
@@ -321,6 +323,7 @@ export async function getProprietaire(proprietaireId: string): Promise<ActionRes
         ibanMasked: null,
         pendingIbanMasked: null,
         pendingBankEffectiveAt: null,
+        pendingBankAlertSentAt: null,
         associes: [],
         canEdit: false,
       },
@@ -584,7 +587,7 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
       actorUserId: context.userId,
     });
     if (accepted > 0 && bankPlan.kind === "pending") {
-      await markBankAlertSent({ kind: "proprietaire", id: input.id }, bankPlan.data.pendingBankEffectiveAt);
+      await markBankAlertSent({ kind: "proprietaire", id: input.id }, bankPlan.data.pendingBankEffectiveAt, bankPlan.data.pendingBankRequestId);
     }
   }
 

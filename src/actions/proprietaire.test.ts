@@ -273,15 +273,15 @@ describe("updateProprietaire", () => {
       expect(dataOf().invoiceIbanConsentAt).toBeNull()
     })
 
-    it("changer l'IBAN sans redonner l'accord l'annule", async () => {
+    it("demande différée sans nouvel accord, retrait à l’application uniquement", async () => {
       prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: new Date("2026-12-01") } as never)
       prismaMock.society.findMany.mockResolvedValue([{ id: "soc-1" }] as never)
       bankMocks.verifyUserPassword.mockResolvedValue(null)
       await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189", currentPassword: "pw" })
-      expect(dataOf().invoiceIbanConsentAt).toBeNull()
+      expect(dataOf().invoiceIbanConsentAt).toBeUndefined()
     })
 
-    it("changer l'IBAN en redonnant l'accord : nouvelle date, journalisée dans les sociétés du propriétaire", async () => {
+    it("demande différée journalisée dans les sociétés, consentement actuel conservé", async () => {
       const ancienne = new Date("2026-12-01")
       prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: ancienne } as never)
       prismaMock.society.findMany.mockResolvedValue([{ id: "soc-1" }, { id: "soc-2" }] as never)
@@ -289,13 +289,12 @@ describe("updateProprietaire", () => {
       vi.mocked(createAuditLog).mockClear()
       bankMocks.verifyUserPassword.mockResolvedValue(null)
       await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189", invoiceIbanConsent: true, currentPassword: "pw" })
-      expect(dataOf().invoiceIbanConsentAt).not.toBe(ancienne)
-      // 2 sociétés × (accord + première saisie de l'IBAN)
-      expect(createAuditLog).toHaveBeenCalledTimes(4)
+      expect(dataOf().invoiceIbanConsentAt).toBe(ancienne)
+      expect(createAuditLog).toHaveBeenCalledTimes(2)
       expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
         societyId: "soc-2",
         entity: "Proprietaire",
-        details: expect.objectContaining({ event: "INVOICE_IBAN_CONSENT_GIVEN", ibanChanged: true }),
+        details: expect.objectContaining({ event: "BANK_DETAILS_CHANGE_REQUESTED" }),
       }))
     })
 

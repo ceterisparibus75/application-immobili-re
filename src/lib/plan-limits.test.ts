@@ -186,6 +186,14 @@ describe("checkSignatureFeature", () => {
 });
 
 describe("requiresTwoFactor", () => {
+  it.each([[], [{ role: "LECTEUR" }]])("impose le second facteur au propriétaire même sans rôle admin %#", async (...roles) => {
+    prismaMock.userSociety.findMany.mockResolvedValue(roles as never);
+    prismaMock.society.findFirst.mockResolvedValueOnce({ id: "owned" } as never);
+    expect(await requiresTwoFactor(USER_ID)).toBe(true);
+    expect(prismaMock.society.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { OR: [{ ownerId: USER_ID }, { proprietaire: { userId: USER_ID } }] },
+    }));
+  });
   it("retourne false si aucun membership ENTERPRISE actif", async () => {
     prismaMock.userSociety.findMany.mockResolvedValue([
       {

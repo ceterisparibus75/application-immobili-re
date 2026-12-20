@@ -43,6 +43,7 @@ export const DOCUMENT_CATEGORY_GROUPS = [
   {
     group: "Financier",
     items: [
+      { value: "rib", label: "RIB / Relevé bancaire (administrateurs)" },
       { value: "comptes_annuels", label: "Comptes annuels" },
       { value: "liasse_fiscale", label: "Liasse fiscale" },
       { value: "budget", label: "Budget prévisionnel" },

@@ -3,6 +3,7 @@
  * Valide le token, vérifie le mot de passe si applicable, enregistre l'accès,
  * retourne les URLs signées des documents.
  */
+import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@supabase/supabase-js";
@@ -54,12 +55,12 @@ export async function GET(
             select: {
               id: true,
               societyId: true,
-              fileName: true,
+              ...bankMetadata,
+              parentDocument: { select: bankMetadata },
+              versions: { select: bankMetadata },
               fileSize: true,
               mimeType: true,
-              category: true,
               description: true,
-              storagePath: true,
             },
           },
         },
@@ -126,7 +127,7 @@ export async function GET(
     (dd) =>
       dd.accessLevel !== "HIDDEN" &&
       // Défense en profondeur : seul un document de la société de la dataroom est exposé.
-      dd.document.societyId === dataroom.societyId
+      dd.document.societyId === dataroom.societyId && !isBankDocument(dd.document)
   );
   const documents = await Promise.all(
     visibleDataroomDocuments.map(async (dd) => {

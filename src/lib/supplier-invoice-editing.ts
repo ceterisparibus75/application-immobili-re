@@ -7,7 +7,7 @@
  * éditables, ses montants, son fournisseur, sa date, son compte, sa catégorie
  * et son immeuble ne bougent plus — ni par la fiche (`updateSupplierInvoiceData`),
  * ni par une analyse IA terminée après la validation (route `analyze`).
- * Les autres champs (description, échéance, période, IBAN, locataire…) restent
+ * Les autres champs (description, échéance, période, locataire…) restent
  * modifiables.
  *
  * Il n'existe pas d'annulation de validation : la correction passe par un avoir
@@ -26,6 +26,7 @@ export const SUPPLIER_INVOICE_EDITABLE_STATUSES = [
 
 export const SUPPLIER_INVOICE_LOCKED_FIELDS = [
   "supplierName",
+  "supplierIban",
   "invoiceDate",
   "amountHT",
   "amountVAT",
@@ -39,7 +40,7 @@ export const SUPPLIER_INVOICE_LOCKED_FIELDS = [
 export type SupplierInvoiceLockedField = (typeof SUPPLIER_INVOICE_LOCKED_FIELDS)[number];
 
 export const SUPPLIER_INVOICE_LOCKED_MESSAGE =
-  "Facture validée : les montants, le fournisseur, la date, le compte, la catégorie et l'immeuble ne sont plus modifiables. " +
+  "Facture validée : les montants, le fournisseur, son IBAN, la date, le compte, la catégorie et l'immeuble ne sont plus modifiables. " +
   "Pour la corriger, demandez un avoir au fournisseur et passez une écriture de régularisation (la validation ne s'annule pas).";
 
 export const SUPPLIER_INVOICE_ANALYSIS_DISCARDED_MESSAGE =
@@ -70,6 +71,6 @@ export function lockedFieldChanges(
   input: Partial<Record<SupplierInvoiceLockedField, unknown>>
 ): SupplierInvoiceLockedField[] {
   return SUPPLIER_INVOICE_LOCKED_FIELDS.filter(
-    (field) => input[field] !== undefined && normalize(input[field]) !== normalize(existing[field])
+    (field) => input[field] !== undefined && (field === "supplierIban" || normalize(input[field]) !== normalize(existing[field]))
   );
 }

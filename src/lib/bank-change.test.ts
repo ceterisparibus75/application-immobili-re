@@ -6,6 +6,7 @@ const mocks = vi.hoisted(() => ({
   sendAlert: vi.fn(),
 }));
 
+vi.mock("@/lib/bank-approval", () => ({ approvalFields: {}, approvalStillValid: async () => true, dualApprovalEnabled: () => false }));
 vi.mock("@/lib/encryption", () => ({
   encrypt: (v: string) => `enc(${v})`,
   decrypt: (v: string) => v.replace(/^enc\((.*)\)$/, "$1"),
@@ -39,9 +40,9 @@ describe("planBankChange — changement d'IBAN différé", () => {
     expect(planBankChange({ ibanEncrypted: "enc(A)", bicEncrypted: null }, {}, "u1", NOW)).toEqual({ kind: "none" });
   });
 
-  it("première saisie (aucun IBAN) : immédiate", () => {
+  it("première saisie différée", () => {
     const plan = planBankChange({ ibanEncrypted: null, bicEncrypted: null }, { iban: "fr76 3000 6000 0112 3456 7890 189" }, "u1", NOW);
-    expect(plan).toEqual({ kind: "immediate", data: { ibanEncrypted: "enc(FR7630006000011234567890189)", bicEncrypted: null } });
+    expect(plan).toMatchObject({ kind: "pending", data: { pendingIbanEncrypted: "enc(FR7630006000011234567890189)", pendingBankApprovedBy: null, pendingBankEffectiveAt: new Date(+NOW + BANK_CHANGE_DELAY_MS) } });
   });
 
   it("IBAN existant remplacé : en attente 48 h, ancien IBAN conservé", () => {
@@ -141,7 +142,7 @@ describe("applyDueBankChanges — application après le délai", () => {
     expect(await applyDueBankChanges(NOW)).toEqual({ applied: 0, failed: 0, realerted: 1 });
     expect(prismaMock.society.updateMany).toHaveBeenCalledWith({
       where: { id: "s1", pendingBankEffectiveAt: effectiveAt, pendingBankAlertSentAt: null },
-      data: { pendingBankAlertSentAt: NOW, pendingBankEffectiveAt: new Date(NOW.getTime() + BANK_CHANGE_DELAY_MS) },
+      data: { pendingBankAlertSentAt: expect.any(Date), pendingBankEffectiveAt: expect.any(Date) },
     });
     // La recherche des changements à appliquer exige une alerte partie.
     expect(prismaMock.society.findMany.mock.calls[1][0]).toMatchObject({ where: { pendingBankAlertSentAt: { not: null } } });

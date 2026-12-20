@@ -10,7 +10,6 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
-import { encrypt } from "@/lib/encryption";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSocietyLimit, willSocietyBeBillingExempt } from "@/lib/plan-limits";
 import { newSocietySubscriptionData, reserveExemptSocietySlot, reserveOwnedSocietySlot, SocietyQuotaReachedError, BillingChangeInProgressError, EndOfPeriodConfirmationError } from "@/lib/society-subscription";
@@ -112,9 +111,7 @@ export async function createSociety(
       }
     }
 
-    // Chiffrer les données bancaires si fournies
-    const ibanEncrypted = data.iban ? encrypt(data.iban) : null;
-    const bicEncrypted = data.bic ? encrypt(data.bic) : null;
+    if (data.iban || data.bic) return { success: false, error: "Créez la société puis saisissez le RIB dans Modifier la société pour le soumettre à approbation." };
 
     // Société, affectation du créateur et essai : tout ou rien (audit A263).
     // Sans transaction, un échec de l'affectation laissait une société sans
@@ -149,8 +146,8 @@ export async function createSociety(
           country: data.country,
           taxRegime: data.taxRegime,
           vatRegime: data.vatRegime,
-          ibanEncrypted,
-          bicEncrypted,
+          ibanEncrypted: null,
+          bicEncrypted: null,
           bankName: data.bankName || null,
           accountantName: data.accountantName || null,
           accountantFirm: data.accountantFirm || null,
@@ -286,6 +283,8 @@ export async function updateSociety(
     // Coordonnées bancaires protégées (revue de sécurité du 20/12/2026, src/lib/bank-change.ts) :
     // mot de passe exigé, IBAN existant changé seulement après 48 h, alerte aux administrateurs.
     let bankAlert: BankAlert | null = null;
+    let requestId = "";
+    let earliest: Date | null = null;
     let bankData: Record<string, unknown> | null = null;
     let bankGuard: ReturnType<typeof bankWriteGuard> | null = null;
     // Nom de la banque : même mot de passe et alerte (relecture du 20/12/2026), sans délai.
@@ -324,6 +323,7 @@ export async function updateSociety(
           actorUserId: context.userId,
         };
       } else if (plan.kind === "pending") {
+        requestId = plan.data.pendingBankRequestId;
         bankData = { ...plan.data };
         bankAlert = {
           holder: { kind: "society", id, label: current.name },
@@ -373,7 +373,7 @@ export async function updateSociety(
       const accepted = await sendBankChangeAlerts(bankAlert);
       // Sans alerte acceptée, la tâche horaire la renvoie et rien n'est appliqué avant.
       if (accepted > 0 && bankAlert.event === "pending" && bankAlert.effectiveAt) {
-        await markBankAlertSent({ kind: "society", id }, bankAlert.effectiveAt);
+        earliest = await markBankAlertSent({ kind: "society", id }, bankAlert.effectiveAt, requestId);
       }
     }
 
@@ -383,7 +383,7 @@ export async function updateSociety(
     return {
       success: true,
       ...(bankAlert?.event === "pending" && {
-        data: { bankChangeEffectiveAt: bankAlert.effectiveAt?.toISOString() ?? null },
+        data: { bankChangeEffectiveAt: earliest?.toISOString() ?? null },
       }),
     };
   } catch (error) {
@@ -458,6 +458,9 @@ export async function getSocietyById(id: string) {
       pendingIbanEncrypted: true,
       pendingBicEncrypted: true,
       pendingBankRequestedBy: true,
+      pendingBankApprovedBy: true,
+      pendingBankRequestId: true,
+      pendingBankApprovalSociety: true,
       pendingBankAlertSentAt: true,
       paOAuthAccessToken: true,
       paOAuthRefreshToken: true,
@@ -487,7 +490,7 @@ export async function getSocietyById(id: string) {
   if (!society) return null;
   const bank = await prisma.society.findUnique({
     where: { id },
-    select: { ibanEncrypted: true, bicEncrypted: true, pendingIbanEncrypted: true, pendingBankEffectiveAt: true },
+    select: { ibanEncrypted: true, bicEncrypted: true, pendingIbanEncrypted: true, pendingBankEffectiveAt: true, pendingBankAlertSentAt: true },
   });
   return {
     ...society,
@@ -495,6 +498,7 @@ export async function getSocietyById(id: string) {
       ibanMasked: maskedFromEncrypted(bank?.ibanEncrypted ?? null),
       hasBic: Boolean(bank?.bicEncrypted),
       pendingIbanMasked: bank?.pendingBankEffectiveAt ? maskedFromEncrypted(bank.pendingIbanEncrypted) : null,
+      notificationAccepted: !!bank?.pendingBankAlertSentAt,
       pendingEffectiveAt: bank?.pendingBankEffectiveAt?.toISOString() ?? null,
     },
   };

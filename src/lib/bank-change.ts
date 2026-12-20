@@ -1,3 +1,5 @@
+import { approvalFields, approvalStillValid, dualApprovalEnabled } from "./bank-approval";
+import { randomUUID } from "node:crypto";
 import bcrypt from "bcryptjs";
 import { prisma } from "@/lib/prisma";
 import { decrypt, encrypt } from "@/lib/encryption";
@@ -13,10 +15,7 @@ import { reportError } from "@/lib/non-blocking-log";
  * remplace l'IBAN de la société pour détourner les loyers).
  *
  *  1. Nouvelle authentification : mot de passe de l'utilisateur exigé, essais limités.
- *  2. Délai : un IBAN EXISTANT (changement ou retrait) ne change qu'après 48 h ; entre-
- *     temps, les factures gardent l'ancien et tout administrateur peut annuler. Une
- *     première saisie (aucun IBAN) s'applique tout de suite : sinon, retirer puis
- *     ressaisir contournerait le délai — d'où le retrait lui-même différé.
+ *  2. Délai de 48 h après notification, y compris pour la première saisie et le retrait.
  *  3. Alerte : courriel à chaque administrateur (société) ou au titulaire (propriétaire),
  *     à la demande, à l'application et à l'annulation.
  *
@@ -51,6 +50,7 @@ export interface CurrentBank extends BankFields {
   pendingIbanEncrypted?: string | null;
   pendingBicEncrypted?: string | null;
   pendingBankEffectiveAt?: Date | null;
+  pendingBankRequestId?: string | null;
 }
 
 /** Champs à sélectionner pour `planBankChange` et `bankWriteGuard`. */
@@ -60,6 +60,7 @@ export const CURRENT_BANK_SELECT = {
   pendingIbanEncrypted: true,
   pendingBicEncrypted: true,
   pendingBankEffectiveAt: true,
+  pendingBankRequestId: true,
 } as const;
 
 /**
@@ -72,6 +73,7 @@ export function bankWriteGuard(current: CurrentBank) {
     ibanEncrypted: current.ibanEncrypted,
     bicEncrypted: current.bicEncrypted,
     pendingBankEffectiveAt: current.pendingBankEffectiveAt ?? null,
+    pendingBankRequestId: current.pendingBankRequestId ?? null,
   };
 }
 
@@ -92,6 +94,9 @@ export type BankChangePlan =
         pendingBicEncrypted: string | null;
         pendingBankEffectiveAt: Date;
         pendingBankRequestedBy: string;
+        pendingBankRequestId: string;
+        pendingBankApprovedBy: null;
+        pendingBankApprovalSociety: null;
         pendingBankAlertSentAt: null;
       };
     };
@@ -118,9 +123,6 @@ export function planBankChange(
     : { iban: current.ibanEncrypted, bic: current.bicEncrypted };
   const nextIban = input.iban === undefined ? base.iban : input.iban ? encrypt(normalizeBank(input.iban)) : null;
   const nextBic = input.bic === undefined ? base.bic : input.bic ? encrypt(normalizeBank(input.bic)) : null;
-  if (!current.ibanEncrypted) {
-    return { kind: "immediate", data: { ibanEncrypted: nextIban, bicEncrypted: nextBic } };
-  }
   return {
     kind: "pending",
     data: {
@@ -128,6 +130,9 @@ export function planBankChange(
       pendingBicEncrypted: nextBic,
       pendingBankEffectiveAt: new Date(now.getTime() + BANK_CHANGE_DELAY_MS),
       pendingBankRequestedBy: requestedBy,
+      pendingBankRequestId: randomUUID(),
+      pendingBankApprovedBy: null,
+      pendingBankApprovalSociety: null,
       pendingBankAlertSentAt: null,
     },
   };
@@ -167,7 +172,7 @@ async function actorLabel(userId: string | null): Promise<string> {
 }
 
 export interface BankAlert {
-  holder: { kind: "society"; id: string; label: string } | { kind: "proprietaire"; id: string; label: string; ownerEmail: string | null };
+  holder: { kind: "society"; id: string; label: string; supplierInvoiceId?: string } | { kind: "proprietaire"; id: string; label: string; ownerEmail: string | null };
   event: "pending" | "applied" | "cancelled";
   oldIbanEncrypted: string | null;
   newIbanEncrypted: string | null;
@@ -219,16 +224,24 @@ export async function sendInvoiceIbanConsentAlerts(params: {
 }
 
 /** Envoie l'alerte à chaque destinataire ; ne lève jamais (échecs signalés). Rend le nombre d'envois acceptés. */
+async function ownerRecipients(id: string, ownerEmail: string | null) {
+  const societies = await prisma.society.findMany({ where: { proprietaireId: id }, select: { id: true } });
+  const targets = new Set<string>();
+  if (ownerEmail) targets.add(ownerEmail.toLowerCase());
+  for (const society of societies) {
+    for (const address of await societyAdminEmails(society.id)) targets.add(address);
+  }
+  return [...targets];
+}
+
 export async function sendBankChangeAlerts(alert: BankAlert): Promise<number> {
   try {
     const recipients =
       alert.holder.kind === "society"
         ? await societyAdminEmails(alert.holder.id)
-        : alert.holder.ownerEmail
-          ? [alert.holder.ownerEmail]
-          : [];
+        : await ownerRecipients(alert.holder.id, alert.holder.ownerEmail);
     const manageUrl =
-      alert.holder.kind === "society" ? appUrl(`/societes/${alert.holder.id}/modifier`) : appUrl("/proprietaire");
+      alert.holder.kind === "society" ? appUrl(alert.holder.supplierInvoiceId ? "/banque/factures-fournisseurs/" + alert.holder.supplierInvoiceId : `/societes/${alert.holder.id}/modifier`) : appUrl("/proprietaire");
     const actor = await actorLabel(alert.actorUserId);
     let sent = 0;
     for (const to of recipients) {
@@ -251,7 +264,7 @@ export async function sendBankChangeAlerts(alert: BankAlert): Promise<number> {
     if (recipients.length === 0) {
       reportError("bank-change.alerte-sans-destinataire", new Error("aucun destinataire"), { holder: alert.holder.id });
     }
-    return sent;
+    return sent === recipients.length ? sent : 0;
   } catch (error) {
     reportError("bank-change.alerte", error, { holder: alert.holder.id, event: alert.event });
     return 0;
@@ -271,14 +284,16 @@ export async function applyDueBankChanges(
   const alerted = await realertUnannouncedChanges(now);
 
   const societies = await prisma.society.findMany({
-    where: { pendingBankEffectiveAt: { lte: now }, pendingBankAlertSentAt: { not: null } },
-    select: { id: true, name: true, ibanEncrypted: true, pendingIbanEncrypted: true, pendingBicEncrypted: true, pendingBankEffectiveAt: true },
+    where: { ...(dualApprovalEnabled() && { pendingBankApprovedBy: { not: null } }), pendingBankEffectiveAt: { lte: now }, pendingBankAlertSentAt: { not: null } },
+    orderBy: { pendingBankEffectiveAt: "asc" },
+    select: { ...approvalFields, id: true, name: true, ibanEncrypted: true, pendingIbanEncrypted: true, pendingBicEncrypted: true, pendingBankEffectiveAt: true },
     take: 200,
   });
   for (const s of societies) {
     try {
+      if (dualApprovalEnabled() && !(await approvalStillValid(s, false))) { failed++; continue; }
       const { count } = await prisma.society.updateMany({
-        where: { id: s.id, pendingBankEffectiveAt: s.pendingBankEffectiveAt },
+        where: { id: s.id, pendingBankRequestId: s.pendingBankRequestId, pendingBankApprovedBy: s.pendingBankApprovedBy, pendingBankEffectiveAt: s.pendingBankEffectiveAt },
         data: {
           ibanEncrypted: s.pendingIbanEncrypted,
           bicEncrypted: s.pendingBicEncrypted,
@@ -287,7 +302,7 @@ export async function applyDueBankChanges(
       });
       if (count !== 1) continue;
       applied++;
-      await sendBankChangeAlerts({
+      const delivered = await sendBankChangeAlerts({
         holder: { kind: "society", id: s.id, label: s.name },
         event: "applied",
         oldIbanEncrypted: s.ibanEncrypted,
@@ -295,6 +310,7 @@ export async function applyDueBankChanges(
         effectiveAt: now,
         actorUserId: null,
       });
+      if (!delivered) failed++;
     } catch (error) {
       failed++;
       reportError("bank-change.application-societe", error, { societyId: s.id });
@@ -302,13 +318,15 @@ export async function applyDueBankChanges(
   }
 
   const proprietaires = await prisma.proprietaire.findMany({
-    where: { pendingBankEffectiveAt: { lte: now }, pendingBankAlertSentAt: { not: null } },
+    where: { ...(dualApprovalEnabled() && { pendingBankApprovedBy: { not: null } }), pendingBankEffectiveAt: { lte: now }, pendingBankAlertSentAt: { not: null } },
+    orderBy: { pendingBankEffectiveAt: "asc" },
     select: {
       id: true,
       label: true,
       ibanEncrypted: true,
       pendingIbanEncrypted: true,
       pendingBicEncrypted: true,
+      ...approvalFields,
       pendingBankEffectiveAt: true,
       user: { select: { email: true } },
     },
@@ -316,8 +334,9 @@ export async function applyDueBankChanges(
   });
   for (const p of proprietaires) {
     try {
+      if (dualApprovalEnabled() && !(await approvalStillValid(p, true))) { failed++; continue; }
       const { count } = await prisma.proprietaire.updateMany({
-        where: { id: p.id, pendingBankEffectiveAt: p.pendingBankEffectiveAt },
+        where: { id: p.id, pendingBankRequestId: p.pendingBankRequestId, pendingBankApprovedBy: p.pendingBankApprovedBy, pendingBankEffectiveAt: p.pendingBankEffectiveAt },
         data: {
           ibanEncrypted: p.pendingIbanEncrypted,
           bicEncrypted: p.pendingBicEncrypted,
@@ -328,7 +347,7 @@ export async function applyDueBankChanges(
       });
       if (count !== 1) continue;
       applied++;
-      await sendBankChangeAlerts({
+      const delivered = await sendBankChangeAlerts({
         holder: { kind: "proprietaire", id: p.id, label: p.label, ownerEmail: p.user?.email ?? null },
         event: "applied",
         oldIbanEncrypted: p.ibanEncrypted,
@@ -336,6 +355,7 @@ export async function applyDueBankChanges(
         effectiveAt: now,
         actorUserId: null,
       });
+      if (!delivered) failed++;
     } catch (error) {
       failed++;
       reportError("bank-change.application-proprietaire", error, { proprietaireId: p.id });
@@ -358,7 +378,10 @@ async function realertUnannouncedChanges(now: Date): Promise<{ sent: number; fai
   const where = { pendingBankAlertSentAt: null, pendingBankEffectiveAt: { not: null, lte: requestedBefore } };
   let sent = 0;
   let failed = 0;
-  const reschedule = { pendingBankAlertSentAt: now, pendingBankEffectiveAt: new Date(now.getTime() + BANK_CHANGE_DELAY_MS) };
+  function reschedule() {
+    const acceptedAt = new Date(Math.max(now.getTime(), Date.now()));
+    return { pendingBankAlertSentAt: acceptedAt, pendingBankEffectiveAt: new Date(acceptedAt.getTime() + BANK_CHANGE_DELAY_MS) };
+  }
 
   const societies = await prisma.society.findMany({
     where,
@@ -371,7 +394,7 @@ async function realertUnannouncedChanges(now: Date): Promise<{ sent: number; fai
       event: "pending",
       oldIbanEncrypted: s.ibanEncrypted,
       newIbanEncrypted: s.pendingIbanEncrypted,
-      effectiveAt: reschedule.pendingBankEffectiveAt,
+      effectiveAt: reschedule().pendingBankEffectiveAt,
       actorUserId: s.pendingBankRequestedBy,
     });
     if (accepted === 0) {
@@ -380,7 +403,7 @@ async function realertUnannouncedChanges(now: Date): Promise<{ sent: number; fai
     }
     await prisma.society.updateMany({
       where: { id: s.id, pendingBankEffectiveAt: s.pendingBankEffectiveAt, pendingBankAlertSentAt: null },
-      data: reschedule,
+      data: reschedule(),
     });
     sent++;
   }
@@ -404,7 +427,7 @@ async function realertUnannouncedChanges(now: Date): Promise<{ sent: number; fai
       event: "pending",
       oldIbanEncrypted: p.ibanEncrypted,
       newIbanEncrypted: p.pendingIbanEncrypted,
-      effectiveAt: reschedule.pendingBankEffectiveAt,
+      effectiveAt: reschedule().pendingBankEffectiveAt,
       actorUserId: p.pendingBankRequestedBy,
     });
     if (accepted === 0) {
@@ -413,7 +436,7 @@ async function realertUnannouncedChanges(now: Date): Promise<{ sent: number; fai
     }
     await prisma.proprietaire.updateMany({
       where: { id: p.id, pendingBankEffectiveAt: p.pendingBankEffectiveAt, pendingBankAlertSentAt: null },
-      data: reschedule,
+      data: reschedule(),
     });
     sent++;
   }
@@ -424,13 +447,16 @@ async function realertUnannouncedChanges(now: Date): Promise<{ sent: number; fai
 export async function markBankAlertSent(
   holder: { kind: "society" | "proprietaire"; id: string },
   effectiveAt: Date,
-): Promise<void> {
+  requestId: string,
+): Promise<Date | null> {
+  const now = new Date();
+  const earliest = new Date(now.getTime() + BANK_CHANGE_DELAY_MS);
   const args = {
-    where: { id: holder.id, pendingBankEffectiveAt: effectiveAt, pendingBankAlertSentAt: null },
-    data: { pendingBankAlertSentAt: new Date() },
+    where: { id: holder.id, pendingBankRequestId: requestId, pendingBankEffectiveAt: effectiveAt, pendingBankAlertSentAt: null },
+    data: { pendingBankAlertSentAt: now, pendingBankEffectiveAt: earliest },
   };
-  if (holder.kind === "society") await prisma.society.updateMany(args);
-  else await prisma.proprietaire.updateMany(args);
+  const result = holder.kind === "society" ? await prisma.society.updateMany(args) : await prisma.proprietaire.updateMany(args);
+  return result?.count === 1 ? earliest : null;
 }
 
 export const CLEARED_PENDING = {
@@ -438,5 +464,8 @@ export const CLEARED_PENDING = {
   pendingBicEncrypted: null,
   pendingBankEffectiveAt: null,
   pendingBankRequestedBy: null,
+  pendingBankRequestId: null,
+  pendingBankApprovedBy: null,
+  pendingBankApprovalSociety: null,
   pendingBankAlertSentAt: null,
 } as const;

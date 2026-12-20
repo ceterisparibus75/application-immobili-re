@@ -1,0 +1,19 @@
+name: Surveillance des changements bancaires
+on:
+  schedule:
+    - cron: '7,37 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Vérifier le traitement horaire et les notifications
+        shell: bash
+        run: |
+          status=$(curl --silent --show-error --max-time 15 --retry 2 --retry-delay 4 --output /dev/null --write-out '%{http_code}' https://app.mygestia.immo/api/bank-job-health)
+          if [ "$status" != "204" ]; then
+            echo "::error::Vérifier le traitement bancaire et les alertes dans MyGestia."
+            exit 1
+          fi

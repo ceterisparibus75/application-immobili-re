@@ -78,7 +78,7 @@ describe("storage routes", () => {
     requireAuthenticatedRouteContext.mockResolvedValue({ userId: "user-1" });
     requireActiveSocietyRouteContext.mockResolvedValue({ userId: "user-1", societyId: "society-1" });
     process.env.AUTH_SECRET = "test-auth-secret-0123456789abcdef0123456789";
-    requireSocietyAccess.mockResolvedValue(undefined);
+    requireSocietyAccess.mockResolvedValue({ role: "ADMIN_SOCIETE" });
     downloadMock.mockResolvedValue({
       data: new Blob(["hello"], { type: "text/plain" }),
       error: null,
@@ -106,6 +106,13 @@ describe("storage routes", () => {
   });
 
   describe("GET /api/storage/view", () => {
+    it("réserve les RIB identifiés aux administrateurs", async () => {
+      requireSocietyAccess.mockResolvedValueOnce({ role: "GESTIONNAIRE" });
+      const res = await viewFile(new NextRequest("http://localhost/api/storage/view?path=documents/society-1/RIB.pdf"));
+      expect(res.status).toBe(403);
+      expect(downloadMock).not.toHaveBeenCalled();
+    });
+
     it("propage la réponse 401 si non authentifié", async () => {
       requireAuthenticatedRouteContext.mockResolvedValue(
         NextResponse.json({ error: "Non authentifié" }, { status: 401 })

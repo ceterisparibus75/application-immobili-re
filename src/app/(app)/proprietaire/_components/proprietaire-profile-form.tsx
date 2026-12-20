@@ -52,6 +52,7 @@ type ProprietaireData = {
   ibanMasked?: string | null;
   pendingIbanMasked?: string | null;
   pendingBankEffectiveAt?: Date | null;
+  pendingBankAlertSentAt?: Date | null;
   associes: ProprietaireAssocie[];
 };
 
@@ -291,8 +292,8 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
       setCurrentPassword("");
       if (result.success) {
         toast.success(
-          bankChanging && proprietaire.hasIban
-            ? "Propriétaire mis à jour. Le nouvel IBAN prendra effet dans 48 h ; un courriel de confirmation vous a été envoyé."
+          bankChanging
+            ? "Demande enregistrée. Consultez le statut de notification. Le délai court après acceptation de la notification."
             : "Propriétaire mis à jour avec succès",
         );
         setEditing(false);
@@ -790,15 +791,15 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                       autoComplete="current-password"
                     />
                     <p className="text-xs text-muted-foreground">
-                      Exigé pour modifier les coordonnées bancaires ou autoriser l&apos;IBAN sur les factures. Un IBAN déjà renseigné ne change qu&apos;après 48 h ; vous êtes prévenu par courriel.
+                      Exigé pour modifier les coordonnées bancaires ou autoriser l&apos;IBAN sur les factures. Première saisie comprise, délai minimal de 48 h après notification.
                     </p>
                   </div>
                 )}
                 {proprietaire.pendingBankEffectiveAt && (
                   <div role="status" className="sm:col-span-2 rounded-md border border-warning-border bg-warning-soft p-3 text-sm space-y-2">
                     <p>
-                      Changement d&apos;IBAN en attente : <strong>{proprietaire.pendingIbanMasked ?? "retrait de l\u2019IBAN"}</strong> prendra effet le{" "}
-                      <strong>{new Date(proprietaire.pendingBankEffectiveAt).toLocaleString("fr-FR")}</strong>.
+                      Changement d&apos;IBAN en attente : <strong>{proprietaire.pendingIbanMasked ?? "retrait de l\u2019IBAN"}</strong>.
+                      {proprietaire.pendingBankAlertSentAt ? " Application au plus tôt le " + new Date(proprietaire.pendingBankEffectiveAt).toLocaleString("fr-FR") : " En attente de notification. Changement suspendu."}
                     </p>
                     <Button
                       type="button"
@@ -834,7 +835,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                   />
                   <span>
                     J&apos;accepte que cet IBAN figure sur les factures adressées aux locataires des lots dont ce propriétaire est usufruitier.
-                    <span className="block text-xs text-muted-foreground">Sans cet accord, les factures portent le RIB de la société. L&apos;accord vaut pour l&apos;IBAN en vigueur : un nouvel IBAN (appliqué après 48 h s&apos;il en remplace un) l&apos;annule, sauf s&apos;il s&apos;agit d&apos;une première saisie avec la case cochée.</span>
+                    <span className="block text-xs text-muted-foreground">Sans cet accord, les factures portent le RIB de la société. L&apos;accord vaut pour l&apos;IBAN en vigueur : un nouvel IBAN (appliqué au moins 48 h après notification) l&apos;annule, y compris lors de la première saisie.</span>
                   </span>
                 </label>
               </div>

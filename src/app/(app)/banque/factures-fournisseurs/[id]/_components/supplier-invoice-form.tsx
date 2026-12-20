@@ -1,4 +1,5 @@
 "use client";
+import { cancelSupplierRequest } from "@/actions/supplier-invoice";
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -89,6 +90,8 @@ interface InvoiceData {
   supplierAddress: string | null;
   supplierBic: string | null;
   hasIban: boolean;
+  bankRequest?: string | null;
+  bankDate?: string | null;
   invoiceNumber: string | null;
   invoiceDate: string | null;
   dueDate: string | null;
@@ -158,6 +161,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   // Form state
   const [supplierName, setSupplierName] = useState(invoice.supplierName ?? "");
   const [supplierBic, setSupplierBic] = useState(invoice.supplierBic ?? "");
+  const [password, setPassword] = useState("");
   const [editIban, setEditIban] = useState(!invoice.hasIban);
   const [supplierIban, setSupplierIban] = useState("");
   const [invoiceNumber, setInvoiceNumber] = useState(invoice.invoiceNumber ?? "");
@@ -208,7 +212,8 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
       const result = await updateSupplierInvoiceData(societyId, {
         id: invoice.id,
         supplierName: isFinanciallyLocked ? undefined : supplierName || null,
-        supplierIban: editIban && supplierIban ? supplierIban : undefined,
+        supplierIban: !isFinanciallyLocked && !invoice.bankRequest && editIban && supplierIban ? supplierIban.replace(/\s/g, "") : undefined,
+        currentPassword: editIban && supplierIban ? password : undefined,
         supplierBic: supplierBic || null,
         invoiceNumber: invoiceNumber || null,
         invoiceDate: isFinanciallyLocked ? undefined : invoiceDate || null,
@@ -227,7 +232,10 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
         leaseId: leaseId || null,
       });
       if (result.success) {
-        toast.success("Facture mise à jour");
+        setPassword("");
+        setSupplierIban("");
+        if (result.data?.alerted === false) toast.warning("IBAN bloqué en attente de notification. Une nouvelle tentative est prévue.");
+        else toast.success(result.data ? "IBAN en attente pendant au moins 48 h" : "Facture mise à jour");
         router.refresh();
       } else {
         toast.error(result.error ?? "Erreur lors de la sauvegarde");
@@ -236,6 +244,8 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   }
 
   function handleValidate() {
+    if (invoice.bankRequest || supplierIban) return toast.error("Terminez ou annulez la saisie bancaire avant de valider.");
+    if (!invoice.hasIban && !window.confirm("Après validation, vous ne pourrez plus ajouter d’IBAN ni effectuer de virement SEPA ou Qonto sur cette facture. Valider sans IBAN ?")) return;
     startValidate(async () => {
       const result = await validateSupplierInvoice(societyId, invoice.id);
       if (result.success) {
@@ -415,12 +425,22 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
             {/* IBAN */}
             <div>
               <Label className="text-xs">IBAN fournisseur</Label>
-              {invoice.hasIban && !editIban ? (
+              {invoice.bankRequest ? (
+                <div role="status">Validation suspendue. {invoice.bankDate ? "Application au plus tôt le " + invoice.bankDate + " (Paris)." : "Notification en attente."}
+                  {!isReadonly && <Button type="button" variant="outline" onClick={async () => {
+                    const result = await cancelSupplierRequest(societyId, invoice.id, invoice.bankRequest!);
+                    if (!result.success) toast.error(result.error);
+                    else if (!result.data?.alerted) toast.warning("Demande annulée. Notification incomplète.");
+                    else toast.success("Demande annulée");
+                    router.refresh();
+                  }}>Annuler la demande</Button>}
+                </div>
+              ) : invoice.hasIban && !editIban ? (
                 <div className="flex items-center gap-2 mt-1">
                   <div className="flex-1 h-8 rounded-md border border-border/60 bg-muted/30 px-3 flex items-center text-sm font-mono text-muted-foreground tracking-wider">
                     •••• •••• •••• ••••
                   </div>
-                  {!isReadonly && (
+                  {invoice.status === "PENDING_REVIEW" && (
                     <Button aria-label="Modifier l'IBAN"
                       variant="ghost"
                       size="sm"
@@ -436,7 +456,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                   <Input
                     value={supplierIban}
                     onChange={(e) => setSupplierIban(e.target.value.toUpperCase())}
-                    disabled={isReadonly}
+                    disabled={invoice.status !== "PENDING_REVIEW"}
                     placeholder="FR76 1234 5678 9012 3456 7890 1"
                     className="h-8 text-sm font-mono"
                   />
@@ -445,13 +465,16 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                       variant="ghost"
                       size="sm"
                       className="h-8 px-2"
-                      onClick={() => setEditIban(false)}
+                      onClick={() => { setEditIban(false); setPassword(""); setSupplierIban(""); }}
                     >
                       <EyeOff className="h-3.5 w-3.5" />
                     </Button>
                   )}
                 </div>
               )}
+              {editIban && supplierIban && !invoice.bankRequest && <label>Mot de passe actuel · délai de 48 h après notification
+                <Input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} />
+              </label>}
             </div>
 
             <div>

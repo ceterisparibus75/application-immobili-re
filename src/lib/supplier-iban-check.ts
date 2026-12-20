@@ -127,20 +127,21 @@ export async function assertSupplierIbanCleared(societyId: string, invoiceId: st
 export async function acknowledgeSupplierInvoiceIban(
   societyId: string,
   invoiceId: string,
-  userId: string
+  userId: string,
+  expectedCipher?: string
 ): Promise<boolean> {
   const invoice = await prisma.supplierInvoice.findFirst({
     where: { id: invoiceId, societyId },
     select: { id: true, supplierIbanEncrypted: true, aiRawMetadata: true },
   });
   const current = safeDecrypt(invoice?.supplierIbanEncrypted);
-  if (!invoice || !current) return false;
+  if (!invoice || !current || (expectedCipher !== undefined && expectedCipher !== invoice.supplierIbanEncrypted)) return false;
   const base =
     invoice.aiRawMetadata && typeof invoice.aiRawMetadata === "object" && !Array.isArray(invoice.aiRawMetadata)
       ? (invoice.aiRawMetadata as Record<string, unknown>)
       : {};
   const { count } = await prisma.supplierInvoice.updateMany({
-    where: { id: invoice.id, societyId, supplierIbanEncrypted: invoice.supplierIbanEncrypted },
+    where: { id: invoice.id, societyId, ...(expectedCipher ? { pendingBankRequestId: null } : {}), supplierIbanEncrypted: invoice.supplierIbanEncrypted },
     data: {
       aiRawMetadata: {
         ...base,

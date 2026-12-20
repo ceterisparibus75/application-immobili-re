@@ -1,3 +1,4 @@
+import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
@@ -22,17 +23,18 @@ export async function POST(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
     const { id } = await params;
 
     const doc = await prisma.document.findFirst({
       where: { id, societyId: context.societyId, deletedAt: null },
-      select: { storagePath: true, mimeType: true },
+      select: { ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata }, mimeType: true },
     });
     if (!doc || !doc.storagePath)
       return NextResponse.json({ error: "Document introuvable" }, { status: 404 });
 
+    if (isBankDocument(doc)) return NextResponse.json({ error: "Assistant indisponible pour les pièces bancaires" }, { status: 403 });
     const parsed = aiChatRequestSchema.safeParse(await req.json().catch(() => null));
     if (!parsed.success)
       return NextResponse.json({ error: parsed.error.errors.map((e) => e.message).join(", ") }, { status: 400 });

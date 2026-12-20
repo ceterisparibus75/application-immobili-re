@@ -1,3 +1,5 @@
+import { isBankDocument, bankMetadata } from "@/lib/bank-document";
+import { prisma } from "@/lib/prisma";
 import { createHash } from "node:crypto";
 import { createAuditLog } from "@/lib/audit";
 import { NextRequest, NextResponse } from "next/server";
@@ -33,7 +35,15 @@ async function hasAccessToStoragePath(userId: string, cleanPath: string): Promis
   ]);
 
   if (SOCIETY_ID_FOLDERS.has(rootFolder)) {
-    await requireSocietyAccess(userId, secondSegment);
+    const member = await requireSocietyAccess(userId, secondSegment);
+    if (rootFolder === "documents" && !["ADMIN_SOCIETE", "SUPER_ADMIN"].includes(member.role)) {
+      if (isBankDocument({ storagePath: cleanPath })) return false;
+      const matches = await prisma.document.findMany({
+        where: { societyId: secondSegment, OR: [{ storagePath: cleanPath }, { storagePath: null, fileUrl: { contains: cleanPath } }] },
+        select: { ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata } },
+      });
+      if (matches.some(isBankDocument)) return false;
+    }
     return true;
   }
 

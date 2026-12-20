@@ -22,6 +22,7 @@ type Props = {
  */
 export function IbanMismatchAlert({ societyId, invoiceId, currentMasked, knownMasked, acknowledged }: Props) {
   const router = useRouter();
+  const [password, setPassword] = useState("");
   const [checked, setChecked] = useState(false);
   const [pending, startTransition] = useTransition();
 
@@ -38,7 +39,8 @@ export function IbanMismatchAlert({ societyId, invoiceId, currentMasked, knownMa
 
   function confirm() {
     startTransition(async () => {
-      const result = await confirmSupplierInvoiceIban(societyId, invoiceId);
+      const result = await confirmSupplierInvoiceIban(societyId, invoiceId, password);
+      setPassword("");
       if (result.success) {
         toast.success("IBAN confirmé : le virement est débloqué");
         router.refresh();
@@ -69,6 +71,7 @@ export function IbanMismatchAlert({ societyId, invoiceId, currentMasked, knownMa
         <input type="checkbox" checked={checked} onChange={(e) => setChecked(e.target.checked)} />
         J&apos;ai vérifié ce nouvel IBAN directement auprès du fournisseur
       </label>
+      <label>Mot de passe actuel <input type="password" autoComplete="current-password" value={password} onChange={e => setPassword(e.target.value)} /></label>
       <Button size="sm" variant="destructive" disabled={!checked || pending} onClick={confirm}>
         {pending ? "Confirmation…" : "Confirmer l'IBAN"}
       </Button>

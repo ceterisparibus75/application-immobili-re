@@ -19,6 +19,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { ArrowLeft, Loader2, Save, Upload, AlertCircle } from "lucide-react";
 import Link from "next/link";
+import { BankApprovalPanel } from "@/components/security/bank-approval-panel";
 import { toast } from "sonner";
 import { getLogoProxyUrl } from "@/lib/utils";
 import { LEGAL_FORMS } from "@/lib/constants";
@@ -48,6 +49,7 @@ export default function ModifierSocietePage() {
     ibanMasked: string | null;
     pendingIbanMasked: string | null;
     pendingEffectiveAt: string | null;
+    notificationAccepted?: boolean;
   } | null>(null);
   const [ibanInput, setIbanInput] = useState("");
   const [bicInput, setBicInput] = useState("");
@@ -177,10 +179,9 @@ export default function ModifierSocietePage() {
     });
     setCurrentPassword("");
     if (result.success) {
-      if (result.data?.bankChangeEffectiveAt) {
-        toast.success(
-          `Nouvel IBAN enregistré : il prendra effet le ${new Date(result.data.bankChangeEffectiveAt).toLocaleString("fr-FR")}. Les administrateurs sont prévenus par courriel.`,
-        );
+      if (result.data) {
+        if (result.data.bankChangeEffectiveAt) toast.success("Demande enregistrée. Alertes acceptées par le service d’envoi. Délai minimum de 48 h.");
+        else toast.warning("En attente de notification. Le changement est suspendu.");
       }
       router.push(`/societes/${id}`);
     } else {
@@ -331,6 +332,7 @@ export default function ModifierSocietePage() {
           </CardContent>
         </Card>
 
+        <BankApprovalPanel key={id} societyId={id} />
         {/* Coordonnées bancaires */}
         <Card>
           <CardHeader>
@@ -350,7 +352,7 @@ export default function ModifierSocietePage() {
                 />
                 <p className="text-xs text-muted-foreground">
                   {bank?.ibanMasked ? `IBAN actuel : ${bank.ibanMasked}. ` : ""}Laissez vide pour ne pas le modifier.
-                  Un IBAN existant ne change qu&apos;après 48 h, et tous les administrateurs sont prévenus par courriel.
+                  Première saisie comprise, délai minimum de 48 h après acceptation des alertes.
                 </p>
               </div>
               <div className="space-y-2">
@@ -375,8 +377,7 @@ export default function ModifierSocietePage() {
             {bank?.pendingEffectiveAt && (
               <div role="status" className="rounded-md border border-warning-border bg-warning-soft p-3 text-sm space-y-2">
                 <p>
-                  Changement d&apos;IBAN en attente : <strong>{bank.pendingIbanMasked ?? "retrait de l'IBAN"}</strong> prendra effet le{" "}
-                  <strong>{new Date(bank.pendingEffectiveAt).toLocaleString("fr-FR")}</strong>. D&apos;ici là, les factures gardent l&apos;IBAN actuel.
+                  Changement d&apos;IBAN en attente : <strong>{bank.pendingIbanMasked ?? "retrait de l'IBAN"}</strong>. {bank.notificationAccepted ? "Application au plus tôt le " + new Date(bank.pendingEffectiveAt).toLocaleString("fr-FR") : "En attente de notification. Changement suspendu."}
                 </p>
                 <Button
                   type="button"
@@ -394,7 +395,7 @@ export default function ModifierSocietePage() {
                     const res = await cancelPendingSocietyBankChange(id);
                     setCancellingBank(false);
                     if (res.success) {
-                      setBank((b) => (b ? { ...b, pendingIbanMasked: null, pendingEffectiveAt: null } : b));
+                      window.location.reload();
                       toast.success("Changement d'IBAN annulé");
                     } else {
                       toast.error(res.error ?? "Erreur");

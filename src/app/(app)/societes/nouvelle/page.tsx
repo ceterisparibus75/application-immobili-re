@@ -351,8 +351,6 @@ export default function NouvelleSocietePage() {
       country: data.country || "France",
       taxRegime: data.taxRegime as "IS" | "IR",
       vatRegime: data.vatRegime as "TVA" | "FRANCHISE",
-      iban: data.iban,
-      bic: data.bic,
       bankName: data.bankName,
       accountantName: data.accountantName,
       accountantFirm: data.accountantFirm,
@@ -634,16 +632,7 @@ export default function NouvelleSocietePage() {
               <Label htmlFor="bankName">Banque</Label>
               <Input id="bankName" name="bankName" />
             </div>
-            <div className="grid gap-4 md:grid-cols-2">
-              <div className="space-y-2">
-                <Label htmlFor="iban">IBAN</Label>
-                <Input id="iban" name="iban" placeholder="FR76..." />
-              </div>
-              <div className="space-y-2">
-                <Label htmlFor="bic">BIC</Label>
-                <Input id="bic" name="bic" />
-              </div>
-            </div>
+            <p>Après création, utilisez « Modifier la société » pour saisir le RIB et confirmer votre mot de passe. Prévoyez au moins 48 heures.</p>
           </CardContent>
         </Card>
 

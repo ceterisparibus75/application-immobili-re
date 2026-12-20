@@ -3,7 +3,7 @@ import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@supabase/supabase-js";
 import { analyzeSupplierInvoice, type SupplierInvoiceAIResult } from "@/lib/supplier-invoice-ai";
-import { encrypt } from "@/lib/encryption";
+
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { aiQuotaResponse } from "@/lib/ai-quota";
@@ -190,7 +190,8 @@ export async function POST(
     const buffer = Buffer.from(arrayBuffer);
 
     // ── Analyse IA ────────────────────────────────────────────────────────
-    const result = await analyzeSupplierInvoice(buffer, invoice.mimeType ?? "application/pdf");
+    // Seule la saisie manuelle réauthentifiée peut proposer un compte de règlement.
+    const result = { ...await analyzeSupplierInvoice(buffer, invoice.mimeType ?? "application/pdf"), supplierIban: null };
     const extractedFieldsCount = countExtractedFields(result);
 
     if (extractedFieldsCount === 0) {
@@ -211,11 +212,6 @@ export async function POST(
       );
     }
 
-    // ── Chiffrer l'IBAN si présent ────────────────────────────────────────
-    let supplierIbanEncrypted: string | null = null;
-    if (result.supplierIban) {
-      supplierIbanEncrypted = encrypt(result.supplierIban);
-    }
     const historicAssignment = await resolveHistoricSupplierAssignment(
       invoice.societyId,
       id,
@@ -232,7 +228,6 @@ export async function POST(
         supplierName: result.supplierName ?? undefined,
         supplierSiret: result.supplierSiret ?? undefined,
         supplierAddress: result.supplierAddress ?? undefined,
-        supplierIbanEncrypted: supplierIbanEncrypted ?? undefined,
         supplierBic: result.supplierBic ?? undefined,
         invoiceNumber: result.invoiceNumber ?? undefined,
         invoiceDate: result.invoiceDate ? new Date(result.invoiceDate) : undefined,

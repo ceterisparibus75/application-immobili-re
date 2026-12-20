@@ -1,3 +1,4 @@
+import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -75,7 +76,14 @@ export async function GET(req: NextRequest) {
   const contentIds = contentHits.slice(0, CONTENT_LIMIT);
 
   if (contentOnly) {
-    return NextResponse.json({ ids: contentIds, limited: contentLimited, contentSearchAllowed: canSearchContent });
+    let ids = contentIds;
+    if (ids.length && !await requireSocietyAccess(context.userId, societyId, "ADMIN_SOCIETE").then(() => true).catch(() => false)) {
+      const rows = await prisma.document.findMany({ where: { societyId, id: { in: ids }, deletedAt: null },
+        select: { id: true, ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata } } });
+      const visible = new Set(rows.filter(row => !isBankDocument(row)).map(row => row.id));
+      ids = ids.filter(id => visible.has(id));
+    }
+    return NextResponse.json({ ids, limited: contentLimited, contentSearchAllowed: canSearchContent });
   }
 
   const candidates = await prisma.document.findMany({
@@ -106,7 +114,7 @@ export async function GET(req: NextRequest) {
       createdAt: true,
       versions: {
         where: liveVersion,
-        select: { id: true, fileName: true, fileUrl: true, storagePath: true, versionNumber: true, aiSummary: true, aiTags: true, aiStatus: true },
+        select: { id: true, fileName: true, fileUrl: true, storagePath: true, versionNumber: true, category: true, userTags: true, aiSummary: true, aiTags: true, aiStatus: true },
       },
     },
     // Marge : des candidats retenus par une lecture remplacée sont écartés ci-dessous.
@@ -119,7 +127,9 @@ export async function GET(req: NextRequest) {
   const needle = q.toLowerCase();
   const has = (value: string | null | undefined) => (value ?? "").toLowerCase().includes(needle);
 
-  const matching = candidates
+  const allowBank = candidates.some(isBankDocument) && await requireSocietyAccess(context.userId, societyId, "ADMIN_SOCIETE")
+    .then(() => true).catch(() => false);
+  const matching = candidates.filter(doc => allowBank || !isBankDocument(doc))
     .map((doc) => ({ doc, reading: latestDocumentAiReading(doc) }))
     .filter(({ doc, reading }) =>
       has(doc.fileName) || doc.versions.some((v) => has(v.fileName)) || has(doc.description) || has(doc.category)

@@ -176,7 +176,7 @@ describe("A42 — validation concurrente", () => {
 
     expect(result.success).toBe(true);
     expect(tx.supplierInvoice.updateMany).toHaveBeenCalledWith({
-      where: { id: INVOICE_ID, societyId: SOCIETY_ID, status: "PENDING_REVIEW" },
+      where: { id: INVOICE_ID, societyId: SOCIETY_ID, status: "PENDING_REVIEW", pendingBankRequestId: null },
       data: expect.objectContaining({ status: "VALIDATED" }),
     });
     const claimOrder = tx.supplierInvoice.updateMany.mock.invocationCallOrder[0];

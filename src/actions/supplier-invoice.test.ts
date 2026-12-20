@@ -286,17 +286,13 @@ describe("updateSupplierInvoiceData", () => {
     );
   });
 
-  it("chiffre l'IBAN si fourni", async () => {
+  it.each(["PENDING_REVIEW", "VALIDATED"])("refuse un IBAN sans authentification (%s)", async status => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
-    prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
-    prismaMock.supplierInvoice.update.mockResolvedValue(makeInvoice() as never);
-
-    await updateSupplierInvoiceData(SOCIETY_ID, { id: INVOICE_ID, supplierIban: "FR7630006000011234567890189" });
-    expect(prismaMock.supplierInvoice.update).toHaveBeenCalledWith(
-      expect.objectContaining({
-        data: expect.objectContaining({ supplierIbanEncrypted: "encrypted" }),
-      })
-    );
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice({ status }) as never);
+    const result = await updateSupplierInvoiceData(SOCIETY_ID, { id: INVOICE_ID, supplierIban: "FR7630006000011234567890189" });
+    expect(result.success).toBe(false);
+    expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.supplierInvoice.update).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur Zod si id invalide (lignes 230-232)", async () => {
@@ -633,11 +629,11 @@ describe("rejectSupplierInvoice", () => {
   it("rejette la facture avec succès", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
-    prismaMock.supplierInvoice.update.mockResolvedValue(makeInvoice({ status: "REJECTED" }) as never);
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await rejectSupplierInvoice(SOCIETY_ID, INVOICE_ID, "Doublon");
     expect(result.success).toBe(true);
-    expect(prismaMock.supplierInvoice.update).toHaveBeenCalledWith(
+    expect(prismaMock.supplierInvoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ status: "REJECTED", rejectionReason: "Doublon" }) })
     );
   });
@@ -928,15 +924,12 @@ describe("uploadSupplierInvoice — branches restantes", () => {
 });
 
 describe("updateSupplierInvoiceData — branches restantes", () => {
-  it("supprime l'IBAN si supplierIban est null (B16 arm1)", async () => {
+  it("refuse le retrait sur une facture validée même avec mot de passe", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
-    prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
-    prismaMock.supplierInvoice.update.mockResolvedValue(makeInvoice() as never);
-    const result = await updateSupplierInvoiceData(SOCIETY_ID, { id: INVOICE_ID, supplierIban: null });
-    expect(result.success).toBe(true);
-    expect(prismaMock.supplierInvoice.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ supplierIbanEncrypted: null }) })
-    );
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice({ status: "VALIDATED" }) as never);
+    const result = await updateSupplierInvoiceData(SOCIETY_ID, { id: INVOICE_ID, supplierIban: null, currentPassword: "synthetic" });
+    expect(result.success).toBe(false);
+    expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
   });
 
   it("stocke null pour les dates nulles (B18/B20/B22/B24 arm1)", async () => {

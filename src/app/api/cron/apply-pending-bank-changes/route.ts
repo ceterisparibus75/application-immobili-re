@@ -3,6 +3,8 @@
  * (revue de sécurité du 20/12/2026, src/lib/bank-change.ts). Toutes les heures.
  * Authentification : Bearer {CRON_SECRET}
  */
+import { processSupplierRequests } from "@/lib/supplier-bank-change";
+import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
 import { env } from "@/lib/env";
 import { verifyCronSecret } from "@/lib/cron-auth";
@@ -23,9 +25,17 @@ export async function GET(req: NextRequest) {
     return NextResponse.json({ error: { code: "UNAUTHORIZED", message: "Non autorisé" } }, { status: 401 });
   }
   try {
-    const { applied, failed, realerted } = await applyDueBankChanges(new Date());
+    const now = new Date();
+    const bank = await applyDueBankChanges(now);
+    const supplier = await processSupplierRequests(now);
+    const applied = bank.applied + supplier.applied;
+    const failed = bank.failed + supplier.failed;
+    const realerted = bank.realerted + supplier.realerted;
+    const status = { checkedAt: new Date(), healthy: failed === 0 };
+    await prisma.bankJobStatus.upsert({ where: { id: "hourly" }, update: status, create: { id: "hourly", ...status } });
     return cronJsonResponse({ applied, failed, realerted }, { succeeded: applied + realerted, failed });
   } catch (error) {
+    await prisma.bankJobStatus.updateMany({ where: { id: "hourly" }, data: { healthy: false } }).catch(() => undefined);
     reportError("cron/apply-pending-bank-changes", error);
     return NextResponse.json(
       { success: false, outcome: "failure", error: { code: "INTERNAL_ERROR", message: "Erreur lors de l'application des changements d'IBAN" } },
