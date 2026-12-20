@@ -515,7 +515,9 @@ export async function predictWithAI(
       `  ${h.month}: ${h.status === "on_time" ? "OK" : h.status === "late" ? `retard ${h.daysLate}j` : `impayé depuis ${h.daysLate}j`}`
     ).join("\n");
 
-    return `[${i + 1}] ${p.tenantName} — ${p.lotLabel}
+    // Pseudonymisé (revue de sécurité du 20/12/2026) : ni nom du locataire ni lot ne
+    // partent au modèle ; les réponses sont rattachées aux profils par leur rang.
+    return `[${i + 1}] Locataire ${i + 1}
   Loyer: ${p.monthlyRent} €/mois | Reste dû échu: ${p.currentDebt} € | Bail depuis: ${p.leaseStartDate}
   Retards: ${p.latePaymentCount}/${p.paymentHistory.length} | Retard moyen: ${p.avgDaysLate}j
   Historique:

@@ -50,6 +50,12 @@ vi.mock("@/lib/prisma", () => ({ prisma: prismaMock }))
 vi.mock("@/lib/prisma-tenant", () => ({
   createTenantPrisma: vi.fn().mockReturnValue(prismaMock),
 }))
+// Interrupteur IA par société (20/12/2026) — activé par défaut en test ; son propre
+// comportement est testé dans src/lib/society-ai.test.ts (vi.unmock).
+vi.mock("@/lib/society-ai", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/society-ai")>()),
+  isSocietyAiEnabled: vi.fn().mockResolvedValue(true),
+}))
 // Mock plan-limits — toujours autoriser en test
 vi.mock("@/lib/plan-limits", () => ({
   checkSubscriptionActive: vi.fn().mockResolvedValue({ active: true }),

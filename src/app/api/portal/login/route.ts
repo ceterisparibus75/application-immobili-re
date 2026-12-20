@@ -5,7 +5,7 @@ import { randomInt } from "crypto";
 import { createPortalSession } from "@/lib/portal-auth";
 import { portalLoginRequestSchema, portalLoginVerifySchema } from "@/validations/portal";
 import { sendPortalLoginCodeEmail } from "@/lib/email";
-import { getPortalLoginAttemptRatelimit, getPortalRatelimit } from "@/lib/rate-limit";
+import { getPortalCodeRequestRatelimit, getPortalLoginAttemptRatelimit, getPortalRatelimit } from "@/lib/rate-limit";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 /**
@@ -102,7 +102,7 @@ export async function POST(req: NextRequest) {
           });
         }
         return NextResponse.json(
-          { error: "Trop de tentatives. Redemandez un code dans 15 minutes." },
+          { error: "Trop de tentatives : ce code n'est plus valable. Redemandez un code." },
           { status: 429 }
         );
       }
@@ -161,6 +161,17 @@ export async function POST(req: NextRequest) {
     }
 
     const { email } = parsed.data;
+    // Demandes de code limitées par adresse, compte existant ou non (pas d'oracle) :
+    // borne les essais malgré la remise à zéro du compteur à chaque nouveau code.
+    const { success: requestAllowed } = await getPortalCodeRequestRatelimit().limit(
+      `email:${email.toLowerCase().trim()}`,
+    );
+    if (!requestAllowed) {
+      return NextResponse.json(
+        { error: "Trop de codes demandés pour cette adresse. Réessayez dans une heure." },
+        { status: 429 },
+      );
+    }
     const identity = await resolvePortalIdentity(email);
 
     if (!identity?.tenant.portalAccess?.isActive) {
@@ -189,6 +200,12 @@ export async function POST(req: NextRequest) {
     // ⚠️ Envoyer le code à l'email qui a fait la demande (pas forcément
     // le tenant principal) : sinon un mandataire ne recevrait jamais le
     // code alors qu'il en a besoin pour se connecter.
+    // Nouveau code = nouveau compteur d'essais : un tiers qui épuise les essais sur
+    // l'adresse d'un locataire (code invalidé) ne l'empêche pas de se reconnecter en
+    // redemandant un code (revue de sécurité du 20/12/2026). Chaque code reste limité
+    // à 5 essais, et les demandes de code à 3 par heure et par adresse.
+    await getPortalLoginAttemptRatelimit().resetUsedTokens?.(`email:${email.toLowerCase().trim()}`);
+
     await sendPortalLoginCodeEmail({
       to: email,
       tenantName,

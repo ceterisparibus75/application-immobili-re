@@ -25,6 +25,12 @@ const {
 vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/plan-limits", () => ({ checkSubscriptionActive }));
+// Quota IA toujours disponible : le décompte réel (mémoire partagée entre les tests)
+// s'épuisait ; l'interrupteur par société reste réellement testé.
+vi.mock("@/lib/society-quota", () => ({
+  consumeSocietyQuota: vi.fn().mockResolvedValue({ allowed: true }),
+  currentMonthKey: () => "2026-12",
+}));
 vi.mock("@/lib/valuation/dvf-service", () => ({ searchDvfTransactions }));
 vi.mock("@/lib/valuation/data-collector", () => ({ collectBuildingData }));
 vi.mock("@/lib/valuation/ai-service", () => ({
@@ -1497,5 +1503,35 @@ describe("runAiAnalysis — A52 et A53", () => {
       },
     });
     expect(prismaMock.building.update).toHaveBeenCalledWith({ where: { id: BUILDING_ID }, data: { marketValue: 400000 } });
+  });
+});
+
+describe("rerunAllValuations — interrupteur IA par société (revue du 20/12/2026)", () => {
+  it("saute l'immeuble d'une société à l'IA désactivée : aucune donnée envoyée", async () => {
+    const { isSocietyAiEnabled } = await import("@/lib/society-ai");
+    vi.mocked(isSocietyAiEnabled).mockResolvedValue(false);
+    try {
+      mockAuthSession(UserRole.SUPER_ADMIN, SOCIETY_ID);
+      prismaMock.userSociety.findMany
+        .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "SUPER_ADMIN" }] as never)
+        .mockResolvedValueOnce([{ societyId: SOCIETY_ID }] as never);
+      prismaMock.building.findMany.mockResolvedValue([
+        { id: BUILDING_ID, societyId: SOCIETY_ID, name: "Immeuble Atlas" },
+      ] as never);
+      callClaude.mockClear();
+      callOpenAI.mockClear();
+      collectBuildingData.mockClear();
+
+      const result = await rerunAllValuations();
+
+      expect(callClaude).not.toHaveBeenCalled();
+      expect(callOpenAI).not.toHaveBeenCalled();
+      expect(collectBuildingData).not.toHaveBeenCalledWith(SOCIETY_ID, BUILDING_ID);
+      expect(prismaMock.propertyValuation.create).not.toHaveBeenCalled();
+      expect(result.data?.failed).toBe(1);
+      expect(result.data?.errors[0]).toContain("intelligence artificielle est désactivée");
+    } finally {
+      vi.mocked(isSocietyAiEnabled).mockResolvedValue(true);
+    }
   });
 });

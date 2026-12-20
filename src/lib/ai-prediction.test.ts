@@ -846,7 +846,7 @@ describe("predictWithAI — profils au-delà de la limite (A259)", () => {
 
   it("envoie à l'IA les 20 profils les plus exposés et évalue les autres par les règles, avec leur origine", async () => {
     const profiles = Array.from({ length: 25 }, (_, i) =>
-      buildProfile({ tenantId: `tenant-${i}`, tenantName: `Locataire ${i}`, currentDebt: i * 100 })
+      buildProfile({ tenantId: `tenant-${i}`, tenantName: `Nom-Locataire-${i}`, currentDebt: i * 100 })
     )
     mockCreate.mockResolvedValue(makeAnthropicResponse(Array.from({ length: 20 }, () => aiResult)))
 
@@ -854,8 +854,14 @@ describe("predictWithAI — profils au-delà de la limite (A259)", () => {
 
     expect(results).toHaveLength(25)
     const prompt = mockCreate.mock.calls[0][0].messages[0].content as string
-    expect(prompt).toContain("Locataire 24")
-    expect(prompt).not.toContain("Locataire 4 —")
+    // Les 20 plus exposés partent (reste dû 2 400 € présent, 400 € absent)…
+    expect(prompt).toContain("Reste dû échu: 2400 €")
+    expect(prompt).not.toContain("Reste dû échu: 400 €")
+    // …pseudonymisés : ni nom ni lot (revue de sécurité du 20/12/2026).
+    for (const p of profiles) {
+      expect(prompt).not.toContain(p.tenantName)
+      expect(prompt).not.toContain(p.lotLabel)
+    }
     const byTenant = new Map(results.map((r) => [r.tenantId, r]))
     for (let i = 5; i < 25; i++) expect(byTenant.get(`tenant-${i}`)?.source).toBe("ia")
     for (let i = 0; i < 5; i++) expect(byTenant.get(`tenant-${i}`)?.source).toBe("regles")

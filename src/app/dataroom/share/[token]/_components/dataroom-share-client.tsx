@@ -64,6 +64,13 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
   const [viewerName, setViewerName] = useState("");
   const [viewerEmail, setViewerEmail] = useState("");
   const [ndaAccepted, setNdaAccepted] = useState(false);
+  // Mode « E-mail requis » : adresse confirmée par un code (revue de sécurité du 20/12/2026).
+  const emailRequired = meta.accessMode === "EMAIL_REQUIRED";
+  const [challenge, setChallenge] = useState<string | null>(null);
+  const [code, setCode] = useState("");
+  const [viewerToken, setViewerToken] = useState<string | null>(null);
+  const [sendingCode, setSendingCode] = useState(false);
+  const [codeInfo, setCodeInfo] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [documents, setDocuments] = useState<ApiDocument[]>([]);
   const [allowDownload, setAllowDownload] = useState(meta.allowDownload);
@@ -71,20 +78,82 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
   const branding = readBranding(meta.branding);
   const logoUrl = branding.logoUrl || meta.society.logoUrl;
 
-  async function handleAccess() {
+  function passwordHeaders(): Record<string, string> {
+    const headers: Record<string, string> = { "Content-Type": "application/json" };
+    if (meta.hasPassword && password) headers["x-dataroom-password"] = password;
+    return headers;
+  }
+
+  async function requestCode() {
+    setErrorMsg("");
+    setCodeInfo("");
+    setSendingCode(true);
+    try {
+      const res = await fetch(`/api/dataroom/${token}/email-code`, {
+        method: "POST",
+        headers: passwordHeaders(),
+        body: JSON.stringify({ email: viewerEmail.trim() }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error ?? "Le code n'a pas pu être envoyé");
+        return;
+      }
+      setChallenge(data.challenge);
+      setCode("");
+      setCodeInfo(`Un code à 6 chiffres a été envoyé à ${viewerEmail.trim()}. Il expire dans 10 minutes.`);
+    } catch {
+      setErrorMsg("Erreur réseau. Veuillez réessayer.");
+    } finally {
+      setSendingCode(false);
+    }
+  }
+
+  async function verifyCodeAndAccess() {
+    if (!challenge) return;
+    setErrorMsg("");
+    setPhase("loading");
+    try {
+      const res = await fetch(`/api/dataroom/${token}/verify-email`, {
+        method: "POST",
+        headers: passwordHeaders(),
+        body: JSON.stringify({ email: viewerEmail.trim(), code: code.trim(), challenge }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        setErrorMsg(data.error ?? "Code invalide");
+        setPhase("form");
+        return;
+      }
+      setViewerToken(data.viewerToken);
+      await handleAccess(data.viewerToken);
+    } catch {
+      setErrorMsg("Erreur réseau. Veuillez réessayer.");
+      setPhase("form");
+    }
+  }
+
+  async function handleAccess(verifiedToken: string | null = viewerToken) {
     setPhase("loading");
     setErrorMsg("");
 
-    const headers: Record<string, string> = { "Content-Type": "application/json" };
-    if (meta.hasPassword && password) headers["x-dataroom-password"] = password;
+    const headers = passwordHeaders();
     if (viewerName.trim()) headers["x-viewer-name"] = viewerName.trim();
-    if (viewerEmail.trim()) headers["x-viewer-email"] = viewerEmail.trim();
+    if (emailRequired) {
+      if (verifiedToken) headers["x-viewer-token"] = verifiedToken;
+    } else if (viewerEmail.trim()) {
+      headers["x-viewer-email"] = viewerEmail.trim();
+    }
 
     try {
       const res = await fetch(`/api/dataroom/${token}`, { headers });
       const data = await res.json();
 
       if (!res.ok) {
+        if (data.requiresEmailVerification) {
+          setViewerToken(null);
+          setChallenge(null);
+        }
         setErrorMsg(data.error ?? "Accès refusé");
         setPhase("form");
         return;
@@ -145,7 +214,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                     value={password}
                     onChange={(e) => setPassword(e.target.value)}
                     placeholder="Saisir le mot de passe"
-                    onKeyDown={(e) => e.key === "Enter" && handleAccess()}
+                    onKeyDown={(e) => e.key === "Enter" && !emailRequired && handleAccess()}
                     autoFocus
                   />
                 </div>
@@ -171,13 +240,42 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                       id="dr-vemail"
                       type="email"
                       value={viewerEmail}
-                      onChange={(e) => setViewerEmail(e.target.value)}
+                      onChange={(e) => {
+                        setViewerEmail(e.target.value);
+                        // Adresse changée : le code et la vérification précédents ne valent plus.
+                        setChallenge(null);
+                        setViewerToken(null);
+                      }}
                       placeholder="jean@exemple.com"
                       className="h-8 text-sm"
                     />
                   </div>
                 </div>
+                {emailRequired && (
+                  <p className="text-xs text-muted-foreground mt-2">
+                    Votre adresse sera confirmée par un code envoyé par email.
+                  </p>
+                )}
               </div>
+              {emailRequired && challenge && (
+                <div>
+                  <Label htmlFor="dr-code">Code reçu par email *</Label>
+                  <Input
+                    id="dr-code"
+                    inputMode="numeric"
+                    autoComplete="one-time-code"
+                    maxLength={6}
+                    value={code}
+                    onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
+                    placeholder="123456"
+                    onKeyDown={(e) => e.key === "Enter" && code.length === 6 && verifyCodeAndAccess()}
+                  />
+                  {codeInfo && <p role="status" className="text-xs text-muted-foreground mt-1">{codeInfo}</p>}
+                  <button type="button" className="text-xs underline mt-1" onClick={requestCode} disabled={sendingCode}>
+                    Renvoyer un code
+                  </button>
+                </div>
+              )}
               {meta.ndaRequired && (
                 <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
                   <Checkbox checked={ndaAccepted} onCheckedChange={(checked) => setNdaAccepted(checked === true)} />
@@ -189,14 +287,25 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
               {errorMsg && (
                 <p className="text-sm text-destructive bg-destructive/10 rounded px-3 py-2">{errorMsg}</p>
               )}
-              <Button
-                onClick={handleAccess}
-                className="w-full"
-                style={branding.accentColor ? { backgroundColor: branding.accentColor } : undefined}
-                disabled={(meta.hasPassword && !password) || (meta.accessMode === "EMAIL_REQUIRED" && !viewerEmail.trim()) || (meta.ndaRequired && !ndaAccepted)}
-              >
-                Accéder aux documents
-              </Button>
+              {emailRequired && !viewerToken && !challenge ? (
+                <Button
+                  onClick={requestCode}
+                  className="w-full"
+                  style={branding.accentColor ? { backgroundColor: branding.accentColor } : undefined}
+                  disabled={sendingCode || (meta.hasPassword && !password) || !viewerEmail.trim() || (meta.ndaRequired && !ndaAccepted)}
+                >
+                  Recevoir un code par email
+                </Button>
+              ) : (
+                <Button
+                  onClick={() => (emailRequired && !viewerToken ? verifyCodeAndAccess() : handleAccess())}
+                  className="w-full"
+                  style={branding.accentColor ? { backgroundColor: branding.accentColor } : undefined}
+                  disabled={(meta.hasPassword && !password) || (emailRequired && !viewerToken && code.length !== 6) || (meta.ndaRequired && !ndaAccepted)}
+                >
+                  Accéder aux documents
+                </Button>
+              )}
             </CardContent>
           </Card>
         )}

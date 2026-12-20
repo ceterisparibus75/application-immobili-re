@@ -14,6 +14,7 @@ import { prismaMock } from "@/test/mocks/prisma"
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }))
+vi.mock("@/lib/encryption", () => ({ encrypt: (v: string) => `enc:${v}`, decrypt: (v: string) => v.replace(/^enc:/, "") }))
 
 const buildProprietaire = (overrides = {}) => ({
   id: "prop-1",
@@ -226,6 +227,70 @@ describe("updateProprietaire", () => {
     expect(prismaMock.proprietaire.update).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "prop-1" }, data: expect.objectContaining({ label: "SCI Modifiée" }) })
     )
+  })
+
+  describe("accord de l'usufruitier pour son IBAN (décision du 20/12/2026)", () => {
+    beforeEach(() => {
+      mockAuthSession(UserRole.GESTIONNAIRE)
+      prismaMock.proprietaire.update.mockResolvedValue(buildProprietaire() as never)
+      prismaMock.society.findMany.mockResolvedValue([] as never)
+    })
+    const dataOf = () => prismaMock.proprietaire.update.mock.calls[0][0].data as Record<string, unknown>
+
+    it("donne l'accord : date posée", async () => {
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: null } as never)
+      await updateProprietaire({ ...validInput, invoiceIbanConsent: true })
+      expect(dataOf().invoiceIbanConsentAt).toBeInstanceOf(Date)
+    })
+
+    it("accord déjà donné : date d'origine conservée", async () => {
+      const origine = new Date("2026-12-01")
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: origine } as never)
+      await updateProprietaire({ ...validInput, invoiceIbanConsent: true })
+      expect(dataOf().invoiceIbanConsentAt).toBe(origine)
+    })
+
+    it("retrait de l'accord : date effacée", async () => {
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: new Date() } as never)
+      await updateProprietaire({ ...validInput, invoiceIbanConsent: false })
+      expect(dataOf().invoiceIbanConsentAt).toBeNull()
+    })
+
+    it("changer l'IBAN sans redonner l'accord l'annule", async () => {
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: new Date("2026-12-01") } as never)
+      prismaMock.society.findMany.mockResolvedValue([{ id: "soc-1" }] as never)
+      await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189" })
+      expect(dataOf().invoiceIbanConsentAt).toBeNull()
+    })
+
+    it("changer l'IBAN en redonnant l'accord : nouvelle date, journalisée dans les sociétés du propriétaire", async () => {
+      const ancienne = new Date("2026-12-01")
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: ancienne } as never)
+      prismaMock.society.findMany.mockResolvedValue([{ id: "soc-1" }, { id: "soc-2" }] as never)
+      const { createAuditLog } = await import("@/lib/audit")
+      vi.mocked(createAuditLog).mockClear()
+      await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189", invoiceIbanConsent: true })
+      expect(dataOf().invoiceIbanConsentAt).not.toBe(ancienne)
+      expect(createAuditLog).toHaveBeenCalledTimes(2)
+      expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+        societyId: "soc-2",
+        entity: "Proprietaire",
+        details: expect.objectContaining({ event: "INVOICE_IBAN_CONSENT_GIVEN", ibanChanged: true }),
+      }))
+    })
+
+    it("refuse une valeur d'accord qui n'est pas un booléen", async () => {
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: null } as never)
+      const r = await updateProprietaire({ ...validInput, invoiceIbanConsent: "false" as unknown as boolean })
+      expect(r.success).toBe(false)
+      expect(prismaMock.proprietaire.update).not.toHaveBeenCalled()
+    })
+
+    it("champ absent : accord inchangé", async () => {
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: null } as never)
+      await updateProprietaire(validInput)
+      expect(dataOf()).not.toHaveProperty("invoiceIbanConsentAt")
+    })
   })
 })
 

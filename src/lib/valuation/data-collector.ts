@@ -151,7 +151,7 @@ export async function collectBuildingData(
   const occupiedArea = occupiedLots.reduce((sum, lot) => sum + lot.area, 0);
 
   const describeLease = ({ lot, lease }: (typeof leasesInForce)[number]) => ({
-    tenant: getTenantName(lease.tenant),
+    tenant: getTenantLabelForAi(lease.tenant),
     unitDescription: `Lot ${lot.number} — ${lot.lotType}`,
     area: lot.area,
     annualRent: rentInForce(lease, today) * getAnnualMultiplier(lease.paymentFrequency),
@@ -405,7 +405,7 @@ export async function collectLeaseData(
     },
     tenant: {
       entityType: lease.tenant.entityType,
-      name: getTenantName(lease.tenant),
+      name: getTenantLabelForAi(lease.tenant),
     },
   };
 }
@@ -418,7 +418,13 @@ function toIsoDay(d: Date): string {
   return d.toISOString().split("T")[0];
 }
 
-function getTenantName(tenant: {
+/**
+ * Libellé du locataire transmis aux IA d'évaluation (Anthropic, OpenAI). Revue de
+ * sécurité du 20/12/2026 : le nom d'une personne physique (donnée personnelle) ne part
+ * plus ; seule la raison sociale d'une personne morale est conservée, utile pour juger
+ * la solidité d'un bail commercial.
+ */
+export function getTenantLabelForAi(tenant: {
   firstName: string | null;
   lastName: string | null;
   companyName: string | null;
@@ -427,7 +433,7 @@ function getTenantName(tenant: {
   if (tenant.entityType === "PERSONNE_MORALE" && tenant.companyName) {
     return tenant.companyName;
   }
-  return [tenant.firstName, tenant.lastName].filter(Boolean).join(" ") || "N/A";
+  return "Locataire particulier";
 }
 
 function getAnnualMultiplier(frequency: string): number {

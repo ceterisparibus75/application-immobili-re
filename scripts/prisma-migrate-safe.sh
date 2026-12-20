@@ -62,6 +62,8 @@ FAILED_CANDIDATES=(
   # colonne nullable "Invoice"."draftNotificationFailedAt", bloc DO idempotent.
   "20261217090000_echec_annonce_brouillons"
   "20261218060000_lease_is_furnished"
+  # Interrupteur IA par société et accord de l'usufruitier (20/12/2026) : blocs DO idempotents.
+  "20261220120000_ia_societe_accord_iban_usufruitier"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do

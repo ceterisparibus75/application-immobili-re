@@ -16,7 +16,8 @@ import { cronJsonResponse } from "@/lib/cron-result";
 export const maxDuration = 300; // 5 minutes max
 
 /** Refus de la route d'analyse qui ne sont pas des échecs (`runDocumentAiReading`). */
-const SKIP_CODES = new Set<string | null>(["SUPERSEDED", "ALREADY_READ"]);
+// AI_DISABLED : IA désactivée pour la société (20/12/2026), le document reste sans lecture.
+const SKIP_CODES = new Set<string | null>(["SUPERSEDED", "ALREADY_READ", "AI_DISABLED"]);
 
 async function responseCode(res: Response): Promise<string | null> {
   try {
@@ -74,7 +75,7 @@ export async function GET(req: NextRequest) {
         if (res.ok) {
           reachedRoute = true;
           retried++;
-        } else if (res.status === 409 && SKIP_CODES.has(await responseCode(res))) {
+        } else if ((res.status === 409 || res.status === 403) && SKIP_CODES.has(await responseCode(res))) {
           // Revue R17 (M3) : version remplacée ou document déjà lu entre la sélection
           // et l'appel — la route a répondu, rien à faire : ni échec ni essai compté.
           reachedRoute = true;

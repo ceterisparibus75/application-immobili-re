@@ -17,6 +17,7 @@ vi.mock("@/lib/rate-limit", () => ({
 
 import { GET } from "./route";
 import { hashDataroomShareToken } from "@/lib/dataroom-share-token";
+import { issueViewerToken } from "@/lib/dataroom-viewer";
 
 const SHARE_TOKEN = "B".repeat(43);
 
@@ -171,5 +172,49 @@ describe("GET /api/dataroom/[token]", () => {
       expect(res.status).toBe(404);
     }
     expect(prismaMock.dataroom.findUnique).not.toHaveBeenCalled();
+  });
+
+  describe("mode « E-mail requis » : adresse vérifiée seulement (revue du 20/12/2026, constat 6)", () => {
+    const shareTokenHash = hashDataroomShareToken(SHARE_TOKEN);
+    beforeEach(() => {
+      prismaMock.dataroom.findUnique.mockResolvedValue({
+        id: "dr-1", societyId: "soc-1", name: "DD", description: null, status: "ACTIF", expiresAt: null,
+        password: null, accessMode: "EMAIL_REQUIRED", shareToken: shareTokenHash,
+        creator: { email: "owner@test.fr" }, documents: [],
+      } as never);
+    });
+
+    it("refuse une adresse simplement déclarée dans l'en-tête", async () => {
+      const res = await GET(
+        new NextRequest("http://localhost/api/dataroom/token", { headers: { "x-viewer-email": "pdg@cible.fr" } }),
+        { params: Promise.resolve({ token: SHARE_TOKEN }) },
+      );
+      expect(res.status).toBe(401);
+      expect((await res.json()).requiresEmailVerification).toBe(true);
+      expect(prismaMock.dataroomAccess.create).not.toHaveBeenCalled();
+    });
+
+    it("n'enregistre que l'adresse du jeton vérifié, jamais celle de l'en-tête", async () => {
+      const viewerToken = issueViewerToken({ dataroomId: "dr-1", shareTokenHash }, "jean@exemple.fr");
+      const res = await GET(
+        new NextRequest("http://localhost/api/dataroom/token", {
+          headers: { "x-viewer-token": viewerToken, "x-viewer-email": "pdg@cible.fr" },
+        }),
+        { params: Promise.resolve({ token: SHARE_TOKEN }) },
+      );
+      expect(res.status).toBe(200);
+      expect(prismaMock.dataroomAccess.create).toHaveBeenCalledWith(
+        expect.objectContaining({ data: expect.objectContaining({ viewerEmail: "jean@exemple.fr" }) }),
+      );
+    });
+
+    it("refuse le jeton d'une autre dataroom", async () => {
+      const viewerToken = issueViewerToken({ dataroomId: "dr-2", shareTokenHash }, "jean@exemple.fr");
+      const res = await GET(
+        new NextRequest("http://localhost/api/dataroom/token", { headers: { "x-viewer-token": viewerToken } }),
+        { params: Promise.resolve({ token: SHARE_TOKEN }) },
+      );
+      expect(res.status).toBe(401);
+    });
   });
 });

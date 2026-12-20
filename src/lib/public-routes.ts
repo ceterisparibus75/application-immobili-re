@@ -25,6 +25,9 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
   // Data room partagée par lien : page publique /dataroom/share/<jeton> et route /api/dataroom/<jeton>.
   if (/^\/dataroom\/share\/[^/]+\/?$/.test(pathname)) return true;
   if (/^\/api\/dataroom\/[^/]+\/?$/.test(pathname)) return true;
+  // Vérification de l'adresse du visiteur (mode « E-mail requis », 20/12/2026) :
+  // deux chemins exacts, authentifiés par le jeton de partage dans la route.
+  if (/^\/api\/dataroom\/[^/]+\/(email-code|verify-email)\/?$/.test(pathname)) return true;
 
   if (
     pathname === "/" ||

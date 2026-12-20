@@ -6,6 +6,10 @@
  * substitue le RIB de l'usufruitier s'il est renseigné — les loyers étant
  * juridiquement perçus par l'usufruitier (art. 578 CC).
  *
+ * Accord de l'usufruitier (option b, décision du 20/12/2026) : son IBAN personnel
+ * n'est imprimé que s'il a donné son accord (`Proprietaire.invoiceIbanConsentAt`,
+ * case de sa fiche) ; sinon le RIB de la société est conservé.
+ *
  * ⚠ Sécurité : ce helper déchiffre des IBAN/BIC. À utiliser uniquement
  * côté serveur, jamais exposé directement au client.
  *
@@ -64,13 +68,14 @@ export async function resolveInvoiceBankDetails(
   // Démembrement actif et bénéficiaire unique : chercher son RIB
   const proprietaire = await prisma.proprietaire.findFirst({
     where: { id: beneficiary.proprietaire.id },
-    select: { ibanEncrypted: true, bicEncrypted: true, bankName: true, label: true },
+    select: { ibanEncrypted: true, bicEncrypted: true, bankName: true, label: true, invoiceIbanConsentAt: true },
   });
 
   if (!proprietaire) return fallback;
 
-  // Pas de RIB renseigné sur l'usufruitier → fallback société + drapeau false
-  if (!proprietaire.ibanEncrypted) {
+  // Pas de RIB renseigné sur l'usufruitier, ou pas d'accord pour l'imprimer sur les
+  // factures des locataires → fallback société + drapeau false
+  if (!proprietaire.ibanEncrypted || !proprietaire.invoiceIbanConsentAt) {
     return { ...fallback, beneficiaryLabel: proprietaire.label };
   }
 

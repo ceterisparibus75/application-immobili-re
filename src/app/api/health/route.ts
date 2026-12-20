@@ -12,10 +12,13 @@ export async function GET() {
     await prisma.$queryRaw`SELECT 1`;
     checks.database = { status: "ok", latencyMs: Date.now() - dbStart };
   } catch (err) {
+    // Le message brut de Prisma (hôte, base, utilisateur) reste dans les journaux du
+    // serveur ; la réponse ne porte qu'un libellé (revue de sécurité du 20/12/2026).
+    console.error("[health] base de données injoignable", err);
     checks.database = {
       status: "error",
       latencyMs: Date.now() - dbStart,
-      error: err instanceof Error ? err.message : "Unknown error",
+      error: "Base de données injoignable",
     };
   }
 

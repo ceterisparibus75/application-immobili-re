@@ -117,6 +117,14 @@ describe("proxy — limite des routes API", () => {
     expect(mocks.used).toEqual(["api|203.0.113.9"]);
   });
 
+  it.each(["/api/dataroom/tok-1/email-code", "/api/dataroom/tok-1/verify-email"])(
+    "%s : vérification d'adresse d'une dataroom accessible sans session (revue du 20/12/2026)",
+    async (path) => {
+      const res = await (proxy as unknown as Handler)(req(path, "POST"));
+      expect(res.headers.get("location") ?? "").not.toContain("/login");
+    }
+  );
+
   it.each(["/api/webhooks/stripe", "/api/cron/generate-drafts", "/api/public/siret"])(
     "%s : route publique, aucune limite du proxy",
     async (path) => {

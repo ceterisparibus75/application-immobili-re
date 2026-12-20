@@ -4,6 +4,7 @@ import { useState, useTransition } from "react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
 import { updateProprietaire } from "@/actions/proprietaire";
 import type { ProprietaireEntityType } from "@/generated/prisma/client";
@@ -44,6 +45,7 @@ type ProprietaireData = {
   bankName: string | null;
   hasIban: boolean;
   hasBic: boolean;
+  invoiceIbanConsentAt: Date | null;
   associes: ProprietaireAssocie[];
 };
 
@@ -145,6 +147,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
     bic: "",
   });
 
+  const [ibanConsent, setIbanConsent] = useState(proprietaire.invoiceIbanConsentAt !== null);
   const [associes, setAssocies] = useState<AssocieForm[]>(
     proprietaire.associes.map(associeToForm)
   );
@@ -178,6 +181,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
       bic: "",
     });
     setAssocies(proprietaire.associes.map(associeToForm));
+    setIbanConsent(proprietaire.invoiceIbanConsentAt !== null);
     setEditing(false);
   }
 
@@ -243,6 +247,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
         // distingue undefined = ne pas toucher vs string vide = effacer).
         ...(form.iban.trim() ? { iban: form.iban.trim() } : {}),
         ...(form.bic.trim() ? { bic: form.bic.trim() } : {}),
+        invoiceIbanConsent: ibanConsent,
         associes: associes
           .filter((a) => a.firstName.trim() && a.lastName.trim())
           .map((a) => ({
@@ -422,6 +427,14 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                   <p className="text-sm text-muted-foreground">BIC</p>
                   <p className="text-sm font-medium">
                     {proprietaire.hasBic ? "\u2022\u2022\u2022\u2022 renseign\u00e9" : "\u2014"}
+                  </p>
+                </div>
+                <div className="sm:col-span-2">
+                  <p className="text-sm text-muted-foreground">IBAN sur les factures des locataires (usufruit)</p>
+                  <p className="text-sm font-medium">
+                    {proprietaire.invoiceIbanConsentAt
+                      ? `Accord donné le ${new Date(proprietaire.invoiceIbanConsentAt).toLocaleDateString("fr-FR")}`
+                      : "Pas d\u2019accord : RIB de la soci\u00e9t\u00e9"}
                   </p>
                 </div>
               </div>
@@ -737,6 +750,17 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                     autoComplete="off"
                   />
                 </div>
+                <label className="sm:col-span-2 flex items-start gap-2 text-sm">
+                  <Checkbox
+                    className="mt-0.5"
+                    checked={ibanConsent}
+                    onCheckedChange={(checked) => setIbanConsent(checked === true)}
+                  />
+                  <span>
+                    J&apos;accepte que cet IBAN figure sur les factures adressées aux locataires des lots dont ce propriétaire est usufruitier.
+                    <span className="block text-xs text-muted-foreground">Sans cet accord, les factures portent le RIB de la société. Changer l&apos;IBAN annule l&apos;accord, sauf si la case reste cochée à l&apos;enregistrement.</span>
+                  </span>
+                </label>
               </div>
             </div>
 

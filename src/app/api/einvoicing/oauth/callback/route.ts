@@ -85,8 +85,13 @@ export async function GET(req: NextRequest) {
   });
 
   if (!tokenRes.ok) {
-    const body = await tokenRes.text().catch(() => "");
-    console.error("[oauth/callback] Échange de token échoué", tokenRes.status, body);
+    // Seul le code d'erreur OAuth est journalisé, jamais le corps de la réponse
+    // (revue de sécurité du 20/12/2026).
+    const oauthError = await tokenRes
+      .json()
+      .then((b: unknown) => (b && typeof b === "object" && "error" in b ? String((b as { error: unknown }).error).slice(0, 64) : null))
+      .catch(() => null);
+    console.error("[oauth/callback] Échange de token échoué", tokenRes.status, oauthError ?? "(pas de code d'erreur)");
     return NextResponse.redirect(
       `${env.AUTH_URL}${SETTINGS_URL}?pa_error=${encodeURIComponent("token_exchange_failed")}`
     );

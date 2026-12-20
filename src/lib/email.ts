@@ -1163,6 +1163,40 @@ export async function sendPortalLoginCodeEmail(params: PortalLoginCodeEmailParam
 }
 
 // ============================================================
+// DATAROOM — CODE DE VÉRIFICATION DU VISITEUR (mode « E-mail requis »)
+// ============================================================
+
+interface DataroomViewerCodeEmailParams {
+  to: string;
+  /** Société de la dataroom : expéditeur vérifié et refus des envois d'une démo. */
+  societyId: string;
+  dataroomName: string;
+  societyName: string;
+  code: string;
+}
+
+export async function sendDataroomViewerCodeEmail(params: DataroomViewerCodeEmailParams): Promise<EmailResult> {
+  const content = `
+    ${heading("Votre code d'accès à la dataroom")}
+    ${para(`Voici le code qui confirme votre adresse pour consulter la dataroom <strong>${esc(params.dataroomName)}</strong> partagée par <strong>${esc(params.societyName)}</strong> :`)}
+    ${codeBlock(params.code)}
+    ${para("Ce code expire dans <strong>10 minutes</strong>. Si vous n'avez pas demandé ce code, ignorez cet email.", { muted: true, small: true })}
+    ${signature(params.societyName)}
+  `;
+
+  return sendMail(
+    params.to,
+    `[${params.societyName}] Code d'accès — ${params.dataroomName}`,
+    baseTemplate("Code d'accès à la dataroom", content, { societyName: params.societyName }),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    params.societyId,
+  );
+}
+
+// ============================================================
 // MAGIC LINK — connexion portail sans code OTP
 // ============================================================
 
@@ -1379,6 +1413,8 @@ interface DataroomAccessEmailParams {
   dataroomName: string;
   viewerIp: string | null;
   viewerEmail: string | null;
+  /** Adresse confirmée par code (mode « E-mail requis ») ; sinon déclarée par le visiteur. */
+  viewerEmailVerified?: boolean;
   accessedAt: string;
   dataroomUrl: string;
 }
@@ -1388,7 +1424,12 @@ export async function sendDataroomAccessEmail(params: DataroomAccessEmailParams)
     { label: "Date", value: params.accessedAt },
   ];
   if (params.viewerIp) rows.push({ label: "Adresse IP", value: params.viewerIp });
-  if (params.viewerEmail) rows.push({ label: "Email du visiteur", value: params.viewerEmail });
+  if (params.viewerEmail) {
+    rows.push({
+      label: params.viewerEmailVerified ? "Email du visiteur (vérifié)" : "Email du visiteur (déclaré, non vérifié)",
+      value: params.viewerEmail,
+    });
+  }
 
   const content = `
     ${heading("Accès à votre dataroom")}

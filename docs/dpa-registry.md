@@ -85,3 +85,26 @@ Pour chaque ligne, conserver dans le dossier privé du DPO la date, le responsab
 La version client-facing (pour information des Responsables de traitement
 qui sont nos clients) est publiée sur **https://app.mygestia.immo/dpa** —
 [src/app/dpa/page.tsx](../src/app/dpa/page.tsx).
+
+## Flux de données vers l'IA — revue de sécurité du 20/12/2026
+
+Constat 7 de la revue : des données confidentielles partent vers Anthropic (et OpenAI pour l'évaluation, s'il est activé). Inventaire vérifié dans le code :
+
+| Fonction | Déclenchement | Données transmises |
+|---|---|---|
+| Lecture des documents déposés (`document-ai.ts`) | **Automatique, toutes offres** | Contenu du document (peut contenir noms, adresses, IBAN) |
+| Relevés bancaires PDF (`pdf-bank-parser.ts`) | Import par l'utilisateur | Relevé complet : opérations, libellés, IBAN |
+| Factures fournisseurs (`supplier-invoice-ai.ts`) | Dépôt / courriel entrant | Facture complète, IBAN du fournisseur compris |
+| Comptes rendus d'agence, baux PDF, import IA | Action de l'utilisateur | Contenu du document |
+| Assistant (`ai-chat-context.ts`) | Action de l'utilisateur | Noms des locataires, montants dus, immeubles (ni IBAN, ni courriel, ni téléphone) |
+| Prédiction des impayés (`ai-prediction.ts`) | Action de l'utilisateur | Historique de paiement **pseudonymisé** depuis le 20/12/2026 (ni nom, ni lot) |
+| Évaluation patrimoniale (`valuation/ai-service.ts`) | Action de l'utilisateur ; « Réévaluer tous les biens » (super-administrateur) passe aussi par `consumeAiQuota` depuis le 20/12/2026 | Immeuble, lots, baux (loyers, dates ; raison sociale d'un locataire personne morale, jamais le nom d'une personne physique — `getTenantLabelForAi`), charges, travaux, emprunts, marché ; OpenAI en complément si `OPENAI_API_KEY` |
+
+Textes publics corrigés le 20/12/2026 (`/politique-confidentialite` §7, `/dpa` §7 et §13) : ils annonçaient des fonctions « réservées au plan Enterprise », alors que la lecture des documents est automatique pour toutes les offres ; le réglage de désactivation promis existe depuis le 20/12/2026 (Paramètres › Intelligence artificielle, `Society.aiEnabled`) ; Gemini y était cité alors qu'aucun code ne l'appelle ; OpenAI ajouté à la liste des sous-traitants ultérieurs.
+
+À faire hors code (responsable : titulaire du compte) :
+- [ ] Accepter le DPA d'Anthropic (Commercial Terms) au nom de MTG HOLDING et en conserver la preuve ; demander la Zero Data Retention si éligible.
+- [ ] Signer le DPA d'OpenAI si `OPENAI_API_KEY` est configuré en production, sinon retirer la clé.
+- [ ] Prévenir les clients de l'ajout d'OpenAI à la liste des sous-traitants (engagement de 30 jours du `/dpa` §7).
+- [ ] Vérifier l'existence de l'analyse d'impact (AIPD) annoncée au `/dpa` §13, ou retirer la phrase.
+- [x] Réglage par société pour désactiver toute l'IA (décision du 20/12/2026, `Society.aiEnabled`, contrôlé dans `consumeAiQuota`).

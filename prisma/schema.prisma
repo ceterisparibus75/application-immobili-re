@@ -572,6 +572,9 @@ model Society {
   email         String? // Email de contact du bailleur
   shareCapital  Float? // Capital social en euros
   signatoryName String? // Nom du signataire facture (ex: "M. DUPONT Jean")
+  /// Intelligence artificielle permise pour la société (décision du 20/12/2026) :
+  /// désactivée, aucune donnée ne part vers un fournisseur d'IA (src/lib/society-ai.ts).
+  aiEnabled     Boolean   @default(true)
 
   // Finances — IBAN/BIC chiffrés AES-256 au niveau applicatif
   ibanEncrypted String?
@@ -778,6 +781,10 @@ model Proprietaire {
   bankName      String?
   ibanEncrypted String?
   bicEncrypted  String?
+  /// Accord du propriétaire pour l'impression de son IBAN sur les factures des
+  /// locataires quand il est usufruitier (option b, décision du 20/12/2026) ; NULL :
+  /// pas d'accord, les factures portent le RIB de la société.
+  invoiceIbanConsentAt DateTime?
 
   // Lien vers l'utilisateur créateur
   userId String

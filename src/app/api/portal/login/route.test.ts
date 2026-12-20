@@ -9,6 +9,7 @@ const mocks = vi.hoisted(() => ({
   ipLimit: vi.fn(),
   accountLimit: vi.fn(),
   resetUsedTokens: vi.fn(),
+  requestLimit: vi.fn(),
 }));
 
 vi.mock("@/lib/portal-auth", () => ({ createPortalSession: mocks.createPortalSession }));
@@ -17,6 +18,7 @@ vi.mock("@/lib/email", () => ({ sendPortalLoginCodeEmail: vi.fn() }));
 vi.mock("@/lib/rate-limit", () => ({
   getPortalRatelimit: () => ({ limit: mocks.ipLimit }),
   getPortalLoginAttemptRatelimit: () => ({ limit: mocks.accountLimit, resetUsedTokens: mocks.resetUsedTokens }),
+  getPortalCodeRequestRatelimit: () => ({ limit: mocks.requestLimit }),
 }));
 
 import { POST } from "./route";
@@ -91,6 +93,7 @@ describe("POST /api/portal/login — jokers d'ILIKE (revue adverse du 16/12/2026
     vi.clearAllMocks();
     mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.accountLimit.mockResolvedValue({ success: true, reset: 0 });
+    mocks.requestLimit.mockResolvedValue({ success: true });
     prismaMock.tenant.findMany.mockResolvedValue([] as never);
     prismaMock.tenantMandataire.findMany.mockResolvedValue([] as never);
   });
@@ -105,5 +108,39 @@ describe("POST /api/portal/login — jokers d'ILIKE (revue adverse du 16/12/2026
     expect(tenantWhere).not.toContain('"equals":"jean_dupont@outlook.fr"');
     const mandataireWhere = JSON.stringify(prismaMock.tenantMandataire.findMany.mock.calls[0][0]);
     expect(mandataireWhere).toContain('"equals":"jean\\\\_dupont@outlook.fr"');
+  });
+});
+
+describe("POST /api/portal/login — blocage par un tiers (revue de sécurité du 20/12/2026)", () => {
+  beforeEach(() => {
+    vi.clearAllMocks();
+    mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
+    mocks.hash.mockResolvedValue("nouveau-hash");
+    mocks.requestLimit.mockResolvedValue({ success: true });
+    prismaMock.tenant.findMany.mockResolvedValue([{ ...activeTenant, entityType: "PERSONNE_PHYSIQUE", firstName: "Jean", lastName: "D" }] as never);
+    prismaMock.tenantPortalAccess.update.mockResolvedValue({} as never);
+  });
+
+  it("un nouveau code remet le compteur d'essais à zéro : le locataire peut toujours se reconnecter", async () => {
+    const res = await POST(request({ email: "Jean@Example.com" }));
+    expect(res.status).toBe(200);
+    expect(mocks.resetUsedTokens).toHaveBeenCalledWith("email:jean@example.com");
+  });
+
+  it("aucune remise à zéro pour une adresse sans portail (pas d'oracle)", async () => {
+    prismaMock.tenant.findMany.mockResolvedValue([] as never);
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([] as never);
+    const res = await POST(request({ email: "inconnu@example.com" }));
+    expect(await res.json()).toEqual({ codeSent: true });
+    expect(mocks.resetUsedTokens).not.toHaveBeenCalled();
+  });
+
+  it("au-delà de 3 demandes de code par heure pour l'adresse : 429, ni code ni remise à zéro", async () => {
+    mocks.requestLimit.mockResolvedValue({ success: false });
+    const res = await POST(request({ email: "Jean@Example.com" }));
+    expect(res.status).toBe(429);
+    expect(mocks.requestLimit).toHaveBeenCalledWith("email:jean@example.com");
+    expect(mocks.resetUsedTokens).not.toHaveBeenCalled();
+    expect(prismaMock.tenantPortalAccess.update).not.toHaveBeenCalled();
   });
 });

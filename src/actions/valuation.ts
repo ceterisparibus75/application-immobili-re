@@ -774,6 +774,13 @@ export async function rerunAllValuations(): Promise<ActionResult<RerunAllValuati
     // 3. Pour chaque immeuble, créer une NOUVELLE évaluation + lancer l'analyse IA
     for (const building of buildings) {
       let valuationId: string | null = null;
+      // Interrupteur IA et quota de la société de l'immeuble (revue du 20/12/2026) :
+      // deux analyses (Claude et OpenAI). Société à l'IA désactivée = immeuble sauté.
+      const aiRefusal = await consumeAiQuota(building.societyId, 2);
+      if (aiRefusal) {
+        errors.push(`${building.name} : ${aiRefusal}`);
+        continue;
+      }
       try {
         const valuation = await prisma.propertyValuation.create({
           data: {

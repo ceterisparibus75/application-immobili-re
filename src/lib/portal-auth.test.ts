@@ -100,7 +100,7 @@ describe("portal-auth", () => {
       expect(session).toEqual({ tenantId: "tenant-42", email: "bob@example.com" });
     });
 
-    it("accepte une session émise avant la dérivation (AUTH_SECRET brut) pendant sa durée de vie", async () => {
+    it("refuse une session signée avec AUTH_SECRET brut, même émise avant la dérivation (transition retirée le 20/12/2026)", async () => {
       const iat = Math.floor(Date.UTC(2026, 11, 14, 10) / 1000);
       vi.useFakeTimers({ now: Date.UTC(2026, 11, 14, 12), toFake: ["Date"] });
       try {
@@ -111,7 +111,7 @@ describe("portal-auth", () => {
           .setExpirationTime(iat + 24 * 3600)
           .sign(new TextEncoder().encode(AUTH_SECRET));
         cookieStoreMock.get.mockReturnValue({ value: token });
-        expect(await getPortalSession()).toEqual({ tenantId: "tenant-old", email: "old@example.com" });
+        expect(await getPortalSession()).toBeNull();
       } finally {
         vi.useRealTimers();
       }

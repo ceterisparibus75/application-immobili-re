@@ -13,6 +13,7 @@ import {
 import { getMyPreferences } from "@/actions/user-preferences";
 import { DailyDigestCard } from "./_components/daily-digest-card";
 import { UnifiedSenderCard } from "./_components/unified-sender-card";
+import { AiSettingsCard } from "./_components/ai-settings-card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -214,6 +215,9 @@ export default function ParametresPage() {
 
       {/* Adresse expéditrice unifiée (Resend Domains) */}
       <UnifiedSenderCard />
+
+      {/* Intelligence artificielle de la société active (20/12/2026) */}
+      <AiSettingsCard />
 
       {/* Mot de passe */}
       <Card>

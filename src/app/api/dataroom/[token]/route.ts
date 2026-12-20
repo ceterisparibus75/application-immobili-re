@@ -14,6 +14,7 @@ import { escapeHtml } from "@/lib/escape-html";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { DATAROOM_PUBLIC_DOCUMENT_WHERE } from "@/lib/dataroom-documents";
 import { dataroomShareTokenLookup } from "@/lib/dataroom-share-token";
+import { verifyViewerToken } from "@/lib/dataroom-viewer";
 
 export async function GET(
   req: NextRequest,
@@ -75,11 +76,29 @@ export async function GET(
     return NextResponse.json({ error: "Cette dataroom a expiré" }, { status: 410 });
   }
 
-  // En-tête fourni par le visiteur : longueur bornée, jamais réinjecté tel quel en HTML.
-  const rawViewerEmail = req.headers.get("x-viewer-email")?.trim() || null;
-  const viewerEmail = rawViewerEmail ? rawViewerEmail.slice(0, 254) : null;
-  if (dataroom.accessMode === "EMAIL_REQUIRED" && !viewerEmail) {
-    return NextResponse.json({ error: "Votre email est requis pour accéder à cette dataroom" }, { status: 401 });
+  // Adresse du visiteur (revue de sécurité du 20/12/2026, constat 6) :
+  //  - mode « E-mail requis » : seule l'adresse VÉRIFIÉE par code compte, lue dans le
+  //    jeton de visiteur signé (src/lib/dataroom-viewer.ts) — l'en-tête x-viewer-email
+  //    est ignoré ;
+  //  - mode « Lien » : adresse facultative, déclarée par le visiteur (non vérifiée).
+  let viewerEmail: string | null;
+  let viewerEmailVerified = false;
+  if (dataroom.accessMode === "EMAIL_REQUIRED") {
+    viewerEmail = verifyViewerToken(
+      { dataroomId: dataroom.id, shareTokenHash: dataroom.shareToken },
+      req.headers.get("x-viewer-token"),
+    );
+    if (!viewerEmail) {
+      return NextResponse.json(
+        { error: "Confirmez votre adresse email pour accéder à cette dataroom", requiresEmailVerification: true },
+        { status: 401 },
+      );
+    }
+    viewerEmailVerified = true;
+  } else {
+    // En-tête fourni par le visiteur : longueur bornée, jamais réinjecté tel quel en HTML.
+    const rawViewerEmail = req.headers.get("x-viewer-email")?.trim() || null;
+    viewerEmail = rawViewerEmail ? rawViewerEmail.slice(0, 254) : null;
   }
 
   // Vérification du mot de passe si protégée
@@ -169,6 +188,7 @@ export async function GET(
       // Valeurs contrôlées par le visiteur (en-têtes) : échappées avant le gabarit HTML.
       viewerIp: escapeHtml(ip.slice(0, 64)),
       viewerEmail: viewerEmail ? escapeHtml(viewerEmail) : null,
+      viewerEmailVerified,
       accessedAt: new Date().toLocaleString("fr-FR"),
       dataroomUrl: `${appUrl}/dataroom/${dataroom.id}`,
     }).catch((err) => console.error("[dataroom] email notification failed:", err));

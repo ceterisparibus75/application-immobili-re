@@ -7,7 +7,7 @@ import { Redis } from "@upstash/redis";
 import React from "react";
 import crypto from "crypto";
 import { prisma } from "@/lib/prisma";
-import { decrypt } from "@/lib/encryption";
+import { decrypt, encrypt } from "@/lib/encryption";
 import { requireSocietyAccess, ForbiddenError, NotFoundError } from "@/lib/permissions";
 import { reportError } from "@/lib/non-blocking-log";
 
@@ -55,7 +55,9 @@ globalThis.__invoicePreviewCache = memoryCache;
 async function storeEntry(token: string, entry: CacheEntry) {
   const redis = getRedis();
   if (redis) {
-    await redis.set(KEY_PREFIX + token, JSON.stringify(entry), { ex: TTL_SECONDS });
+    // Chiffré (AES-256-GCM, ENCRYPTION_KEY) : nom, adresse et montants du locataire ne
+    // sont jamais lisibles en clair dans Redis (revue de sécurité du 20/12/2026).
+    await redis.set(KEY_PREFIX + token, encrypt(JSON.stringify(entry)), { ex: TTL_SECONDS });
     return;
   }
   memoryCache.set(token, { entry, expiresAt: Date.now() + TTL_SECONDS * 1000 });
@@ -64,10 +66,14 @@ async function storeEntry(token: string, entry: CacheEntry) {
 async function readEntry(token: string): Promise<CacheEntry | null> {
   const redis = getRedis();
   if (redis) {
-    const raw = await redis.get<string | CacheEntry>(KEY_PREFIX + token);
-    if (!raw) return null;
-    // Upstash désérialise automatiquement les strings JSON → on gère les 2 cas
-    return typeof raw === "string" ? (JSON.parse(raw) as CacheEntry) : raw;
+    const raw = await redis.get<unknown>(KEY_PREFIX + token);
+    if (typeof raw !== "string") return null;
+    try {
+      return JSON.parse(decrypt(raw)) as CacheEntry;
+    } catch {
+      // Entrée illisible (format antérieur au chiffrement) : aperçu à relancer.
+      return null;
+    }
   }
   const mem = memoryCache.get(token);
   if (!mem) return null;

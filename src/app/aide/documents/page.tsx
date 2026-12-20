@@ -92,7 +92,7 @@ export default function DocumentsPage() {
           <p>Depuis les documents d'un immeuble ou d'une société, sélectionnez les documents à partager et cliquez sur <strong>Créer un lien Dataroom</strong>.</p>
         </HelpStep>
         <HelpStep number={2} title="Configurez l'accès">
-          <p>Définissez la durée de validité du lien (7 jours, 30 jours, etc.) et un éventuel mot de passe. Le destinataire pourra consulter et télécharger les documents sans se connecter à {APP_NAME}.</p>
+          <p>Définissez la durée de validité du lien (7 jours, 30 jours, etc.) et un éventuel mot de passe. Le destinataire pourra consulter et télécharger les documents sans se connecter à {APP_NAME}. En mode d&apos;accès <strong>E-mail requis</strong>, le visiteur reçoit un code à 6 chiffres à son adresse et doit le saisir avant de voir les documents : le journal d&apos;accès n&apos;enregistre que des adresses vérifiées. En mode <strong>Lien</strong>, l&apos;adresse indiquée par le visiteur est facultative et n&apos;est pas vérifiée.</p>
         </HelpStep>
         <HelpStep number={3} title="Partagez le lien">
           <p>Copiez le lien et envoyez-le à votre interlocuteur par email ou messagerie. Pour votre sécurité, {APP_NAME} ne conserve pas le lien lui-même : il n'est affiché qu'une fois, à la création de la dataroom ou lorsque vous cliquez sur <strong>Générer un nouveau lien</strong>. Pour une dataroom créée en brouillon, activez-la puis générez le lien depuis sa fiche. Générer un nouveau lien rend l'ancien inutilisable : transmettez-le alors à chaque destinataire. Les courriels qui annoncent un nouveau document ne contiennent pas le lien ; le destinataire utilise celui que vous lui avez transmis.</p>

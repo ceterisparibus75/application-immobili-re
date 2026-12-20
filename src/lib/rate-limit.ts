@@ -189,6 +189,8 @@ const inMemorySignupConfirmAttemptLimiter = new InMemoryRateLimiter(5, ACCOUNT_W
 const inMemoryPortalActivateAttemptLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
 const inMemoryPortalLoginAttemptLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
 const inMemorySignupLimiter = new InMemoryRateLimiter(10, 60_000);
+const inMemoryDataroomViewerCodeLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
+const inMemoryDataroomViewerVerifyLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
 
 function accountLimiter(prefix: string, fallback: InMemoryRateLimiter): RateLimiterLike {
   const redis = getRedis();
@@ -221,6 +223,42 @@ export function getPortalActivateAttemptRatelimit(): RateLimiterLike {
 /** Connexion au portail (étape 2, code) : 5 essais par 15 minutes par courriel */
 export function getPortalLoginAttemptRatelimit(): RateLimiterLike {
   return accountLimiter("rl:acct:portal-login", inMemoryPortalLoginAttemptLimiter);
+}
+
+const inMemoryPortalCodeRequestLimiter = new InMemoryRateLimiter(3, 60 * 60_000);
+const inMemoryDataroomViewerRoomLimiter = new InMemoryRateLimiter(30, 60 * 60_000);
+
+/** Limite à fenêtre glissante d'une heure (Upstash si configuré, sinon mémoire). */
+function hourlyLimiter(prefix: string, count: number, fallback: InMemoryRateLimiter): RateLimiterLike {
+  const redis = getRedis();
+  if (redis) {
+    return new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(count, "60 m"), analytics: false, prefix });
+  }
+  return fallback;
+}
+
+/**
+ * Portail : 3 demandes de code de connexion par heure par adresse (revue du 20/12/2026).
+ * Un nouveau code remet à zéro le compteur d'essais ; ce plafond borne donc les essais
+ * à 20 par heure et par adresse (4 codes × 5), comme avant la remise à zéro.
+ */
+export function getPortalCodeRequestRatelimit(): RateLimiterLike {
+  return hourlyLimiter("rl:acct:portal-code-request", 3, inMemoryPortalCodeRequestLimiter);
+}
+
+/** Dataroom « E-mail requis » : 30 codes envoyés par heure et par dataroom (protège le quota de courriels de la société). */
+export function getDataroomViewerRoomRatelimit(): RateLimiterLike {
+  return hourlyLimiter("rl:dataroom-viewer-room", 30, inMemoryDataroomViewerRoomLimiter);
+}
+
+/** Dataroom « E-mail requis » : 5 envois de code par 15 minutes par dataroom et adresse */
+export function getDataroomViewerCodeRatelimit(): RateLimiterLike {
+  return accountLimiter("rl:acct:dataroom-viewer-code", inMemoryDataroomViewerCodeLimiter);
+}
+
+/** Dataroom « E-mail requis » : 5 essais de code par 15 minutes par dataroom et adresse */
+export function getDataroomViewerVerifyRatelimit(): RateLimiterLike {
+  return accountLimiter("rl:acct:dataroom-viewer-verify", inMemoryDataroomViewerVerifyLimiter);
 }
 
 /** Inscription (pages /signup*, envois POST) : 10 requêtes par minute par IP */

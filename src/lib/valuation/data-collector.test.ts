@@ -300,3 +300,17 @@ describe("collectBuildingData — date de référence (audit du 15/12/2026)", ()
     expect(where.date.lt.toISOString()).toBe("2026-12-15T23:00:00.000Z");
   });
 });
+
+describe("getTenantLabelForAi — revue de sécurité du 20/12/2026", () => {
+  it("ne transmet jamais le nom d'une personne physique", async () => {
+    const { getTenantLabelForAi } = await import("./data-collector");
+    expect(getTenantLabelForAi({ entityType: "PERSONNE_PHYSIQUE", firstName: "Jeanne", lastName: "Martin", companyName: null }))
+      .toBe("Locataire particulier");
+  });
+
+  it("garde la raison sociale d'une personne morale", async () => {
+    const { getTenantLabelForAi } = await import("./data-collector");
+    expect(getTenantLabelForAi({ entityType: "PERSONNE_MORALE", firstName: null, lastName: null, companyName: "Boulangerie SARL" }))
+      .toBe("Boulangerie SARL");
+  });
+});

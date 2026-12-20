@@ -23,16 +23,6 @@ export function getPortalSigningKey(): Uint8Array {
   return new Uint8Array(createHmac("sha256", requireAuthSecret()).update(PORTAL_KEY_LABEL).digest());
 }
 
-/**
- * Transition : les sessions émises avant la dérivation (signées avec AUTH_SECRET
- * brut, 24 h au plus) restent acceptées jusqu'à leur expiration, à condition
- * d'avoir été émises avant cette date. Au-delà, plus aucun jeton ancien n'est valide.
- */
-const LEGACY_PORTAL_TOKEN_ISSUED_BEFORE = Date.UTC(2027, 0, 15);
-
-function getLegacyPortalSecret(): Uint8Array {
-  return new TextEncoder().encode(requireAuthSecret());
-}
 const COOKIE_NAME = "portal-token";
 const TOKEN_EXPIRY = "24h";
 
@@ -84,17 +74,14 @@ export async function getPortalSession(): Promise<PortalSession | null> {
   }
 }
 
-/** Vérifie un jeton portail (clé dérivée, ou ancienne clé pendant la transition). */
+/**
+ * Vérifie un jeton portail, signé par la clé dérivée uniquement. La tolérance des
+ * jetons signés avec AUTH_SECRET brut (transition du 14/12/2026, sessions de 24 h)
+ * est retirée le 20/12/2026 : plus aucune session ancienne n'est valable.
+ */
 export async function verifyPortalToken(token: string): Promise<Record<string, unknown> | null> {
   try {
     const { payload } = await jwtVerify(token, getPortalSigningKey(), { issuer: "portal" });
-    return payload;
-  } catch {
-    // Jeton émis avant la dérivation de clé ?
-  }
-  try {
-    const { payload } = await jwtVerify(token, getLegacyPortalSecret(), { issuer: "portal" });
-    if (typeof payload.iat !== "number" || payload.iat * 1000 >= LEGACY_PORTAL_TOKEN_ISSUED_BEFORE) return null;
     return payload;
   } catch {
     return null;

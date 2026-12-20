@@ -9,6 +9,7 @@ const { analyzeDocument, consumeAiQuota, download } = vi.hoisted(() => ({
 
 vi.mock("@/lib/document-ai", () => ({ analyzeDocument }));
 vi.mock("@/lib/ai-quota", () => ({ consumeAiQuota }));
+import { AI_DISABLED_MESSAGE } from "@/lib/society-ai";
 vi.mock("@/lib/env", () => ({
   env: { NEXT_PUBLIC_SUPABASE_URL: "https://supabase.test", SUPABASE_SERVICE_ROLE_KEY: "service-key" },
 }));
@@ -62,6 +63,17 @@ describe("lecture IA d'un document : compteur d'essais", () => {
       expect.objectContaining({ data: expect.objectContaining({ aiRetryCount: { increment: 1 } }) })
     );
     expect(analyzeDocument).not.toHaveBeenCalled();
+  });
+
+  it("IA désactivée pour la société (20/12/2026) : document sans lecture, ni erreur ni nouvel essai", async () => {
+    consumeAiQuota.mockResolvedValue(AI_DISABLED_MESSAGE);
+    const result = await runDocumentAiReading("doc-1", "soc-1");
+    expect(result).toMatchObject({ ok: false, status: 403, code: "AI_DISABLED" });
+    expect(analyzeDocument).not.toHaveBeenCalled();
+    expect(prismaMock.document.updateMany).toHaveBeenCalledWith({
+      where: { id: "doc-1", aiStatus: { in: ["pending", "error"] } },
+      data: { aiStatus: null },
+    });
   });
 
   it("A66 — quota atteint (429) : le document passe en erreur datée, sans lecture ni essai compté", async () => {

@@ -11,13 +11,14 @@ import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
 import { analyzeDocument } from "@/lib/document-ai";
 import { consumeAiQuota } from "@/lib/ai-quota";
+import { AI_DISABLED_CODE, AI_DISABLED_MESSAGE } from "@/lib/society-ai";
 import { aiReadingDeferredData, aiReadingFailureData, aiReadingResetData, DOCUMENT_AI_READABLE_WHERE } from "@/lib/document-ai-retry";
 
 export const DOCUMENT_AI_READING_FAILED = "Erreur lors de l analyse";
 
 export type DocumentAiReadingResult =
   | { ok: true; summary: string; tags: string[]; metadata: unknown }
-  | { ok: false; status: 400 | 404 | 409 | 429 | 500; error: string; code?: string };
+  | { ok: false; status: 400 | 403 | 404 | 409 | 429 | 500; error: string; code?: string };
 
 function getSupabase() {
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) return null;
@@ -98,6 +99,12 @@ export async function runDocumentAiReading(
   }
 
   const quotaMessage = await consumeAiQuota(doc.societyId);
+  if (quotaMessage === AI_DISABLED_MESSAGE) {
+    // IA désactivée pour la société : le document reste sans lecture, ni erreur ni
+    // nouvel essai horaire (la reprise ne sélectionne que « error » et « pending »).
+    await prisma.document.updateMany({ where: { id: doc.id, aiStatus: { in: ["pending", "error"] } }, data: { aiStatus: null } });
+    return { ok: false, status: 403, error: quotaMessage, code: AI_DISABLED_CODE };
+  }
   if (quotaMessage) {
     await recordDocumentAiReadingDeferred(doc.id);
     return { ok: false, status: 429, error: quotaMessage, code: "AI_QUOTA_EXCEEDED" };

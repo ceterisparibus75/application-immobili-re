@@ -59,7 +59,7 @@ describe("resolveInvoiceBankDetails", () => {
     expect(result.fromUsufructuary).toBe(false);
   });
 
-  it("démembrement + RIB usufruitier renseigné → substitution", async () => {
+  it("démembrement + RIB usufruitier renseigné SANS son accord → RIB de la société (décision du 20/12/2026)", async () => {
     prismaMock.lotOwnership.findMany.mockResolvedValue([
       ownershipRow({ proprietaireId: "bob", type: "USUFRUIT", label: "Bob" }),
       ownershipRow({ proprietaireId: "alice", type: "NUE_PROPRIETE", label: "Alice SCI" }),
@@ -69,6 +69,27 @@ describe("resolveInvoiceBankDetails", () => {
       bicEncrypted: "enc:BNPAFRPP",
       bankName: "Banque de Bob",
       label: "Bob",
+      invoiceIbanConsentAt: null,
+    } as never);
+
+    const result = await resolveInvoiceBankDetails(SOCIETY_ID, SOCIETY_BANK, LOT_ID, new Date("2026-05-15"));
+
+    expect(result.iban).toBe("FR1420041010050500013M02606");
+    expect(result.fromUsufructuary).toBe(false);
+    expect(result.beneficiaryLabel).toBe("Bob");
+  });
+
+  it("démembrement + RIB usufruitier renseigné avec son accord → substitution", async () => {
+    prismaMock.lotOwnership.findMany.mockResolvedValue([
+      ownershipRow({ proprietaireId: "bob", type: "USUFRUIT", label: "Bob" }),
+      ownershipRow({ proprietaireId: "alice", type: "NUE_PROPRIETE", label: "Alice SCI" }),
+    ] as never);
+    prismaMock.proprietaire.findFirst.mockResolvedValue({
+      ibanEncrypted: "enc:FR7630006000011234567890189",
+      bicEncrypted: "enc:BNPAFRPP",
+      bankName: "Banque de Bob",
+      label: "Bob",
+      invoiceIbanConsentAt: new Date("2026-12-20"),
     } as never);
 
     const result = await resolveInvoiceBankDetails(SOCIETY_ID, SOCIETY_BANK, LOT_ID, new Date("2026-05-15"));
