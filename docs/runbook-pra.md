@@ -1,9 +1,10 @@
 # Runbook PRA — MyGestia
 
-**Version :** 1.0 — 26 avril 2026  
+**Version :** 1.1 — 20 décembre 2026
+
 **Responsable :** Maxime Langet  
 **RTO cible :** < 4 heures  
-**RPO cible :** < 24 heures (sauvegardes quotidiennes Supabase)
+**RPO cible :** < 24 heures (base et fichiers, à mesurer)
 
 ---
 
@@ -12,8 +13,8 @@
 | Indicateur | Cible | Justification |
 |------------|-------|---------------|
 | RTO (Recovery Time Objective) | < 4h | Tolérance maximale de coupure de service |
-| RPO (Recovery Point Objective) | < 24h | Dernière sauvegarde disponible Supabase |
-| Fréquence sauvegardes | Quotidienne | Plan Supabase Pro automatique |
+| RPO (Recovery Point Objective) | < 24h | Dernier point cohérent entre base et fichiers |
+| Fréquence cible | Base quotidienne ou plus fréquente, fichiers toutes les 12 h | Vérifier les réglages effectifs et les alertes |
 | Rétention sauvegardes | 7 jours (Pro) / 30 jours (Enterprise) | Selon plan Supabase actif |
 
 ---
@@ -61,8 +62,9 @@ Vercel Dashboard → Deployments → [deployment stable] → Promote to Producti
 3. Sélectionner le point de restauration (avant la corruption)
 4. **Restaurer vers un projet Supabase de staging** pour vérification
 5. Comparer les données critiques (locataires, baux, factures) avec la production
-6. Si la restauration est validée : planifier la bascule (créneaux de faible activité)
-7. Mettre à jour `DATABASE_URL` et `DIRECT_URL` dans Vercel si changement de projet
+6. Restaurer les fichiers selon la section 4. Bloquer la bascule en cas de pièce manquante, de droit incorrect ou de point incohérent.
+7. Si la restauration est validée : planifier la bascule (créneaux de faible activité)
+8. Reconfigurer le stockage, les clés du projet, `DATABASE_URL` et `DIRECT_URL` dans Vercel si changement de projet
 
 > ⚠️ **Ne jamais restaurer directement en production sans validation staging.**
 
@@ -150,42 +152,29 @@ curl -X GET https://app.mygestia.immo/api/cron/<nom-du-job> \
 
 ### 3.6 Brèche de données personnelles (RGPD)
 
-**Obligation légale : notifier la CNIL dans les 72 heures si risque élevé.**
+**Dès le signalement**, ouvrir une fiche confidentielle dans le registre des violations, prévenir le DPO et son suppléant, préserver les preuves, contenir l'incident et horodater la prise de connaissance en UTC. Ne pas attendre la fin de l'enquête pour déclencher les alertes.
 
-**Procédure :**
+| Rôle de MyGestia pour le traitement concerné | Décision |
+|---|---|
+| Sous-traitant pour une société cliente | Avertir chaque responsable de traitement concerné sans délai indu, au plus tard dans les 48 h prévues par le DPA public (§10), ou plus tôt si le contrat l'impose. Compléter au fil des découvertes. |
+| Responsable du traitement | Documenter toute violation. Sauf risque improbable pour les droits et libertés, notifier l'autorité compétente sans délai indu, si possible sous 72 h après prise de connaissance. Motiver tout retard. |
+| Responsable du traitement et risque élevé | En plus, informer clairement les personnes concernées sans délai indu, sous réserve des exceptions de l'article 34 à justifier avec le DPO. |
 
-1. **Identifier** les données concernées (nature, volume, catégories : locataires, données bancaires, documents)
-2. **Contenir** : révoquer les accès suspects, désactiver temporairement les routes concernées si nécessaire
-3. **Évaluer le risque** : données chiffrées (IBAN/BIC) ? données anonymisées ? accès authentifié ?
-4. **Notifier** :
-   - Utilisateurs concernés si risque élevé pour leurs droits
-   - CNIL via https://notifications.cnil.fr si brèche à risque élevé (délai 72h)
-5. **Documenter** dans le registre des traitements (DPA)
-6. **Corriger** la faille et renforcer les contrôles
+Appliquer les deux circuits si les rôles se cumulent sur des traitements distincts. Pour la France, utiliser le [téléservice CNIL](https://cnil.fr/fr/services-en-ligne/notifier-une-violation-de-donnees-personnelles). Voir les [articles 33 et 34](https://www.cnil.fr/fr/reglement-europeen-protection-donnees/chapitre4).
 
----
+**Fiche à remplir hors Git** — Identifiant, responsable et suppléant, chronologie UTC, rôle et clients, nature des faits, catégories et nombres approximatifs de personnes et d'enregistrements, conséquences probables, mesures prises ou proposées, coordonnées du DPO, décision motivée pour chaque destinataire, échéances, accusés, compléments et clôture. Conserver même une décision de non-notification.
+
+**Exercice trimestriel sans envoi** — Simuler une violation avec risque ordinaire pour un traitement propre (autorité, décision sur les personnes), puis une violation chez un client (alerte du client sans attendre 48 h). Vérifier que le suppléant peut prendre le relais.
 
 ## 4. Tests de restauration
 
-**Fréquence recommandée : trimestrielle**
+Suivre la [procédure Storage](pra-storage.md). Les [sauvegardes PostgreSQL](https://supabase.com/docs/guides/platform/backups) ne contiennent pas les fichiers. Tester chaque trimestre et après modification du stockage.
 
-### Protocole de test
-
-1. Créer un projet Supabase temporaire (staging)
-2. Restaurer depuis une sauvegarde Supabase (point d'il y a 7 jours)
-3. Pointer une instance de test de l'application vers ce projet
-4. Vérifier les points de contrôle :
-   - [ ] Connexion utilisateur possible
-   - [ ] Affichage des locataires et baux
-   - [ ] Génération d'une facture PDF
-   - [ ] Envoi d'un email de test (Resend sandbox)
-   - [ ] Calcul des soldes locataires
-5. Mesurer le temps écoulé depuis le début (RTO effectif)
-6. Nettoyer et supprimer le projet Supabase temporaire
-
-**Résultat attendu :** RTO effectif < 4h, RPO confirmé < 24h.
-
----
+1. Isoler la préproduction, interdire les sorties réelles (courriels, paiements, signatures, webhooks, tâches planifiées), restreindre les accès et employer des témoins fictifs. Vérifier la disponibilité des clés avant l'exercice.
+2. Simuler l'incident et noter son heure UTC. Restaurer la dernière base et la dernière copie des fichiers compatibles. Contrôler les étapes de la section 3.3, les règles d'accès et les suppressions RGPD intervenues depuis la copie.
+3. Rapprocher chaque référence en base de son objet, expliquer les objets orphelins et contrôler les versions. Vérifier une connexion, un solde, un bail signé et une facture **déjà existants** avec leurs empreintes témoins, puis générer un nouveau PDF. Vérifier qu'une seconde société fictive ne voit aucune pièce de la première.
+4. Consigner le dernier point commun démontré et l'heure de validation métier. Exécuter `measure` (voir procédure). Sans point démontré, classer le résultat non vérifié. Au-delà des objectifs, avertir la direction et programmer un nouvel essai. Tester séparément une copie ancienne disponible pour vérifier la rétention.
+5. Conserver le procès-verbal en accès restreint puis détruire les copies de travail selon la politique validée. Noter date, opérateur, versions des copies, trois horodatages, durées, pièces manquantes, divergences de droits, actions, responsable et échéance.
 
 ## 5. Checklist de démarrage après incident
 
@@ -193,7 +182,8 @@ curl -X GET https://app.mygestia.immo/api/cron/<nom-du-job> \
 - [ ] Vérifier les logs Sentry pour nouvelles erreurs
 - [ ] Confirmer que les crons sont actifs (Vercel → Cron Jobs)
 - [ ] Vérifier que les webhooks Stripe, DocuSign, GoCardless reçoivent des événements (DocuSign Connect : option « Include Custom Fields » cochée, pour rattacher une enveloppe dont l'identifiant n'a pas été enregistré)
-- [ ] Tester la connexion d'un utilisateur réel
+- [ ] Confirmer la cohérence base/fichiers, les droits et les mesures de reprise avant réouverture
+- [ ] Tester la connexion d'un compte de contrôle
 - [ ] Vérifier qu'une facture peut être générée et envoyée
 - [ ] Confirmer l'absence d'alertes dans le tableau de bord abonnements
 - [ ] Documenter l'incident (durée, cause, actions correctives, amélioration)

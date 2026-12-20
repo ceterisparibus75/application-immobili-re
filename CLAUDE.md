@@ -1337,6 +1337,8 @@ Les envois juridiquement sensibles utilisent une preuve d'envoi transversale :
 
 ### Stockage fichiers (Supabase Storage)
 
+Reprise (20/12/2026) — voir `docs/pra-storage.md` et `docs/runbook-pra.md`. `scripts/pra.py` copie les objets séparément de la base, chiffre vers PRA_AGE_RECIPIENT sur un hôte dédié et restaure uniquement en local. Tests hors ligne avec age. Aucun secret de secours dans Vercel. Avant toute bascule, contrôler les pièces, les droits et les suppressions RGPD. Pour une violation, appliquer la section 3.6 selon le rôle de MyGestia. Pour les intégrations, rapprocher `node scripts/revue-prestataires.mjs`, `docs/dpa-registry.md` et la page /dpa avant activation.
+
 Les fichiers sont stockés dans Supabase Storage. Les routes `src/app/api/storage/signed-upload/route.ts` et `src/app/api/storage/view/route.ts` gèrent respectivement l'upload signé et la consultation sécurisée des fichiers.
 
 La GED regroupe les catégories par thèmes via `src/lib/document-categories.ts` : Patrimoine, Location, Juridique société, Financier, Assurance, Administratif. Le module Documents gère aussi les tags, la recherche plein texte, les dates d'expiration, le versioning, les actions de masse et la prévisualisation avec navigation par thèmes.
@@ -1578,3 +1580,7 @@ A600. L’écran et la confirmation sous verrou refusent un loyer brut, des char
 L’intégration conserve le choix du plan d’essai et l’attribut de bailleur personne physique dans la même transaction. Les rapports mensuels distinguent le titulaire de la facture et la part encaissée par l’agence. Le scénario de base complète installe l’index partiel FEC avant la comparaison du catalogue, car le schéma Prisma seul ne le reproduit pas. La création sur base vierge et la mise à niveau depuis la version précédente restent vérifiées séparément.
 
 A592. Pour les lots de reprises non rapprochées dont les virements restent comptés par paiement et les parts inchangées, le nettoyage calcule un solde initial par locataire puis déduit en centimes les seules reprises retenues en mode cumulé. Le moindre cas incertain impose le recalcul complet du lot. Les contrôles par virement restent actifs dans les deux cas.
+
+### Exploitation PRA sur Mac
+
+L'agent local `scripts/pra-mac.mjs` travaille hors de Vercel. Voir `docs/pra-storage.md` pour le contrôle des copies Drive et les notifications. Ne jamais versionner la configuration locale, la clé privée ou les archives. Mettre à jour la copie installée après toute évolution de cet agent.

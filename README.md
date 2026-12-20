@@ -193,7 +193,7 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 2. Changer `AUTH_SECRET` → toutes les sessions existantes sont invalidées
 3. Révoquer `STRIPE_SECRET_KEY` dans le tableau de bord Stripe
 4. Auditer les logs Sentry et Supabase sur la fenêtre suspecte
-5. Identifier si des données personnelles sont concernées → procédure CNIL si brèche (72h)
+5. Si des données personnelles sont concernées, déclencher immédiatement la [procédure de violation](docs/runbook-pra.md#36-brèche-de-données-personnelles-rgpd) selon le rôle de MyGestia.
 
 ---
 
@@ -211,18 +211,11 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 
 Dans le tableau de bord Vercel → **Deployments** → sélectionner le déploiement stable → **Promote to Production**.
 
-### Restauration base de données (Supabase)
+### Restauration de la base et des documents
 
-Supabase conserve des sauvegardes quotidiennes pendant 7 jours (plan Pro) / 30 jours (plan Enterprise).
+Suivre le [plan de reprise](docs/runbook-pra.md) et la [procédure Storage](docs/pra-storage.md). Valider ensemble la base, les pièces et leurs droits avant bascule. Tester chaque trimestre une interruption inférieure à 4 h et une perte inférieure à 24 h. Tester localement avec `python3 -B scripts/test_pra.py` (age requis).
 
-1. Console Supabase → **Database → Backups**
-2. Sélectionner le point de restauration
-3. Restaurer vers un projet Supabase de staging pour vérification
-4. Switcher `DATABASE_URL` / `DIRECT_URL` dans Vercel si nécessaire
-
-**RTO cible** : < 4h. **RPO cible** : < 24h (sauvegarde quotidienne Supabase).
-
-> Effectuer un test de restauration en staging au moins une fois par trimestre.
+Pour la revue des fournisseurs, exécuter `node scripts/revue-prestataires.mjs` dans le contexte cible et compléter le [registre interne](docs/dpa-registry.md).
 
 ### Rollback de schéma Prisma
 
@@ -263,3 +256,5 @@ Les tickets utilisent une séquence annuelle globale. Le premier message est enr
 ## Dataroom
 
 Les ajouts individuels et groupés partagent le même traitement. Une pièce déjà présente ne déclenche aucun email. Le partage exige une dataroom active non expirée. Les questions et les déplacements sont sérialisés par dossier. Les anciennes positions identiques sont départagées lors du prochain déplacement.
+
+Le [mode opératoire de sauvegarde sur Mac](docs/pra-storage.md#exploitation-sur-mac-avec-google-drive) précise les alertes et les limites de la synchronisation Drive.

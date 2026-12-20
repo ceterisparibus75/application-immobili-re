@@ -16,6 +16,14 @@ env:
   NODE_OPTIONS: --max-old-space-size=6144
 
 jobs:
+  recovery:
+    name: Exercice de sauvegarde sur données fictives
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y age
+      - run: python3 -B scripts/test_pra.py
+
   quality:
     name: Lint & Type Check
     runs-on: ubuntu-24.04

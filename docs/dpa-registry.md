@@ -1,14 +1,23 @@
 # Registre des DPA / Accords de sous-traitance
 
-**Statut au :** 2026-05-16
-**Responsable du suivi :** DPO mygestia
-**Mise à jour :** à chaque changement de sous-traitant ou à minima 1× / 12 mois
+**Revue documentaire du 20 décembre 2026** · Pilote DPO, appui DSI. Vérifier avant activation, à chaque changement et au moins annuellement.
 
-Conformément à l'article 28 du RGPD, mygestia (Responsable de traitement
-au sens où il fournit le service à ses propres clients responsables de
-traitement) doit conclure un DPA avec chaque sous-traitant ultérieur. Ce
-fichier est le **registre interne** ; la version publique destinée aux
-clients est exposée sur https://app.mygestia.immo/dpa.
+Qualifier le rôle de MyGestia par flux. Pour les données que les clients lui confient en sous-traitance, contrôler l'autorisation, les garanties et les obligations en chaîne. Voir [article 28 du RGPD](https://www.cnil.fr/fr/reglement-europeen-protection-donnees/chapitre4). Les mentions historiques ci-dessous restent à corroborer par les preuves contractuelles et techniques.
+
+## Contrôle à reproduire en production
+
+Exécuter `node scripts/revue-prestataires.mjs` dans le contexte cible sans exporter ses secrets. Le script ne lit que la présence de paramètres connus. Vérifier également les configurations par société, les fonctions activées et les flux réels. Une variable absente ne démontre pas l'inactivité.
+
+Relevé de développement du 20/12/2026 — indices pour Supabase, Resend, Sentry, Upstash, Anthropic, Google AI, Braintrust, Zendesk, PISTE et la PA B2B. Aucun statut de production déduit.
+
+Pour chaque ligne, conserver dans le dossier privé du DPO la date, le responsable, le rôle, les clients concernés, les catégories de données, la région et les transferts, la durée de conservation, la référence de l'accord applicable, la preuve de configuration, la concordance avec /dpa et la décision signée (actif validé, inactif vérifié ou en attente avec échéance). Suspendre les nouvelles activations non documentées.
+
+## Écarts à arbitrer sous sept jours
+
+- **Resend et Sentry** — /dpa indique les États-Unis, le registre mentionne l’UE. Distinguer stockage, traitement et transferts. Obtenir les réglages et contrats applicables avant de corriger les deux supports.
+- **Vercel** — contrôler séparément fonctions, journaux, cache et support. Le choix de Dublin pour les fonctions ne suffit pas à valider tous les flux.
+- **Anthropic** — aucune occurrence littérale de `user_id` dans les 18 fichiers applicatifs instanciant le client à la révision 2e0b6c5a. Contrôler aussi les requêtes construites dynamiquement et le contenu des documents sur des données fictives. Vérifier la rétention contractuelle.
+- **Couverture publique** — rapprocher les sept entrées de /dpa de la liste complète, notamment assistance, banque, signature, facturation et IA optionnelle. Qualifier les rôles avant publication.
 
 ## Légende
 
@@ -24,14 +33,17 @@ clients est exposée sur https://app.mygestia.immo/dpa.
 | Sous-traitant | Catégorie | Localisation | URL DPA officiel | Statut | Action |
 |---|---|---|---|---|---|
 | **Supabase** | Hébergement PostgreSQL + Storage | UE (Irlande, eu-west-1) | https://supabase.com/legal/dpa | 🟠 DPA standard | Vérifier que le DPA standard couvre Pro plan + Storage |
-| **Vercel** | Hébergement Next.js + CDN | Fonctions en UE (Dublin, `dub1`, depuis le 15/12/2026) ; CDN mondial pour les fichiers statiques | https://vercel.com/legal/dpa | 🟠 DPA standard | OK pour Pro tier. Activer "Data Residency: EU only" sur le projet. |
+| **Vercel** | Hébergement Next.js + CDN | Fonctions en UE (Dublin, `dub1`, depuis le 15/12/2026) ; CDN mondial pour les fichiers statiques | https://vercel.com/legal/dpa | 🟠 DPA standard | Vérifier couverture et résidence par flux. |
 | **Stripe** | Paiements + Billing | UE + US (transferts CCT) | https://stripe.com/legal/dpa | 🟠 DPA standard | Auto-accepté lors de l'activation du compte Stripe |
-| **Resend** | Envoi d'emails transactionnels | UE (Frankfurt + Ireland) | https://resend.com/legal/dpa | ❌ À demander | Contacter support@resend.com pour DPA bilatéral signé |
-| **Sentry** | Monitoring d'erreurs | UE (Frankfurt) — `eu.sentry.io` | https://sentry.io/legal/dpa/ | 🟠 DPA standard | Vérifier le projet est bien sur la région UE (DSN `de.sentry.io`) |
+| **Resend** | Envoi d'emails transactionnels | À confirmer (UE interne, US public) | https://resend.com/legal/dpa | ❌ À demander | Contacter support@resend.com pour DPA bilatéral signé |
+| **Sentry** | Monitoring d'erreurs | À confirmer (UE interne, US public) | https://sentry.io/legal/dpa/ | 🟠 DPA standard | Vérifier le projet est bien sur la région UE (DSN `de.sentry.io`) |
 | **Anthropic** | IA (Claude API) | US uniquement | https://www.anthropic.com/legal/commercial-terms | 🟠 DPA standard | API Terms inclut DPA. Vérifier l'opt-out training est actif (par défaut OUI pour API commerciale). Activer "Zero Data Retention" si éligible (Enterprise tier). |
 | **GoCardless** (optionnel) | SEPA + Open Banking | UE | https://gocardless.com/legal/dpa/ | ❌ À signer si activé | Uniquement si le client active GoCardless |
 | **Powens** (optionnel) | Open Banking | UE | https://www.powens.com/legal/ | ❌ À signer si activé | Uniquement si le client active Powens |
-| **Qonto** (optionnel) | Open Banking | UE | (via API Stripe pour Stripe Connect) | 🟠 N/A | Pas de DPA séparé — fonctionne via API publique |
+| **Qonto** (optionnel) | Connexion bancaire directe (src/lib/qonto.ts) | À vérifier | À obtenir | À qualifier | Contrôler la relation contractuelle et les flux |
+| **Upstash** | Cache et limitation de débit | Francfort selon /dpa | À obtenir | À vérifier | Confirmer région et rétention |
+| **Zendesk** | Assistance, widget | À vérifier | À obtenir | À qualifier | Vérifier activation, données et information publique |
+| **Braintrust** | Paramètres déclarés dans src/lib/env.ts | À vérifier | À obtenir si actif | À qualifier | Confirmer usage réel avant qualification |
 | **DocuSign** (ENTERPRISE) | Signature électronique | US (transferts CCT) | https://www.docusign.com/trust/agreements | ❌ À signer | Uniquement plan ENTERPRISE — DPA bilatéral nécessaire |
 | **OpenAI** (optionnel fallback) | IA fallback | US | https://openai.com/policies/data-processing-addendum | ❌ À signer si activé | Uniquement si `OPENAI_API_KEY` configuré |
 | **Google AI** (optionnel fallback) | IA fallback (Gemini) | US | https://cloud.google.com/terms/data-processing-addendum | ❌ À signer si activé | Uniquement si `GOOGLE_AI_API_KEY` configuré |
@@ -45,7 +57,7 @@ clients est exposée sur https://app.mygestia.immo/dpa.
 ### Critique (P0) — bloquant go-live
 
 - [ ] **Resend** : demander DPA bilatéral signé (le standard suffit si vraiment urgent, mais préférer signé)
-- [ ] **Vercel** : activer "Data Residency: EU only" sur le projet `application-immobili-re`
+- [ ] **Vercel** : vérifier les options disponibles et documenter les régions effectives par flux
 - [x] **Supabase** : projet `ziehiuvtskzategrhqgs` en région UE `eu-west-1` (Irlande) — vérifié le 15/12/2026
 - [ ] **Anthropic** : vérifier que `metadata.user_id` n'est pas envoyé (RGPD minimisation). Activer ZDR si éligible.
 
@@ -65,7 +77,7 @@ clients est exposée sur https://app.mygestia.immo/dpa.
 ## Process de mise à jour
 
 1. À chaque ajout d'un nouveau sous-traitant : compléter ce registre + la page publique `/dpa`
-2. Notifier les clients existants si changement substantiel (article 28.2 RGPD : préavis de 30 jours)
+2. Respecter les conditions d’autorisation et le préavis contractuel de 30 jours prévu au §7 du DPA public pour toute modification de la liste. Documenter les éventuelles objections.
 3. Réviser ce fichier tous les 12 mois ou à chaque renouvellement de contrat sous-traitant
 
 ## Lien public
