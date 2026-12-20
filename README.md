@@ -179,7 +179,7 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 
 - **2FA TOTP** : obligatoire pour les administrateurs et les propriétaires de sociétés de toute formule, facultative pour les autres utilisateurs, codes 6 chiffres / 30s, codes de récupération
 - **Verrouillage compte** : 5 tentatives échouées → verrouillage 15 min
-- [Contrôles bancaires et supervision](docs/controle-bancaire.md) — authentification, alerte puis 48 h minimum dès la première saisie, y compris pour les fournisseurs.
+- [Contrôles bancaires et supervision](docs/controle-bancaire.md) — authentification, alerte puis 48 h minimum dès la première saisie, y compris pour les fournisseurs. La validation sans IBAN demande confirmation.
 - **Chiffrement AES-256-GCM** : IBAN, BIC, codes 2FA chiffrés en base
 - **Rate limiting** : login (3/10s), API (60/10s par utilisateur connecté, 10/10s par IP sinon), IA (5/min), 2FA (5/60s), portail (5/5min), webhooks, API publique v1 (100 lectures / 30 écritures par minute et par clé) — via Upstash Redis avec fallback mémoire
 - **API publique v1 (Enterprise)** : clés API par société (empreinte SHA-256 seulement, affichées une fois, révocables), isolement strict par société, webhooks signés HMAC-SHA256 avec protection SSRF (événements patrimoine, baux, factures, règlements ; désactivation automatique après 15 échecs d'affilée, administrateurs prévenus), clés en lecture seule, contrôle d'offre mis en cache 60 s ; voir `CLAUDE.md` › « API publique v1 » et `/api-docs`. Tables créées par `scripts/20261217_api_publique.sql`, complétées par `scripts/20261218_api_ameliorations.sql` (à exécuter avant le déploiement)

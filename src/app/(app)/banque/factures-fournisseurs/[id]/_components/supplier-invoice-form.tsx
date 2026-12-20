@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { cancelSupplierRequest } from "@/actions/supplier-invoice";
 
 import { useState, useTransition } from "react";
@@ -142,6 +143,7 @@ function toDateInput(iso: string | null): string {
 
 export function SupplierInvoiceForm({ invoice, societyId, buildings, categories, bankAccounts, tenants, accountingAccounts }: Props) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [saving, startSave] = useTransition();
   const [validating, startValidate] = useTransition();
   const [rejecting, startReject] = useTransition();
@@ -243,9 +245,13 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
     });
   }
 
-  function handleValidate() {
+  async function handleValidate() {
     if (invoice.bankRequest || supplierIban) return toast.error("Terminez ou annulez la saisie bancaire avant de valider.");
-    if (!invoice.hasIban && !window.confirm("Après validation, vous ne pourrez plus ajouter d’IBAN ni effectuer de virement SEPA ou Qonto sur cette facture. Valider sans IBAN ?")) return;
+    if (!invoice.hasIban && !await confirm({
+      title: "Valider sans IBAN ?",
+      description: "Après validation, vous ne pourrez plus ajouter d’IBAN ni effectuer de virement SEPA ou Qonto sur cette facture.",
+      confirmLabel: "Valider sans IBAN",
+    })) return;
     startValidate(async () => {
       const result = await validateSupplierInvoice(societyId, invoice.id);
       if (result.success) {
