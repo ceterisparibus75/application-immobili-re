@@ -1633,6 +1633,7 @@ model InspectionPhoto {
 
 /// Locataire (personne morale ou physique)
 model Tenant {
+  retentionAttemptAt DateTime? // Rotation du lot de conservation en cas d’échec
   id             String    @id @default(cuid())
   createdAt      DateTime  @default(now())
   updatedAt      DateTime  @updatedAt

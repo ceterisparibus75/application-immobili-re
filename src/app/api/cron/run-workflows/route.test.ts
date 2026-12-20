@@ -15,6 +15,7 @@ import { GET } from "./route";
 
 const SCHEDULED_WORKFLOW = {
   id: "wf-1",
+  updatedAt: new Date(0),
   name: "Envoi mensuel",
   societyId: "soc-1",
   isActive: true,
@@ -27,6 +28,7 @@ beforeEach(() => {
   vi.useFakeTimers();
   vi.setSystemTime(new Date("2026-04-26T02:00:00.000Z"));
   process.env.CRON_SECRET = "cron-secret";
+  prismaMock.workflow.findFirst.mockResolvedValue({ id: "wf-1" } as never);
   prismaMock.workflow.findMany.mockResolvedValue([]);
   prismaMock.workflowRun.create.mockResolvedValue({ id: "run-1" } as never);
   prismaMock.workflowRun.update.mockResolvedValue({} as never);
@@ -206,4 +208,28 @@ describe("Revue de A302 — interruption d'une exécution planifiée", () => {
     const body = await res.json();
     expect(body).toMatchObject({ failed: 0, interrupted: 1 });
   });
+});
+
+it("T05 désactivation du deuxième workflow avant sa réservation", async () => {
+  let active = true;
+  prismaMock.workflow.findMany.mockResolvedValue([
+    SCHEDULED_WORKFLOW,
+    { ...SCHEDULED_WORKFLOW, id: "wf-2" },
+  ] as never);
+  prismaMock.workflow.findFirst
+    .mockResolvedValueOnce(SCHEDULED_WORKFLOW as never)
+    .mockResolvedValueOnce(null);
+  executeWorkflowSteps.mockImplementationOnce(async () => {
+    active = false;
+    return [];
+  });
+  const response = await GET(
+    new Request("http://localhost/api/cron/run-workflows", {
+      headers: { Authorization: "Bearer cron-secret" },
+    }) as never,
+  );
+  expect(active).toBe(false);
+  expect(executeWorkflowSteps).toHaveBeenCalledTimes(1);
+  expect(prismaMock.workflowRun.create).toHaveBeenCalledTimes(1);
+  expect(response.status).toBe(200);
 });

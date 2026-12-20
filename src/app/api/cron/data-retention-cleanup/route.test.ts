@@ -28,6 +28,8 @@ beforeEach(() => {
   prismaMock.consent.deleteMany.mockResolvedValue({ count: 0 });
   prismaMock.notification.deleteMany.mockResolvedValue({ count: 0 });
   prismaMock.tenant.findMany.mockResolvedValue([]);
+  prismaMock.emailDeliveryEvent.deleteMany.mockResolvedValue({ count: 0 });
+  prismaMock.emailDeliveryProof.deleteMany.mockResolvedValue({ count: 0 });
   retryPendingStorageDeletions.mockResolvedValue({ attempted: 0, filesDeleted: 0, stillPending: 0, requestsCompleted: 0 });
 });
 
@@ -66,7 +68,7 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     const res = await GET(makeRequest(`Bearer ${CRON_SECRET}`));
     const body = await res.json();
 
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(207);
     expect(retryPendingStorageDeletions).toHaveBeenCalledTimes(1);
     expect(body.storageDeletions).toEqual({ attempted: 3, filesDeleted: 2, stillPending: 1, requestsCompleted: 1 });
   });
@@ -75,7 +77,7 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     retryPendingStorageDeletions.mockRejectedValue(new Error("base indisponible"));
     const res = await GET(makeRequest(`Bearer ${CRON_SECRET}`));
     const body = await res.json();
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(207);
     expect(body.storageDeletions).toEqual({ error: "Reprise des suppressions de fichiers échouée" });
   });
 
@@ -198,7 +200,7 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     expect(body.anonymized).toBe(1);
     const args = prismaMock.tenant.findMany.mock.calls[0][0]!;
     expect((args.where as { leases: { some?: unknown } }).leases.some).toEqual({});
-    expect(args.orderBy).toEqual({ id: "asc" });
+    expect(args.orderBy).toEqual([{ retentionAttemptAt: { sort: "asc", nulls: "first" } }, { id: "asc" }]);
     expect(args.take).toBe(100);
   });
 
@@ -256,7 +258,23 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     prismaMock.emailDeliveryEvent.deleteMany.mockRejectedValue(new Error("base indisponible"));
     const res = await GET(makeRequest(`Bearer ${CRON_SECRET}`));
     const body = await res.json();
-    expect(res.status).toBe(200);
+    expect(res.status).toBe(207);
     expect(body.unmatchedResendHoldersDeleted).toEqual({ error: "Purge des événements Resend en attente échouée" });
   });
+});
+
+it("T04 signale une anonymisation échouée", async () => {
+  prismaMock.tenant.findMany.mockResolvedValue([
+    { id: "a", societyId: "s", leases: [{ status: "RESILIE", exitDate: new Date("2000-01-01") }] },
+  ] as never);
+  prismaMock.emailDeliveryProof.deleteMany.mockResolvedValue({ count: 0 });
+  prismaMock.emailDeliveryEvent.deleteMany.mockResolvedValue({ count: 0 });
+  anonymizeTenant.mockRejectedValue(new Error("incident simulé"));
+  const response = await GET(makeRequest("Bearer " + CRON_SECRET));
+  expect(anonymizeTenant).toHaveBeenCalledTimes(1);
+  const body = await response.json();
+  expect(response.status).toBe(207);
+  expect(body).toMatchObject({ success: false, anonymized: 0, anonymizationSkipped: 0 });
+  expect(body.anonymizationFailed).toBe(1);
+  expect(prismaMock.tenant.updateMany).toHaveBeenCalled();
 });

@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
+import { cronJsonResponse } from "@/lib/cron-result";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { UNMATCHED_EVENTS_PROVIDER } from "@/lib/email-delivery-proof";
 import { anonymizeTenant, NOT_ANONYMIZED_TENANT_FILTER } from "@/lib/rgpd-anonymize";
@@ -25,7 +26,11 @@ export async function GET(req: NextRequest) {
 
   try {
     const results = await runDataRetentionCleanup();
-    return NextResponse.json({ success: true, ...results });
+    const failed = results.anonymizationFailed
+      + ("error" in results.storageDeletions ? 1 : results.storageDeletions.stillPending)
+      + Number(typeof results.unmatchedResendHoldersDeleted !== "number");
+    // Les quatre purges initiales ont abouti si nous arrivons ici.
+    return cronJsonResponse(results, { succeeded: 4 + results.anonymized, failed });
   } catch (error) {
     console.error("[cron/data-retention-cleanup]", error);
     return NextResponse.json({ error: "Erreur lors de la purge RGPD" }, { status: 500 });
@@ -85,7 +90,7 @@ async function runDataRetentionCleanup() {
       leases: { select: { status: true, exitDate: true } },
     },
     // Tri déterministe ; la limite porte sur des locataires déjà filtrés.
-    orderBy: { id: "asc" },
+    orderBy: [{ retentionAttemptAt: { sort: "asc", nulls: "first" } }, { id: "asc" }],
     take: TENANT_RETENTION_BATCH_SIZE, // traiter par batch pour éviter les timeouts
   });
 
@@ -97,6 +102,7 @@ async function runDataRetentionCleanup() {
 
   let anonymized = 0;
   let anonymizationSkipped = 0;
+  let anonymizationFailed = 0;
   for (const tenant of eligibleTenants) {
     try {
       // État relu sous verrou : une fiche restaurée entre la sélection et
@@ -107,6 +113,11 @@ async function runDataRetentionCleanup() {
       if (result?.skipped) anonymizationSkipped++;
       else if (result && !result.alreadyAnonymized) anonymized++;
     } catch (error) {
+      anonymizationFailed++;
+      await prisma.tenant.updateMany({
+        where: { id: tenant.id, societyId: tenant.societyId, isActive: false, ...NOT_ANONYMIZED_TENANT_FILTER },
+        data: { retentionAttemptAt: now },
+      });
       console.error("[cron/data-retention-cleanup] anonymisation échouée", tenant.id, error);
     }
   }
@@ -145,6 +156,7 @@ async function runDataRetentionCleanup() {
     notificationsDeleted,
     anonymized,
     anonymizationSkipped,
+    anonymizationFailed,
     storageDeletions,
     unmatchedResendHoldersDeleted,
   };

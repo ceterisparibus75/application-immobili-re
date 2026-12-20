@@ -39,6 +39,7 @@ const eslintConfig = defineConfig([
     "out/**",
     "build/**",
     "coverage/**",
+    "coverage-interfaces/**",
     "next-env.d.ts",
     "src/generated/**",
     ".claude/**",

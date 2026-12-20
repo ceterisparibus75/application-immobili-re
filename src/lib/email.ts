@@ -661,6 +661,7 @@ export async function sendMail(
 // ============================================================
 
 interface ReminderEmailParams {
+  idempotencyKey?: string;
   to: string;
   tenantName: string;
   amount: number;
@@ -714,7 +715,9 @@ export async function sendReminderEmail(params: ReminderEmailParams): Promise<Em
     undefined,
     undefined,
     params.bcc,
-    params.proofContext
+    params.proofContext,
+    undefined,
+    params.idempotencyKey ? { idempotencyKey: params.idempotencyKey, keepProofPendingWhenUncertain: true } : undefined
   );
 }
 

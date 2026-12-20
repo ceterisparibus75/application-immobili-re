@@ -1,5 +1,6 @@
 "use client";
 
+import { displayName } from "@/lib/user-display-name";
 import { useState, useTransition, useEffect, useCallback } from "react";
 import Link from "next/link";
 import { useSociety } from "@/providers/society-provider";
@@ -295,7 +296,7 @@ export default function CloturePage() {
                     )}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
-                    {fy.closedBy ? `${fy.closedBy.firstName ?? ""} ${fy.closedBy.name ?? ""}`.trim() : "—"}
+                    {fy.closedBy ? displayName(fy.closedBy) : "—"}
                   </TableCell>
                   <TableCell className="text-sm text-muted-foreground">
                     {fy.closedAt ? formatDateTime(fy.closedAt) : "—"}

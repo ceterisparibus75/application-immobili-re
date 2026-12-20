@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { boundedBatch } from "@/lib/collection-limit";
 
 /* ─── Ligne de relevé ──────────────────────────────────────────────── */
 
@@ -33,7 +34,7 @@ const createStatementBaseSchema = z.object({
   type: z.enum(["APPEL_FONDS", "DECOMPTE_CHARGES", "DECOMPTE_GESTION"]),
   buildingId: z.string().cuid().optional(),
   leaseId: z.string().cuid().optional(),       // Bail principal (simple)
-  leaseIds: z.array(z.string().cuid()).optional(), // Multi-baux
+  leaseIds: boundedBatch(z.array(z.string().cuid())).optional(), // Multi-baux
   thirdPartyName: z.string().min(1, "Nom du tiers requis").max(200),
   contactId: z.string().cuid().optional(),
   reference: z.string().max(100).optional(),
@@ -45,8 +46,8 @@ const createStatementBaseSchema = z.object({
   totalAmount: z.number(),
   netAmount: z.number().optional(),
   notes: z.string().max(5000).optional(),
-  lines: z.array(statementLineSchema).min(1, "Au moins une ligne requise"),
-  leases: z.array(statementLeaseSchema).optional(), // Ventilation par bail
+  lines: boundedBatch(z.array(statementLineSchema).min(1, "Au moins une ligne requise")),
+  leases: boundedBatch(z.array(statementLeaseSchema)).optional(), // Ventilation par bail
 });
 
 export const createStatementSchema = createStatementBaseSchema.refine(

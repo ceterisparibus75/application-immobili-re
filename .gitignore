@@ -67,3 +67,5 @@ next-panic-*.log
 
 # Debug API routes (dev uniquement, ne pas déployer)
 src/app/api/debug/
+
+/coverage-interfaces/

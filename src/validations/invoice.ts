@@ -1,5 +1,6 @@
 ﻿import { BANK_TEXT_ERROR, containsBankCoordinates } from "@/lib/bank-coordinates-detection";
 import { z } from "zod";
+import { boundedBatch } from "@/lib/collection-limit";
 
 export const createInvoiceSchema = z.object({
   leaseId: z.string().cuid().optional().nullable(),
@@ -15,7 +16,7 @@ export const createInvoiceSchema = z.object({
   dueDate: z.string().min(1, "La date d'échéance est requise"),
   periodStart: z.string().optional().nullable(),
   periodEnd: z.string().optional().nullable(),
-  lines: z
+  lines: boundedBatch(z
     .array(
       z.object({
         label: z.string().min(1).refine(text => !containsBankCoordinates(text), BANK_TEXT_ERROR),
@@ -24,7 +25,7 @@ export const createInvoiceSchema = z.object({
         vatRate: z.coerce.number().min(0).max(100).default(20),
       })
     )
-    .min(1, "Au moins une ligne est requise"),
+    .min(1, "Au moins une ligne est requise")),
 });
 
 export const recordPaymentSchema = z.object({
@@ -54,7 +55,7 @@ export const generateBatchInvoicesSchema = z.object({
   periodMonth: z
     .string()
     .regex(/^\d{4}-(0[1-9]|1[0-2])$/, "Format attendu : AAAA-MM"),
-  leaseIds: z.array(z.string().cuid()).optional(), // si vide → tous les baux actifs
+  leaseIds: boundedBatch(z.array(z.string().cuid())).optional(), // si vide → tous les baux actifs
 });
 
 export const createCreditNoteSchema = z.object({
@@ -74,7 +75,7 @@ export const updateInvoiceNoteSchema = z.object({
 });
 
 export const validateBatchSchema = z.object({
-  invoiceIds: z.array(z.string().cuid()).min(1, "Au moins une facture requise"),
+  invoiceIds: boundedBatch(z.array(z.string().cuid()).min(1, "Au moins une facture requise")),
 });
 
 export type CreateInvoiceInput = z.infer<typeof createInvoiceSchema>;
@@ -91,7 +92,7 @@ export const updateDraftInvoiceSchema = z.object({
   dueDate: z.string().min(1, "La date d'échéance est requise"),
   periodStart: z.string().optional().nullable(),
   periodEnd: z.string().optional().nullable(),
-  lines: z
+  lines: boundedBatch(z
     .array(
       z.object({
         label: z.string().min(1, "La désignation est requise").refine(text => !containsBankCoordinates(text), BANK_TEXT_ERROR),
@@ -100,6 +101,6 @@ export const updateDraftInvoiceSchema = z.object({
         vatRate: z.coerce.number().min(0).max(100).default(20),
       })
     )
-    .min(1, "Au moins une ligne est requise"),
+    .min(1, "Au moins une ligne est requise")),
 });
 export type UpdateDraftInvoiceInput = z.infer<typeof updateDraftInvoiceSchema>;

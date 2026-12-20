@@ -76,6 +76,15 @@ Décision de l'utilisateur après les audits externes A1–A287 (environ 300 con
 
 Un audit externe périodique reste recommandé à chaque grande étape.
 
+## Fiabilisation des traitements du 19 décembre 2026
+
+- Les relances automatiques réservent le niveau sous verrou de facture. Le solde et le destinataire sont vérifiés à la réservation puis avant envoi. La preuve et le statut de la relance sont rapprochés sans écraser un règlement ou une annulation concurrente. Une relance `auto_pending` dont l’envoi reste indéterminé doit être rapprochée avec sa preuve avant toute réémission. Le cron signale les réservations sans preuve après quinze minutes au prochain passage. Les sociétés inactives sont exclues des envois planifiés.
+- La réservation planifiée vérifie sous verrou la version et l’état du workflow. La clôture d’assemblée et la création de résolution verrouillent la même assemblée.
+- La purge relit l’éligibilité en transaction et classe les échecs par dernière tentative. Vérifier les bilans partiels des fichiers et des anonymisations. Une erreur de persistance de résiliation Stripe compte comme échec.
+- Les totaux de supervision sont agrégés en base indépendamment des extraits de détail. Utiliser `displayName` de `src/lib/user-display-name.ts` avec les champs structurés pour les utilisateurs.
+- Pour les liens de paiement, le solde doit dépasser un centime comme pour les impayés. Cette tolérance ne crée aucune écriture. Les lots de factures, comptes rendus et étapes de workflows concernés par `boundedBatch` sont limités à 10 000 éléments par tableau avant validation détaillée. Factur-X applique cette limite aux lignes.
+- Les tests du lecteur PDF doivent tourner sans `--max-old-space-size` global sur toutes les versions prises en charge. La CI collecte séparément la couverture des routes, pages et composants via `test:interfaces`.
+
 ## Environnement de développement
 
 **Plateforme cible : macOS.** Dev exclusivement sur macOS (Darwin) — l'historique du repo a démarré sur Windows mais le développement actuel se fait sur Mac.
@@ -127,7 +136,7 @@ npm run test:e2e:mobile    # Audit mobile Playwright : pages publiques, menu, ro
 npm run test:e2e:ui        # Mode UI Playwright
 # Tests dans e2e/, uniquement Chromium, base URL http://localhost:3000 (E2E_PORT pour un autre port local)
 # Serveur local lancé par Playwright : SKIP_PRISMA_MIGRATE=1 (aucune migration) et TZ=UTC (fuseau Vercel) forcés.
-# ⚠️ Couverture E2E minimale : seulement auth.spec.ts + navigation.spec.ts — ne pas s'y fier pour la non-régression
+# La suite standard ne couvre les deux parcours métier que si les paramètres ci-dessous sont fournis.
 # Business E2E : exige E2E_RUN_BUSINESS_FLOWS=1 + E2E_EMAIL + E2E_PASSWORD, et soit E2E_BASE_URL (préproduction),
 # soit DATABASE_URL vers une base PostgreSQL LOCALE ensemencée (le test refuse tout hôte autre que localhost).
 # Le workflow GitHub "Business E2E" le lance chaque lundi 04:00 UTC sur staging et échoue si les secrets manquent.
@@ -135,7 +144,9 @@ npm run test:e2e:ui        # Mode UI Playwright
 #   1. PostgreSQL jetable (ex. `npx embedded-postgres` ou Docker), base vide sur localhost
 #   2. DATABASE_URL=postgresql://…@localhost:<port>/<base> npx prisma db push      # base locale UNIQUEMENT
 #   3. DATABASE_URL=… SEED_ADMIN_PASSWORD=<16 car. min> npm run db:seed            # admin@gestimmo.fr, société avec abonnement PRO actif
-#   4. E2E_RUN_BUSINESS_FLOWS=1 DATABASE_URL=… DIRECT_URL=… E2E_EMAIL=admin@gestimmo.fr \
+#   4. Enrôler le compte de test local en double authentification. Fournir son secret base32 temporaire
+#      via E2E_LOCAL_TOTP_SECRET au processus Playwright local uniquement. Ne jamais utiliser un compte réel.
+#   5. E2E_RUN_BUSINESS_FLOWS=1 DATABASE_URL=… DIRECT_URL=… E2E_EMAIL=admin@gestimmo.fr \
 #      E2E_PASSWORD=<SEED_ADMIN_PASSWORD> E2E_PORT=3285 npm run test:e2e:business   # compile puis démarre le serveur
 # Les tests ferment eux-mêmes le guide d'accueil (« Passer le guide ») et créent l'exercice de l'année
 # en cours s'il manque (/comptabilite/cloture) ; ils échouent s'il est clôturé. Ne pas fixer E2E_BASE_URL
@@ -266,6 +277,8 @@ Pipeline `.github/workflows/ci.yml` sur push/PR vers `main` :
 Configuré dans `sentry.*.config.ts` et `instrumentation.ts`. Actif uniquement en production (10% traces).
 
 ### Index des scripts SQL
+
+- `scripts/20261220_tenant_retention_rotation.sql` — avant déploiement T01–T12, ajoute `Tenant.retentionAttemptAt` pour la rotation des dossiers RGPD. Vérifier une ligne de type timestamp(3) nullable. Migration Prisma correspondante `20261220180000_tenant_retention_rotation`.
 
 Les évolutions de structure des scripts ci-dessous jusqu'au 18/12/2026 figurent aussi dans la migration Prisma `prisma/migrations/20261216120000_rattrapage_scripts_sql` (idempotente, sans effet sur la production), sauf les objets hors schéma Prisma listés dans « Installation sur base vierge ». Tout nouveau script de structure s'accompagne de sa migration idempotente dans le même commit.
 

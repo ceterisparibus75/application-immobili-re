@@ -1,6 +1,8 @@
 import { defineConfig } from "vitest/config"
 import { resolve } from "path"
 
+const interfaces = process.env.COVERAGE_INTERFACES === "1"
+
 export default defineConfig({
   resolve: {
     alias: { "@": resolve(__dirname, "./src") },
@@ -16,9 +18,12 @@ export default defineConfig({
     exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**", "**/e2e/**"],
     coverage: {
       provider: "v8",
-      include: ["src/lib/**", "src/actions/**", "src/validations/**"],
+      reportsDirectory: interfaces ? "coverage-interfaces" : "coverage",
+      include: interfaces
+        ? ["src/app/**/route.ts", "src/app/**/page.tsx", "src/components/**/*.tsx"]
+        : ["src/lib/**", "src/actions/**", "src/validations/**"],
       // Cliquet : seuils calés sur la couverture mesurée (nov. 2026) — à remonter avec les nouveaux tests.
-      thresholds: { lines: 75, functions: 72, statements: 74, branches: 67 },
+      thresholds: interfaces ? {} : { lines: 75, functions: 72, statements: 74, branches: 67 },
     },
   },
 })

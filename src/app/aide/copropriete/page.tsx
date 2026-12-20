@@ -47,6 +47,7 @@ export default function CoproprietePage() {
       </HelpSection>
 
       <HelpSection id="ag" title="Assemblées générales">
+        <p>Une fois une assemblée terminée ou annulée, vous ne pouvez plus y ajouter de résolution.</p>
         <p>
           Depuis la fiche copropriété, vous pouvez organiser les assemblées générales :
         </p>

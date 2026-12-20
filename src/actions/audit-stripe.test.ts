@@ -182,3 +182,10 @@ it("sécurité du 20/12/2026 — connexion d'un compte : mot de passe exigé et 
   security.recentAdminRefusal.mockResolvedValueOnce("depuis moins de 48 heures");
   expect(await startStripeConnectOAuth("s", "pw")).toEqual({ success: false, error: "depuis moins de 48 heures" });
 });
+
+it("T10 — applique aussi la tolérance de relance au lien de paiement", async () => {
+  prismaMock.invoice.findFirst.mockResolvedValue({ ...invoice, creditNotes: [], payments: [{ amount: 999.99 }] } as never);
+  const result = await createInvoicePaymentLink("s", "i");
+  expect(result.error).toMatch(/soldée/);
+  expect(sessions.create).not.toHaveBeenCalled();
+});

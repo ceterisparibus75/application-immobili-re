@@ -1,5 +1,6 @@
 "use server";
 
+import { displayName } from "@/lib/user-display-name";
 import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { prisma } from "@/lib/prisma";
 import { TECHNICAL_AUDIT_ENTITIES } from "@/lib/audit";
@@ -49,6 +50,8 @@ async function buildAdminSupervision() {
     activeSocieties,
     societiesCreated30d,
     totalMemberships,
+    subscriptionTotals,
+    roleTotals,
     subscriptionRows,
     roleRows,
     recentUsers,
@@ -68,6 +71,8 @@ async function buildAdminSupervision() {
     prisma.society.count({ where: { isActive: true, isDemo: false } }),
     prisma.society.count({ where: { createdAt: { gte: last30Days }, isDemo: false } }),
     prisma.userSociety.count(),
+    prisma.subscription.groupBy({ by: ["status"], _count: { _all: true } }),
+    prisma.userSociety.groupBy({ by: ["role"], _count: { _all: true }, orderBy: { role: "asc" } }),
     prisma.subscription.findMany({
       orderBy: [{ status: "asc" }, { updatedAt: "desc" }],
       take: 500,
@@ -84,11 +89,12 @@ async function buildAdminSupervision() {
       },
     }),
     prisma.userSociety.findMany({
+      orderBy: { id: "asc" },
       take: 2000,
       select: {
         id: true,
         role: true,
-        user: { select: { id: true, email: true, firstName: true, name: true, isActive: true } },
+        user: { select: { id: true, email: true, lastName: true, firstName: true, name: true, isActive: true } },
         society: { select: { id: true, name: true } },
       },
     }),
@@ -100,7 +106,7 @@ async function buildAdminSupervision() {
         createdAt: true,
         email: true,
         name: true,
-        firstName: true,
+        lastName: true, firstName: true,
         isActive: true,
         lastLoginAt: true,
         failedLoginAttempts: true,
@@ -116,7 +122,7 @@ async function buildAdminSupervision() {
             id: true,
             email: true,
             name: true,
-            firstName: true,
+            lastName: true, firstName: true,
             lastLoginAt: true,
           },
         },
@@ -134,7 +140,7 @@ async function buildAdminSupervision() {
       orderBy: { createdAt: "desc" },
       take: 30,
       include: {
-        user: { select: { id: true, email: true, name: true, firstName: true } },
+        user: { select: { id: true, email: true, name: true, lastName: true, firstName: true } },
         society: { select: { id: true, name: true } },
       },
     }),
@@ -145,7 +151,7 @@ async function buildAdminSupervision() {
       orderBy: { createdAt: "desc" },
       take: 12,
       include: {
-        user: { select: { id: true, email: true, name: true, firstName: true } },
+        user: { select: { id: true, email: true, name: true, lastName: true, firstName: true } },
         society: { select: { id: true, name: true } },
       },
     }),
@@ -183,7 +189,7 @@ async function buildAdminSupervision() {
     createdAt: log.createdAt,
     event: readAuditEvent(log.details),
     email: log.user?.email ?? readAuditEmail(log.details),
-    userName: [log.user?.firstName, log.user?.name].filter(Boolean).join(" ") || null,
+    userName: log.user ? displayName(log.user) : null,
     societyName: log.society.name,
   }));
 
@@ -202,24 +208,12 @@ async function buildAdminSupervision() {
       totalMemberships,
     },
     // Détail par statut (10/12/2026) : chaque statut se déplie sur les sociétés concernées.
-    subscriptionStatus: Object.entries(
-      subscriptionRows.reduce<Record<string, typeof subscriptionRows>>((acc, row) => {
-        (acc[row.status] ??= []).push(row);
-        return acc;
-      }, {})
-    )
-      .map(([status, rows]) => ({ status, count: rows.length, rows }))
-      .sort((a, b) => b.count - a.count),
-    // Détail par rôle (10/12/2026) : chaque rôle se déplie sur les personnes et leurs sociétés.
-    roles: Object.entries(
-      roleRows.reduce<Record<string, typeof roleRows>>((acc, row) => {
-        (acc[row.role] ??= []).push(row);
-        return acc;
-      }, {})
-    ).map(([role, rows]) => ({
-      role,
-      count: rows.length,
-      rows: [...rows].sort((a, b) =>
+    subscriptionStatus: subscriptionTotals.map(({ status, _count }) => ({
+      status, count: _count._all, rows: subscriptionRows.filter((row) => row.status === status),
+    })).sort((a, b) => b.count - a.count),
+    roles: roleTotals.map(({ role, _count }) => ({
+      role, count: _count._all,
+      rows: roleRows.filter((row) => row.role === role).sort((a, b) =>
         (a.user.email ?? "").localeCompare(b.user.email ?? "") || a.society.name.localeCompare(b.society.name)
       ),
     })),
@@ -239,7 +233,7 @@ async function buildAdminSupervision() {
       entity: log.entity,
       event: readAuditEvent(log.details),
       userEmail: log.user?.email ?? readAuditEmail(log.details),
-      userName: [log.user?.firstName, log.user?.name].filter(Boolean).join(" ") || null,
+      userName: log.user ? displayName(log.user) : null,
       societyName: log.society.name,
     })),
     largestSocieties,

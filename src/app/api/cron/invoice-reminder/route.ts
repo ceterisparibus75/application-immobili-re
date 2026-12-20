@@ -12,7 +12,7 @@ import { getAllEmailCopyBcc } from "@/lib/email-copy";
 import { getMandataireBccEmails } from "@/lib/tenant-email-routing";
 import { reportError } from "@/lib/non-blocking-log";
 import { deliverEmail } from "@/lib/email-delivery";
-import type { ReminderLevel } from "@/generated/prisma/client";
+import type { Prisma, ReminderLevel } from "@/generated/prisma/client";
 import { emitInvoiceEvents, groupIdsBySociety } from "@/lib/webhooks/business-events";
 import {
   invoiceOverdueTransitionLogs,
@@ -79,6 +79,7 @@ export async function GET(req: NextRequest) {
       const rows = await tx.invoice.updateManyAndReturn({
         select: { id: true, societyId: true },
         where: {
+          society: { ...NOT_DEMO_SOCIETY, isActive: true },
           status: { in: ["VALIDEE", "ENVOYEE", "EN_ATTENTE", "PARTIELLEMENT_PAYE"] },
           invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
           dueDate: { lt: now },
@@ -120,13 +121,13 @@ export async function GET(req: NextRequest) {
     let overdueEventsTriggered = 0;
     let overdueEventsFailed = 0;
 
-    const overdueInvoices = await prisma.invoice.findMany({
+    const eligible = {
       where: {
         status: { in: ["EN_RETARD", "RELANCEE"] },
         invoiceType: { notIn: ["QUITTANCE", "AVOIR"] },
         dueDate: { lt: now },
         sentAt: { not: null }, // Safety belt : ne jamais relancer un appel jamais envoyé
-        society: NOT_DEMO_SOCIETY, // Jamais de relance dans la société de démonstration (A264)
+        society: { ...NOT_DEMO_SOCIETY, isActive: true }, // Jamais de relance dans la société de démonstration (A264)
       },
       include: {
         tenant: {
@@ -145,7 +146,8 @@ export async function GET(req: NextRequest) {
         payments: { select: { amount: true } },
         creditNotes: INVOICE_REMAINING_DUE_SELECT.creditNotes,
       },
-    });
+    } satisfies Prisma.InvoiceFindManyArgs;
+    const overdueInvoices = await prisma.invoice.findMany(eligible);
 
     // A291 : transitions « passée en retard » non encore traitées (y compris celles d'un
     // passage précédent interrompu), par facture.
@@ -265,22 +267,75 @@ export async function GET(req: NextRequest) {
         continue;
       }
 
+      const currentWhere = {
+        ...eligible.where, id: invoice.id, societyId, leaseId, tenantId: invoice.tenantId,
+        updatedAt: invoice.updatedAt,
+      };
+      // Le règlement, les avoirs ou le destinataire peuvent changer pendant le passage.
+      const stillDue = async (db: Prisma.TransactionClient) => {
+        const fresh = await db.invoice.findFirst({ ...eligible, where: currentWhere });
+        return fresh && (fresh.tenant?.billingEmail || fresh.tenant?.email) === tenantEmail &&
+          invoiceOutstanding(fresh, { basis: "locataire" }) === remaining;
+      };
+      const markSent = async (tx: Prisma.TransactionClient, id: string, sentAt: Date) => {
+        // Ne pas écraser un règlement ou une annulation intervenus pendant l’envoi.
+        await tx.invoice.updateMany({
+          where: { ...currentWhere, status: "EN_RETARD" },
+          data: { status: "RELANCEE" },
+        });
+        await tx.reminder.update({ where: { id }, data: { isSent: true, sentAt, emailStatus: "sent" } });
+      };
+
       // La relance est d'abord enregistrée NON envoyée ; elle ne passe envoyée qu'après Resend.
-      const reminder = await prisma.reminder.create({
-        data: {
-          leaseId,
-          tenantId: invoice.tenantId,
-          level: step.level,
-          invoiceIds: [invoice.id],
-          totalAmount: remaining,
-          channel: step.channel,
-          subject: step.subject,
-          body: step.bodyTemplate,
-          isSent: false,
-          sentAt: null,
-        },
-        select: { id: true },
-      });
+      // Une seule réservation par facture et niveau, y compris si deux passages
+      // ont lu le même historique. Aucun appel réseau pendant la transaction.
+      const reminder = await prisma.$transaction(async (tx) => {
+        await tx.$queryRaw`SELECT "id" FROM "Invoice" WHERE "id" = ${invoice.id}
+          AND "societyId" = ${societyId} FOR UPDATE`;
+        const prior = await tx.reminder.findFirst({
+          where: {
+            leaseId, level: step.level, invoiceIds: { has: invoice.id },
+            OR: [{ isSent: true }, { emailStatus: "auto_pending" }],
+          },
+          select: { id: true, isSent: true, createdAt: true },
+        });
+        if (prior) {
+          if (!prior.isSent) {
+            // Si le processus a été interrompu après acceptation par la messagerie,
+            // rapprocher la preuve au lieu de renvoyer le message.
+            const proof = await tx.emailDeliveryProof.findFirst({
+              where: { societyId, entityType: "Reminder", entityId: prior.id, providerMessageId: { not: null } },
+              select: { sentAt: true },
+            });
+            if (proof) {
+              await markSent(tx, prior.id, proof.sentAt);
+            } else if (now.getTime() - prior.createdAt.getTime() > 15 * 60_000) {
+              remindersFailed++;
+              reportError("cron/invoice-reminder.pending", new Error("Envoi à vérifier avant reprise"),
+                { societyId, invoiceId: invoice.id, reminderId: prior.id });
+            }
+          }
+          return null;
+        }
+        if (!(await stillDue(tx))) return null;
+        return tx.reminder.create({
+          data: {
+            leaseId,
+            tenantId: invoice.tenantId,
+            level: step.level,
+            invoiceIds: [invoice.id],
+            totalAmount: remaining,
+            channel: step.channel,
+            subject: step.subject,
+            body: step.bodyTemplate,
+            isSent: false,
+            sentAt: null,
+            emailStatus: "auto_pending",
+          },
+          select: { id: true },
+        });
+      }, { isolationLevel: "ReadCommitted" });
+      if (!reminder) continue;
 
       const tenantName =
         tenant?.entityType === "PERSONNE_MORALE"
@@ -297,7 +352,13 @@ export async function GET(req: NextRequest) {
             getAllEmailCopyBcc(societyId),
             tenant ? getMandataireBccEmails(tenant.id, "reminder", [tenantEmail]) : Promise.resolve([]),
           ]);
+          const active = await prisma.society.findFirst({
+            where: { id: societyId, isActive: true, isDemo: false }, select: { id: true },
+          });
+          if (!active) return { success: false, error: "Société inactive ou indisponible" };
+          if (!(await stillDue(prisma))) return { success: false, error: "Facture ou destinataire modifié" };
           return sendReminderEmail({
+            idempotencyKey: `auto-reminder-${reminder.id}`,
             to: tenantEmail,
             tenantName,
             amount: remaining,
@@ -324,20 +385,13 @@ export async function GET(req: NextRequest) {
       if (!outcome.ok) {
         await prisma.reminder.update({
           where: { id: reminder.id },
-          data: { isSent: false, sentAt: null, emailStatus: EMAIL_STATUS_FAILED },
+          data: { isSent: false, sentAt: null, emailStatus: outcome.uncertain ? "auto_pending" : EMAIL_STATUS_FAILED },
         });
         remindersFailed++;
         continue;
       }
 
-      await prisma.reminder.update({
-        where: { id: reminder.id },
-        data: { isSent: true, sentAt: new Date(), emailStatus: "sent" },
-      });
-      await prisma.invoice.update({
-        where: { id: invoice.id },
-        data: { status: "RELANCEE" },
-      });
+      await prisma.$transaction((tx) => markSent(tx, reminder.id, new Date()));
       remindersCreated++;
     }
 

@@ -238,3 +238,45 @@ describe("GET /api/cron/sync-subscriptions", () => {
     expect(response.status).toBe(500);
   });
 });
+
+it("T06 signale un échec de résiliation locale", async () => {
+  process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
+  prismaMock.subscription.updateMany
+    .mockResolvedValueOnce({ count: 0 })
+    .mockRejectedValueOnce(new Error("incident écriture"));
+  prismaMock.subscription.findMany.mockResolvedValue([
+    { id: "s1", societyId: "s", stripeSubscriptionId: "sub_absent", status: "ACTIVE", planId: "PRO" },
+  ] as never);
+  getStripe.mockReturnValue({
+    subscriptions: {
+      retrieve: vi.fn().mockRejectedValue(Object.assign(new Error("absent"), { code: "resource_missing" })),
+    },
+  });
+  const res = await GET(
+    new Request("http://localhost/api/cron/sync-subscriptions", {
+      headers: { Authorization: "Bearer cron-secret" },
+    }) as never,
+  );
+  const body = await res.json();
+  expect(prismaMock.subscription.updateMany).toHaveBeenCalledTimes(2);
+  expect(body).toMatchObject({ success: false, stripeUpdated: 0, stripeFailed: 1 });
+  expect(res.status).toBe(207);
+});
+
+it("T06 — une résiliation déjà enregistrée quitte la tête du lot", async () => {
+  process.env.STRIPE_SECRET_KEY = "sk_test_xxx";
+  prismaMock.subscription.findMany.mockResolvedValue([
+    { id: "s1", societyId: "s", stripeSubscriptionId: "sub_absent", status: "CANCELED", planId: "PRO" },
+  ] as never);
+  getStripe.mockReturnValue({
+    subscriptions: { retrieve: vi.fn().mockRejectedValue(Object.assign(new Error("absent"), { code: "resource_missing" })) },
+  });
+  const result = await GET(new Request("http://localhost/api/cron/sync-subscriptions", {
+    headers: { Authorization: "Bearer cron-secret" },
+  }) as never);
+  expect(result.status).toBe(200);
+  expect(prismaMock.subscription.updateMany).toHaveBeenLastCalledWith({
+    where: { id: "s1", stripeSubscriptionId: "sub_absent", status: "CANCELED" },
+    data: { updatedAt: expect.any(Date) },
+  });
+});

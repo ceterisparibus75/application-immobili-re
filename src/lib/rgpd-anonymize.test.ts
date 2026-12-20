@@ -591,6 +591,21 @@ describe("anonymizeTenant", () => {
     expect(prismaMock.tenant.update).not.toHaveBeenCalled();
   });
 
+  it("T04 — activité récente après sélection, abandon sous verrou", async () => {
+    mockTenant();
+    prismaMock.tenant.findFirst.mockResolvedValueOnce({ id: "t-1", displayName: "Alice", email: "a@example.invalid",
+      secondaryContacts: [], mandataires: [], guarantees: [], documentChecklist: [],
+    } as never).mockResolvedValueOnce(null);
+    const result = await anonymizeTenant("soc-1", "t-1", [], {
+      onlyIfStillArchived: { deletedAt: new Date("2020-01-01T00:00:00Z") },
+    });
+    expect(result?.skipped).toBeTruthy();
+    expect(prismaMock.tenant.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ invoices: expect.anything(), leases: expect.anything() }),
+    }));
+    expect(prismaMock.tenant.update).not.toHaveBeenCalled();
+  });
+
   it("relecture adverse — purge de conservation : fiche toujours archivée → anonymisée", async () => {
     mockTenant();
     const result = await anonymizeTenant("soc-1", "t-1", [], {

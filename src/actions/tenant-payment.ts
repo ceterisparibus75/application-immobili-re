@@ -278,7 +278,7 @@ export async function createInvoicePaymentLink(
     }
 
     const remaining = invoiceRemainingDue(invoice, { basis: "locataire" });
-    const amountCents = remaining >= UNPAID_EPSILON ? Math.round(remaining * 100) : 0;
+    const amountCents = remaining > UNPAID_EPSILON ? Math.round(remaining * 100) : 0;
     if (!amountCents) {
       // Facture soldée par un autre moyen : l'ancien lien encore ouvert est expiré
       // (montant 0 ⇒ `reuseInvoiceCheckout` expire la session), sans bloquer la réponse.
@@ -300,7 +300,7 @@ export async function createInvoicePaymentLink(
     // pas de nouveau lien, le gestionnaire impute le crédit.
     if (invoice.tenantId) {
       const balance = (await computeTenantBalances(societyId, [invoice.tenantId])).get(invoice.tenantId) ?? 0;
-      if (balance < UNPAID_EPSILON) {
+      if (balance <= UNPAID_EPSILON) {
         return { success: false, error: TENANT_CREDIT_COVERS_MESSAGE };
       }
     }

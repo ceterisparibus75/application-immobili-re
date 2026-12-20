@@ -15,6 +15,14 @@ Application multi-tenant de gestion locative immobilière (baux, factures, locat
 
 ---
 
+## Vérifications des traitements automatiques
+
+La migration `20261220180000_tenant_retention_rotation` ajoute une date facultative pour reprendre les dossiers de conservation en échec. Avant déploiement, exécuter `scripts/20261220_tenant_retention_rotation.sql` et vérifier la colonne nullable. La migration Prisma peut ensuite être rejouée. Un bilan HTTP 207 nécessite une vérification des erreurs par étape.
+
+`npm run test:coverage` mesure les bibliothèques, actions et validations. `npm run test:interfaces -- src/app src/components` produit le rapport complémentaire dans `coverage-interfaces/`. Exécuter Vitest sans option globale de taille du tas V8 pour tester la limite mémoire du lecteur PDF.
+
+Pour les parcours métier locaux avec MFA, consulter la procédure de `CLAUDE.md` et utiliser uniquement le secret temporaire du compte de test local (`E2E_LOCAL_TOTP_SECRET`).
+
 ## Démarrage développeur
 
 > ⚠️ Ne jamais travailler dans un dossier Google Drive File Stream (ex. `G:\Mon Drive\…`). Next.js + Turbopack crée des junction points Windows qui échouent sur Drive. Cloner sur disque local (ex. `C:\dev\mygestia`).

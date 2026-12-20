@@ -1,5 +1,6 @@
 "use client";
 
+import { displayName } from "@/lib/user-display-name";
 import { useState, useTransition, useCallback } from "react";
 import {
   Card, CardContent, CardDescription, CardHeader, CardTitle,
@@ -239,7 +240,7 @@ function UserRow({
         <td className="p-3">
           <div>
             <span className="font-medium">
-              {user.firstName ? `${user.firstName} ` : ""}{user.name ?? ""}
+              {displayName(user)}
             </span>
             {isSelf && (
               <Badge variant="outline" className="ml-2 text-xs">
@@ -689,7 +690,7 @@ function AssignAccessDialog({
         <DialogHeader>
           <DialogTitle>Ajouter un accès</DialogTitle>
           <DialogDescription>
-            Donner à {user.firstName ? `${user.firstName} ` : ""}{user.name ?? ""} accès
+            Donner à {displayName(user)} accès
             à une société supplémentaire.
           </DialogDescription>
         </DialogHeader>

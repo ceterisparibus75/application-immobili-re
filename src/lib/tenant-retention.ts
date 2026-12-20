@@ -20,7 +20,7 @@
  *   de solde, document déposé.
  *
  * L'éligibilité est entièrement filtrée en base, avec un tri déterministe
- * (`id` croissant) et la limite appliquée après filtrage : des locataires
+ * (jamais tentés, puis tentative la plus ancienne et identifiant croissant) et la limite appliquée après filtrage : des locataires
  * archivés sans bail ne bloquent plus chaque passage (audit A73).
  *
  * Module pur (sans Prisma) : testé seul.

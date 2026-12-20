@@ -1,3 +1,4 @@
+import { tenantRetentionWhere, tenantRetentionCutoff } from "@/lib/tenant-retention";
 import { prisma } from "@/lib/prisma";
 import { extractSocietyStoragePath } from "@/lib/society-storage";
 import { insuranceStoragePrefix, isTenantInsurancePath } from "@/lib/tenant-insurance";
@@ -560,8 +561,12 @@ export async function anonymizeTenant(
       FOR NO KEY UPDATE`;
     if (options.onlyIfStillArchived) {
       const row = locked?.[0];
-      const wasArchived = options.onlyIfStillArchived.deletedAt !== null;
-      if (!row || row.isActive || (wasArchived && row.deletedAt === null)) return false;
+      if (!row || row.isActive || row.deletedAt?.getTime() !== options.onlyIfStillArchived.deletedAt?.getTime()) return false;
+      const eligible = await tx.tenant.findFirst({
+        where: { id: tenant.id, societyId, ...tenantRetentionWhere(tenantRetentionCutoff()), ...NOT_ANONYMIZED_TENANT_FILTER },
+        select: { id: true },
+      });
+      if (!eligible) return false;
     }
 
     await tx.tenant.update({

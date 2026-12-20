@@ -352,7 +352,11 @@ describe("updateSociety", () => {
       expect(data).not.toHaveProperty("ibanEncrypted");
       expect(data.pendingIbanEncrypted).toBeTruthy();
       expect((data.pendingBankEffectiveAt as Date).getTime()).toBeGreaterThanOrEqual(before + 48 * 3600 * 1000);
-      expect(result.data?.bankChangeEffectiveAt).toBe((data.pendingBankEffectiveAt as Date).toISOString());
+      // Le délai repart de l’acceptation de l’alerte, qui peut arriver après la réservation.
+      const notified = prismaMock.society.updateMany.mock.calls[1][0].data as Record<string, Date>;
+      expect(notified.pendingBankEffectiveAt.getTime()).toBe(notified.pendingBankAlertSentAt.getTime() + 48 * 3600 * 1000);
+      expect(notified.pendingBankEffectiveAt.getTime()).toBeGreaterThanOrEqual((data.pendingBankEffectiveAt as Date).getTime());
+      expect(result.data?.bankChangeEffectiveAt).toBe(notified.pendingBankEffectiveAt.toISOString());
       expect(bankMocks.sendBankChangeAlerts).toHaveBeenCalledWith(expect.objectContaining({ event: "pending" }));
     });
 

@@ -124,13 +124,33 @@ export async function GET(req: NextRequest) {
           // Abonnement inconnu chez Stripe : résilié côté base (statut seul), sans
           // toucher aux lignes déjà résiliées ni aux autres colonnes.
           if ((err as { code?: unknown })?.code === "resource_missing") {
-            stripeChecked++;
             const result = await prisma.subscription
               .updateMany({
                 where: { id: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, status: { not: "CANCELED" } },
                 data: { status: "CANCELED" },
               })
-              .catch(() => ({ count: 0 }));
+              .catch((error) => {
+                console.error("[sync-subscriptions] Échec de la résiliation locale", sub.id, error);
+                return null;
+              });
+            if (!result) {
+              stripeFailed++;
+              continue;
+            }
+            if (result.count === 0 && sub.status === "CANCELED") {
+              // Même une résiliation déjà connue doit quitter la tête du lot.
+              try {
+                await prisma.subscription.updateMany({
+                  where: { id: sub.id, stripeSubscriptionId: sub.stripeSubscriptionId, status: "CANCELED" },
+                  data: { updatedAt: now },
+                });
+              } catch (error) {
+                stripeFailed++;
+                console.error("[sync-subscriptions] Échec de la rotation des résiliations", sub.id, error);
+                continue;
+              }
+            }
+            stripeChecked++;
             if (result.count > 0) {
               await invalidateApiAccessCache();
               stripeUpdated++;

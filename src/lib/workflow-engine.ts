@@ -198,11 +198,22 @@ export type WorkflowRunReservation =
 export async function reserveWorkflowRun(
   workflowId: string,
   progress: WorkflowRunProgress,
-  options: { id?: string; refuseIfRunning?: boolean } = {}
+  options: { id?: string; refuseIfRunning?: boolean; scheduledVersion?: Date } = {}
 ): Promise<WorkflowRunReservation> {
   try {
     return await prisma.$transaction(async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${workflowRunLockKey(workflowId)}::text))`;
+      if (options.scheduledVersion) {
+        await tx.$queryRaw`SELECT "id" FROM "Workflow" WHERE "id" = ${workflowId} FOR UPDATE`;
+        const current = await tx.workflow.findFirst({
+          where: {
+            id: workflowId, updatedAt: options.scheduledVersion,
+            isActive: true, society: { isDemo: false, isActive: true },
+          },
+          select: { id: true },
+        });
+        if (!current) return { status: "missing" } as const;
+      }
       if (options.refuseIfRunning) {
         const pending = await tx.workflowRun.findFirst({
           where: { workflowId, status: "RUNNING" },

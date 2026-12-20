@@ -329,6 +329,9 @@ describe("createAssembly", () => {
 });
 
 describe("createResolution", () => {
+  beforeEach(() => {
+    prismaMock.coproAssembly.findFirst.mockResolvedValue({ id: ASSEMBLY_ID, status: "PLANNED" } as never);
+  });
   const validInput = {
     assemblyId: ASSEMBLY_ID,
     number: 1,
@@ -1080,4 +1083,18 @@ describe("copropriété — identifiants d'une autre société refusés", () => 
     );
     expect(prismaMock.coproResolution.update).not.toHaveBeenCalled();
   });
+});
+
+it.each(["COMPLETED", "CANCELLED"])("T07 AG %s refuse une résolution", async (status) => {
+  mockAuthSession(UserRole.GESTIONNAIRE);
+  prismaMock.coproAssembly.findFirst.mockResolvedValue({ id: ASSEMBLY_ID, status } as never);
+  prismaMock.coproResolution.create.mockResolvedValue({ id: RESOLUTION_ID } as never);
+  const out = await createResolution(SOCIETY_ID, {
+    assemblyId: ASSEMBLY_ID,
+    number: 1,
+    title: "Audit",
+    majority: "SIMPLE",
+  });
+  expect(out.success).toBe(false);
+  expect(prismaMock.coproResolution.create).not.toHaveBeenCalled();
 });

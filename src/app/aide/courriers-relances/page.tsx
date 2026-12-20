@@ -73,6 +73,7 @@ export default function CourriersRelancesPage() {
       </HelpSection>
 
       <HelpSection id="relances" title="Relances automatiques des impayés">
+        <p>Les relances automatiques sont suspendues pour les sociétés désactivées. Si la messagerie ne confirme pas un envoi, vérifiez la preuve avant de relancer manuellement.</p>
         <p>
           Le module <strong>Relances</strong> gère automatiquement le suivi des factures impayées selon un système progressif en 3 niveaux :
         </p>

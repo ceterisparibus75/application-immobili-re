@@ -19,6 +19,7 @@
  * Utilise node-zugferd (https://github.com/jslno/node-zugferd).
  */
 
+import { MAX_BATCH_ITEMS } from "@/lib/collection-limit";
 import { zugferd } from "node-zugferd";
 import { BASIC } from "node-zugferd/profile/basic";
 import { createProfile } from "node-zugferd/profile";
@@ -190,6 +191,7 @@ type SchemaVat = NonNullable<BasicSchema["transaction"]["tradeSettlement"]["vatB
 type CountryCode = BasicSchema["transaction"]["tradeAgreement"]["seller"]["postalAddress"]["countryCode"];
 
 export function buildSchema(data: EInvoiceData): BasicSchema {
+  if (data.lines.length > MAX_BATCH_ITEMS) throw new Error("Trop de lignes pour la génération Factur-X");
   const soc = data.society;
 
   // 380 = facture commerciale, 381 = avoir. Un avoir porte des montants positifs :

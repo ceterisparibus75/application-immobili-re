@@ -25,7 +25,7 @@ export async function GET(request: Request) {
   try {
     // Récupérer tous les workflows actifs de type "schedule"
     const workflows = await prisma.workflow.findMany({
-      where: { isActive: true, trigger: { path: ["type"], equals: "schedule" }, society: NOT_DEMO_SOCIETY },
+      where: { isActive: true, trigger: { path: ["type"], equals: "schedule" }, society: { ...NOT_DEMO_SOCIETY, isActive: true } },
     });
 
     const scheduled = workflows.filter((wf) => {
@@ -56,7 +56,7 @@ export async function GET(request: Request) {
         );
         // A315 : même verrou de réservation que l'exécution manuelle (créneau jamais
         // bloqué par une exécution en cours ; doublon de créneau = déjà réservé).
-        const reservation = await reserveWorkflowRun(wf.id, progress, { id: "schedule-" + wf.id + "-" + slot });
+        const reservation = await reserveWorkflowRun(wf.id, progress, { id: "schedule-" + wf.id + "-" + slot, scheduledVersion: wf.updatedAt });
         if (reservation.status !== "reserved") continue; // créneau déjà réservé ou workflow supprimé
         const run = reservation.run;
 

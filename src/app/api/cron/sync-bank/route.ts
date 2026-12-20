@@ -43,7 +43,7 @@ export async function GET(request: Request) {
     where: {
       powensAccountId: { not: null },
       isActive: true,
-      society: NOT_DEMO_SOCIETY,
+      society: { ...NOT_DEMO_SOCIETY, isActive: true },
     },
     select: {
       id: true,
@@ -204,7 +204,7 @@ export async function GET(request: Request) {
     where: {
       qontoAccountId: { not: null },
       isActive: true,
-      society: NOT_DEMO_SOCIETY,
+      society: { ...NOT_DEMO_SOCIETY, isActive: true },
     },
     select: {
       id: true,

@@ -11,10 +11,6 @@ concurrency:
   cancel-in-progress: true
 
 
-env:
-  # Build Next.js et tsc dépassent la limite par défaut (~2 Go) de Node.
-  NODE_OPTIONS: --max-old-space-size=6144
-
 jobs:
   recovery:
     name: Exercice de sauvegarde sur données fictives
@@ -36,7 +32,7 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - run: npx prisma generate
       - run: npm run lint
-      - run: npx tsc --noEmit
+      - run: NODE_OPTIONS=--max-old-space-size=6144 npx tsc --noEmit
       - name: Valider le schéma Prisma et vérifier les migrations
         run: |
           npx prisma validate
@@ -112,13 +108,39 @@ jobs:
           cache: "npm"
       - run: npm ci --legacy-peer-deps
       - run: npx prisma generate
+      - run: sudo apt-get update && sudo apt-get install -y libxml2-utils
       - run: npm run test:coverage
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
+          SUPABASE_SERVICE_ROLE_KEY: simulation
       - name: Upload coverage report
         if: always()
         uses: actions/upload-artifact@v4
         with:
           name: coverage-report
           path: coverage/
+          retention-days: 7
+
+  interfaces:
+    name: Couverture API et interfaces
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: "npm"
+      - run: npm ci --legacy-peer-deps
+      - run: npx prisma generate
+      - run: npm run test:interfaces -- src/app src/components
+        env:
+          NEXT_PUBLIC_SUPABASE_URL: https://example.invalid
+          SUPABASE_SERVICE_ROLE_KEY: simulation
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: couverture-interfaces
+          path: coverage-interfaces/
           retention-days: 7
 
   e2e:
@@ -135,6 +157,7 @@ jobs:
       - run: npx playwright install --with-deps chromium
       - run: npx playwright test
         env:
+          NODE_OPTIONS: --max-old-space-size=6144
           SKIP_PRISMA_MIGRATE: "1"
           DATABASE_URL: postgresql://fake:5432/fake
           DIRECT_URL: postgresql://fake:5432/fake
@@ -164,7 +187,7 @@ jobs:
           cache: "npm"
       - run: npm ci --legacy-peer-deps
       - run: npx prisma generate
-      - run: npm run build
+      - run: NODE_OPTIONS=--max-old-space-size=6144 npm run build
         env:
           SKIP_PRISMA_MIGRATE: "1"
           DATABASE_URL: postgresql://fake:5432/fake

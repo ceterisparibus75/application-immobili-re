@@ -559,6 +559,7 @@ export async function markAssemblyHeld(societyId: string, assemblyId: string): P
     // Résolutions ouvertes (décision de l'utilisateur du 18/12/2026, « refuser
     // si ouvertes ») : comptées dans la transaction de l'écriture, juste avant.
     const outcome = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT "id" FROM "CoproAssembly" WHERE "id" = ${assembly.id} FOR UPDATE`;
       const open = await tx.coproResolution.count({ where: { assemblyId: assembly.id, status: "PENDING" } });
       if (open > 0) return { open, count: 0 };
       const updated = await tx.coproAssembly.updateMany({
@@ -644,11 +645,21 @@ export async function createResolution(
     const parsed = createResolutionSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
-    if (!(await findAssemblyInSociety(parsed.data.assemblyId, societyId))) {
-      return { success: false, error: "Assemblée générale introuvable" };
-    }
-
-    const resolution = await prisma.coproResolution.create({ data: parsed.data });
+    const resolution = await prisma.$transaction(async (tx) => {
+      const { assemblyId } = parsed.data;
+      await tx.$queryRaw`SELECT a."id" FROM "CoproAssembly" a
+        JOIN "Copropriete" c ON c."id" = a."coproprieteId"
+        WHERE a."id" = ${assemblyId} AND c."societyId" = ${societyId} FOR UPDATE OF a`;
+      const assembly = await tx.coproAssembly.findFirst({
+        where: { id: assemblyId, copropriete: { societyId } },
+        select: { status: true },
+      });
+      if (!assembly) return null;
+      if (assembly.status === "COMPLETED" || assembly.status === "CANCELLED") return false;
+      return tx.coproResolution.create({ data: parsed.data });
+    });
+    if (resolution === null) return { success: false, error: "Assemblée générale introuvable" };
+    if (!resolution) return { success: false, error: "Assemblée clôturée ou annulée" };
 
     await createAuditLog({
       societyId,

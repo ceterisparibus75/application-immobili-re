@@ -25,6 +25,8 @@ beforeEach(() => {
   prismaMock.invoice.updateMany.mockResolvedValue({ count: 0 } as never);
   prismaMock.invoice.updateManyAndReturn.mockResolvedValue(Array.from({ length: 0 }, (_, i) => ({ id: "inv-" + (i + 1) })) as never);
   prismaMock.invoice.findMany.mockResolvedValue([]);
+  prismaMock.invoice.findFirst.mockImplementation((async () =>
+    (await prismaMock.invoice.findMany.mock.results.at(-1)?.value)?.[0] ?? null) as never);
   vi.mocked(sendReminderEmail).mockResolvedValue({ success: true, emailId: "re_123" });
   vi.mocked(getAllEmailCopyBcc).mockResolvedValue(["copie@bailleur.test"]);
   vi.mocked(getMandataireBccEmails).mockResolvedValue([]);
@@ -43,6 +45,8 @@ beforeEach(() => {
     )) as never);
   vi.mocked(triggerEventWorkflows).mockResolvedValue({ ok: true, matched: 0, started: 0, alreadyStarted: 0, failed: 0 } as never);
   prismaMock.society.findMany.mockResolvedValue([] as never);
+  prismaMock.society.findFirst.mockResolvedValue({ id: "soc-1" } as never);
+  prismaMock.reminder.findFirst.mockResolvedValue(null);
 });
 
 type AuditRow = { id: string; societyId: string; entity: string; entityId: string; details: Record<string, unknown>; createdAt: Date };
@@ -284,6 +288,61 @@ describe("GET /api/cron/invoice-reminder", () => {
       prismaMock.invoice.update.mockResolvedValue({} as never);
     });
 
+    it("T01 — un second passage retrouve la réservation sous verrou", async () => {
+      prismaMock.invoice.findMany.mockResolvedValue([overdueInvoice({ email: "a@example.invalid" })] as never);
+      prismaMock.reminder.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({
+        id: "rem-1", isSent: false, createdAt: new Date(),
+      } as never);
+      prismaMock.emailDeliveryProof.findFirst.mockResolvedValue(null);
+      await Promise.all([run(), run()]);
+      expect(prismaMock.reminder.create).toHaveBeenCalledTimes(1);
+      expect(sendReminderEmail).toHaveBeenCalledTimes(1);
+      expect(sendReminderEmail).toHaveBeenCalledWith(expect.objectContaining({ idempotencyKey: "auto-reminder-rem-1" }));
+    });
+
+    it("T01 — rapproche la preuve après interruption sans renvoyer le courriel", async () => {
+      prismaMock.invoice.findMany.mockResolvedValue([overdueInvoice({ email: "a@example.invalid" })] as never);
+      prismaMock.reminder.findFirst.mockResolvedValue({ id: "rem-1", isSent: false } as never);
+      prismaMock.emailDeliveryProof.findFirst.mockResolvedValue({ sentAt: new Date() } as never);
+      await run();
+      expect(sendReminderEmail).not.toHaveBeenCalled();
+      expect(prismaMock.reminder.update).toHaveBeenCalledWith(expect.objectContaining({
+        data: expect.objectContaining({ isSent: true }),
+      }));
+      expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: "inv-1", status: "EN_RETARD" }), data: { status: "RELANCEE" },
+      });
+    });
+
+    it("T01 — paiement reçu avant réservation, aucune relance", async () => {
+      const row = overdueInvoice({ email: "a@example.invalid" });
+      prismaMock.invoice.findMany.mockResolvedValue([row] as never);
+      prismaMock.invoice.findFirst.mockResolvedValueOnce({ ...row, payments: [{ amount: 1000 }] } as never);
+      await run();
+      expect(prismaMock.reminder.create).not.toHaveBeenCalled();
+      expect(sendReminderEmail).not.toHaveBeenCalled();
+    });
+
+    it("T01 — changement de destinataire après réservation, aucun envoi", async () => {
+      const row = overdueInvoice({ email: "a@example.invalid" });
+      prismaMock.invoice.findMany.mockResolvedValue([row] as never);
+      prismaMock.invoice.findFirst.mockResolvedValueOnce(row as never)
+        .mockResolvedValueOnce(overdueInvoice({ email: "b@example.invalid" }) as never);
+      await run();
+      expect(prismaMock.reminder.create).toHaveBeenCalledTimes(1);
+      expect(sendReminderEmail).not.toHaveBeenCalled();
+    });
+
+    it("T02 — une désactivation juste avant envoi empêche la relance", async () => {
+      prismaMock.invoice.findMany.mockResolvedValue([overdueInvoice({ email: "a@example.invalid" })] as never);
+      prismaMock.society.findFirst.mockResolvedValue(null);
+      await run();
+      expect(sendReminderEmail).not.toHaveBeenCalled();
+      expect(prismaMock.invoice.findMany).toHaveBeenCalledWith(expect.objectContaining({
+        where: expect.objectContaining({ society: { isDemo: false, isActive: true } }),
+      }));
+    });
+
     it("envoie le courriel au locataire, puis marque la relance envoyée et la facture RELANCEE", async () => {
       prismaMock.invoice.findMany.mockResolvedValue([
         overdueInvoice({ email: "jeanne@test.fr", billingEmail: "compta@test.fr" }),
@@ -312,7 +371,11 @@ describe("GET /api/cron/invoice-reminder", () => {
         where: { id: "rem-1" },
         data: { isSent: true, sentAt: expect.any(Date), emailStatus: "sent" },
       });
-      expect(prismaMock.invoice.update).toHaveBeenCalledWith({ where: { id: "inv-1" }, data: { status: "RELANCEE" } });
+      expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+        where: expect.objectContaining({ id: "inv-1", societyId: "soc-1", status: "EN_RETARD" }),
+        data: { status: "RELANCEE" },
+      });
+      expect(prismaMock.invoice.update).not.toHaveBeenCalled();
     });
 
     it("en cas d'échec d'envoi : relance échouée, facture inchangée, erreur signalée", async () => {

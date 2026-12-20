@@ -1,3 +1,4 @@
+import { TOTP, Secret } from "otpauth"
 import { expect, type Locator, type Page, test } from "@playwright/test"
 
 /**
@@ -68,10 +69,6 @@ function guideAccueil(page: Page): Locator {
  */
 async function fermerGuideAccueil(page: Page) {
   const guide = guideAccueil(page)
-  await page.addLocatorHandler(guide, async () => {
-    await guide.getByRole("button", { name: "Passer le guide" }).click()
-    await expect(guide).toBeHidden()
-  })
   await page.goto("/dashboard")
   // Le guide dépend du stockage local : il n'apparaît qu'après l'hydratation.
   const visible = await guide.waitFor({ state: "visible", timeout: 5_000 }).then(
@@ -82,7 +79,14 @@ async function fermerGuideAccueil(page: Page) {
     await guide.getByRole("button", { name: "Passer le guide" }).click()
     await expect(guide).toBeHidden()
   }
+  // Installer le filet de sécurité après le clic initial pour ne pas intercepter ce même clic.
+  await page.addLocatorHandler(guide, async () => {
+    await guide.getByRole("button", { name: "Passer le guide" }).click()
+    await expect(guide).toBeHidden()
+  })
 }
+
+let previousStep = -1
 
 async function signIn(page: Page, baseURL: string) {
   await page.goto("/login")
@@ -90,6 +94,21 @@ async function signIn(page: Page, baseURL: string) {
   await page.locator("#email").fill(e2eEmail)
   await page.locator("#password").fill(e2ePassword)
   await page.getByRole("button", { name: /se connecter/i }).click()
+  if (process.env.E2E_LOCAL_TOTP_SECRET) {
+    const origin = new URL(baseURL)
+    if (!["localhost", "127.0.0.1"].includes(origin.hostname)) throw new Error("Compte de test MFA réservé au serveur local")
+    await page.waitForURL(url => url.origin === origin.origin && url.pathname === "/login/two-factor")
+    // Deux connexions rapprochées ne peuvent pas réutiliser le même code.
+    const period = 30_000
+    if (Math.floor(Date.now() / period) === previousStep) {
+      await new Promise(resolve => setTimeout(resolve, period - Date.now() % period + 250))
+    }
+    const totp = new TOTP({ secret: Secret.fromBase32(process.env.E2E_LOCAL_TOTP_SECRET) })
+    const now = Date.now()
+    previousStep = Math.floor(now / period)
+    await page.locator("#code").fill(totp.generate({ timestamp: now }))
+    await page.getByRole("button", { name: "Vérifier" }).click()
+  }
   await expect(page).not.toHaveURL(/\/login/, { timeout: 20_000 })
   // Les cookies de session sont liés à l'origine : 127.0.0.1 et localhost ne se valent pas.
   expect(
@@ -259,7 +278,8 @@ async function validateDraft(page: Page, invoiceId: string) {
 
 async function recordFullPayment(page: Page, invoiceId: string) {
   await page.goto(`/facturation/${invoiceId}`)
-  const remainingRow = page.getByText("Reste à payer", { exact: true }).locator("..")
+  const balance = page.locator("#main-content").getByText("Reste à payer", { exact: true }).filter({ visible: true })
+  const remainingRow = balance.locator("..")
   const remaining = parseEuros(await remainingRow.innerText())
   expect(remaining, "Reste à payer de l'appel de loyer").toBeGreaterThan(0)
 
@@ -276,7 +296,7 @@ async function recordFullPayment(page: Page, invoiceId: string) {
   await expect(form).toBeHidden({ timeout: 15_000 })
   await expect(page.getByText("Payée", { exact: true }).first()).toBeVisible({ timeout: 15_000 })
   await expect(page.getByText(`Réf: ${reference}`)).toBeVisible()
-  await expect(page.getByText("Reste à payer", { exact: true })).toBeHidden()
+  await expect(balance).toHaveCount(0)
 
   return { amount: remaining, reference }
 }

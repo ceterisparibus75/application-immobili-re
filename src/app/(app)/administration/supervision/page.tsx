@@ -1,3 +1,4 @@
+import { displayName } from "@/lib/user-display-name";
 import { getAdminSupervision } from "@/actions/admin-supervision";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -55,10 +56,6 @@ function subscriptionDates(row: {
   else if (row.cancelAt) parts.push(`résiliation prévue le ${d(row.cancelAt)}`);
   else if (row.currentPeriodEnd) parts.push(`période jusqu'au ${d(row.currentPeriodEnd)}`);
   return parts.join(" · ");
-}
-
-function displayName(user: { firstName?: string | null; name?: string | null; email: string }) {
-  return [user.firstName, user.name].filter(Boolean).join(" ") || user.email;
 }
 
 function EmptyState({ label }: { label: string }) {
@@ -165,6 +162,7 @@ export default async function AdminSupervisionPage() {
                     <span className="font-semibold tabular-nums">{item.count}</span>
                   </summary>
                   <ul className="mt-1 mb-2 space-y-1.5 border-l pl-3 ml-2.5">
+                    {item.count > item.rows.length && <li className="text-xs text-muted-foreground">Détail limité à {item.rows.length} sur {item.count}</li>}
                     {item.rows.map((row) => (
                       <li key={row.id} className="text-xs">
                         <div className="flex items-center justify-between gap-2">
@@ -196,7 +194,8 @@ export default async function AdminSupervisionPage() {
                   <span className="font-semibold tabular-nums">{item.count}</span>
                 </summary>
                 <ul className="mt-1 mb-2 space-y-1.5 border-l pl-3 ml-2.5">
-                  {item.rows.map((row) => (
+                  {item.count > item.rows.length && <li className="text-xs text-muted-foreground">Détail limité à {item.rows.length} sur {item.count}</li>}
+                    {item.rows.map((row) => (
                     <li key={row.id} className="text-xs">
                       <div className="flex items-center justify-between gap-2">
                         <span className="font-medium truncate">{displayName(row.user)}</span>
@@ -328,7 +327,7 @@ export default async function AdminSupervisionPage() {
       <div className="grid gap-4 xl:grid-cols-2">
         <Card>
           <CardHeader>
-            <CardTitle className="text-base">Nouveaux utilisateurs</CardTitle>
+            <CardTitle className="text-base">8 dernières inscriptions</CardTitle>
           </CardHeader>
           <CardContent className="p-0">
             <div className="overflow-x-auto">

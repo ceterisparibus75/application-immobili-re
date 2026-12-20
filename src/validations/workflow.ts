@@ -1,5 +1,6 @@
 import { matchesSchedule, WORKFLOW_EVENTS } from "@/lib/workflow-schedule";
 import { z } from "zod";
+import { boundedBatch } from "@/lib/collection-limit";
 
 const triggerSchema = z.object({
   type: z.enum(["event", "schedule", "manual"]),
@@ -20,14 +21,14 @@ const stepSchema = z.object({
   ]),
   config: z.record(z.unknown()),
   position: z.object({ x: z.number(), y: z.number() }).optional(),
-  connections: z.array(z.string()).optional(),
+  connections: boundedBatch(z.array(z.string())).optional(),
 });
 
 /**
  * Identifiants d'étape uniques (revue de A290) : la progression d'une exécution suit
  * chaque étape par son identifiant ; deux étapes au même identifiant se confondraient.
  */
-const stepsSchema = z.array(stepSchema).min(1, "Au moins une étape requise").superRefine((steps, ctx) => {
+const stepsSchema = boundedBatch(z.array(stepSchema).min(1, "Au moins une étape requise")).superRefine((steps, ctx) => {
   const seen = new Set<string>();
   steps.forEach((step, index) => {
     if (seen.has(step.id)) {

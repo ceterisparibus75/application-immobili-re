@@ -91,7 +91,7 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
       workflowId: true,
       startedAt: true,
       stepResults: true,
-      workflow: { select: { name: true, isActive: true, societyId: true, society: { select: { isDemo: true } } } },
+      workflow: { select: { name: true, isActive: true, societyId: true, society: { select: { isDemo: true, isActive: true } } } },
     },
   });
 
@@ -186,7 +186,7 @@ export async function recoverStaleWorkflowRuns(now: Date = new Date()): Promise<
           results: closeRemaining(progress, results, "Non exécutée : exécution interrompue à plusieurs reprises"),
           error: `Exécution interrompue ${progress.attempts - 1} fois : étapes restantes non exécutées.`,
         };
-      } else if (remaining && !run.workflow.isActive) {
+      } else if (remaining && (!run.workflow.isActive || run.workflow.society?.isActive === false)) {
         closing = {
           results: closeRemaining(progress, results, "Non exécutée : workflow désactivé avant la reprise"),
           error: "Exécution interrompue puis workflow désactivé : étapes restantes non exécutées.",

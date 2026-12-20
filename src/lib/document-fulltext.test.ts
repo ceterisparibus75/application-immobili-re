@@ -184,10 +184,7 @@ describe("lecture du texte d'un PDF (worker isolé, vrai pdf-parse)", () => {
     expect(Date.now() - started).toBeLessThan(10_000);
   }, 30_000);
 
-  // Vérifié avec Node 22 et plus (versions servies par Vercel). Avec Node 20 (CI GitHub), le PDF
-  // piégé est lu sans atteindre ce plafond de tas : la protection reste le délai de 30 s, testé
-  // juste au-dessus.
-  it.skipIf(Number(process.versions.node.split(".")[0]) < 22)("plafond de mémoire du worker atteint : analyse arrêtée, erreur du fichier", async () => {
+  it("plafond de mémoire du worker atteint : analyse arrêtée, erreur du fichier", async () => {
     const error = await failure(readPdfText(compressedBombPdf(1_000_000, 1), { maxHeapMb: 32, timeoutMs: 60_000 }));
     expect(error).toBeInstanceOf(PdfAnalysisLimitError);
     expect(error?.message).toContain("mémoire");
