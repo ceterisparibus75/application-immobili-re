@@ -1,10 +1,9 @@
 /**
  * Content-Security-Policy appliquées par `src/proxy.ts`.
  *
- * - Espace authentifié : nonce par requête + 'strict-dynamic' (pages dynamiques,
+ * - Espace authentifié, portail et partage de data room : nonce par requête + 'strict-dynamic' (pages dynamiques,
  *   Next.js lit le nonce dans l'en-tête et l'applique à ses scripts).
- * - Pages publiques (accueil, tarifs, pages légales, connexion, inscription,
- *   portail locataire, data room partagée) : beaucoup sont pré-rendues au build,
+ * - Pages publiques (accueil, tarifs, pages légales, connexion, inscription) : beaucoup sont pré-rendues au build,
  *   sans nonce possible ; une politique à nonce y bloquerait les scripts de
  *   Next.js. Politique sans nonce : scripts limités à l'origine et à Zendesk
  *   (scripts en ligne de Next.js autorisés), mêmes restrictions pour le reste

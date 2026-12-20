@@ -1,4 +1,5 @@
 "use server";
+import { adminGrantError } from "@/lib/admin-grant";
 
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -178,7 +179,7 @@ export async function inviteContactAsUser(
   societyId: string,
   contactId: string,
   role: string = "LECTURE",
-  options?: { acceptEndOfPeriodWarning?: boolean }
+  options?: { acceptEndOfPeriodWarning?: boolean; currentPassword?: string }
 ): Promise<ActionResult<{ userId: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
@@ -189,6 +190,8 @@ export async function inviteContactAsUser(
       return { success: false, error: "Rôle non autorisé pour une invitation" };
     }
     const roleInvite = role as RoleInvitationContact;
+    const refusal = await adminGrantError(context.userId, societyId, role, options?.currentPassword);
+    if (refusal) return { success: false, error: refusal };
 
     // Récupérer le contact
     const contact = await prisma.contact.findFirst({

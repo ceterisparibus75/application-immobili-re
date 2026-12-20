@@ -7,29 +7,16 @@ import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Separator } from "@/components/ui/separator";
 import {
-  Dialog,
-  DialogContent,
-  DialogHeader,
-  DialogTitle,
-  DialogFooter,
-  DialogDescription,
-} from "@/components/ui/dialog";
-import {
   Copy,
   Check,
   Plus,
   X,
-  RefreshCw,
   Loader2,
-  AlertTriangle,
-  Eye,
-  EyeOff,
   ToggleLeft,
   ToggleRight,
 } from "lucide-react";
 import {
   upsertSupplierInboxConfig,
-  regenerateInboxSecret,
 } from "@/actions/supplier-inbox";
 import { toast } from "sonner";
 
@@ -49,32 +36,17 @@ interface Props {
 export function InboxConfigForm({ societyId, initialConfig }: Props) {
   const [config, setConfig] = useState<InboxConfig | null>(initialConfig);
   const [saving, startSave] = useTransition();
-  const [regenerating, startRegenerate] = useTransition();
 
   const [isActive, setIsActive] = useState(initialConfig?.isActive ?? true);
   const [notifyEmails, setNotifyEmails] = useState<string[]>(initialConfig?.notifyEmails ?? []);
   const [emailInput, setEmailInput] = useState("");
 
   const [copiedEmail, setCopiedEmail] = useState(false);
-  const [copiedSecret, setCopiedSecret] = useState(false);
-
-  const [regenerateOpen, setRegenerateOpen] = useState(false);
-  const [rawSecret, setRawSecret] = useState<string | null>(null);
-  const [showSecret, setShowSecret] = useState(false);
-
   function handleCopyEmail() {
     if (!config?.inboxEmail) return;
     navigator.clipboard.writeText(config.inboxEmail).then(() => {
       setCopiedEmail(true);
       setTimeout(() => setCopiedEmail(false), 2000);
-    });
-  }
-
-  function handleCopySecret() {
-    if (!rawSecret) return;
-    navigator.clipboard.writeText(rawSecret).then(() => {
-      setCopiedSecret(true);
-      setTimeout(() => setCopiedSecret(false), 2000);
     });
   }
 
@@ -130,19 +102,6 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
         }
       } else {
         toast.error(result.error ?? "Erreur lors de la sauvegarde");
-      }
-    });
-  }
-
-  function handleRegenerateSecret() {
-    startRegenerate(async () => {
-      const result = await regenerateInboxSecret(societyId);
-      if (result.success && result.data) {
-        setRawSecret(result.data.rawSecret);
-        setRegenerateOpen(false);
-        toast.success("Secret régénéré — copiez-le maintenant, il ne sera plus affiché");
-      } else {
-        toast.error(result.error ?? "Erreur lors de la régénération");
       }
     });
   }
@@ -286,100 +245,7 @@ export function InboxConfigForm({ societyId, initialConfig }: Props) {
         </CardContent>
       </Card>
 
-      {/* Section sécurité webhook — visible uniquement si config existe */}
-      {config && (
-        <Card>
-          <CardHeader>
-            <CardTitle className="text-base">Sécurité webhook</CardTitle>
-            <CardDescription>
-              Le secret webhook permet de vérifier que les emails entrants proviennent bien de notre service.
-            </CardDescription>
-          </CardHeader>
-          <CardContent className="space-y-4">
-            {rawSecret && (
-              <div className="rounded-lg bg-warning-soft border border-warning-border p-3 space-y-2">
-                <p className="text-sm font-medium text-warning flex items-center gap-2">
-                  <AlertTriangle className="h-4 w-4 shrink-0" />
-                  Nouveau secret — à sauvegarder maintenant
-                </p>
-                <p className="text-xs text-muted-foreground">
-                  Ce secret ne sera plus affiché après fermeture de cette page.
-                </p>
-                <div className="flex items-center gap-2">
-                  <div className="flex-1 h-9 rounded-md border border-border/60 bg-background px-3 flex items-center font-mono text-sm overflow-hidden">
-                    {showSecret ? rawSecret : "•".repeat(Math.min(rawSecret.length, 40))}
-                  </div>
-                  <Button aria-label={showSecret ? "Masquer le secret" : "Afficher le secret"}
-                    variant="ghost"
-                    size="icon"
-                    className="h-9 w-9 shrink-0"
-                    onClick={() => setShowSecret((v) => !v)}
-                  >
-                    {showSecret ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
-                  </Button>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    className="h-9 px-3 gap-1 shrink-0"
-                    onClick={handleCopySecret}
-                  >
-                    {copiedSecret ? (
-                      <Check className="h-4 w-4 text-success" />
-                    ) : (
-                      <Copy className="h-4 w-4" />
-                    )}
-                    {copiedSecret ? "Copié !" : "Copier"}
-                  </Button>
-                </div>
-              </div>
-            )}
-
-            <Button
-              variant="outline"
-              size="sm"
-              onClick={() => setRegenerateOpen(true)}
-              disabled={regenerating}
-              className="gap-1.5"
-            >
-              <RefreshCw className="h-4 w-4" />
-              Régénérer le secret
-            </Button>
-          </CardContent>
-        </Card>
-      )}
-
-      {/* Modal confirmation régénération */}
-      <Dialog open={regenerateOpen} onOpenChange={setRegenerateOpen}>
-        <DialogContent className="max-w-md">
-          <DialogHeader>
-            <DialogTitle className="flex items-center gap-2">
-              <AlertTriangle className="h-5 w-5 text-warning" />
-              Régénérer le secret webhook
-            </DialogTitle>
-            <DialogDescription>
-              Cette action va invalider l&apos;ancien secret immédiatement. Tous les webhooks
-              utilisant l&apos;ancien secret cesseront de fonctionner.
-            </DialogDescription>
-          </DialogHeader>
-          <p className="text-sm text-muted-foreground">
-            Le nouveau secret sera affiché une seule fois. Pensez à le copier et à mettre à
-            jour votre configuration.
-          </p>
-          <DialogFooter>
-            <Button variant="outline" onClick={() => setRegenerateOpen(false)}>
-              Annuler
-            </Button>
-            <Button
-              onClick={handleRegenerateSecret}
-              disabled={regenerating}
-              className="gap-1.5 bg-warning hover:bg-warning/90 text-warning-foreground"
-            >
-              {regenerating && <Loader2 className="h-4 w-4 animate-spin" />}
-              Oui, régénérer
-            </Button>
-          </DialogFooter>
-        </DialogContent>
-      </Dialog>
+      <p>La signature du service de réception est vérifiée automatiquement. Validez les expéditeurs inconnus dans Factures fournisseurs.</p>
     </div>
   );
 }

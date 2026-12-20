@@ -25,7 +25,13 @@ export const { handlers, auth, signIn, signOut, unstable_update: update } = Next
   ],
   callbacks: {
     // Le client ne peut jamais modifier requires2FA / twoFactorVerified (voir auth-jwt.ts).
-    jwt: (params) => jwtCallback(params),
+    jwt: async (params) => {
+      const token = jwtCallback(params);
+      if (!token.id) return null;
+      if (params.user) token.sessionVersion = (params.user as { sessionVersion?: number }).sessionVersion ?? 0;
+      const { sessionCurrent } = await import("./session-version");
+      return await sessionCurrent(token.id, token.sessionVersion) ? token : null;
+    },
     session: async (params) => {
       const session = sessionCallback(params);
       if (params.token.id && !params.token.requires2FA && !params.token.twoFactorVerified) {

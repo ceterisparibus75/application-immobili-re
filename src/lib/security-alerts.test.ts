@@ -68,7 +68,7 @@ describe("alertAdminGranted — alerte à l'ajout d'un administrateur", () => {
 
     expect(await alertAdminGranted({ societyId: "s", targetUserId: "new", role: "ADMIN_SOCIETE", actorUserId: "a" })).toBe(2);
     expect(prismaMock.userSociety.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ userId: { not: "new" } }) }),
+      expect.objectContaining({ where: expect.objectContaining({ userId: { notIn: ["new", "a"] } }) }),
     );
     expect(mail.send.mock.calls.map((c) => c[0].to)).toEqual(["admin@example.test", "owner@example.test"]);
   });

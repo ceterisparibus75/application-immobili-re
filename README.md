@@ -270,3 +270,7 @@ Les ajouts individuels et groupés partagent le même traitement. Une pièce dé
 Le [mode opératoire de sauvegarde sur Mac](docs/pra-storage.md#exploitation-sur-mac-avec-google-drive) précise les alertes et les limites de la synchronisation Drive.
 
 L’aperçu de facture masque le PDF précédent pendant le chargement d’une autre facture ou société. La fermeture du panneau efface son état local.
+
+## Contrôles administratifs et supervision
+
+Appliquer la migration 20261222100000_security avant de publier le serveur. Elle ajoute notamment le compteur de sessions, le suivi Stripe et les attestations RGPD. Les procédures de surveillance et de reprise figurent dans docs/controle-bancaire.md.

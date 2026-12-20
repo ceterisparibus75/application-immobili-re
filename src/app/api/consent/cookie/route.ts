@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { z } from "zod";
@@ -18,8 +19,7 @@ export async function POST(request: NextRequest) {
     const { decision, visitorId } = parsed.data;
     const isGranted = decision === "accepted";
 
-    const ipAddress = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
-      ?? request.headers.get("x-real-ip")
+    const ipAddress = trustedIp(request.headers)
       ?? null;
     const userAgent = request.headers.get("user-agent") ?? null;
 

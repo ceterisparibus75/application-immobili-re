@@ -1,3 +1,4 @@
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import Anthropic from "@anthropic-ai/sdk";
@@ -204,6 +205,7 @@ export async function POST(req: NextRequest) {
       fileBuffer = Buffer.from(await file.arrayBuffer());
     }
 
+    if (!verifyDocumentMagicBytes(fileBuffer, "application/pdf")) return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
     const pdfBase64 = fileBuffer.toString("base64");
 
     // Utiliser le streaming pour supporter les réponses longues (65536 tokens)

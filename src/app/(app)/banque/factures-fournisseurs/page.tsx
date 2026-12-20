@@ -28,6 +28,8 @@ import { requirePageSocietyAccess } from "@/lib/active-society";
 import { SupplierInvoiceStatusBadge } from "@/components/ui/status-badge";
 import { SUPPLIER_PAYMENT_STATUS_LABELS } from "@/lib/labels/supplier-invoice-status";
 
+import { getOptionalSocietyActionContext } from "@/lib/action-society";
+import { reviewInbound, revokeSender } from "@/actions/supplier-inbox";
 export const metadata = { title: "Factures fournisseurs" };
 
 interface PageProps {
@@ -39,6 +41,8 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
   const societyId = await requirePageSocietyAccess(h.get("x-society-id"), "GESTIONNAIRE");
   if (!societyId) redirect("/societes");
 
+  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const inbox = admin ? await prisma.supplierInboxConfig.findUnique({ where: { societyId }, select: { trustedSenders: true } }) : null;
   const resolvedParams = await searchParams;
   const pagination = parsePaginationParams(resolvedParams);
   const statusFilter =
@@ -48,6 +52,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
       ? resolvedParams.bankAccountIds.split(",").filter(Boolean)
       : [];
 
+  const inboxPage = Math.max(1, Math.min(10000, Number.parseInt(String(resolvedParams.inboxPage), 10) || 1));
   const page = pagination.page;
   const pageSize = pagination.pageSize;
   const skip = (page - 1) * pageSize;
@@ -90,13 +95,14 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
     // Pièces reçues par courriel pas (encore) importées : en erreur, en attente ou en cours (A225).
     prisma.supplierInboundAttachment.findMany({
       where: { societyId, status: { in: ["ERROR", "RECEIVED", "PROCESSING"] } },
-      orderBy: { createdAt: "desc" },
-      take: 50,
+      orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+      skip: (inboxPage - 1) * 50,
+      take: 51,
       select: {
         id: true,
         createdAt: true,
         fileName: true,
-        senderEmail: true,
+        senderEmail: true, senderReviewRequired: true,
         emailSubject: true,
         status: true,
         attempts: true,
@@ -203,17 +209,22 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
         </div>
       </div>
 
-      {pendingInbound.length > 0 && (
+      {inbox?.trustedSenders?.map(sender => <form key={sender} action={revokeSender.bind(null, societyId, sender)}>
+        {sender} <button className="underline">Retirer des expéditeurs autorisés</button>
+      </form>)}
+      {(pendingInbound.length > 0 || inboxPage > 1) && (
         <Card className="border-warning-border">
           <CardContent className="p-0">
             <div className="flex items-start gap-2 border-b border-border/60 px-4 py-3">
               <AlertCircle className="mt-0.5 h-4 w-4 text-warning" />
               <div>
                 <p className="text-sm font-medium text-[var(--color-brand-deep)]">
-                  Pièces reçues par courriel non importées ({pendingInbound.length})
+                  Pièces reçues par courriel non importées · page {inboxPage}
+                  {inboxPage > 1 && <a className="ml-3 underline" href={`?inboxPage=${inboxPage - 1}`}>Précédente</a>}
+                  {pendingInbound.length > 50 && <a className="ml-3 underline" href={`?inboxPage=${inboxPage + 1}`}>Suivante</a>}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Un nouvel essai automatique a lieu toutes les 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
+                  Vérifiez l’expéditeur par un canal connu avant de l’autoriser. Pour les pièces acceptées, un nouvel essai automatique a lieu toutes les 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
                 </p>
               </div>
             </div>
@@ -230,7 +241,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/40">
-                  {pendingInbound.map((piece) => (
+                  {pendingInbound.slice(0, 50).map((piece) => (
                     <tr key={piece.id}>
                       <td className="px-4 py-2 text-muted-foreground">{formatDate(piece.createdAt)}</td>
                       <td className="px-4 py-2">
@@ -239,7 +250,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                       </td>
                       <td className="px-4 py-2 font-mono text-xs">{piece.fileName}</td>
                       <td className="px-4 py-2">
-                        {piece.status === "ERROR"
+                        {piece.senderReviewRequired ? "Validation administrateur requise" : piece.status === "ERROR"
                           ? `En erreur (${piece.attempts} essai${piece.attempts > 1 ? "s" : ""})`
                           : piece.status === "PROCESSING"
                             ? "Import en cours"
@@ -247,6 +258,11 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                       </td>
                       <td className="px-4 py-2 text-xs text-muted-foreground">{piece.lastError ?? "—"}</td>
                       <td className="px-4 py-2 text-right">
+                        {admin && piece.senderReviewRequired && <div className="flex flex-wrap gap-2">
+                          <form action={reviewInbound.bind(null, societyId, piece.id, "once")}><button className="underline">Importer une fois</button></form>
+                          {piece.senderEmail && <form action={reviewInbound.bind(null, societyId, piece.id, "trust")}><button className="underline">Importer et autoriser cet expéditeur</button></form>}
+                          <form action={reviewInbound.bind(null, societyId, piece.id, "reject")}><button className="underline">Refuser</button></form>
+                        </div>}
                         {piece.status === "ERROR" && <InboundRetryButton societyId={societyId} attachmentId={piece.id} />}
                       </td>
                     </tr>

@@ -8,7 +8,7 @@ import { env } from "@/lib/env";
 import {
   isAiSupportedDocumentMimeType,
   sanitizeDocumentStorageFolder,
-  validateDocumentUploadMetadata,
+  validateDocumentUploadMetadata, verifyDocumentMagicBytes,
 } from "@/lib/document-upload-security";
 import { findForeignDocumentEntity } from "@/lib/document-entity-scope";
 
@@ -82,12 +82,29 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Stockage non configuré" }, { status: 500 });
     }
 
+    const [probe, body] = req.body.tee();
+    const reader = probe.getReader();
+    const prefix = new Uint8Array(12);
+    let used = 0;
+    try {
+      while (used < prefix.length) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        const chunk = value.subarray(0, prefix.length - used);
+        prefix.set(chunk, used);
+        used += chunk.length;
+      }
+    } finally { void reader.cancel().catch(() => undefined); }
+    if (!verifyDocumentMagicBytes(prefix.subarray(0,used), metadataValidation.mimeType)) {
+      void body.cancel().catch(() => undefined);
+      return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
+    }
     // Upload en streaming : le body de la requête (ReadableStream) est passé
     // directement à Supabase sans jamais être bufferisé sur Vercel.
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const { error: uploadError } = await (supabase.storage.from(bucket) as any).upload(
       storagePath,
-      req.body,
+      body,
       { contentType: metadataValidation.mimeType, duplex: "half", upsert: false }
     );
 

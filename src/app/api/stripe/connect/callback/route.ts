@@ -1,9 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { getFullSession } from "@/lib/auth-session";
-import { prisma } from "@/lib/prisma";
-import { createAuditLog } from "@/lib/audit";
-import { alertStripeConnectChange } from "@/lib/security-alerts";
-import { exchangeConnectOAuthCode, retrieveConnectAccount } from "@/lib/stripe-connect";
+import { planStripe } from "@/lib/stripe-delay";
+import { exchangeConnectOAuthCode } from "@/lib/stripe-connect";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { safeEqual } from "@/lib/signed-token";
 import {
@@ -69,37 +67,9 @@ export async function GET(req: NextRequest) {
   try {
     const { stripeUserId } = await exchangeConnectOAuthCode(code);
 
-    // Récupérer l'état initial du compte pour poser un statusRepresentatif
-    let status = "pending";
-    try {
-      const account = await retrieveConnectAccount(stripeUserId);
-      status = account.charges_enabled && account.payouts_enabled ? "active" : "pending";
-    } catch {
-      /* on tolère */
-    }
-
-    await prisma.society.update({
-      where: { id: societyId },
-      data: {
-        stripeConnectId: stripeUserId,
-        stripeConnectStatus: status,
-        stripeConnectAt: new Date(),
-      },
-    });
-
-    await createAuditLog({
-      societyId,
-      userId: session.user.id,
-      action: "UPDATE",
-      entity: "Society",
-      entityId: societyId,
-      details: { action: "stripe_connect_completed", stripeUserId, status },
-    });
-    // Alerte de sécurité aux administrateurs (revue du 20/12/2026) : les paiements par
-    // carte des locataires seront versés sur ce compte.
-    await alertStripeConnectChange({ societyId, event: "connected", actorUserId: session.user.id });
-
-    return redirectWithFlash("ok", "Compte Stripe connecté");
+    const refusal = await planStripe(societyId, session.user.id, stripeUserId);
+    if (refusal) return redirectWithFlash("erreur", refusal);
+    return redirectWithFlash("ok", "Demande enregistrée. Connexion après 48 heures minimum.");
   } catch (error) {
     console.error("[stripe-connect callback]", error);
     return redirectWithFlash("erreur", "Échange OAuth échoué");

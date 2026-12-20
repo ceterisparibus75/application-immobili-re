@@ -205,7 +205,7 @@ describe("proxy — Content-Security-Policy", () => {
     mocks.limit.mockResolvedValue({ success: true, reset: Date.now() + 10_000 });
   });
 
-  it.each(["/", "/login", "/pricing", "/cgu", "/portal", "/portal/factures", "/dataroom/share/jeton-public", "/signup"])(
+  it.each(["/", "/login", "/pricing", "/cgu", "/signup"])(
     "%s : politique publique sans nonce (compatible pages pré-rendues)",
     async (path) => {
       const res = await (proxy as unknown as Handler)(req(path, "GET"));
@@ -221,6 +221,11 @@ describe("proxy — Content-Security-Policy", () => {
   it("routes API publiques et du portail : pas de CSP de page", async () => {
     const res = await (proxy as unknown as Handler)(req("/api/portal/documents", "GET"));
     expect(res.headers.get("content-security-policy")).toBeNull();
+  });
+
+  it.each(["/portal", "/portal/factures", "/dataroom/share/jeton-public"])("nonce pour %s", async path => {
+    const res = await (proxy as unknown as Handler)(req(path, "GET"));
+    expect(res.headers.get("content-security-policy")).toMatch(/script-src 'self' 'nonce-[^']+'/);
   });
 
   it("espace authentifié : politique à nonce", async () => {

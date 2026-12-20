@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { prisma } from "@/lib/prisma";
 import { withPublicApi } from "@/lib/public-api/auth";
 import { apiError, apiJson, paginated, parsePagination } from "@/lib/public-api/responses";
@@ -52,7 +53,7 @@ export async function POST(req: Request) {
     const result = await createWebhookForSociety(context.societyId, body, {
       apiKeyId: context.apiKeyId,
       apiKeyPrefix: context.apiKeyPrefix,
-      ipAddress: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined,
+      ipAddress: trustedIp(req.headers) || undefined,
     });
     if (!result.ok) return apiError(result.code, result.message, result.details !== undefined ? { details: result.details } : {});
     return apiJson({ data: result.webhook }, 201);

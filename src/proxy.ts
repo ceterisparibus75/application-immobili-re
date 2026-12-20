@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { auth } from "@/lib/auth";
 import { isHalfLoggedSession } from "@/lib/auth-jwt";
 import { isPublicRoute, shouldRedirectAppHostToWww } from "@/lib/public-routes";
@@ -15,8 +16,7 @@ type Limiter = { limit: (key: string) => Promise<{ success: boolean; reset: numb
 
 function clientIp(req: Request): string {
   return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    req.headers.get("x-real-ip") ??
+    trustedIp(req.headers) ??
     "127.0.0.1"
   );
 }
@@ -97,6 +97,17 @@ export default auth(async (req) => {
       }
     }
     return NextResponse.redirect(new URL("/proprietaire", req.url));
+  }
+
+  if (pathname === "/portal" || pathname.startsWith("/portal/") || pathname.startsWith("/dataroom/share/")) {
+    const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+    const headers = new Headers(req.headers);
+    const policy = buildNonceCsp(nonce);
+    headers.set("Content-Security-Policy", policy);
+    headers.set("x-nonce", nonce);
+    const response = NextResponse.next({ request: { headers } });
+    response.headers.set("Content-Security-Policy", policy);
+    return response;
   }
 
   // Routes publiques - pas de verification (liste précise : voir src/lib/public-routes.ts)
@@ -190,6 +201,7 @@ export default auth(async (req) => {
   const requestHeaders = new Headers(req.headers);
   requestHeaders.set("x-pathname", pathname);
   requestHeaders.set("x-nonce", nonce);
+  requestHeaders.set("Content-Security-Policy", cspValue);
   if (activeSocietyId) {
     requestHeaders.set("x-society-id", activeSocietyId);
   }

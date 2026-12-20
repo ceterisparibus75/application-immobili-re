@@ -1,3 +1,4 @@
+vi.mock("@/lib/admin-grant", () => ({ adminGrantError: vi.fn().mockResolvedValue(null) }));
 import { describe, it, expect, vi } from "vitest";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));

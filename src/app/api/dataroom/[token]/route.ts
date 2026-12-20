@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 /**
  * API publique d'accès à une dataroom — aucune authentification requise.
  * Valide le token, vérifie le mot de passe si applicable, enregistre l'accès,
@@ -26,8 +27,7 @@ export async function GET(
 
   // Rate limiting par IP
   const ip =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    req.headers.get("x-real-ip") ??
+    trustedIp(req.headers) ??
     "127.0.0.1";
   const limiter = getApiRatelimit();
   const { success: rateLimitOk } = await limiter.limit(ip);
@@ -159,8 +159,7 @@ export async function GET(
 
   // Enregistrer l'accès + incrémenter le compteur
   const clientIp =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    req.headers.get("x-real-ip") ??
+    trustedIp(req.headers) ??
     null;
   const viewerName = req.headers.get("x-viewer-name")?.slice(0, 200) ?? null;
 

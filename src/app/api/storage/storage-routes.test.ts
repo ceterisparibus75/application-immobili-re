@@ -80,7 +80,7 @@ describe("storage routes", () => {
     process.env.AUTH_SECRET = "test-auth-secret-0123456789abcdef0123456789";
     requireSocietyAccess.mockResolvedValue({ role: "ADMIN_SOCIETE" });
     downloadMock.mockResolvedValue({
-      data: new Blob(["hello"], { type: "text/plain" }),
+      data: new Blob(["%PDF-hello"], { type: "text/plain" }),
       error: null,
     });
     createSignedUrlMock.mockResolvedValue({
@@ -164,7 +164,7 @@ describe("storage routes", () => {
       const body = await res.text();
 
       expect(res.status).toBe(200);
-      expect(body).toBe("hello");
+      expect(body).toBe("%PDF-hello");
       expect(requireSocietyAccess).not.toHaveBeenCalled();
     });
 
@@ -203,7 +203,7 @@ describe("storage routes", () => {
       expect(res.headers.get("content-type")).toBe("application/pdf");
     });
 
-    it("sert un HTML en pièce jointe application/octet-stream, même si le stockage le déclare text/html", async () => {
+    it("bloque le HTML, même si le stockage le déclare text/html", async () => {
       downloadMock.mockResolvedValue({
         data: new Blob(["<script>alert(1)</script>"], { type: "text/html" }),
         error: null,
@@ -213,8 +213,7 @@ describe("storage routes", () => {
         new NextRequest("http://localhost/api/storage/view?path=documents/society-1/page.html")
       );
 
-      expect(res.headers.get("content-type")).toBe("application/octet-stream");
-      expect(res.headers.get("content-disposition")).toContain("attachment");
+      expect(res.status).toBe(415);
     });
 
     it("sert un fichier sans extension connue (ex. .docx) en pièce jointe", async () => {
@@ -245,7 +244,7 @@ describe("storage routes", () => {
       expect(txt.headers.get("content-disposition")).toBeNull();
     });
 
-    it("force le téléchargement des SVG au lieu de les servir inline", async () => {
+    it("bloque les SVG", async () => {
       downloadMock.mockResolvedValue({
         data: new Blob(["<svg></svg>"], { type: "image/svg+xml" }),
         error: null,
@@ -255,10 +254,7 @@ describe("storage routes", () => {
         new NextRequest("http://localhost/api/storage/view?path=documents/society-1/logo.svg")
       );
 
-      expect(res.status).toBe(200);
-      expect(res.headers.get("content-type")).toBe("application/octet-stream");
-      expect(res.headers.get("content-disposition")).toContain("attachment");
-      expect(res.headers.get("x-content-type-options")).toBe("nosniff");
+      expect(res.status).toBe(415);
     });
   });
 
@@ -382,7 +378,7 @@ describe("storage routes", () => {
         new NextRequest("http://localhost/api/storage/signed-upload", {
           method: "POST",
           body: JSON.stringify({
-            filename: "draft.pdf",
+            filename: "draft.pdf", fileSize: 50, contentType: "application/pdf",
           }),
           headers: { "Content-Type": "application/json" },
         })

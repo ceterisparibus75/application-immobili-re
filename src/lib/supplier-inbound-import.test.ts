@@ -28,7 +28,7 @@ function row(overrides: Partial<InboundRow>): InboundRow {
     senderEmail: "compta@fournisseur.test",
     emailSubject: "Facture",
     emailReceivedAt: minutesAgo(60),
-    status: "RECEIVED",
+    senderReviewRequired: false, status: "RECEIVED",
     attempts: 0,
     lastAttemptAt: null,
     lastError: null,
@@ -61,6 +61,9 @@ function deps(content = Buffer.from("%PDF-1.7 contenu")) {
 
 describe("supplier-inbound-import (A225)", () => {
   beforeEach(() => {
+    prismaMock.supplierInboxConfig.findUnique.mockResolvedValue({
+      isActive:true, inboxEmail:"factures-abc@inbox.mygestia.immo", trustedSenders:["compta@fournisseur.test"]
+    } as never);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(null);
     prismaMock.supplierInvoice.create.mockResolvedValue({ id: "inv-1" } as never);
   });

@@ -163,9 +163,14 @@ async function findSocietyDocuments(societyId: string, userId: string, filters?:
     },
     orderBy: { createdAt: "desc" },
   });
-  if (!docs.some(isBankDocument)) return docs;
-  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
-  return admin?.userId === userId ? docs : docs.filter(doc => !isBankDocument(doc));
+  const admin = docs.some(isBankDocument) ? await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE") : null;
+  const visible = admin?.userId === userId ? docs : docs.filter(doc => !isBankDocument(doc));
+  const manager = await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE");
+  if (manager?.userId === userId) return visible;
+  return visible.map(doc => ({
+    ...doc, aiSummary: null, aiTags: [] as string[],
+    versions: doc.versions?.map(v => ({ ...v, aiSummary: null, aiTags: [] as string[] })),
+  }));
 }
 
 export async function updateDocument(

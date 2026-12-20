@@ -76,7 +76,7 @@ describe("owner actions", () => {
       ],
     });
     expect(prismaMock.society.findMany).toHaveBeenCalledWith({
-      where: { proprietaireId: "prop-1", proprietaire: { userId: "user-1" } },
+      where: { userSocieties: { some: { userId: "user-1" } }, proprietaireId: "prop-1", proprietaire: { userId: "user-1" } },
       select: {
         id: true,
         name: true,
@@ -96,7 +96,7 @@ describe("owner actions", () => {
     const result = await getOwnerSocieties();
     expect(result.success).toBe(true);
     expect(prismaMock.society.findMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { ownerId: "user-1", isDemo: false } })
+      expect.objectContaining({ where: { ownerId: "user-1", isDemo: false, userSocieties: { some: { userId: "user-1" } } } })
     );
   });
 

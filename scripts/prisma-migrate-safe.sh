@@ -19,6 +19,7 @@ fi
 # Ajouter ici toute nouvelle migration qui pourrait tomber dans ce cas.
 FAILED_CANDIDATES=(
   "20261220180000_tenant_retention_rotation"
+  "20261222100000_security"
   "20261220170000_bank_approval"
   "20260625180000_tenant_default_invoice_note"
   "20260628230000_lease_fixed_indexation"

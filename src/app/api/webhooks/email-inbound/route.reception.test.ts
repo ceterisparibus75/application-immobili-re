@@ -79,6 +79,9 @@ function pdfResponse(content: Buffer = PDF) {
 
 describe("POST /api/webhooks/email-inbound — scénarios de réception", () => {
   beforeEach(() => {
+    prismaMock.supplierInboxConfig.findUnique.mockResolvedValue({
+      isActive:true, inboxEmail:"factures-abc@inbox.mygestia.immo", trustedSenders:["compta@fournisseur.test"]
+    } as never);
     vi.clearAllMocks();
     process.env.RESEND_WEBHOOK_SECRET = "whsec_test";
     process.env.RESEND_API_KEY = "re_test";
@@ -104,6 +107,18 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
     prismaMock.supplierInvoice.create.mockImplementation((async (args: { data: { reference: string } }) => ({
       id: `inv-${args.data.reference}`,
     })) as never);
+  });
+
+  it("ne télécharge rien pour un expéditeur non approuvé", async () => {
+    prismaMock.supplierInboxConfig.findUnique.mockResolvedValueOnce({
+      isActive:true, inboxEmail:"factures-abc@inbox.mygestia.immo", trustedSenders:[]
+    } as never);
+    verify.mockReturnValue(receivedEvent({attachments:[{id:"att-1",filename:"f.pdf",content_type:"application/pdf",content_disposition:"attachment",content_id:null}]}));
+    expect((await POST(request())).status).toBe(200);
+    expect(prismaMock.supplierInboundAttachment.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      create: expect.objectContaining({senderReviewRequired:true})
+    }));
+    expect(fetchMock).not.toHaveBeenCalled();
   });
 
   it("A224 — deux PDF « facture.pdf » dans le même courriel donnent deux factures distinctes", async () => {

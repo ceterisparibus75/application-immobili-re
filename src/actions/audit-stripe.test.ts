@@ -1,3 +1,5 @@
+vi.mock("@/lib/stripe-delay", () => ({ planStripe: vi.fn().mockResolvedValue(null), clearStripe: {} }));
+import { planStripe } from "@/lib/stripe-delay";
 import { beforeEach, it, expect, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import { createInvoicePaymentLink, disconnectStripeConnect, startStripeConnectOAuth } from "./tenant-payment";
@@ -39,6 +41,7 @@ beforeEach(() => {
   sessions.create.mockResolvedValue({ id: "test", url: "https://example.org/nouveau" });
   prismaMock.society.findUnique.mockResolvedValue({ stripeConnectId: "acct", stripeConnectStatus: "active" } as never);
   prismaMock.invoice.findFirst.mockResolvedValue({ ...invoice, stripeCheckoutSessionId: "cs" } as never);
+  prismaMock.$queryRaw.mockResolvedValue([{id:"s"}]);
   prismaMock.invoice.update.mockResolvedValue({} as never);
 });
 
@@ -155,17 +158,14 @@ it("revue A299 — traduit une erreur Stripe au lieu de l'afficher brute", async
   expect(res.error).not.toMatch(/No such account/);
 });
 
-it("revue A299 — la déconnexion du compte Stripe oublie les sessions mémorisées des factures", async () => {
+it("revue A299 — la déconnexion ne supprime les liens qu’à échéance", async () => {
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   prismaMock.society.findUnique.mockResolvedValue({ stripeConnectId: "acct" } as never);
   prismaMock.invoice.updateMany.mockResolvedValue({ count: 3 } as never);
   const res = await disconnectStripeConnect("s", "pw");
   expect(res.success).toBe(true);
-  expect(security.alertStripeConnectChange).toHaveBeenCalledWith({ societyId: "s", event: "disconnected", actorUserId: "test" });
-  expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
-    where: { societyId: "s", stripeCheckoutSessionId: { not: null } },
-    data: { stripeCheckoutSessionId: null, stripePaymentUrl: null },
-  });
+  expect(planStripe).toHaveBeenCalledWith("s","test",null);
+  expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
 });
 
 it("sécurité du 20/12/2026 — déconnexion sans bon mot de passe : refus, compte Stripe conservé", async () => {
@@ -188,4 +188,10 @@ it("T10 — applique aussi la tolérance de relance au lien de paiement", async 
   const result = await createInvoicePaymentLink("s", "i");
   expect(result.error).toMatch(/soldée/);
   expect(sessions.create).not.toHaveBeenCalled();
+});
+it("un changement de compte pendant la création empêche la publication du lien", async () => {
+  prismaMock.invoice.findFirst.mockResolvedValue(invoice as never);
+  prismaMock.$queryRaw.mockResolvedValueOnce([]);
+  expect((await createInvoicePaymentLink("s","i")).success).toBe(false);
+  expect(prismaMock.invoice.update).not.toHaveBeenCalled();
 });

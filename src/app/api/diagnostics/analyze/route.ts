@@ -1,3 +1,4 @@
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { createClient } from "@supabase/supabase-js";
@@ -64,6 +65,7 @@ export async function POST(req: NextRequest) {
 
     // Upload vers Supabase Storage
     const fileBuffer = Buffer.from(await file.arrayBuffer());
+    if (!verifyDocumentMagicBytes(fileBuffer, "application/pdf")) return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
     const timestamp = Date.now();
     const storagePath = `diagnostics/${context.societyId}/${timestamp}_${file.name.replace(/[^a-zA-Z0-9._-]/g, "_")}`;
 

@@ -25,6 +25,7 @@ import type { ContactInvitationStatus } from "@/lib/contact-invitation";
 import { formatDate } from "@/lib/utils";
 import { toast } from "sonner";
 import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
+import { adminPassword } from "@/components/security/admin-grant";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const ROLES = [
@@ -57,7 +58,9 @@ export function InviteContactButton({
 
   function handleInvite() {
     startTransition(async () => {
-      const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => inviteContactAsUser(societyId, contactId, role, { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+      const grantPassword0 = await adminPassword(role, confirmEndOfPeriod);
+      if (grantPassword0 === null) return;
+      const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => inviteContactAsUser(societyId, contactId, role, { acceptEndOfPeriodWarning, currentPassword: grantPassword0 }), confirmEndOfPeriod);
       if (!result.success) {
         // Un échec d'envoi laisse le compte rattaché : l'état « à renvoyer » s'affiche.
         toast.error(result.error);

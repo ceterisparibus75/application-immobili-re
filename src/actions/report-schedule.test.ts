@@ -46,14 +46,14 @@ describe("report schedule actions", () => {
     });
 
     it("retourne une erreur générique si la BDD échoue (lignes 49-50)", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.findMany.mockRejectedValue(new Error("DB error"));
       const result = await getReportSchedules("society-1");
       expect(result).toEqual({ success: false, error: "Erreur lors du chargement des planifications" });
     });
 
     it("retourne les planifications de la société", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.findMany.mockResolvedValue([
         {
           id: "schedule-1",
@@ -82,7 +82,7 @@ describe("report schedule actions", () => {
     });
 
     it("A444 — signale les rejets connus de la dernière période envoyée seulement", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.findMany.mockResolvedValue([
         { id: "schedule-1", name: "Mensuel", frequency: "MENSUEL", reportTypes: [], recipients: ["a@x.fr", "b@x.fr"],
           isActive: true, lastSentAt: null, nextRunAt: new Date(), createdAt: new Date(), createdBy: { name: null, email: "t@x.fr" } },
@@ -103,7 +103,7 @@ describe("report schedule actions", () => {
     });
 
     it("décision du 17/12/2026 — date du dernier passage « rien à signaler » (rapport vide non envoyé)", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.findMany.mockResolvedValue([
         { id: "schedule-1", name: "Mensuel", frequency: "MENSUEL", reportTypes: [], recipients: ["a@x.fr"],
           isActive: true, lastSentAt: null, nextRunAt: new Date(), createdAt: new Date(), createdBy: { name: null, email: "t@x.fr" } },
@@ -152,7 +152,7 @@ describe("report schedule actions", () => {
     });
 
     it("retourne une erreur générique si la BDD échoue (lignes 95-96)", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.create.mockRejectedValue(new Error("DB error"));
       const result = await createReportSchedule("society-1", {
         name: "Reporting mensuel",
@@ -164,7 +164,7 @@ describe("report schedule actions", () => {
     });
 
     it("retourne une erreur de validation si le payload est invalide", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
 
       const result = await createReportSchedule("society-1", {
         name: "A",
@@ -180,7 +180,7 @@ describe("report schedule actions", () => {
     });
 
     it("crée une planification, calcule nextRunAt et audite l'action", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.create.mockResolvedValue({
         id: "schedule-1",
         name: "Reporting mensuel",
@@ -221,7 +221,7 @@ describe("report schedule actions", () => {
 
   describe("updateReportSchedule", () => {
     it("retourne une erreur Zod si l'id est invalide (ligne 111)", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       const result = await updateReportSchedule("society-1", { id: "not-a-cuid" });
       expect(result.success).toBe(false);
     });
@@ -240,7 +240,7 @@ describe("report schedule actions", () => {
     });
 
     it("retourne une erreur générique si la BDD échoue", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.update.mockRejectedValue(new Error("DB connection lost"));
 
       const result = await updateReportSchedule("society-1", {
@@ -251,7 +251,7 @@ describe("report schedule actions", () => {
     });
 
     it("recalcule nextRunAt si la fréquence change", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
 
       const result = await updateReportSchedule("society-1", {
         id: "cm8m6m6m6000008l2a1bcdefg",
@@ -287,7 +287,7 @@ describe("report schedule actions", () => {
     });
 
     it("retourne une erreur générique si la BDD échoue", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.delete.mockRejectedValue(new Error("DB connection lost"));
 
       const result = await deleteReportSchedule("society-1", "schedule-1");
@@ -295,7 +295,7 @@ describe("report schedule actions", () => {
     });
 
     it("supprime une planification et écrit l'audit", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
 
       const result = await deleteReportSchedule("society-1", "schedule-1");
 
@@ -326,7 +326,7 @@ describe("report schedule actions", () => {
     afterEach(() => vi.useRealTimers());
 
     it("pause le 30/11, réactivation le 01/12 à 9 h : l'échéance du 01/12 est gardée, le rapport de décembre part au passage suivant", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
       paused("MENSUEL", at8(2026, 12));
 
@@ -342,7 +342,7 @@ describe("report schedule actions", () => {
     });
 
     it("pause du 01/12/2025 réactivée le 17/12/2026 : les périodes antérieures sont sautées, décembre 2026 est rattrapé (jamais « Exercice 2025 »)", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       vi.setSystemTime(new Date(Date.UTC(2026, 11, 17, 10, 0)));
       paused("MENSUEL", at8(2025, 12));
 
@@ -355,7 +355,7 @@ describe("report schedule actions", () => {
     });
 
     it("TRIMESTRIEL : échéance du 01/10 manquée, réactivation le 15/11 → gardée ; échéance du 01/07 → 01/10", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       vi.setSystemTime(new Date(Date.UTC(2026, 10, 15, 10, 0)));
       paused("TRIMESTRIEL", at8(2026, 10));
       await toggleReportSchedule("society-1", ID, true);
@@ -371,7 +371,7 @@ describe("report schedule actions", () => {
     });
 
     it("relecture R17 — double clic : la planification est déjà active à la relecture, réactivation réussie", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
       prismaMock.reportSchedule.findFirst
         .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: at8(2026, 12) } as never)
@@ -387,7 +387,7 @@ describe("report schedule actions", () => {
     });
 
     it("relecture R17 — fin d'un envoi réservé entre la lecture et l'écriture : relecture et second essai sur la nouvelle échéance", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
       const claim = new Date(Date.UTC(2026, 11, 1, 14, 0));
       prismaMock.reportSchedule.findFirst
@@ -405,7 +405,7 @@ describe("report schedule actions", () => {
     });
 
     it("planification modifiée entre la lecture et l'écriture, deux fois : rien n'est écrit, message clair", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
       paused("MENSUEL", at8(2026, 12));
       prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 0 } as never);
@@ -420,7 +420,7 @@ describe("report schedule actions", () => {
     });
 
     it("planification déjà active et due : échéance conservée (pas de période sautée)", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       vi.setSystemTime(new Date(Date.UTC(2026, 11, 17, 10, 0)));
       prismaMock.reportSchedule.findFirst.mockResolvedValue({
         frequency: "MENSUEL",
@@ -439,7 +439,7 @@ describe("report schedule actions", () => {
     });
 
     it("relecture R19 — second clic arrivé après la fin du premier : une seule entrée de journal", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       vi.setSystemTime(new Date(Date.UTC(2026, 11, 1, 9, 0)));
       prismaMock.reportSchedule.findFirst
         .mockResolvedValueOnce({ frequency: "MENSUEL", isActive: false, nextRunAt: at8(2026, 12) } as never)
@@ -455,7 +455,7 @@ describe("report schedule actions", () => {
     });
 
     it("relecture R19 — planification déjà active, réactivation avec un autre champ : modification écrite et journalisée", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
       prismaMock.reportSchedule.findFirst.mockResolvedValue({
         frequency: "MENSUEL",
         isActive: true,
@@ -475,7 +475,7 @@ describe("report schedule actions", () => {
 
   describe("toggleReportSchedule", () => {
     it("désactive une planification via updateReportSchedule", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.ADMIN_SOCIETE);
 
       const result = await toggleReportSchedule("society-1", "cm8m6m6m6000008l2a1bcdefg", false);
 

@@ -69,7 +69,7 @@ describe("sendContactEmail", () => {
 
     const result = await sendContactEmail({ success: false }, form());
 
-    expect(mockLimit).toHaveBeenCalledWith("contact:203.0.113.7");
+    expect(mockLimit).toHaveBeenCalledWith("contact:10.0.0.1");
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Trop de messages/);
     expect(mockSend).not.toHaveBeenCalled();

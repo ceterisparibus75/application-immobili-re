@@ -15,7 +15,6 @@ import {
   buildConnectOAuthUrl,
   createInvoiceCheckoutSession,
   reuseInvoiceCheckout,
-  deauthorizeConnectAccount,
   isStripeConnectConfigured,
   retrieveConnectAccount,
   STRIPE_MIN_CHARGE_CENTS,
@@ -25,7 +24,8 @@ import { computeTenantBalances } from "@/lib/tenant-balances";
 import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
 import { verifyUserPassword } from "@/lib/bank-change";
-import { alertStripeConnectChange, recentAdminRefusal } from "@/lib/security-alerts";
+import { planStripe, clearStripe } from "@/lib/stripe-delay";
+import { recentAdminRefusal } from "@/lib/security-alerts";
 import {
   STRIPE_CONNECT_NONCE_COOKIE,
   stripeConnectNonceCookieOptions,
@@ -48,6 +48,8 @@ export interface StripeConnectOverview {
   payoutsEnabled: boolean;
   detailsSubmitted: boolean;
   serviceConfigured: boolean;
+  pendingAt?: string;
+  pendingRequest?: string;
 }
 
 // ─── Lecture du statut ─────────────────────────────────────────────────────
@@ -59,10 +61,11 @@ export async function getStripeConnectOverview(
     await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
     const society = await prisma.society.findUnique({
       where: { id: societyId },
-      select: { stripeConnectId: true, stripeConnectStatus: true, stripeConnectAt: true },
+      select: { stripeConnectId: true, stripeConnectStatus: true, stripeConnectAt: true, stripePendingAt: true, stripePendingRequest: true },
     });
     if (!society) return { success: false, error: "Société introuvable" };
 
+    const pending = { pendingAt: society.stripePendingAt?.toISOString(), pendingRequest: society.stripePendingRequest ?? undefined };
     const serviceConfigured = isStripeConnectConfigured();
     if (!society.stripeConnectId) {
       return {
@@ -74,7 +77,7 @@ export async function getStripeConnectOverview(
           chargesEnabled: false,
           payoutsEnabled: false,
           detailsSubmitted: false,
-          serviceConfigured,
+          serviceConfigured, ...pending,
         },
       };
     }
@@ -104,7 +107,7 @@ export async function getStripeConnectOverview(
         chargesEnabled,
         payoutsEnabled,
         detailsSubmitted,
-        serviceConfigured,
+        serviceConfigured, ...pending,
       },
     };
   } catch (error) {
@@ -182,40 +185,8 @@ export async function disconnectStripeConnect(societyId: string, password?: stri
       return { success: true }; // Idempotent
     }
 
-    try {
-      await deauthorizeConnectAccount(society.stripeConnectId);
-    } catch (err) {
-      // Non bloquant : le compte peut avoir déjà révoqué côté Stripe.
-      console.warn("[disconnectStripeConnect] deauthorize", err);
-    }
-
-    // Les sessions mémorisées appartiennent à l'ancien compte : elles sont oubliées,
-    // un prochain lien sera créé sur le compte reconnecté (revue A299).
-    await prisma.$transaction([
-      prisma.society.update({
-        where: { id: societyId },
-        data: {
-          stripeConnectId: null,
-          stripeConnectStatus: null,
-          stripeConnectAt: null,
-        },
-      }),
-      prisma.invoice.updateMany({
-        where: { societyId, stripeCheckoutSessionId: { not: null } },
-        data: { stripeCheckoutSessionId: null, stripePaymentUrl: null },
-      }),
-    ]);
-
-    await createAuditLog({
-      societyId,
-      userId: context.userId,
-      action: "UPDATE",
-      entity: "Society",
-      entityId: societyId,
-      details: { action: "stripe_connect_disconnected" },
-    });
-    await alertStripeConnectChange({ societyId, event: "disconnected", actorUserId: context.userId });
-
+    const refusal = await planStripe(societyId, context.userId, null);
+    if (refusal) return { success: false, error: refusal };
     revalidatePath("/parametres/facturation");
     return { success: true };
   } catch (error) {
@@ -335,13 +306,16 @@ export async function createInvoicePaymentLink(
       cancelUrl: `${appUrl}/portal/paiement-annule?invoice=${invoice.id}`,
     });
 
-    await prisma.invoice.update({
-      where: { id: invoice.id },
-      data: {
-        stripeCheckoutSessionId: sessionId,
-        stripePaymentUrl: url,
-      },
+    const saved = await prisma.$transaction(async tx => {
+      const current = await tx.$queryRaw<{id:string}[]>`SELECT id FROM "Society" WHERE id=${societyId} AND "stripeConnectId"=${society.stripeConnectId} FOR UPDATE`;
+      if (!current.length) return false;
+      await tx.invoice.update({
+        where: { id: invoice.id, societyId },
+        data: { stripeCheckoutSessionId: sessionId, stripePaymentUrl: url },
+      });
+      return true;
     });
+    if (!saved) return {success:false,error:"Le compte Stripe a changé. Rechargez la facture."};
 
     await createAuditLog({
       societyId,
@@ -364,4 +338,13 @@ export async function createInvoicePaymentLink(
       error: stripeErrorMessage(error, "Erreur lors de la création du lien de paiement."),
     };
   }
+}
+
+export async function cancelStripeRequest(societyId: string, request: string) {
+  const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  if (!request) return false;
+  const result = await prisma.society.updateMany({ where: { id: societyId, stripePendingRequest: request }, data: clearStripe });
+  if (result.count) await createAuditLog({ societyId, userId, entity: "Society", entityId: societyId, action: "UPDATE", details: { event: "STRIPE_CANCELLED" } });
+  revalidatePath("/parametres/facturation");
+  return !!result.count;
 }

@@ -16,6 +16,11 @@ export default function SecuritePage() {
       title="Sécurité et confidentialité"
       description="Protection des données, RGPD, authentification à deux facteurs et portail locataire sécurisé."
     >
+      <HelpSection id="controle-acces" title="Contrôler les accès sensibles">
+        <p>Changer ou réinitialiser votre mot de passe déconnecte vos sessions à leur prochaine vérification. Reconnectez-vous sur chaque appareil.</p>
+        <p>Pour nommer un administrateur, confirmez votre mot de passe. Un nouvel administrateur doit attendre 48 heures avant de pouvoir en nommer un autre. Le tableau de bord propriétaire exige un rattachement à la société.</p>
+        <p>Seul un administrateur peut gérer les destinataires des rapports et attester la vérification d’identité avant de traiter ou exporter une demande RGPD. Vérifiez la personne par un canal déjà connu.</p>
+      </HelpSection>
       <HelpSection id="chiffrement" title="Chiffrement des données sensibles">
         <p>
           {APP_NAME} applique un chiffrement fort sur toutes les données sensibles :

@@ -1,4 +1,5 @@
 "use server";
+import { adminGrantError } from "@/lib/admin-grant";
 
 import { hashResetToken, RESET_LINK_SCOPE } from "@/lib/reset-token";
 import {
@@ -90,7 +91,7 @@ async function deliverInvitation(
  */
 export async function createUser(
   input: CreateUserInput,
-  options?: { acceptEndOfPeriodWarning?: boolean }
+  options?: { acceptEndOfPeriodWarning?: boolean; currentPassword?: string }
 ): Promise<ActionResult<{ id: string; alreadyActive?: boolean }>> {
   try {
     const parsed = createUserSchema.safeParse(input);
@@ -107,6 +108,8 @@ export async function createUser(
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
     if (role === "SUPER_ADMIN") await requireSuperAdmin(context.userId);
 
+    const refusal = await adminGrantError(context.userId, societyId, role, options?.currentPassword);
+    if (refusal) return { success: false, error: refusal };
     const email = data.email.toLowerCase();
     const label = displayName(data.name, data.firstName, email);
     const existing = await prisma.user.findUnique({
@@ -332,7 +335,7 @@ async function utilisateursVisiblesPourAdmin(adminUserId: string): Promise<Set<s
 
 export async function assignUserToSociety(
   input: AssignUserToSocietyInput,
-  options?: { acceptEndOfPeriodWarning?: boolean }
+  options?: { acceptEndOfPeriodWarning?: boolean; currentPassword?: string }
 ): Promise<ActionResult> {
   try {
     const parsed = assignUserToSocietySchema.safeParse(input);
@@ -348,6 +351,8 @@ export async function assignUserToSociety(
     // Seuls ADMIN_SOCIETE+ peuvent assigner des utilisateurs
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
 
+    const refusal = await adminGrantError(context.userId, societyId, role, options?.currentPassword);
+    if (refusal) return { success: false, error: refusal };
     // Vérifier abonnement actif (le plafond d'utilisateurs est contrôlé plus bas, pour un ajout seulement)
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -583,8 +588,8 @@ export async function changePassword(
 
     const newHash = await hash(parsed.data.newPassword, 12);
     await prisma.user.update({
-      where: { id: context.userId },
-      data: { passwordHash: newHash },
+      where: { id: context.userId, passwordHash: user.passwordHash },
+      data: { passwordHash: newHash, resetToken:null, resetTokenExpiresAt:null },
     });
 
     return { success: true };

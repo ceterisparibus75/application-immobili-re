@@ -34,6 +34,8 @@ export async function GET(
     );
   }
 
+  if (!gdprRequest.identityVerifiedBy || !gdprRequest.identityVerifiedAt || gdprRequest.status === "refused")
+    return NextResponse.json({ error: "Vérifiez l’identité du demandeur avant l’export." }, { status: 409 });
   try {
     const exportData = await exportTenantData(
       context.societyId,

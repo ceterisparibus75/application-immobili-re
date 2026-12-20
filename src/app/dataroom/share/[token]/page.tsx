@@ -13,3 +13,5 @@ export default async function DataroomSharePage({ params }: { params: Promise<{ 
 
   return <DataroomShareClient token={token} meta={meta} />;
 }
+
+export const dynamic = "force-dynamic";

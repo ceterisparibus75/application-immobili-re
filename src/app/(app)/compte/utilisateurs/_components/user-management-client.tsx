@@ -39,6 +39,7 @@ import {
 } from "@/lib/permissions-shared";
 import type { UserRole } from "@/generated/prisma/client";
 import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
+import { adminPassword } from "@/components/security/admin-grant";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const ROLE_OPTIONS = [
@@ -367,12 +368,14 @@ function AccessRow({
   function handleRoleChange(newRole: string) {
     setRole(newRole);
     startTransition(async () => {
+      const grantPassword0 = await adminPassword(newRole, confirmEndOfPeriod);
+      if (grantPassword0 === null) return;
       const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => assignUserToSociety({
         userId,
         societyId: access.societyId,
         role: newRole as "ADMIN_SOCIETE" | "GESTIONNAIRE" | "COMPTABLE" | "LECTURE",
       },
-        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+        { acceptEndOfPeriodWarning, currentPassword: grantPassword0 }), confirmEndOfPeriod);
       if (result.success) {
         toast.success("Rôle mis à jour");
         setEditing(false);
@@ -496,7 +499,9 @@ function CreateUserDialog({
     const selectedRole = role as "ADMIN_SOCIETE" | "GESTIONNAIRE" | "COMPTABLE" | "LECTURE";
     startTransition(async () => {
       // Création, rattachement à la société et invitation en une seule action
-      const createResult = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createUser({ name, firstName, email, societyId: selectedSociety, role: selectedRole }, { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+      const grantPassword1 = await adminPassword(selectedRole, confirmEndOfPeriod);
+      if (grantPassword1 === null) return;
+      const createResult = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createUser({ name, firstName, email, societyId: selectedSociety, role: selectedRole }, { acceptEndOfPeriodWarning, currentPassword: grantPassword1 }), confirmEndOfPeriod);
       if (!createResult.success || !createResult.data) {
         // Courriel refusé : le compte est rattaché, l'invitation reste à renvoyer (motif affiché).
         toast.error(createResult.error ?? "Erreur lors de la création", { duration: 15000 });
@@ -517,7 +522,7 @@ function CreateUserDialog({
         societyId: selectedSociety,
         role: selectedRole,
       },
-        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+        { acceptEndOfPeriodWarning, currentPassword: grantPassword1 }), confirmEndOfPeriod);
       if (assignResult.success) {
         toast.success("Utilisateur existant ajouté à la société");
         onClose();
@@ -669,12 +674,14 @@ function AssignAccessDialog({
     }
 
     startTransition(async () => {
+      const grantPassword3 = await adminPassword(role, confirmEndOfPeriod);
+      if (grantPassword3 === null) return;
       const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => assignUserToSociety({
         userId: user.id,
         societyId: selectedSociety,
         role: role as "ADMIN_SOCIETE" | "GESTIONNAIRE" | "COMPTABLE" | "LECTURE",
       },
-        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+        { acceptEndOfPeriodWarning, currentPassword: grantPassword3 }), confirmEndOfPeriod);
       if (result.success) {
         toast.success("Accès ajouté");
         onClose();

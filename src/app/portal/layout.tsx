@@ -159,3 +159,5 @@ export default async function PortalLayout({
     </html>
   );
 }
+
+export const dynamic = "force-dynamic";

@@ -1,5 +1,6 @@
 "use server";
 
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -489,7 +490,9 @@ export async function uploadAndAnalyzeReport(
     };
 
     // Determine MIME type from the storage path
-    const mimeType = storagePath.toLowerCase().endsWith(".pdf") ? "application/pdf" : "image/jpeg";
+    const mimeType = storagePath.toLowerCase().endsWith(".pdf") ? "application/pdf" :
+      storagePath.toLowerCase().endsWith(".png") ? "image/png" : "image/jpeg";
+    if (!verifyDocumentMagicBytes(fileBuffer,mimeType)) return { success:false,error:"Format de compte rendu invalide" };
 
     // Call AI analysis
     const aiQuotaError = await consumeAiQuota(societyId);

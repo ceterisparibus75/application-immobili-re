@@ -6,7 +6,7 @@ export const createDiagnosticSchema = z.object({
   performedAt: z.string().min(1, "La date de réalisation est requise"),
   expiresAt: z.string().optional().nullable(),
   result: z.string().optional(),
-  fileUrl: z.string().url("URL invalide").optional().nullable(),
+  fileUrl: z.string().url("URL invalide").refine(value => /^https:\/\//i.test(value), "Lien HTTPS requis").optional().nullable(),
   fileStoragePath: z.string().optional().nullable(),
   aiAnalysis: z.string().optional().nullable(),
 });

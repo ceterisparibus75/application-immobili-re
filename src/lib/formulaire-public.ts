@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { Resend } from "resend";
 import { headers } from "next/headers";
 import { env } from "@/lib/env";
@@ -9,10 +10,10 @@ import { getPortalRatelimit } from "@/lib/rate-limit";
  * À appeler depuis une action serveur.
  */
 
-/** Adresse IP du visiteur (première adresse de x-forwarded-for, sinon x-real-ip). */
+/** Adresse IP du visiteur (adresse validée du proxy). */
 export async function ipVisiteur(): Promise<string> {
   const h = await headers();
-  return h.get("x-forwarded-for")?.split(",")[0]?.trim() || h.get("x-real-ip")?.trim() || "inconnue";
+  return trustedIp(h) || "inconnue";
 }
 
 /**

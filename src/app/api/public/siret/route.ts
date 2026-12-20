@@ -1,10 +1,10 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { NextResponse } from "next/server";
 import { getApiRatelimit } from "@/lib/rate-limit";
 
 function getClientIp(request: Request): string {
   return (
-    request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    request.headers.get("x-real-ip")?.trim() ||
+    trustedIp(request.headers) ||
     "inconnue"
   );
 }

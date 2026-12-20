@@ -1,3 +1,4 @@
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import Anthropic from "@anthropic-ai/sdk";
@@ -88,6 +89,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Envoi direct du PDF à Claude (API document native — pas de pdf-parse)
+    if (!verifyDocumentMagicBytes(pdfBuffer, "application/pdf")) return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
     const pdfBase64 = pdfBuffer.toString("base64");
     const anthropic = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
 

@@ -16,16 +16,16 @@ import { reportError } from "@/lib/non-blocking-log";
 export const NEW_ADMIN_COOLDOWN_MS = 48 * 60 * 60 * 1000;
 
 export const NEW_ADMIN_REFUSAL =
-  "Vous êtes administrateur de cette société depuis moins de 48 heures : les coordonnées bancaires et le compte Stripe ne peuvent pas encore être modifiés par vous. Un autre administrateur ou le propriétaire peut le faire.";
+  "Vous êtes administrateur de cette société depuis moins de 48 heures : vous ne pouvez pas encore nommer un administrateur ni modifier les coordonnées bancaires ou le compte Stripe. Un autre administrateur ou le propriétaire peut le faire.";
 
-export async function securityAlertRecipients(societyId: string, exceptUserId?: string): Promise<string[]> {
+export async function securityAlertRecipients(societyId: string, exceptUserId?: string, actorId?: string): Promise<string[]> {
   const [members, society] = await Promise.all([
     prisma.userSociety.findMany({
       where: {
         societyId,
         role: { in: ["ADMIN_SOCIETE", "SUPER_ADMIN"] },
         user: { isActive: true },
-        ...(exceptUserId ? { userId: { not: exceptUserId } } : {}),
+        ...(exceptUserId ? { userId: actorId ? { notIn: [exceptUserId, actorId] } : { not: exceptUserId } } : {}),
       },
       select: { user: { select: { email: true } } },
     }),
@@ -33,7 +33,7 @@ export async function securityAlertRecipients(societyId: string, exceptUserId?: 
   ]);
   const emails = members.map((m) => m.user.email);
   const owner = society?.owner;
-  if (owner?.isActive && owner.email && owner.id !== exceptUserId) emails.push(owner.email);
+  if (owner?.isActive && owner.email && owner.id !== exceptUserId && owner.id !== actorId) emails.push(owner.email);
   return [...new Set(emails.map((e) => e.toLowerCase()))];
 }
 
@@ -81,7 +81,7 @@ export async function alertAdminGranted(params: {
   try {
     if (params.role !== "ADMIN_SOCIETE" && params.role !== "SUPER_ADMIN") return 0;
     const [recipients, target, actor, name] = await Promise.all([
-      securityAlertRecipients(params.societyId, params.targetUserId),
+      securityAlertRecipients(params.societyId, params.targetUserId, params.actorUserId),
       userLabel(params.targetUserId),
       userLabel(params.actorUserId),
       societyName(params.societyId),

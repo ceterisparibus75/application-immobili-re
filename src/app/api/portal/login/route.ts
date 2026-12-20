@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { hash, compare } from "bcryptjs";
@@ -66,8 +67,7 @@ export async function POST(req: NextRequest) {
 
     // Rate limiting (par IP)
     const ip =
-      req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-      req.headers.get("x-real-ip") ??
+      trustedIp(req.headers) ??
       "127.0.0.1";
     const limiter = getPortalRatelimit();
     const { success: rateLimitOk } = await limiter.limit(ip);

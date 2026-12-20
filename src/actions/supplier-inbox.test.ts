@@ -21,7 +21,7 @@ vi.mock("bcryptjs", () => ({
 
 import {
   getSupplierInboxConfig,
-  regenerateInboxSecret,
+  reviewInbound,
   upsertSupplierInboxConfig,
 } from "./supplier-inbox";
 
@@ -73,9 +73,8 @@ describe("supplier-inbox actions", () => {
     expect(prismaMock.supplierInboxConfig.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         societyId: SOCIETY_ID,
-        inboxSlug: expect.stringMatching(/^[a-z0-9]{8}-uuid$/),
-        inboxEmail: expect.stringMatching(/^factures-[a-z0-9]{8}-uuid@inbox\.mygestia\.immo$/),
-        webhookSecretHash: "hashed-secret",
+        inboxSlug: "uuidseed1234",
+        inboxEmail: "factures-uuidseed1234@inbox.mygestia.immo",
         notifyEmails: ["finance@example.com"],
         isActive: true,
       }),
@@ -91,20 +90,15 @@ describe("supplier-inbox actions", () => {
     expect(result).toBeNull();
   });
 
-  it("régénère le secret webhook si la config existe", async () => {
+  it("refuse la validation sans session", async () => {
+    mockUnauthenticated();
+    await expect(reviewInbound(SOCIETY_ID,"a","trust")).rejects.toThrow();
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
+  it("refuse une décision inconnue", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
-    prismaMock.supplierInboxConfig.findUnique.mockResolvedValue({ id: "inbox-1" } as never);
-
-    const result = await regenerateInboxSecret(SOCIETY_ID);
-
-    expect(result).toEqual({
-      success: true,
-      data: { rawSecret: "uuid-seed-1234" },
-    });
-    expect(prismaMock.supplierInboxConfig.update).toHaveBeenCalledWith({
-      where: { societyId: SOCIETY_ID },
-      data: { webhookSecretHash: "hashed-secret" },
-    });
+    await expect(reviewInbound(SOCIETY_ID,"a","other")).rejects.toThrow("Choix invalide");
   });
 
   it("met à jour la config inbox si elle existe déjà", async () => {
@@ -134,16 +128,6 @@ describe("supplier-inbox actions", () => {
     expect(prismaMock.supplierInboxConfig.create).not.toHaveBeenCalled();
   });
 
-  it("retourne une erreur si la config est introuvable lors de regenerateInboxSecret", async () => {
-    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
-    prismaMock.supplierInboxConfig.findUnique.mockResolvedValue(null);
-
-    const result = await regenerateInboxSecret(SOCIETY_ID);
-
-    expect(result).toEqual({ success: false, error: "Configuration inbox introuvable" });
-    expect(prismaMock.supplierInboxConfig.update).not.toHaveBeenCalled();
-  });
-
   it("retourne non authentifié pour upsertSupplierInboxConfig (ligne 73)", async () => {
     mockUnauthenticated();
     const result = await upsertSupplierInboxConfig(SOCIETY_ID, { notifyEmails: [], isActive: true });
@@ -169,26 +153,6 @@ describe("supplier-inbox actions", () => {
     prismaMock.supplierInboxConfig.findUnique.mockRejectedValue(new Error("DB error"));
     const result = await getSupplierInboxConfig(SOCIETY_ID);
     expect(result).toBeNull();
-  });
-
-  it("retourne non authentifié pour regenerateInboxSecret (ligne 139)", async () => {
-    mockUnauthenticated();
-    const result = await regenerateInboxSecret(SOCIETY_ID);
-    expect(result.success).toBe(false);
-  });
-
-  it("retourne ForbiddenError pour regenerateInboxSecret (ligne 140)", async () => {
-    mockAuthSession(UserRole.LECTURE, SOCIETY_ID);
-    const result = await regenerateInboxSecret(SOCIETY_ID);
-    expect(result.success).toBe(false);
-    expect(result.error).toBeTruthy();
-  });
-
-  it("retourne une erreur générique si la BDD échoue dans regenerateInboxSecret (lignes 141-142)", async () => {
-    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
-    prismaMock.supplierInboxConfig.findUnique.mockRejectedValue(new Error("DB error"));
-    const result = await regenerateInboxSecret(SOCIETY_ID);
-    expect(result).toEqual({ success: false, error: "Erreur lors de la régénération du secret" });
   });
 
   it("retourne la config inbox si authentifié", async () => {

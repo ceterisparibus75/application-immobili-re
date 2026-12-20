@@ -1,3 +1,4 @@
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { keepAllowedAmendmentFields } from "@/lib/lease-amendment-fields";
 import Anthropic from "@anthropic-ai/sdk";
@@ -108,6 +109,7 @@ export async function POST(req: NextRequest) {
     }
 
     const fileBuffer = Buffer.from(await fileData.arrayBuffer());
+    if (!verifyDocumentMagicBytes(fileBuffer, "application/pdf")) return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
     const pdfBase64 = fileBuffer.toString("base64");
 
     const tenantName =

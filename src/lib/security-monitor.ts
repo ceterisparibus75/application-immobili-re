@@ -4,6 +4,7 @@ export type Signal = {
 };
 
 export const reasons = {
+  report: "Configuration de rapport modifiée",
   admin: "Attribution administrative ou invitation",
   bank: "Demande de changement bancaire",
   integration: "Clé API ou webhook ajouté ou modifié",
@@ -38,6 +39,7 @@ export function detectSignals(rows: Signal[], since: Date) {
     const integration = row.action !== "DELETE" && ["ApiKey", "Webhook"].includes(row.entity);
     if (integration) flag("integration");
     if (row.entity === "TenantMandataire" && row.action !== "DELETE") flag("delegate");
+    if (row.entity === "ReportSchedule" && ["CREATE", "UPDATE", "DELETE"].includes(row.action)) flag("report");
     if (row.bank) flag("bank");
     if (row.event === "ACCOUNT_LOCKED") flag("locked");
     if (!row.actor) continue;

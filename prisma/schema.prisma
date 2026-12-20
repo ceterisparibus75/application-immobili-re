@@ -653,6 +653,10 @@ model Society {
   // Stripe Connect Standard — paiement en ligne locataire
   // Les fonds arrivent directement chez le bailleur ; MyGestia n'est que
   // facilitateur (pas dépositaire, pas de PSAN requis). Connecté via OAuth.
+  stripePendingId String?
+  stripePendingAt DateTime?
+  stripePendingActor String?
+  stripePendingRequest String?
   stripeConnectId     String? @unique // acct_xxx
   stripeConnectStatus String? // "not_connected" | "pending" | "active" | "disabled"
   stripeConnectAt     DateTime? // Date de la connexion OAuth
@@ -879,6 +883,7 @@ model User {
   nationality   String?
   company       String? // Société / employeur de l'utilisateur
   passwordHash  String // bcrypt
+  sessionVersion Int @default(0)
   image         String?
   isActive      Boolean   @default(true)
   lastLoginAt   DateTime?
@@ -3252,6 +3257,8 @@ model DataProcessingRecord {
 
 /// Demande d'exercice de droits RGPD
 model GdprRequest {
+  identityVerifiedAt DateTime?
+  identityVerifiedBy String?
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -4901,7 +4908,8 @@ model SupplierInboxConfig {
   inboxEmail        String   @unique // ex: factures-sci123@inbox.mygestia.immo
   inboxSlug         String   @unique // ex: "sci123" — utilisé pour router l'email entrant
   isActive          Boolean  @default(true)
-  webhookSecretHash String // Hash bcrypt du secret de signature webhook
+  webhookSecretHash String @default("") // Ancienne colonne inactive, signature Svix centralisée
+  trustedSenders String[] @default([])
   notifyEmails      String[] // Emails notifiés à chaque nouvelle facture reçue
 
   society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
@@ -4929,6 +4937,7 @@ model SupplierInboundAttachment {
 
   provider        String    @default("resend")
   emailId         String // Identifiant Resend du courriel reçu
+  senderReviewRequired Boolean @default(false)
   attachmentKey   String // Identifiant Resend de la pièce (sinon Content-ID, sinon rang)
   position        Int // Rang dans le courriel, à partir de 1
   fileName        String
@@ -5294,4 +5303,13 @@ model BankJobStatus {
   id String @id
   checkedAt DateTime
   healthy Boolean
+}
+
+model StripeFollowUp {
+  id String @id
+  societyId String @unique
+  actor String
+  disconnectId String?
+  connected Boolean
+  retryAt DateTime @default(now())
 }

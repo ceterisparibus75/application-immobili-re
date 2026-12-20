@@ -1,3 +1,4 @@
+import { isDangerousFileContent, verifyDocumentMagicBytes, isAllowedDocumentMimeType } from "@/lib/document-upload-security";
 import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
 import { createHash } from "node:crypto";
@@ -111,6 +112,10 @@ export async function GET(req: NextRequest) {
     ab = await blob.arrayBuffer();
   }
 
+  const bytes = new Uint8Array(ab);
+  if (isDangerousFileContent(bytes) || (isAllowedDocumentMimeType(served.contentType) && !verifyDocumentMagicBytes(bytes, served.contentType))) {
+    return new NextResponse(null, { status: 415 });
+  }
   const headers: Record<string, string> = {
     "Content-Type": served.contentType,
     "Cache-Control": "private, no-store",

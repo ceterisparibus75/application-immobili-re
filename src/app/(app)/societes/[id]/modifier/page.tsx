@@ -107,7 +107,7 @@ export default function ModifierSocietePage() {
       const res = await fetch("/api/storage/signed-upload", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ filename: file.name, contentType: file.type, societyId: id }),
+        body: JSON.stringify({ filename: file.name, fileSize: file.size, mimeType: file.type, contentType: file.type, societyId: id }),
       });
       if (!res.ok) {
         const errData = await res.json().catch(() => ({})) as { error?: string };

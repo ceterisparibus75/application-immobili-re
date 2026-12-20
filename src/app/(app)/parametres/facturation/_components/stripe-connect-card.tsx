@@ -17,6 +17,7 @@ import { CreditCard, CheckCircle2, AlertTriangle, Loader2, ExternalLink, Trash2 
 import {
   startStripeConnectOAuth,
   disconnectStripeConnect,
+  cancelStripeRequest,
   type StripeConnectOverview,
 } from "@/actions/tenant-payment";
 
@@ -26,7 +27,7 @@ interface Props {
 }
 
 export function StripeConnectCard({ societyId, initial }: Props) {
-  const [overview, setOverview] = useState(initial);
+  const overview = initial;
   const [isPending, startTransition] = useTransition();
   // Connexion et déconnexion confirmées par le mot de passe (revue de sécurité du 20/12/2026).
   const [prompt, setPrompt] = useState<"connect" | "disconnect" | null>(null);
@@ -57,16 +58,8 @@ export function StripeConnectCard({ societyId, initial }: Props) {
       const res = await disconnectStripeConnect(societyId, password);
       if (res.success) {
         setPrompt(null);
-        toast.success("Compte Stripe déconnecté");
-        setOverview({
-          ...overview,
-          status: "not_connected",
-          accountId: null,
-          connectedAt: null,
-          chargesEnabled: false,
-          payoutsEnabled: false,
-          detailsSubmitted: false,
-        });
+        toast.success("Déconnexion programmée après 48 heures minimum");
+        window.location.reload();
       } else {
         toast.error(res.error ?? "Erreur");
       }
@@ -110,6 +103,12 @@ export function StripeConnectCard({ societyId, initial }: Props) {
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
+        <p>Les connexions et déconnexions demandées ici prennent effet après 48 heures minimum.</p>
+        {overview.pendingAt && <div role="status">Modification en attente jusqu’au {new Date(overview.pendingAt).toLocaleString("fr-FR")} au plus tôt.
+          <Button variant="outline" onClick={() => startTransition(async () => {
+            if (!await cancelStripeRequest(societyId, overview.pendingRequest!)) toast.error("Demande déjà traitée");
+            window.location.reload();
+          })}>Annuler la demande</Button></div>}
         <p className="text-xs text-muted-foreground">{STRIPE_CONNECT_STATUS_DESCRIPTIONS[overview.status]}</p>
 
         {isConnected && (
@@ -141,7 +140,7 @@ export function StripeConnectCard({ societyId, initial }: Props) {
 
         <div className="flex flex-wrap gap-2">
           {!isConnected ? (
-            <Button onClick={handleConnect} disabled={isPending}>
+            <Button onClick={handleConnect} disabled={isPending || !!overview.pendingAt}>
               {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <ExternalLink className="h-4 w-4" />}
               Connecter mon compte Stripe
             </Button>
@@ -157,7 +156,7 @@ export function StripeConnectCard({ societyId, initial }: Props) {
                 variant="ghost"
                 size="sm"
                 onClick={handleDisconnect}
-                disabled={isPending}
+                disabled={isPending || !!overview.pendingAt}
                 className="ml-auto text-destructive hover:text-destructive"
               >
                 <Trash2 className="h-4 w-4" />

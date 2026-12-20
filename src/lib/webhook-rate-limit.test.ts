@@ -46,7 +46,7 @@ describe("enforceWebhookRateLimit", () => {
     mockLimit.mockResolvedValue({ success: true, reset: Date.now() + 10_000 });
     const req = makeRequest({ "x-forwarded-for": "1.2.3.4, 5.6.7.8" });
     await enforceWebhookRateLimit(req, "gocardless");
-    expect(mockLimit).toHaveBeenCalledWith("webhook:gocardless:1.2.3.4");
+    expect(mockLimit).toHaveBeenCalledWith("webhook:gocardless:5.6.7.8");
   });
 
   it("extrait l'IP depuis x-real-ip si x-forwarded-for est absent", async () => {

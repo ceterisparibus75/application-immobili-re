@@ -347,7 +347,7 @@ async function handleAccountUpdated(account: Stripe.Account, eventAccount: strin
   if (!society) return;
   const status = account.charges_enabled && account.payouts_enabled ? "active" : "pending";
   await prisma.society.update({
-    where: { id: society.id },
+    where: { id: society.id, stripeConnectId:account.id },
     data: { stripeConnectStatus: status },
   });
 }
@@ -361,8 +361,9 @@ async function handleAccountDeauthorized(stripeAccountId: string | null | undefi
   if (!society) return;
   await prisma.$transaction([
     prisma.society.update({
-      where: { id: society.id },
+      where: { id: society.id, stripeConnectId:stripeAccountId },
       data: {
+        stripePendingRequest:null, stripePendingId:null, stripePendingActor:null, stripePendingAt:null,
         stripeConnectId: null,
         stripeConnectStatus: null,
         stripeConnectAt: null,

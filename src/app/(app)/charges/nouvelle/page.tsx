@@ -108,7 +108,7 @@ export default function NouvelleChargePage() {
         const uploadUrlRes = await fetch("/api/storage/signed-upload", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filename: file.name }),
+          body: JSON.stringify({ filename: file.name, fileSize: file.size, mimeType: file.type }),
         });
         if (!uploadUrlRes.ok) {
           const { error: e } = await uploadUrlRes.json() as { error?: string };

@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { NextResponse } from "next/server";
 import { withPublicApi } from "@/lib/public-api/auth";
 import { apiError, isPlausibleId } from "@/lib/public-api/responses";
@@ -14,7 +15,7 @@ export async function DELETE(req: Request, { params }: { params: Promise<{ id: s
     const deleted = await deleteWebhookForSociety(context.societyId, id, {
       apiKeyId: context.apiKeyId,
       apiKeyPrefix: context.apiKeyPrefix,
-      ipAddress: req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() || undefined,
+      ipAddress: trustedIp(req.headers) || undefined,
     });
     if (!deleted) return apiError("NOT_FOUND", "Webhook introuvable.");
     return new NextResponse(null, { status: 204, headers: { "Cache-Control": "no-store" } });

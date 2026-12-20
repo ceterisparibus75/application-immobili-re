@@ -17,6 +17,8 @@ export default function DocumentsPage() {
       description="Stockez, organisez, partagez, prouvez vos envois et faites signer vos documents en toute sécurité."
     >
       <HelpSection id="stockage" title="Stockage sécurisé des documents">
+        <p>Les preuves d’envoi, les résumés et les étiquettes générées par IA nécessitent au moins le rôle Gestionnaire. Le fichier JSON de preuve exclut le contenu HTML et les destinataires en copie cachée.</p>
+        <p>Dans Factures fournisseurs, les pièces des expéditeurs inconnus attendent une décision administrative. Vérifiez l’origine par un autre canal avant d’autoriser une adresse. En cas de doute, refusez la pièce. Une autorisation permanente peut être retirée.</p>
         <p>Pour les téléchargements internes, le rôle Comptable suffit pour les factures et quittances. Les dossiers documentaires, baux, diagnostics et pièces du portail exigent le rôle Gestionnaire. Les pièces bancaires identifiées dans la GED restent réservées aux administrateurs. Les locataires utilisent leur portail dédié.</p>
         <p>
           {APP_NAME} offre un espace de stockage sécurisé pour tous vos documents immobiliers. Les fichiers sont hébergés sur Supabase Storage (infrastructure européenne) et accessibles via des URLs signées à durée limitée.

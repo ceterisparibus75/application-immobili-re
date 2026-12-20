@@ -1,3 +1,4 @@
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import Anthropic from "@anthropic-ai/sdk";
@@ -146,6 +147,7 @@ export async function POST(request: NextRequest) {
     }
 
     const buffer = Buffer.from(await file.arrayBuffer());
+    if (!verifyDocumentMagicBytes(buffer, file.type)) return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
     const b64 = buffer.toString("base64");
 
     const prompt = PROMPTS[type] + `

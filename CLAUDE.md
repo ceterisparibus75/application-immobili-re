@@ -1633,3 +1633,7 @@ Les événements DOCUMENT_VIEW et DOCUMENT_DOWNLOAD distinguent la réponse int�
 Le journal applicatif est purgé après un an par data-retention-cleanup. Réserver son export aux administrateurs de la société. Pour une alerte de verrouillage, filtrer les journaux serveur sur [SECURITY] ACCOUNT_LOCKED et rapprocher l’heure des événements du journal applicatif. Vérifier les droits et les connexions récentes. Ne transmettre aucun secret dans les tickets.
 
 L’aperçu de facture masque le PDF précédent pendant le chargement d’une autre facture ou société. La fermeture du panneau efface son état local.
+
+## Contrôles administratifs et supervision
+
+Préserver la révocation des sessions par le déclencheur PostgreSQL lors de toute modification de mot de passe. Vérifier la réauthentification des nominations, la quarantaine des expéditeurs inconnus, les alertes et la reprise Stripe. Laisser la double approbation désactivée. Le contrôle indépendant est installé séparément des migrations applicatives.

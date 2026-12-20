@@ -3,6 +3,7 @@
  * (revue de sécurité du 20/12/2026, src/lib/bank-change.ts). Toutes les heures.
  * Authentification : Bearer {CRON_SECRET}
  */
+import { applyStripe } from "@/lib/stripe-delay";
 import { processSupplierRequests } from "@/lib/supplier-bank-change";
 import { prisma } from "@/lib/prisma";
 import { NextRequest, NextResponse } from "next/server";
@@ -29,7 +30,7 @@ export async function GET(req: NextRequest) {
     const bank = await applyDueBankChanges(now);
     const supplier = await processSupplierRequests(now);
     const applied = bank.applied + supplier.applied;
-    const failed = bank.failed + supplier.failed;
+    const failed = bank.failed + supplier.failed + await applyStripe(now);
     const realerted = bank.realerted + supplier.realerted;
     const status = { checkedAt: new Date(), healthy: failed === 0 };
     await prisma.bankJobStatus.upsert({ where: { id: "hourly" }, update: status, create: { id: "hourly", ...status } });

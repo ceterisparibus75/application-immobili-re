@@ -80,7 +80,7 @@ describe("envoyerCandidaturePilote", () => {
   it("limite les envois par adresse IP (compteur propre au pilote)", async () => {
     mockLimit.mockResolvedValue({ success: false, reset: Date.now() + 60_000 });
     const result = await envoyerCandidaturePilote({ success: false }, form());
-    expect(mockLimit).toHaveBeenCalledWith("pilote:203.0.113.7");
+    expect(mockLimit).toHaveBeenCalledWith("pilote:10.0.0.1");
     expect(result.error).toMatch(/Trop de messages/);
     expect(mockSend).not.toHaveBeenCalled();
   });

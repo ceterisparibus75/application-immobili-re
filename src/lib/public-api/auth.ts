@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { checkApiAccessCached } from "./access-cache";
@@ -53,8 +54,7 @@ const LAST_USED_REFRESH_MS = 5 * 60_000;
 
 function clientIp(req: Request): string {
   return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ||
-    req.headers.get("x-real-ip") ||
+    trustedIp(req.headers) ||
     "inconnue"
   );
 }

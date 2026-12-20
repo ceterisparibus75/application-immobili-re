@@ -25,3 +25,6 @@ it("signale ajouts de mandataires, intégrations, verrouillages", () => {
   const results = detectSignals([e({entity:"TenantMandataire"}), e({entity:"Webhook"}), e({event:"ACCOUNT_LOCKED"})], since);
   expect([...results]).toEqual(["delegate", "integration", "locked"]);
 });
+it("signale un changement de rapport",()=>{
+ expect(detectSignals([e({entity:"ReportSchedule"})],since).has("report")).toBe(true);
+});

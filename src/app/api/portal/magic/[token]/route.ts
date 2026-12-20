@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { consumePortalMagicLink } from "@/lib/portal-magic-link";
 import { createPortalSession } from "@/lib/portal-auth";
@@ -29,8 +30,7 @@ export async function GET(
   }
 
   const ipAddress =
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    req.headers.get("x-real-ip") ??
+    trustedIp(req.headers) ??
     null;
   const userAgent = req.headers.get("user-agent");
 

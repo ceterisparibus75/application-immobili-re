@@ -164,7 +164,7 @@ describe("GET /api/dataroom/[token]", () => {
 
     expect(sendDataroomAccessEmail).toHaveBeenCalledWith(
       expect.objectContaining({
-        viewerIp: "&lt;b&gt;1.2.3.4&lt;/b&gt;",
+        viewerIp: "127.0.0.1",
         viewerEmail: "&lt;a href=&quot;https://phish.test&quot;&gt;cliquez&lt;/a&gt;",
       })
     );

@@ -92,11 +92,11 @@ export async function GET(req: NextRequest) {
       OR: [
         { fileName: contains },
         { description: contains },
-        { aiSummary: contains },
+        ...(canSearchContent ? [{ aiSummary: contains }] : []),
         { category: contains },
         ...(contentIds.length > 0 ? [{ id: { in: contentIds } }] : []),
         { userTags: { has: q } },
-        { versions: { some: { ...liveVersion, OR: [{ fileName: contains }, { aiSummary: contains }] } } },
+        { versions: { some: { ...liveVersion, OR: [{ fileName: contains }, ...(canSearchContent ? [{ aiSummary: contains }] : [])] } } },
       ],
     },
     select: {
@@ -130,7 +130,7 @@ export async function GET(req: NextRequest) {
   const allowBank = candidates.some(isBankDocument) && await requireSocietyAccess(context.userId, societyId, "ADMIN_SOCIETE")
     .then(() => true).catch(() => false);
   const matching = candidates.filter(doc => allowBank || !isBankDocument(doc))
-    .map((doc) => ({ doc, reading: latestDocumentAiReading(doc) }))
+    .map((doc) => ({ doc, reading: canSearchContent ? latestDocumentAiReading(doc) : null }))
     .filter(({ doc, reading }) =>
       has(doc.fileName) || doc.versions.some((v) => has(v.fileName)) || has(doc.description) || has(doc.category)
       || contentSet.has(doc.id) || doc.userTags.includes(q) || has(reading?.aiSummary));

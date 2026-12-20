@@ -37,7 +37,8 @@ const PARENT = {
 
 function makeRequest(name = "bail-v2.pdf", type = "application/pdf") {
   // Requête minimale : seul formData() est lu par la route.
-  const file = { name, size: 8, type, arrayBuffer: async () => new ArrayBuffer(8) };
+  const file = { name, size: 8, type, arrayBuffer: async () => new Uint8Array(type === "application/msword" ? [208,207,17,224] :
+    type === "image/png" ? [137,80,78,71] : [37,80,68,70]).buffer };
   const fields = new Map<string, unknown>([["file", file], ["parentDocumentId", PARENT.id]]);
   return { formData: async () => ({ get: (key: string) => fields.get(key) ?? null }) };
 }

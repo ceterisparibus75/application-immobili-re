@@ -1,5 +1,8 @@
 "use server";
 
+import { downloadSocietyStorageFile } from "@/lib/society-storage";
+import { isSocietyStoragePath } from "@/lib/society-storage-path";
+import { verifyDocumentMagicBytes, MAX_LOGO_UPLOAD_SIZE_BYTES } from "@/lib/document-upload-security";
 import {
   getOptionalAuthenticatedActionContext,
   requireAuthenticatedActionContext,
@@ -78,6 +81,7 @@ export async function createSociety(
 
     const data = parsed.data;
 
+    if (data.logoUrl) return { success:false,error:"Ajoutez le logo après la création de la société." };
     // Rattachement à un Proprietaire : uniquement un Proprietaire de l'appelant
     // (droits de propriétaire, regroupement d'abonnement et exemption de
     // facturation en dépendent).
@@ -256,6 +260,19 @@ export async function updateSociety(
 
     const context = await requireSocietyActionContext(id, "ADMIN_SOCIETE");
 
+    if (data.logoUrl) {
+      const existing = await prisma.society.findUnique({where:{id},select:{logoUrl:true}});
+      if (existing?.logoUrl === data.logoUrl) delete data.logoUrl;
+      else {
+        const path = data.logoUrl;
+        if (!isSocietyStoragePath(path,"logos",id)) return {success:false,error:"Logo hors société"};
+        const mime = /\.png$/i.test(path) ? "image/png" : /\.webp$/i.test(path) ? "image/webp" :
+          /\.jpe?g$/i.test(path) ? "image/jpeg" : null;
+        const logo = await downloadSocietyStorageFile(path,id);
+        if (!logo || logo.buffer.length > MAX_LOGO_UPLOAD_SIZE_BYTES || !verifyDocumentMagicBytes(logo.buffer,mime))
+          return {success:false,error:"Contenu du logo invalide"};
+      }
+    }
     // Changement de Proprietaire : réservé au propriétaire actuel de la société
     // (ou SUPER_ADMIN), et seulement vers un Proprietaire de l'appelant. Sinon
     // un ADMIN_SOCIETE pourrait se rendre propriétaire définitif de la société.

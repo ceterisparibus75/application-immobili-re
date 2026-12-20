@@ -93,6 +93,9 @@ export async function POST(req: NextRequest) {
       await requireSocietyAccess(context.userId, societyId, "ADMIN_SOCIETE");
       storagePath = `logos/${societyId}/${timestamp}_${safeName}`;
     } else {
+      const check = validateDocumentUploadMetadata({ fileName: filename, fileSize, mimeType: mimeType ?? contentType });
+      if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 });
+      normalizedContentType = check.mimeType;
       storagePath = `temp/${context.userId}/${timestamp}_${safeName}`;
     }
 

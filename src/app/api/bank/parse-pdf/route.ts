@@ -1,3 +1,4 @@
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { env } from "@/lib/env";
@@ -43,6 +44,7 @@ export async function POST(req: NextRequest) {
 
     const arrayBuffer = await file.arrayBuffer();
     const buffer = Buffer.from(arrayBuffer);
+    if (!verifyDocumentMagicBytes(buffer, "application/pdf")) return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
 
     const aiQuota = await aiQuotaResponse(context.societyId);
     if (aiQuota) return aiQuota;

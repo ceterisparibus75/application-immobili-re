@@ -30,10 +30,10 @@ export async function GET(req: Request) {
       SELECT "createdAt" AS at, "societyId" AS org, "userId" AS actor, action::text, entity,
         details->>'event' AS event, details->>'role' AS role,
         COALESCE(details->>'targetUserId', "entityId") AS target,
-        COALESCE(details->>'bankDetails' = 'CHANGE_PENDING_48H' OR details->>'event' = 'BANK_DETAILS_CHANGE_REQUESTED'
+        COALESCE(details->>'event' IN ('STRIPE_PENDING','STRIPE_CANCELLED','STRIPE_APPLIED') OR details->>'bankDetails' = 'CHANGE_PENDING_48H' OR details->>'event' = 'BANK_DETAILS_CHANGE_REQUESTED'
           OR (entity = 'SupplierInvoice' AND (details->'updatedFields') ? 'pendingBankRequestId'), false) AS bank
       FROM "AuditLog" WHERE "createdAt" > ${from} AND "createdAt" <= ${end}
-        AND (action IN ('LOGIN','EXPORT') OR entity IN ('User','UserSociety','TenantMandataire','ApiKey','Webhook','Society','Proprietaire','SupplierInvoice'))
+        AND (action IN ('LOGIN','EXPORT') OR entity IN ('User','UserSociety','TenantMandataire','ApiKey','Webhook','Society','Proprietaire','SupplierInvoice','ReportSchedule'))
       ORDER BY "createdAt" DESC, id DESC LIMIT 10001`;
     const alerts = detectSignals(rows.reverse(), since);
     if (+now - +since > 15 * minute) alerts.add("gap");

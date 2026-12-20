@@ -13,6 +13,7 @@ export type AuthorizeResult =
       name: string;
       image: string | null;
       requires2FA?: true;
+      sessionVersion?: number;
     };
 
 /**
@@ -120,6 +121,7 @@ export async function authorizeCredentials(
   if (user.twoFactorEnabled) {
     return {
       id: user.id,
+      sessionVersion: user.sessionVersion,
       email: user.email,
       name: user.name ?? user.firstName ?? user.email,
       image: user.image,
@@ -129,6 +131,7 @@ export async function authorizeCredentials(
 
   return {
     id: user.id,
+    sessionVersion: user.sessionVersion,
     email: user.email,
     name: user.name ?? user.firstName ?? user.email,
     image: user.image,

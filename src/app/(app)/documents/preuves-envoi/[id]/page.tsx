@@ -70,7 +70,7 @@ function DeliveryEventCard({ event }: { event: DeliveryEventView }) {
 
 export default async function EmailDeliveryProofDetailPage({ params }: { params: Promise<{ id: string }> }) {
   const headersList = await headers();
-  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"), "GESTIONNAIRE");
   if (!societyId) redirect("/societes");
 
   const { id } = await params;

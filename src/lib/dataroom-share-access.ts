@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import bcrypt from "bcryptjs";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -20,8 +21,7 @@ export interface ShareableDataroom {
 
 export function clientIp(req: Request): string {
   return (
-    req.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ??
-    req.headers.get("x-real-ip") ??
+    trustedIp(req.headers) ??
     "127.0.0.1"
   );
 }

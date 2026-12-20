@@ -72,7 +72,7 @@ describe("GET /api/storage/view", () => {
 
   it.each([["0", "DOCUMENT_VIEW"], ["1", "DOCUMENT_DOWNLOAD"]])("trace la remise sans chemin privé ni contenu %s", async (dl, event) => {
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: USER_A, proprietaire: null } as never);
-    downloadFn.mockResolvedValueOnce({ data: new Blob(["test"]), error: null } as never);
+    downloadFn.mockResolvedValueOnce({ data: new Blob(["%PDF-test"]), error: null } as never);
     const r = await GET(new NextRequest("https://app.test/api/storage/view?path=documents/society-1/confidentiel.pdf&dl=" + dl));
     expect(r.status).toBe(200);
     expect(r.headers.get("cache-control")).toContain("no-store");

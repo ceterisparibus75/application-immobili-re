@@ -377,6 +377,7 @@ describe("Revue A299 — crédit carte après rejet du SEPA", () => {
     await gocardless("confirmed");
     await gocardless("failed");
     expect(creditNotices()).toHaveLength(0);
+    prismaMock.$queryRaw.mockResolvedValueOnce([{id:"soc-1"}]);
     const res = await createInvoicePaymentLink("soc-1", "inv-1");
     expect(res.success).toBe(true);
     expect(sessions.create.mock.calls[0][0].line_items[0].price_data.unit_amount).toBe(100000);

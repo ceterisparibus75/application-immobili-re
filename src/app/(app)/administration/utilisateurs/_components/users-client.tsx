@@ -16,6 +16,7 @@ import type { UserRole } from "@/generated/prisma/client";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
+import { adminPassword } from "@/components/security/admin-grant";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 
 const ROLE_OPTIONS = [
@@ -70,12 +71,14 @@ function ManageUser({
 
   function handleChangeRole() {
     startTransition(async () => {
+      const grantPassword0 = await adminPassword(role, confirmEndOfPeriod);
+      if (grantPassword0 === null) return;
       const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => assignUserToSociety({
         userId,
         societyId,
         role: role as UserRole,
       },
-        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+        { acceptEndOfPeriodWarning, currentPassword: grantPassword0 }), confirmEndOfPeriod);
       if (result.success) {
         toast.success("Rôle mis à jour");
         setEditing(false);
@@ -191,12 +194,14 @@ function AddExistingUser({
   function handleAdd() {
     if (!selectedUserId) return;
     startTransition(async () => {
+      const grantPassword1 = await adminPassword(role, confirmEndOfPeriod);
+      if (grantPassword1 === null) return;
       const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => assignUserToSociety({
         userId: selectedUserId,
         societyId,
         role: role as UserRole,
       },
-        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+        { acceptEndOfPeriodWarning, currentPassword: grantPassword1 }), confirmEndOfPeriod);
       if (result.success) {
         toast.success("Utilisateur ajouté à la société");
         setSelectedUserId("");
@@ -263,6 +268,8 @@ function CreateUser({
 
     startTransition(async () => {
       // Création, rattachement à la société et invitation en une seule action
+      const grantPassword2 = await adminPassword(data.role, confirmEndOfPeriod);
+      if (grantPassword2 === null) return;
       const result = await withEndOfPeriodConfirmation((acceptEndOfPeriodWarning) => createUser({
         email: data.email,
         name: data.name,
@@ -270,7 +277,7 @@ function CreateUser({
         societyId,
         role: data.role as UserRole,
       },
-        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+        { acceptEndOfPeriodWarning, currentPassword: grantPassword2 }), confirmEndOfPeriod);
 
       if (!result.success || !result.data) {
         // Courriel refusé : le compte est rattaché, l'invitation reste à renvoyer (motif affiché).
@@ -298,7 +305,7 @@ function CreateUser({
         societyId,
         role: data.role as UserRole,
       },
-        { acceptEndOfPeriodWarning }), confirmEndOfPeriod);
+        { acceptEndOfPeriodWarning, currentPassword: grantPassword2 }), confirmEndOfPeriod);
 
       if (assignResult.success) {
         toast.success("Utilisateur existant ajouté à la société");

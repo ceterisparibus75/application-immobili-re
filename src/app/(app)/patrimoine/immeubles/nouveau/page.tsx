@@ -110,7 +110,7 @@ export default function NouvelImmeubleePage() {
         const uploadUrlRes = await fetch("/api/storage/signed-upload", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filename: file.name }),
+          body: JSON.stringify({ filename: file.name, fileSize: file.size, mimeType: file.type }),
         });
         if (!uploadUrlRes.ok) {
           const err = await uploadUrlRes.json().catch(() => ({})) as { error?: string };

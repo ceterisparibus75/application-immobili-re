@@ -187,6 +187,7 @@ describe("RGPD routes", () => {
 
     it("retourne 400 si le type n'est pas exportable", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "deletion",
@@ -202,11 +203,19 @@ describe("RGPD routes", () => {
       expect(body.error).toContain("accès");
     });
 
+    it("bloque un export sans attestation d’identité", async () => {
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({ id:"req-1", societyId:"society-1", requestType:"access" } as never);
+      const response = await exportRequest({} as never, {params:Promise.resolve({id:"req-1"})});
+      expect(response.status).toBe(409);
+      expect(exportTenantData).not.toHaveBeenCalled();
+    });
+
     it("retourne le JSON d'export et crée un audit log", async () => {
       vi.useFakeTimers();
       vi.setSystemTime(new Date("2026-04-20T12:00:00.000Z"));
 
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "access",
@@ -271,6 +280,7 @@ describe("RGPD routes", () => {
 
     it("refuse une demande et la marque traitée par l'utilisateur courant", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "access",
@@ -304,6 +314,7 @@ describe("RGPD routes", () => {
 
     it("traite une demande d'accès, exporte les données et écrit les audits", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "access",
@@ -364,6 +375,7 @@ describe("RGPD routes", () => {
 
     it("retourne 409 avec un message explicite et remet la demande en attente si un bail est actif", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "deletion",
@@ -407,6 +419,7 @@ describe("RGPD routes", () => {
 
     it("traite une suppression en anonymisant les locataires puis clôture la demande", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "deletion",
@@ -454,6 +467,7 @@ describe("RGPD routes", () => {
 
     it("anonymise tous les locataires correspondant au même email avant de clôturer la demande", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "deletion",
@@ -508,6 +522,7 @@ describe("RGPD routes", () => {
 
     it("recherche l'adresse sans tenir compte de la casse et n'anonymise rien si un bail est en cours", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "deletion",
@@ -539,6 +554,7 @@ describe("RGPD routes", () => {
 
     it("traite une opposition en désactivant les locataires puis clôture la demande", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "opposition",
@@ -578,6 +594,7 @@ describe("RGPD routes", () => {
 
     it("traite une opposition sans locataire correspondant de façon idempotente", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "opposition",
@@ -616,6 +633,7 @@ describe("RGPD routes", () => {
 
     it("traite une rectification sans export ni désactivation puis clôture la demande", async () => {
       prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
         id: "req-1",
         societyId: "society-1",
         requestType: "rectification",
@@ -670,7 +688,7 @@ describe("RGPD routes", () => {
       );
     }
 
-    const DELETION_REQUEST = {
+    const DELETION_REQUEST = { identityVerifiedAt: new Date(), identityVerifiedBy: "admin",
       id: "req-1",
       societyId: "society-1",
       requestType: "deletion",
@@ -722,7 +740,8 @@ describe("RGPD routes", () => {
     });
 
     it("A253 — un refus concurrent d'un effacement déjà pris en charge reçoit 409", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "processing" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "processing" } as never);
       prismaMock.gdprRequest.updateMany.mockResolvedValue({ count: 0 } as never);
 
       const response = await processCall("req-1", { action: "refuse", reason: "Doublon" });
@@ -732,7 +751,8 @@ describe("RGPD routes", () => {
     });
 
     it("A253 — une demande déjà traitée n'est pas retraitée", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "completed" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "completed" } as never);
       const response = await processCall("req-1", { action: "approve" });
       expect(response.status).toBe(409);
       expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
@@ -782,7 +802,8 @@ describe("RGPD routes", () => {
       // Reprise : le locataire est déjà anonymisé (plus retrouvé par son
       // adresse), la file contient toujours le fichier de la demande.
       prismaMock.gdprRequest.updateMany.mockClear();
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "interrupted" } as never);
       prismaMock.tenant.findMany.mockResolvedValue([] as never);
       prismaMock.rgpdStorageDeletion.count.mockResolvedValue(1);
 
@@ -835,7 +856,8 @@ describe("RGPD routes", () => {
     });
 
     it("A253 (contre-audit) — une demande interrompue après l'anonymisation ne peut plus être refusée", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "interrupted" } as never);
 
       const response = await processCall("req-1", { action: "refuse", reason: "Identité non vérifiée" });
       const body = await response.json();
@@ -857,7 +879,8 @@ describe("RGPD routes", () => {
     });
 
     it("A253 (contre-audit) — une demande interrompue se reprend et reste non refusable si la reprise échoue avant l'effacement", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "interrupted" } as never);
       prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-2", firstName: "Bob", lastName: "Martin" }] as never);
       prismaMock.lease.count.mockResolvedValue(1);
 
@@ -875,7 +898,8 @@ describe("RGPD routes", () => {
     });
 
     it("revue adverse — reprise impossible (même adresse, bail en cours) : cause expliquée et issue proposée, pas de « Reprendre » en boucle", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "interrupted" } as never);
       prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-2", firstName: "Bob", lastName: "Martin" }] as never);
       prismaMock.lease.count.mockResolvedValue(1);
 
@@ -895,7 +919,8 @@ describe("RGPD routes", () => {
     });
 
     it("revue adverse — clôture manuelle : motif obligatoire", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "interrupted" } as never);
       const response = await processCall("req-1", { action: "close", reason: "   " });
       expect(response.status).toBe(400);
       expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
@@ -904,7 +929,8 @@ describe("RGPD routes", () => {
     it("revue adverse — clôture manuelle réservée aux demandes interrompues", async () => {
       for (const status of ["pending", "processing", "completed", "files_pending", "refused"]) {
         prismaMock.gdprRequest.updateMany.mockClear();
-        prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status } as never);
+        prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status } as never);
         const response = await processCall("req-1", { action: "close", reason: "Bail en cours d'un homonyme" });
         expect(response.status).toBe(409);
         expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
@@ -945,7 +971,8 @@ describe("RGPD routes", () => {
     });
 
     it("revue adverse — clôture manuelle avec des fichiers encore en file : « files_pending », que la tâche terminera", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "interrupted" } as never);
       prismaMock.rgpdStorageDeletion.count.mockResolvedValue(2);
       const response = await processCall("req-1", { action: "close", reason: "Homonyme au bail en cours" });
       expect((await response.json()).status).toBe("files_pending");
@@ -955,7 +982,8 @@ describe("RGPD routes", () => {
     });
 
     it("revue adverse — clôture manuelle concurrente (reprise ou autre clôture) : 409", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, status: "interrupted" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, status: "interrupted" } as never);
       prismaMock.rgpdStorageDeletion.count.mockResolvedValue(0);
       prismaMock.gdprRequest.updateMany.mockResolvedValue({ count: 0 } as never);
       const response = await processCall("req-1", { action: "close", reason: "Homonyme" });
@@ -980,7 +1008,8 @@ describe("RGPD routes", () => {
     });
 
     it("A254 — une demande d'accès dont l'export est vide n'est pas clôturée sans confirmation", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, requestType: "access" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, requestType: "access" } as never);
       exportTenantData.mockResolvedValue({ tenants: [] });
 
       const response = await processCall("req-1", { action: "approve" });
@@ -992,7 +1021,8 @@ describe("RGPD routes", () => {
     });
 
     it("A254 — clôture confirmée d'un export vide : notée dans la demande", async () => {
-      prismaMock.gdprRequest.findFirst.mockResolvedValue({ ...DELETION_REQUEST, requestType: "access" } as never);
+      prismaMock.gdprRequest.findFirst.mockResolvedValue({
+        ...DELETION_REQUEST, requestType: "access" } as never);
       exportTenantData.mockResolvedValue({ tenants: [] });
 
       const response = await processCall("req-1", { action: "approve", confirmEmpty: true });

@@ -17,6 +17,7 @@ import { GdprRequestStatusBadge } from "@/components/ui/status-badge";
 import { GDPR_INTERRUPTED_STATUS, GDPR_REQUEST_TYPE_LABELS } from "@/lib/labels/gdpr-request-status";
 import { GdprRequestActions } from "./gdpr-request-actions";
 
+import { attestRequester } from "@/actions/rgpd-identity";
 export const metadata = { title: "RGPD" };
 
 /** Une prise en charge « En cours » plus ancienne est reprenable (même délai que la route). */
@@ -46,7 +47,7 @@ export default async function RgpdPage() {
 
   if (societyId && session?.user?.id) {
     try {
-      const access = await requireSocietyAccess(session.user.id, societyId);
+      const access = await requireSocietyAccess(session.user.id, societyId, "ADMIN_SOCIETE");
       // Même rôle que la route de traitement (/api/rgpd/requests/[id]/process).
       canProcess = hasMinRole(access.role, "ADMIN_SOCIETE");
       [requests, startedRequests, records, consents, pendingCount, filesPendingCount, interruptedCount] = await Promise.all([
@@ -158,7 +159,12 @@ export default async function RgpdPage() {
                     </p>
                   </div>
                   <div className="flex items-center gap-3 shrink-0">
-                    {(r.requestType === "access" ||
+                    {canProcess && societyId && !r.identityVerifiedAt && r.status !== "refused" &&
+                      <form action={attestRequester.bind(null, societyId, r.id)} className="space-y-1">
+                        <label className="text-sm"><input type="checkbox" required name="verified" /> Identité vérifiée par un canal indépendant</label>
+                        <button className="block underline">Consigner ma vérification</button>
+                      </form>}
+                    {r.identityVerifiedAt && canProcess && (r.requestType === "access" ||
                       r.requestType === "portability") && (
                       <a
                         href={`/api/rgpd/requests/${r.id}/export`}

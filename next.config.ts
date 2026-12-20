@@ -87,6 +87,10 @@ const nextConfig: NextConfig = {
   },
   async headers() {
     return [
+      { source: "/:path*", headers: [
+        { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
+        { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
+      ] },
       {
         // Hôte applicatif : jamais indexé (doublon du site vitrine servi sur www).
         source: "/:path*",

@@ -481,7 +481,7 @@ describe("Relecture R17", () => {
 describe("A575 — extraction incomplète", () => {
   async function upload(ai: Record<string, unknown>) {
     db.lease.findFirst.mockResolvedValue(makeLease() as never);
-    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.from("test"), contentType: null });
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.from("%PDF-test"), contentType: null });
     vi.mocked(analyzeManagementReport).mockResolvedValue({
       periodStart: "2025-01-01", periodEnd: "2025-01-31", grossRent: 1200, chargesAmount: null,
       feeAmountHT: 120, feeAmountTTC: 144, netTransfer: 1056, agencyName: null, alerts: [], confidence: 0.9,

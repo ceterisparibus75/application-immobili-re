@@ -67,7 +67,7 @@ function statusSummaryClassName(tone: EmailDeliveryProofStatusTone): string {
 
 export default async function EmailDeliveryProofsPage({ searchParams }: EmailDeliveryProofsPageProps) {
   const headersList = await headers();
-  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"), "GESTIONNAIRE");
   if (!societyId) redirect("/societes");
 
   const resolvedSearchParams = (await searchParams) ?? {};

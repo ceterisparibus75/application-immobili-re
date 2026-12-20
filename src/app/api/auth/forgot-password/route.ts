@@ -1,3 +1,4 @@
+import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { getLoginRatelimit } from "@/lib/rate-limit";
@@ -7,7 +8,7 @@ import { hashResetToken, RESET_LINK_SCOPE } from "@/lib/reset-token";
 
 export async function POST(request: NextRequest) {
   // Rate limiting
-  const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim() ?? "127.0.0.1";
+  const ip = trustedIp(request.headers) ?? "127.0.0.1";
   const limiter = getLoginRatelimit();
   const { success } = await limiter.limit(ip);
   if (!success) {

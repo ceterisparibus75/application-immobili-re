@@ -1,4 +1,5 @@
 // @vitest-environment node
+vi.mock("@/lib/admin-grant", () => ({ adminGrantError: vi.fn().mockResolvedValue(null) }));
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
@@ -344,7 +345,7 @@ describe("changePassword", () => {
     const result = await changePassword(validInput);
     expect(result.success).toBe(true);
     expect(prismaMock.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { passwordHash: "new-hashed-password" } })
+      expect.objectContaining({ data: { passwordHash: "new-hashed-password", resetToken:null, resetTokenExpiresAt:null } })
     );
   });
 

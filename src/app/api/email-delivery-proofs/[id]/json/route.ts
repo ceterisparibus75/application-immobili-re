@@ -32,16 +32,20 @@ function sha256(value: string): string {
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const routeContext = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
     if (routeContext instanceof NextResponse) return routeContext;
 
     const { id } = await params;
     const proof = await prisma.emailDeliveryProof.findFirst({
       where: { id, societyId: routeContext.societyId, ...notReservationProofWhere },
-      include: {
+      select: {
+        id: true, sentAt: true, status: true, recipientEmail: true, subject: true,
+        provider: true, providerMessageId: true, entityType: true, entityId: true,
+        deliveredAt: true, bouncedAt: true, complainedAt: true, htmlSha256: true,
+        attachmentFileName: true, attachmentSha256: true,
         society: { select: { name: true, email: true, siret: true } },
         sentBy: { select: { name: true, email: true } },
-        events: { orderBy: { occurredAt: "asc" } },
+        events: { select: { eventType: true, occurredAt: true, providerEventId: true }, orderBy: { occurredAt: "asc" } },
       },
     });
 

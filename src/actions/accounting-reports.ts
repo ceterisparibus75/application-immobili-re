@@ -34,7 +34,7 @@ export async function getBalance(
   filters: { fiscalYearId?: string; classe?: string; dateFrom?: string; dateTo?: string }
 ): Promise<ActionResult<BalanceRow[]>> {
   try {
-    await requireSocietyActionContext(societyId);
+    await requireSocietyActionContext(societyId, "COMPTABLE");
 
     // Agrégation SQL : GROUP BY accountId côté Postgres pour éviter de
     // ramener toutes les lignes en mémoire (OOM sur gros exercices).
@@ -125,7 +125,7 @@ export async function getGrandLivre(
   }
 ): Promise<ActionResult<GrandLivrePage>> {
   try {
-    await requireSocietyActionContext(societyId);
+    await requireSocietyActionContext(societyId, "COMPTABLE");
 
     if (filters.journalType && !isAccountingJournalType(filters.journalType)) {
       return { success: false, error: "Journal comptable non supporté" };

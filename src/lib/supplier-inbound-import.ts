@@ -136,6 +136,11 @@ export function createInboundImportDeps(): InboundImportDeps {
  */
 export async function registerInboundAttachments(email: InboundEmail): Promise<string[]> {
   const ids: string[] = [];
+  const sender = extractEmailAddress(email.from)?.trim().toLowerCase();
+  const box = await prisma.supplierInboxConfig.findUnique({
+    where: { societyId: email.societyId }, select: { trustedSenders: true, isActive: true, inboxEmail: true },
+  });
+  const held = !sender || !box?.isActive || box.inboxEmail !== email.inboxEmail || !box.trustedSenders?.includes(sender);
   const receivedAt = email.receivedAt ? new Date(email.receivedAt) : null;
   for (const [index, meta] of email.attachments.entries()) {
     if (!isPdfCandidate(meta)) continue;
@@ -159,14 +164,15 @@ export async function registerInboundAttachments(email: InboundEmail): Promise<s
         fileName: inboundAttachmentFileName(meta, position),
         contentType: meta.content_type ?? null,
         inboxEmail: email.inboxEmail,
-        senderEmail: extractEmailAddress(email.from) || null,
+        senderEmail: sender || null,
+        senderReviewRequired: held,
         emailSubject: email.subject ?? null,
         emailReceivedAt: receivedAt && !Number.isNaN(receivedAt.getTime()) ? receivedAt : null,
       },
       update: {},
-      select: { id: true },
+      select: { id: true, senderReviewRequired: true },
     });
-    ids.push(record.id);
+    if (!record.senderReviewRequired) ids.push(record.id);
   }
   return ids;
 }
@@ -175,6 +181,7 @@ export async function registerInboundAttachments(email: InboundEmail): Promise<s
 function claimWhere(id: string, now: Date) {
   return {
     id,
+    senderReviewRequired: false,
     OR: [
       { status: { in: ["RECEIVED", "ERROR"] as SupplierInboundAttachmentStatus[] } },
       { status: "PROCESSING" as SupplierInboundAttachmentStatus, lastAttemptAt: { lt: new Date(now.getTime() - INBOUND_PROCESSING_STALE_MS) } },
@@ -312,6 +319,7 @@ export async function importInboundAttachment(id: string, deps: InboundImportDep
 export async function findDueInboundAttachments(now: Date, limit = 20): Promise<string[]> {
   const candidates = await prisma.supplierInboundAttachment.findMany({
     where: {
+      senderReviewRequired: false,
       attempts: { lt: INBOUND_MAX_AUTO_ATTEMPTS },
       status: { in: ["RECEIVED", "ERROR", "PROCESSING"] },
       // Société de démonstration exclue des tâches planifiées (A264).

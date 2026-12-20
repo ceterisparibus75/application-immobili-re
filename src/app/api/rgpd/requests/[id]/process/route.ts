@@ -87,6 +87,8 @@ export async function POST(
     return NextResponse.json({ error: "Demande introuvable" }, { status: 404 });
   }
 
+  if (action === "approve" && (!gdprRequest.identityVerifiedAt || !gdprRequest.identityVerifiedBy))
+    return NextResponse.json({ error: "Consignez la vérification d’identité avant traitement." }, { status: 409 });
   const now = new Date();
   const staleBefore = new Date(now.getTime() - STALE_PROCESSING_MS);
   const alreadyHandled = () =>

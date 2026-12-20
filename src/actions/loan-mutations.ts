@@ -1,6 +1,8 @@
 "use server";
 
-import { isSocietyStoragePath } from "@/lib/society-storage-path";
+import { downloadSocietyStorageFile } from "@/lib/society-storage";
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
+import { isSocietyStoragePath, storageViewUrl } from "@/lib/society-storage-path";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
@@ -124,6 +126,11 @@ export async function createLoanFromPdf(
     if (pdfDoc && !isSocietyStoragePath(pdfDoc.storagePath, "documents", societyId)) {
       return { error: "Fichier PDF invalide" };
     }
+    if (pdfDoc) {
+      const file = await downloadSocietyStorageFile(pdfDoc.storagePath, societyId);
+      if (!file || file.buffer.length !== pdfDoc.fileSize || !verifyDocumentMagicBytes(file.buffer,"application/pdf"))
+        return { error: "Contenu du PDF invalide" };
+    }
 
     const startDate = new Date(d.startDate);
     const endDate = addMonthsClamped(startDate, d.durationMonths);
@@ -179,7 +186,7 @@ export async function createLoanFromPdf(
         data: {
           societyId,
           fileName: pdfDoc.fileName,
-          fileUrl: pdfDoc.fileUrl,
+          fileUrl: storageViewUrl(pdfDoc.storagePath),
           storagePath: pdfDoc.storagePath,
           fileSize: pdfDoc.fileSize,
           mimeType: "application/pdf",

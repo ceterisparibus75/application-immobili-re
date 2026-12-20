@@ -1,3 +1,4 @@
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
@@ -107,6 +108,7 @@ export async function POST(req: NextRequest) {
     }
 
     // Envoi direct du PDF à Claude (API document nativ — pas de pdf-parse)
+    if (!verifyDocumentMagicBytes(pdfBuffer, "application/pdf")) return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
     const pdfBase64 = pdfBuffer.toString("base64");
 
     const aiQuota = await aiQuotaResponse(context.societyId);

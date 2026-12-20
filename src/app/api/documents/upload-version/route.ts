@@ -1,3 +1,4 @@
+import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { ForbiddenError } from "@/lib/permissions";
@@ -62,6 +63,7 @@ export async function POST(req: NextRequest) {
     const storagePath = `documents/${context.societyId}/versions/${Date.now()}_${safeName}`;
 
     const bytes = await file.arrayBuffer();
+    if (!verifyDocumentMagicBytes(new Uint8Array(bytes), meta.mimeType)) return NextResponse.json({error:"Signature de fichier invalide"}, {status:415});
     const { error: uploadError } = await supabase.storage.from(bucket).upload(storagePath, bytes, { contentType: file.type });
     if (uploadError) return NextResponse.json({ error: "Erreur upload" }, { status: 500 });
 

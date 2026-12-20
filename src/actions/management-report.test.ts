@@ -338,7 +338,7 @@ describe("uploadAndAnalyzeReport", () => {
   it("analyse le fichier et crée le relevé avec succès", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
-    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.alloc(8), contentType: null });
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.from("%PDF-1.7"), contentType: null });
     vi.mocked(analyzeManagementReport).mockResolvedValue(aiResult as never);
     prismaMock.managementReport.create.mockResolvedValue(makeReport({ aiAnalyzed: true }) as never);
 
@@ -600,7 +600,7 @@ describe("uploadAndAnalyzeReport — branches restantes", () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     const JPG_URL = "https://cdn.example.com/report.jpg";
     prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
-    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.alloc(8), contentType: null });
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.from([255,216,255]), contentType: null });
     vi.mocked(analyzeManagementReport).mockResolvedValue({
       ...aiResult,
       periodStart: null,
@@ -630,7 +630,7 @@ describe("uploadAndAnalyzeReport — branches restantes", () => {
         managementFeeType: null,
       }) as never
     );
-    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.alloc(8), contentType: null });
+    vi.mocked(downloadSocietyStorageFile).mockResolvedValue({ buffer: Buffer.from("%PDF-1.7"), contentType: null });
     vi.mocked(analyzeManagementReport).mockResolvedValue({
       periodStart: null,
       periodEnd: null,

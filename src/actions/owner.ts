@@ -11,7 +11,7 @@ import { assertNoBillingChangeInProgress, BillingChangeInProgressError, lockOwne
 import { rentAmendmentsInForceSelect, rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyPredicate, lotOccupancyRelationsSelect, occupancyLeaseSelect } from "@/lib/reports/lease-scope";
 import { monthlyEquivalent } from "@/lib/lease-periodicity";
-import { revalidatePath, unstable_cache } from "next/cache";
+import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { buildLenderMapping } from "@/lib/utils";
 import { buildingMarketValue, type ValuationCoverage } from "@/lib/building-market-value";
@@ -100,8 +100,8 @@ export async function getOwnerSocieties(proprietaireId?: string): Promise<Action
   if (!context) return { success: false, error: "Non authentifie" };
 
   const where = proprietaireId
-    ? { proprietaireId, proprietaire: { userId: context.userId } }
-    : { ownerId: context.userId, isDemo: false }; // hors société de démonstration (A264)
+    ? { proprietaireId, proprietaire: { userId: context.userId } , userSocieties: { some: { userId: context.userId } } }
+    : { ownerId: context.userId, isDemo: false , userSocieties: { some: { userId: context.userId } } }; // hors société de démonstration (A264)
 
   const societies = await prisma.society.findMany({
     where,
@@ -124,11 +124,10 @@ const EMPTY_ANALYTICS: OwnerAnalytics = {
   lenderSummaries: [],
 };
 
-const _fetchOwnerAnalyticsData = unstable_cache(
-  async (userId: string, proprietaireId: string | null): Promise<OwnerAnalytics> => {
+const _fetchOwnerAnalyticsData = async (userId: string, proprietaireId: string | null): Promise<OwnerAnalytics> => {
     const where = proprietaireId
-      ? { proprietaireId, proprietaire: { userId } }
-      : { ownerId: userId, isDemo: false }; // hors société de démonstration (A264)
+      ? { proprietaireId, proprietaire: { userId } , userSocieties: { some: { userId: userId } } }
+      : { ownerId: userId, isDemo: false , userSocieties: { some: { userId: userId } } }; // hors société de démonstration (A264)
 
     const ownedSocieties = await prisma.society.findMany({
       where,
@@ -463,12 +462,7 @@ const _fetchOwnerAnalyticsData = unstable_cache(
       societies,
       lenderSummaries,
     };
-  },
-  // v2 : ajout initialLoanCapital + principalAmortizedMonth/YTD aux sociétés et totaux
-  // v4 : périmètre du rendement (yieldCoverage, A348), occupation et loyers à la date du jour (A349)
-  ["owner-analytics-data-v4"],
-  { revalidate: 60 },
-);
+  };
 
 export async function getOwnerAnalytics(proprietaireId?: string): Promise<ActionResult<OwnerAnalytics>> {
   try {
@@ -734,8 +728,8 @@ const FREQ_MULT: Record<string, number> = { MENSUEL: 12, TRIMESTRIEL: 4, SEMESTR
 
 async function getOwnerSocietyIds(userId: string, proprietaireId?: string): Promise<string[]> {
   const where = proprietaireId
-    ? { proprietaireId, proprietaire: { userId } }
-    : { ownerId: userId, isDemo: false }; // hors société de démonstration (A264)
+    ? { proprietaireId, proprietaire: { userId } , userSocieties: { some: { userId: userId } } }
+    : { ownerId: userId, isDemo: false , userSocieties: { some: { userId: userId } } }; // hors société de démonstration (A264)
   const societies = await prisma.society.findMany({
     where,
     select: { id: true },
@@ -743,8 +737,7 @@ async function getOwnerSocietyIds(userId: string, proprietaireId?: string): Prom
   return societies.map((s) => s.id);
 }
 
-const _fetchConsolidatedBuildingsData = unstable_cache(
-  async (userId: string, proprietaireId: string | null): Promise<ConsolidatedBuilding[]> => {
+const _fetchConsolidatedBuildingsData = async (userId: string, proprietaireId: string | null): Promise<ConsolidatedBuilding[]> => {
     const ids = await getOwnerSocietyIds(userId, proprietaireId ?? undefined);
     if (ids.length === 0) return [];
 
@@ -819,10 +812,7 @@ const _fetchConsolidatedBuildingsData = unstable_cache(
         societyId: b.society.id,
       };
     });
-  },
-  ["owner-consolidated-buildings"],
-  { revalidate: 120 },
-);
+  };
 
 export async function getConsolidatedBuildings(proprietaireId?: string): Promise<ActionResult<ConsolidatedBuilding[]>> {
   try {
@@ -836,8 +826,7 @@ export async function getConsolidatedBuildings(proprietaireId?: string): Promise
   }
 }
 
-const _fetchConsolidatedLeasesData = unstable_cache(
-  async (userId: string, proprietaireId: string | null): Promise<ConsolidatedLease[]> => {
+const _fetchConsolidatedLeasesData = async (userId: string, proprietaireId: string | null): Promise<ConsolidatedLease[]> => {
     const ids = await getOwnerSocietyIds(userId, proprietaireId ?? undefined);
     if (ids.length === 0) return [];
 
@@ -888,10 +877,7 @@ const _fetchConsolidatedLeasesData = unstable_cache(
       societyName: l.society.name,
       societyId: l.society.id,
     }));
-  },
-  ["owner-consolidated-leases"],
-  { revalidate: 120 },
-);
+  };
 
 export async function getConsolidatedLeases(proprietaireId?: string): Promise<ActionResult<ConsolidatedLease[]>> {
   try {
@@ -905,8 +891,7 @@ export async function getConsolidatedLeases(proprietaireId?: string): Promise<Ac
   }
 }
 
-const _fetchConsolidatedLoansData = unstable_cache(
-  async (userId: string, proprietaireId: string | null): Promise<ConsolidatedLoan[]> => {
+const _fetchConsolidatedLoansData = async (userId: string, proprietaireId: string | null): Promise<ConsolidatedLoan[]> => {
     const ids = await getOwnerSocietyIds(userId, proprietaireId ?? undefined);
     if (ids.length === 0) return [];
 
@@ -952,10 +937,7 @@ const _fetchConsolidatedLoansData = unstable_cache(
         societyId: l.society.id,
       };
     });
-  },
-  ["owner-consolidated-loans"],
-  { revalidate: 120 },
-);
+  };
 
 export async function getConsolidatedLoans(proprietaireId?: string): Promise<ActionResult<ConsolidatedLoan[]>> {
   try {

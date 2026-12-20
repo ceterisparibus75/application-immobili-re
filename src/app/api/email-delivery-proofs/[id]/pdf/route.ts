@@ -7,7 +7,7 @@ import { generateEmailDeliveryProofPdfBuffer } from "@/lib/email-delivery-proof-
 
 export async function GET(_request: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const routeContext = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
     if (routeContext instanceof NextResponse) return routeContext;
 
     const { id } = await params;

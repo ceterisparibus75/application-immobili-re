@@ -1,4 +1,6 @@
 // @vitest-environment node
+vi.mock("@/lib/stripe-delay", () => ({ planStripe: vi.fn().mockResolvedValue(null), clearStripe: {} }));
+import { planStripe } from "@/lib/stripe-delay";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { prismaMock } from "@/test/mocks/prisma";
@@ -61,9 +63,8 @@ describe("GET /api/stripe/connect/callback", () => {
 
     expect(res.headers.get("location")).toContain("stripe_connect=ok");
     expect(exchangeConnectOAuthCode).toHaveBeenCalledWith("ac_123");
-    expect(prismaMock.society.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "soc-1" } })
-    );
+    expect(planStripe).toHaveBeenCalledWith("soc-1","user-1","acct_attaquant");
+    expect(prismaMock.society.update).not.toHaveBeenCalled();
     const cleared = res.cookies.get(STRIPE_CONNECT_NONCE_COOKIE);
     expect(cleared?.value).toBe("");
   });
