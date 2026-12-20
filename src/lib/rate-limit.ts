@@ -205,6 +205,13 @@ function accountLimiter(prefix: string, fallback: InMemoryRateLimiter): RateLimi
   return fallback;
 }
 
+const inMemoryReauthAttemptLimiter = new InMemoryRateLimiter(5, ACCOUNT_WINDOW_MS);
+
+/** Nouvelle authentification (changement d'IBAN) : 5 essais de mot de passe par 15 minutes par compte */
+export function getReauthAttemptRatelimit(): RateLimiterLike {
+  return accountLimiter("rl:acct:reauth", inMemoryReauthAttemptLimiter);
+}
+
 /** Second facteur (TOTP / code de secours) : 5 essais par 15 minutes par compte */
 export function getTotpAttemptRatelimit(): RateLimiterLike {
   return accountLimiter("rl:acct:totp", inMemoryTotpAttemptLimiter);

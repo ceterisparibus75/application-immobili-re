@@ -23,7 +23,8 @@ export default function SecuritePage() {
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Données bancaires (IBAN/BIC)</p>
-            <p>Chiffrées en <strong>AES-256-GCM</strong>, le standard le plus sûr. Les données ne sont déchiffrées qu'au moment de l'affichage ou de la génération de factures, jamais stockées en clair.</p>
+            <p>Chiffrées en <strong>AES-256-GCM</strong>, le standard le plus sûr. Elles ne sont déchiffrées qu'à la génération des factures, jamais stockées en clair ; l'écran n'affiche qu'un IBAN masqué (« FR76 •••• 0189 »).</p>
+            <p className="mt-2">Pour vous protéger de la fraude au changement de RIB : modifier l'IBAN d'une société ou d'un propriétaire demande votre <strong>mot de passe</strong> ; un IBAN déjà renseigné ne change qu'<strong>après 48 heures</strong>, pendant lesquelles les factures gardent l'ancien et tout administrateur peut annuler le changement ; chaque demande, application ou annulation est annoncée <strong>par courriel</strong> aux administrateurs (au titulaire pour un propriétaire). Les IBAN lus dans vos documents sont masqués dans le texte de recherche et dans les résumés de l'IA ; la recherche dans le contenu des documents est réservée aux gestionnaires.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Mots de passe</p>

@@ -10,6 +10,7 @@
  * en arrière-plan) et par l'extraction de nuit des PDF restés sans texte
  * (`/api/cron/extract-document-text`, `src/lib/document-text-backfill.ts`).
  */
+import { maskIbansInText } from "@/lib/iban-text-mask";
 import path from "node:path";
 import { Worker } from "node:worker_threads";
 import { createClient } from "@supabase/supabase-js";
@@ -196,7 +197,8 @@ export async function readPdfText(
         finish(() => reject(new PdfAnalysisLimitError(`Analyse du PDF arrêtée après ${Math.round(timeoutMs / 1000)} s`)));
       }, timeoutMs);
       worker.once("message", (reply: WorkerReply) => {
-        if (reply.ok) return finish(() => resolve(reply.text));
+        // IBAN masqués dès l'extraction (revue de sécurité du 20/12/2026) : jamais stockés en clair.
+        if (reply.ok) return finish(() => resolve(maskIbansInText(reply.text)));
         const error = new Error(reply.message) as Error & { details?: string };
         error.name = reply.name;
         if (reply.details !== undefined) error.details = reply.details;

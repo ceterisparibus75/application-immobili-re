@@ -6,6 +6,7 @@
  * succès → 0. Aucun échec ne laisse le document « pending » (audit A66) : quota
  * IA atteint ou stockage indisponible → « error » daté, sans essai compté.
  */
+import { maskIbansInJson, maskIbansInText } from "@/lib/iban-text-mask";
 import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
@@ -120,7 +121,11 @@ export async function runDocumentAiReading(
 
     const fileBuffer = Buffer.from(await blob.arrayBuffer());
     const mimeType = doc.mimeType ?? "application/pdf";
-    const { summary, tags, metadata } = await analyzeDocument(fileBuffer, mimeType, doc.category ?? null);
+    const raw = await analyzeDocument(fileBuffer, mimeType, doc.category ?? null);
+    // IBAN masqués dans la lecture de l'IA comme dans le texte extrait (revue du 20/12/2026).
+    const summary = maskIbansInText(raw.summary);
+    const tags = raw.tags.map((tag) => maskIbansInText(tag));
+    const metadata = maskIbansInJson(raw.metadata);
 
     await prisma.document.update({
       where: { id: doc.id },

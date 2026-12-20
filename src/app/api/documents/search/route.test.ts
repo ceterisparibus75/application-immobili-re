@@ -1,10 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
-const { requireActiveSocietyRouteContext, searchDocumentContent } = vi.hoisted(() => ({
+const { requireActiveSocietyRouteContext, searchDocumentContent, requireSocietyAccess, ForbiddenError } = vi.hoisted(() => ({
   requireActiveSocietyRouteContext: vi.fn(),
   searchDocumentContent: vi.fn(),
+  requireSocietyAccess: vi.fn(),
+  ForbiddenError: class ForbiddenError extends Error {},
 }));
+vi.mock("@/lib/permissions", () => ({ requireSocietyAccess, ForbiddenError }));
 vi.mock("@/lib/api-society", () => ({ requireActiveSocietyRouteContext }));
 vi.mock("@/lib/document-content-search", () => ({ searchDocumentContent }));
 
@@ -30,6 +33,7 @@ describe("GET /api/documents/search — dernière version analysée", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     requireActiveSocietyRouteContext.mockResolvedValue({ societyId: "society-1", userId: "u" });
+    requireSocietyAccess.mockResolvedValue(undefined);
     searchDocumentContent.mockResolvedValue([]);
   });
 
@@ -99,15 +103,24 @@ describe("GET /api/documents/search?mode=contenu — contenu seul (revue R15, d�
   beforeEach(() => {
     vi.clearAllMocks();
     requireActiveSocietyRouteContext.mockResolvedValue({ societyId: "society-1", userId: "u" });
+    requireSocietyAccess.mockResolvedValue(undefined);
   });
   const contenu = async (q: string, extra = "") => {
     const res = await GET({ nextUrl: new URL(`http://x/api/documents/search?mode=contenu&q=${encodeURIComponent(q)}${extra}`) } as never);
     return res.json() as Promise<{ ids: string[]; limited: boolean }>;
   };
 
+  it("compte en lecture seule : recherche dans le texte extrait refusée (revue de sécurité du 20/12/2026)", async () => {
+    requireSocietyAccess.mockRejectedValue(new ForbiddenError("Accès refusé"));
+    const body = await contenu("FR76");
+    expect(body).toMatchObject({ ids: [], limited: false, contentSearchAllowed: false });
+    expect(searchDocumentContent).not.toHaveBeenCalled();
+    expect(requireSocietyAccess).toHaveBeenCalledWith("u", "society-1", "GESTIONNAIRE");
+  });
+
   it("identifiants de la recherche sur la dernière version, société et locataire de la requête", async () => {
     searchDocumentContent.mockResolvedValue(["d1"]);
-    expect(await contenu("50%", "&tenantId=t1")).toEqual({ ids: ["d1"], limited: false });
+    expect(await contenu("50%", "&tenantId=t1")).toEqual({ ids: ["d1"], limited: false, contentSearchAllowed: true });
     expect(searchDocumentContent).toHaveBeenCalledWith({ societyId: "society-1", q: "50%", tenantId: "t1", limit: 501 });
     expect(prismaMock.document.findMany).not.toHaveBeenCalled();
   });

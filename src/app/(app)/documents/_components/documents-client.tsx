@@ -1240,7 +1240,7 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
   const [bulkDataroomOpen, setBulkDataroomOpen] = useState(false);
   // Recherche dans le contenu (texte extrait) : sur le serveur, après 300 ms sans
   // frappe ; une réponse dépassée par une nouvelle saisie est ignorée.
-  const [contentResult, setContentResult] = useState<{ q: string; ids: Set<string> | null; limited: boolean; error: string | null } | null>(null);
+  const [contentResult, setContentResult] = useState<{ q: string; ids: Set<string> | null; limited: boolean; error: string | null; denied?: boolean } | null>(null);
   const contentQuery = search.trim();
   const contentActive = contentQuery.length >= 2;
   const contentDone = contentActive && contentResult?.q === contentQuery;
@@ -1248,6 +1248,7 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
   const contentIds = contentDone ? contentResult!.ids : null;
   const contentError = contentDone ? contentResult!.error : null;
   const contentLimited = contentDone && contentResult!.limited;
+  const contentDenied = contentDone && contentResult!.denied === true;
   useEffect(() => {
     if (!contentActive) return;
     const controller = new AbortController();
@@ -1257,10 +1258,10 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
         const params = new URLSearchParams({ q: contentQuery, mode: "contenu" });
         if (tenantId) params.set("tenantId", tenantId);
         const res = await fetch(`/api/documents/search?${params.toString()}`, { signal: controller.signal });
-        const body = await res.json().catch(() => null) as { ids?: string[]; limited?: boolean; error?: string } | null;
+        const body = await res.json().catch(() => null) as { ids?: string[]; limited?: boolean; error?: string; contentSearchAllowed?: boolean } | null;
         if (controller.signal.aborted) return;
         if (!res.ok || !Array.isArray(body?.ids)) throw new Error(body?.error ?? `erreur ${res.status}`);
-        setContentResult({ q: contentQuery, ids: new Set(body.ids), limited: body.limited === true, error: null });
+        setContentResult({ q: contentQuery, ids: new Set(body.ids), limited: body.limited === true, error: null, denied: body.contentSearchAllowed === false });
       } catch (error) {
         if (controller.signal.aborted) return;
         setContentResult({ q: contentQuery, ids: null, limited: false, error: error instanceof Error ? error.message : "erreur inconnue" });
@@ -1477,6 +1478,11 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
           </div>
         )}
 
+        {contentDenied && (
+          <p role="status" className="px-4 py-2 border-b text-xs text-muted-foreground bg-muted">
+            La recherche dans le contenu des documents est réservée aux gestionnaires : les résultats portent sur le nom, la description, les étiquettes et le résumé IA.
+          </p>
+        )}
         {contentLimited && (
           <p role="status" className="px-4 py-2 border-b text-xs text-warning bg-warning-soft">
             Résultats limités dans le contenu des documents : affinez la recherche.

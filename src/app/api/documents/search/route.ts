@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
+import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
 import { latestDocumentAiReading } from "@/lib/document-current-version";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
 import { searchDocumentContent } from "@/lib/document-content-search";
@@ -56,13 +57,25 @@ export async function GET(req: NextRequest) {
   };
   const liveVersion = { deletedAt: null, societyId };
 
+  // Recherche dans le texte extrait réservée aux gestionnaires (revue de sécurité du
+  // 20/12/2026) : par essais successifs, elle révélerait le contenu des pièces (montants,
+  // noms) à un compte en lecture seule. Les autres critères restent ouverts à tous.
+  const canSearchContent = await requireSocietyAccess(context.userId, societyId, "GESTIONNAIRE")
+    .then(() => true)
+    .catch((error: unknown) => {
+      if (error instanceof ForbiddenError) return false;
+      throw error;
+    });
+
   // Texte de la dernière version : identifiants seulement (une requête SQL).
-  const contentHits = await searchDocumentContent({ societyId, q, tenantId, limit: CONTENT_LIMIT + 1 });
+  const contentHits = canSearchContent
+    ? await searchDocumentContent({ societyId, q, tenantId, limit: CONTENT_LIMIT + 1 })
+    : [];
   const contentLimited = contentHits.length > CONTENT_LIMIT;
   const contentIds = contentHits.slice(0, CONTENT_LIMIT);
 
   if (contentOnly) {
-    return NextResponse.json({ ids: contentIds, limited: contentLimited });
+    return NextResponse.json({ ids: contentIds, limited: contentLimited, contentSearchAllowed: canSearchContent });
   }
 
   const candidates = await prisma.document.findMany({

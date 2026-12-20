@@ -54,6 +54,8 @@ export const createSocietySchema = z.object({
 
 export const updateSocietySchema = createSocietySchema.partial().extend({
   id: z.string().cuid(),
+  /** Mot de passe de l'utilisateur, exigé pour modifier l'IBAN ou le BIC (revue du 20/12/2026). */
+  currentPassword: z.string().max(200).optional(),
 });
 
 export type CreateSocietyInput = z.infer<typeof createSocietySchema>;

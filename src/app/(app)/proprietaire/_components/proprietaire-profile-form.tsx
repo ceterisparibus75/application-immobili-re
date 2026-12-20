@@ -1,12 +1,14 @@
 "use client";
 
 import { useState, useTransition } from "react";
+import { useRouter } from "next/navigation";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Button } from "@/components/ui/button";
-import { updateProprietaire } from "@/actions/proprietaire";
+import { cancelPendingProprietaireBankChange, updateProprietaire } from "@/actions/proprietaire";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import type { ProprietaireEntityType } from "@/generated/prisma/client";
 import type { ProprietaireAssocie } from "@/actions/proprietaire";
 import { toast } from "sonner";
@@ -46,6 +48,10 @@ type ProprietaireData = {
   hasIban: boolean;
   hasBic: boolean;
   invoiceIbanConsentAt: Date | null;
+  /** IBAN actuel masqué et changement en attente (délai de 48 h). */
+  ibanMasked?: string | null;
+  pendingIbanMasked?: string | null;
+  pendingBankEffectiveAt?: Date | null;
   associes: ProprietaireAssocie[];
 };
 
@@ -148,6 +154,13 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
   });
 
   const [ibanConsent, setIbanConsent] = useState(proprietaire.invoiceIbanConsentAt !== null);
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [cancellingBank, setCancellingBank] = useState(false);
+  const confirm = useConfirm();
+  const router = useRouter();
+  const bankChanging = form.iban.trim() !== "" || form.bic.trim() !== "";
+  // Donner l'accord d'impression de l'IBAN demande aussi le mot de passe.
+  const needsPassword = bankChanging || (ibanConsent && proprietaire.invoiceIbanConsentAt === null);
   const [associes, setAssocies] = useState<AssocieForm[]>(
     proprietaire.associes.map(associeToForm)
   );
@@ -182,6 +195,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
     });
     setAssocies(proprietaire.associes.map(associeToForm));
     setIbanConsent(proprietaire.invoiceIbanConsentAt !== null);
+    setCurrentPassword("");
     setEditing(false);
   }
 
@@ -217,6 +231,11 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
       document.getElementById("shareCapital")?.focus();
       return;
     }
+    if (needsPassword && !currentPassword) {
+      toast.error("Saisissez votre mot de passe pour modifier les coordonnées bancaires.");
+      document.getElementById("currentPassword")?.focus();
+      return;
+    }
     startTransition(async () => {
       const result = await updateProprietaire({
         id: proprietaire.id,
@@ -247,6 +266,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
         // distingue undefined = ne pas toucher vs string vide = effacer).
         ...(form.iban.trim() ? { iban: form.iban.trim() } : {}),
         ...(form.bic.trim() ? { bic: form.bic.trim() } : {}),
+        ...(needsPassword ? { currentPassword } : {}),
         invoiceIbanConsent: ibanConsent,
         associes: associes
           .filter((a) => a.firstName.trim() && a.lastName.trim())
@@ -264,8 +284,13 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
             role: a.role || undefined,
           })),
       });
+      setCurrentPassword("");
       if (result.success) {
-        toast.success("Propriétaire mis à jour avec succès");
+        toast.success(
+          bankChanging && proprietaire.hasIban
+            ? "Propriétaire mis à jour. Le nouvel IBAN prendra effet dans 48 h ; un courriel de confirmation vous a été envoyé."
+            : "Propriétaire mis à jour avec succès",
+        );
         setEditing(false);
       } else {
         toast.error(result.error ?? "Erreur lors de la mise à jour");
@@ -420,7 +445,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                 <div>
                   <p className="text-sm text-muted-foreground">IBAN</p>
                   <p className="text-sm font-medium">
-                    {proprietaire.hasIban ? "\u2022\u2022\u2022\u2022 renseign\u00e9" : "\u2014"}
+                    {proprietaire.hasIban ? proprietaire.ibanMasked ?? "\u2022\u2022\u2022\u2022 renseign\u00e9" : "\u2014"}
                   </p>
                 </div>
                 <div>
@@ -750,6 +775,53 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                     autoComplete="off"
                   />
                 </div>
+                {needsPassword && (
+                  <div className="space-y-2 sm:col-span-2">
+                    <Label htmlFor="currentPassword">Votre mot de passe *</Label>
+                    <Input
+                      id="currentPassword"
+                      type="password"
+                      value={currentPassword}
+                      onChange={(e) => setCurrentPassword(e.target.value)}
+                      autoComplete="current-password"
+                    />
+                    <p className="text-xs text-muted-foreground">
+                      Exigé pour modifier les coordonnées bancaires ou autoriser l&apos;IBAN sur les factures. Un IBAN déjà renseigné ne change qu&apos;après 48 h ; vous êtes prévenu par courriel.
+                    </p>
+                  </div>
+                )}
+                {proprietaire.pendingBankEffectiveAt && (
+                  <div role="status" className="sm:col-span-2 rounded-md border border-warning-border bg-warning-soft p-3 text-sm space-y-2">
+                    <p>
+                      Changement d&apos;IBAN en attente : <strong>{proprietaire.pendingIbanMasked ?? "retrait de l\u2019IBAN"}</strong> prendra effet le{" "}
+                      <strong>{new Date(proprietaire.pendingBankEffectiveAt).toLocaleString("fr-FR")}</strong>.
+                    </p>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      disabled={cancellingBank}
+                      onClick={async () => {
+                        const ok = await confirm({
+                          title: "Annuler le changement d\u2019IBAN ?",
+                          description: "L\u2019IBAN actuel restera en vigueur.",
+                          confirmLabel: "Annuler le changement",
+                        });
+                        if (!ok) return;
+                        setCancellingBank(true);
+                        const res = await cancelPendingProprietaireBankChange(proprietaire.id);
+                        setCancellingBank(false);
+                        if (res.success) {
+                          toast.success("Changement d\u2019IBAN annulé");
+                          router.refresh();
+                        }
+                        else toast.error(res.error ?? "Erreur");
+                      }}
+                    >
+                      Annuler ce changement
+                    </Button>
+                  </div>
+                )}
                 <label className="sm:col-span-2 flex items-start gap-2 text-sm">
                   <Checkbox
                     className="mt-0.5"
@@ -758,7 +830,7 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
                   />
                   <span>
                     J&apos;accepte que cet IBAN figure sur les factures adressées aux locataires des lots dont ce propriétaire est usufruitier.
-                    <span className="block text-xs text-muted-foreground">Sans cet accord, les factures portent le RIB de la société. Changer l&apos;IBAN annule l&apos;accord, sauf si la case reste cochée à l&apos;enregistrement.</span>
+                    <span className="block text-xs text-muted-foreground">Sans cet accord, les factures portent le RIB de la société. L&apos;accord vaut pour l&apos;IBAN en vigueur : un nouvel IBAN (appliqué après 48 h s&apos;il en remplace un) l&apos;annule, sauf s&apos;il s&apos;agit d&apos;une première saisie avec la case cochée.</span>
                   </span>
                 </label>
               </div>

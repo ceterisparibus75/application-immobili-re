@@ -19,7 +19,7 @@ import { compareSync } from "bcryptjs";
 import { createAuditLogsForUserSocieties } from "@/lib/audit";
 import { requiresTwoFactor } from "@/lib/plan-limits";
 import { env } from "@/lib/env";
-import { getTotpAttemptRatelimit } from "@/lib/rate-limit";
+import { getReauthAttemptRatelimit, getTotpAttemptRatelimit } from "@/lib/rate-limit";
 
 export async function getTwoFactorStatus(): Promise<ActionResult<{ enabled: boolean }>> {
   try {
@@ -149,6 +149,11 @@ export async function disableTwoFactor(password: string): Promise<ActionResult<v
       };
     }
 
+    // Essais de mot de passe limités, compteur partagé (relecture du 20/12/2026).
+    const { success: underLimit } = await getReauthAttemptRatelimit().limit(`user:${context.userId}`);
+    if (!underLimit) {
+      return { success: false, error: "Trop d'essais de mot de passe. Réessayez dans 15 minutes." };
+    }
     if (!user.passwordHash || !compareSync(password, user.passwordHash)) {
       return { success: false, error: "Mot de passe incorrect" };
     }

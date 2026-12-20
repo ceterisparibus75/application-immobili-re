@@ -1,9 +1,15 @@
-import { describe, it, expect, vi } from "vitest";
+import { beforeEach, describe, it, expect, vi } from "vitest";
 import { mockDeep } from "vitest-mock-extended";
 import type { PrismaClient } from "@/generated/prisma/client";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
+const bankMocks = vi.hoisted(() => ({ verifyUserPassword: vi.fn(), sendBankChangeAlerts: vi.fn() }));
+vi.mock("@/lib/bank-change", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/bank-change")>()),
+  verifyUserPassword: bankMocks.verifyUserPassword,
+  sendBankChangeAlerts: bankMocks.sendBankChangeAlerts,
+}));
 const cookieSet = vi.hoisted(() => vi.fn());
 vi.mock("next/headers", () => ({
   cookies: vi.fn().mockResolvedValue({ set: cookieSet, get: vi.fn() }),
@@ -278,18 +284,69 @@ describe("updateSociety", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.update.mockResolvedValue(makeSociety() as never);
 
-    await updateSociety({ id: SOCIETY_ID, iban: "", bic: "" });
-    expect(prismaMock.society.update).toHaveBeenCalledWith(
+    bankMocks.verifyUserPassword.mockResolvedValue(null);
+    prismaMock.society.findUnique.mockResolvedValue({ name: "SCI", ibanEncrypted: null, bicEncrypted: null } as never);
+    prismaMock.society.updateMany.mockResolvedValue({ count: 1 });
+    await updateSociety({ id: SOCIETY_ID, iban: "", bic: "", currentPassword: "pw" });
+    expect(prismaMock.society.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        where: expect.objectContaining({ id: SOCIETY_ID, ibanEncrypted: null, bicEncrypted: null }),
         data: expect.objectContaining({ ibanEncrypted: null, bicEncrypted: null }),
       })
     );
   });
 
+  describe("changement d'IBAN protégé (revue de sécurité du 20/12/2026)", () => {
+    beforeEach(() => {
+      bankMocks.verifyUserPassword.mockReset();
+      bankMocks.sendBankChangeAlerts.mockReset().mockResolvedValue(1);
+    });
+
+    it("mot de passe refusé : rien n'est écrit", async () => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      bankMocks.verifyUserPassword.mockResolvedValue("Mot de passe incorrect");
+      const result = await updateSociety({ id: SOCIETY_ID, iban: "FR7630006000011234567890189", currentPassword: "faux" });
+      expect(result).toEqual({ success: false, error: "Mot de passe incorrect" });
+      expect(prismaMock.society.update).not.toHaveBeenCalled();
+      expect(bankMocks.sendBankChangeAlerts).not.toHaveBeenCalled();
+    });
+
+    it("IBAN existant : nouvel IBAN en attente 48 h, ancien conservé, administrateurs prévenus", async () => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      bankMocks.verifyUserPassword.mockResolvedValue(null);
+      prismaMock.society.findUnique.mockResolvedValue({ name: "SCI", ibanEncrypted: "ancien", bicEncrypted: null } as never);
+      prismaMock.society.update.mockResolvedValue(makeSociety() as never);
+      const before = Date.now();
+      prismaMock.society.updateMany.mockResolvedValue({ count: 1 });
+      const result = await updateSociety({ id: SOCIETY_ID, iban: "FR7630006000011234567890189", currentPassword: "pw" });
+      expect(result.success).toBe(true);
+      const data = prismaMock.society.updateMany.mock.calls[0][0].data as Record<string, unknown>;
+      expect(data).not.toHaveProperty("ibanEncrypted");
+      expect(data.pendingIbanEncrypted).toBeTruthy();
+      expect((data.pendingBankEffectiveAt as Date).getTime()).toBeGreaterThanOrEqual(before + 48 * 3600 * 1000);
+      expect(result.data?.bankChangeEffectiveAt).toBe((data.pendingBankEffectiveAt as Date).toISOString());
+      expect(bankMocks.sendBankChangeAlerts).toHaveBeenCalledWith(expect.objectContaining({ event: "pending" }));
+    });
+
+    it("coordonnées modifiées entre la lecture et l'écriture : refus, rien n'est annoncé", async () => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      bankMocks.verifyUserPassword.mockResolvedValue(null);
+      prismaMock.society.findUnique.mockResolvedValue({ name: "SCI", ibanEncrypted: "ancien", bicEncrypted: null } as never);
+      prismaMock.society.update.mockResolvedValue(makeSociety() as never);
+      prismaMock.society.updateMany.mockResolvedValue({ count: 0 });
+      const result = await updateSociety({ id: SOCIETY_ID, bic: "BNPAFRPP", currentPassword: "pw" });
+      expect(result.success).toBe(false);
+      expect(result.error).toContain("modifiées entre-temps");
+      expect(bankMocks.sendBankChangeAlerts).not.toHaveBeenCalled();
+    });
+  });
+
   it("chiffre IBAN et BIC non vides dans updateSociety (arm0 lignes 161, 164)", async () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.update.mockResolvedValue(makeSociety() as never);
-    await updateSociety({ id: SOCIETY_ID, iban: "FR7630006000011234567890189", bic: "BNPAFRPP" });
+    bankMocks.verifyUserPassword.mockResolvedValue(null);
+    prismaMock.society.findUnique.mockResolvedValue({ name: "SCI", ibanEncrypted: null, bicEncrypted: null } as never);
+    await updateSociety({ id: SOCIETY_ID, iban: "FR7630006000011234567890189", bic: "BNPAFRPP", currentPassword: "pw" });
     const { encrypt } = await import("@/lib/encryption");
     expect(vi.mocked(encrypt)).toHaveBeenCalledWith("FR7630006000011234567890189");
     expect(vi.mocked(encrypt)).toHaveBeenCalledWith("BNPAFRPP");

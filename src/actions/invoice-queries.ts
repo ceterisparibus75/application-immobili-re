@@ -258,8 +258,6 @@ export async function getInvoiceById(societyId: string, invoiceId: string) {
           phone: true,
           shareCapital: true,
           signatoryName: true,
-          ibanEncrypted: true,
-          bicEncrypted: true,
           bankName: true,
           stripeConnectId: true,
           stripeConnectStatus: true,

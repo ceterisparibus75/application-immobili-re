@@ -33,6 +33,7 @@ import { deliverEmail } from "@/lib/email-delivery";
 import { newMemberRefusal, reserveSeatUnderLock, SeatLimitError } from "@/lib/society-seat";
 import { invitationDeliveryData, invitationNotSentMessage } from "@/lib/contact-invitation";
 import { env } from "@/lib/env";
+import { getReauthAttemptRatelimit } from "@/lib/rate-limit";
 import type { ActionResult } from "./society";
 
 /** Où trouver « Renvoyer l'invitation » (administration et Compte › Utilisateurs). */
@@ -560,6 +561,12 @@ export async function changePassword(
       return { success: false, error: "Utilisateur introuvable" };
     }
 
+    // Même compteur d'essais que la confirmation d'un changement d'IBAN (relecture du
+    // 20/12/2026) : sinon cette action servait à deviner le mot de passe sans limite.
+    const { success: underLimit } = await getReauthAttemptRatelimit().limit(`user:${context.userId}`);
+    if (!underLimit) {
+      return { success: false, error: "Trop d'essais de mot de passe. Réessayez dans 15 minutes." };
+    }
     const isValid = await compare(parsed.data.currentPassword, user.passwordHash);
     if (!isValid) {
       return { success: false, error: "Mot de passe actuel incorrect" };

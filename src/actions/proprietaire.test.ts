@@ -14,6 +14,12 @@ import { prismaMock } from "@/test/mocks/prisma"
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }))
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }))
+const bankMocks = vi.hoisted(() => ({ verifyUserPassword: vi.fn(), sendBankChangeAlerts: vi.fn() }))
+vi.mock("@/lib/bank-change", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/bank-change")>()),
+  verifyUserPassword: bankMocks.verifyUserPassword,
+  sendBankChangeAlerts: bankMocks.sendBankChangeAlerts,
+}))
 vi.mock("@/lib/encryption", () => ({ encrypt: (v: string) => `enc:${v}`, decrypt: (v: string) => v.replace(/^enc:/, "") }))
 
 const buildProprietaire = (overrides = {}) => ({
@@ -81,6 +87,13 @@ describe("createProprietaire", () => {
     const r = await createProprietaire({ label: "Test" })
     expect(r.success).toBe(false)
     expect(r.error).toContain("authentif")
+  })
+
+  it("refuse un IBAN à la création : il passe par la modification protégée (relecture du 20/12/2026)", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    const r = await createProprietaire({ label: "Usufruitier", iban: "FR7630006000011234567890189" })
+    expect(r.success).toBe(false)
+    expect(prismaMock.proprietaire.create).not.toHaveBeenCalled()
   })
 
   it("erreur si label vide", async () => {
@@ -233,9 +246,13 @@ describe("updateProprietaire", () => {
     beforeEach(() => {
       mockAuthSession(UserRole.GESTIONNAIRE)
       prismaMock.proprietaire.update.mockResolvedValue(buildProprietaire() as never)
+      prismaMock.proprietaire.updateMany.mockResolvedValue({ count: 1 })
       prismaMock.society.findMany.mockResolvedValue([] as never)
+      bankMocks.verifyUserPassword.mockReset().mockResolvedValue(null)
+      bankMocks.sendBankChangeAlerts.mockReset().mockResolvedValue(1)
     })
     const dataOf = () => prismaMock.proprietaire.update.mock.calls[0][0].data as Record<string, unknown>
+    const bankDataOf = () => prismaMock.proprietaire.updateMany.mock.calls[0][0].data as Record<string, unknown>
 
     it("donne l'accord : date posée", async () => {
       prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: null } as never)
@@ -259,7 +276,8 @@ describe("updateProprietaire", () => {
     it("changer l'IBAN sans redonner l'accord l'annule", async () => {
       prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: new Date("2026-12-01") } as never)
       prismaMock.society.findMany.mockResolvedValue([{ id: "soc-1" }] as never)
-      await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189" })
+      bankMocks.verifyUserPassword.mockResolvedValue(null)
+      await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189", currentPassword: "pw" })
       expect(dataOf().invoiceIbanConsentAt).toBeNull()
     })
 
@@ -269,14 +287,48 @@ describe("updateProprietaire", () => {
       prismaMock.society.findMany.mockResolvedValue([{ id: "soc-1" }, { id: "soc-2" }] as never)
       const { createAuditLog } = await import("@/lib/audit")
       vi.mocked(createAuditLog).mockClear()
-      await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189", invoiceIbanConsent: true })
+      bankMocks.verifyUserPassword.mockResolvedValue(null)
+      await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189", invoiceIbanConsent: true, currentPassword: "pw" })
       expect(dataOf().invoiceIbanConsentAt).not.toBe(ancienne)
-      expect(createAuditLog).toHaveBeenCalledTimes(2)
+      // 2 sociétés × (accord + première saisie de l'IBAN)
+      expect(createAuditLog).toHaveBeenCalledTimes(4)
       expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
         societyId: "soc-2",
         entity: "Proprietaire",
         details: expect.objectContaining({ event: "INVOICE_IBAN_CONSENT_GIVEN", ibanChanged: true }),
       }))
+    })
+
+    it("IBAN existant : changement en attente 48 h, accord de l'IBAN actuel conservé, titulaire prévenu", async () => {
+      const origine = new Date("2026-12-01")
+      prismaMock.proprietaire.findUnique.mockResolvedValue({
+        id: "prop-1", userId: "user-1", label: "M. X", invoiceIbanConsentAt: origine,
+        ibanEncrypted: "enc:ANCIEN", bicEncrypted: null, user: { email: "x@example.test" },
+      } as never)
+      bankMocks.verifyUserPassword.mockResolvedValue(null)
+      bankMocks.sendBankChangeAlerts.mockClear()
+      await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189", currentPassword: "pw" })
+      const data = bankDataOf()
+      expect(data).not.toHaveProperty("ibanEncrypted")
+      expect(data.pendingIbanEncrypted).toBe("enc:FR7630006000011234567890189")
+      expect(dataOf()).not.toHaveProperty("invoiceIbanConsentAt")
+      expect(bankMocks.sendBankChangeAlerts).toHaveBeenCalledWith(expect.objectContaining({ event: "pending" }))
+    })
+
+    it("sans mot de passe : refus, rien n'est écrit", async () => {
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: null, ibanEncrypted: "enc:A", bicEncrypted: null } as never)
+      bankMocks.verifyUserPassword.mockResolvedValue("Pour modifier les coordonnées bancaires, saisissez votre mot de passe.")
+      const r = await updateProprietaire({ ...validInput, iban: "FR7630006000011234567890189" })
+      expect(r.success).toBe(false)
+      expect(prismaMock.proprietaire.update).not.toHaveBeenCalled()
+    })
+
+    it("donner l'accord sans mot de passe : refus (relecture du 20/12/2026)", async () => {
+      prismaMock.proprietaire.findUnique.mockResolvedValue({ id: "prop-1", userId: "user-1", invoiceIbanConsentAt: null } as never)
+      bankMocks.verifyUserPassword.mockResolvedValue("Pour modifier les coordonnées bancaires, saisissez votre mot de passe.")
+      const r = await updateProprietaire({ ...validInput, invoiceIbanConsent: true })
+      expect(r.success).toBe(false)
+      expect(prismaMock.proprietaire.update).not.toHaveBeenCalled()
     })
 
     it("refuse une valeur d'accord qui n'est pas un booléen", async () => {

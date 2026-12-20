@@ -15,6 +15,18 @@ import { ForbiddenError } from "@/lib/permissions";
 import { checkSocietyLimit, willSocietyBeBillingExempt } from "@/lib/plan-limits";
 import { newSocietySubscriptionData, reserveExemptSocietySlot, reserveOwnedSocietySlot, SocietyQuotaReachedError, BillingChangeInProgressError, EndOfPeriodConfirmationError } from "@/lib/society-subscription";
 import { createAuditLog } from "@/lib/audit";
+import {
+  BankChangedConcurrentlyError,
+  CLEARED_PENDING,
+  CURRENT_BANK_SELECT,
+  bankWriteGuard,
+  markBankAlertSent,
+  maskedFromEncrypted,
+  planBankChange,
+  sendBankChangeAlerts,
+  verifyUserPassword,
+  type BankAlert,
+} from "@/lib/bank-change";
 import { checkProprietaireLinkable, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
   createSocietySchema,
@@ -232,7 +244,7 @@ export async function createSociety(
 
 export async function updateSociety(
   input: UpdateSocietyInput
-): Promise<ActionResult> {
+): Promise<ActionResult<{ bankChangeEffectiveAt: string | null }>> {
   try {
     const parsed = updateSocietySchema.safeParse(input);
     if (!parsed.success) {
@@ -242,7 +254,7 @@ export async function updateSociety(
       };
     }
 
-    const { id, iban, bic, ...data } = parsed.data;
+    const { id, iban, bic, currentPassword, ...data } = parsed.data;
 
     const context = await requireSocietyActionContext(id, "ADMIN_SOCIETE");
 
@@ -270,16 +282,43 @@ export async function updateSociety(
 
     const updateData: Record<string, unknown> = { ...data };
 
-    // Ne chiffrer que si la valeur a changé
-    if (iban !== undefined) {
-      updateData.ibanEncrypted = iban ? encrypt(iban) : null;
+    // Coordonnées bancaires protégées (revue de sécurité du 20/12/2026, src/lib/bank-change.ts) :
+    // mot de passe exigé, IBAN existant changé seulement après 48 h, alerte aux administrateurs.
+    let bankAlert: BankAlert | null = null;
+    let bankData: Record<string, unknown> | null = null;
+    let bankGuard: ReturnType<typeof bankWriteGuard> | null = null;
+    if (iban !== undefined || bic !== undefined) {
+      const passwordError = await verifyUserPassword(context.userId, currentPassword);
+      if (passwordError) return { success: false, error: passwordError };
+      const current = await prisma.society.findUnique({
+        where: { id },
+        select: { name: true, ...CURRENT_BANK_SELECT },
+      });
+      if (!current) return { success: false, error: "Société introuvable" };
+      bankGuard = bankWriteGuard(current);
+      const plan = planBankChange(current, { iban, bic }, context.userId);
+      if (plan.kind === "immediate") {
+        bankData = { ...plan.data, ...CLEARED_PENDING };
+        bankAlert = {
+          holder: { kind: "society", id, label: current.name },
+          event: "applied",
+          oldIbanEncrypted: current.ibanEncrypted,
+          newIbanEncrypted: plan.data.ibanEncrypted,
+          effectiveAt: new Date(),
+          actorUserId: context.userId,
+        };
+      } else if (plan.kind === "pending") {
+        bankData = { ...plan.data };
+        bankAlert = {
+          holder: { kind: "society", id, label: current.name },
+          event: "pending",
+          oldIbanEncrypted: current.ibanEncrypted,
+          newIbanEncrypted: plan.data.pendingIbanEncrypted,
+          effectiveAt: plan.data.pendingBankEffectiveAt,
+          actorUserId: context.userId,
+        };
+      }
     }
-    if (bic !== undefined) {
-      updateData.bicEncrypted = bic ? encrypt(bic) : null;
-    }
-    // Retirer les champs non-Prisma
-    delete updateData.iban;
-    delete updateData.bic;
 
     // Nettoyer les chaînes vides en null
     for (const key of Object.keys(updateData)) {
@@ -288,9 +327,13 @@ export async function updateSociety(
       }
     }
 
-    await prisma.society.update({
-      where: { id },
-      data: updateData,
+    // Coordonnées écrites seulement si elles n'ont pas changé depuis la lecture.
+    await prisma.$transaction(async (tx) => {
+      await tx.society.update({ where: { id }, data: updateData });
+      if (bankData && bankGuard) {
+        const { count } = await tx.society.updateMany({ where: { id, ...bankGuard }, data: bankData });
+        if (count !== 1) throw new BankChangedConcurrentlyError();
+      }
     });
 
     await createAuditLog({
@@ -299,18 +342,36 @@ export async function updateSociety(
       action: "UPDATE",
       entity: "Society",
       entityId: id,
-      details: { updatedFields: Object.keys(data) },
+      details: {
+        updatedFields: Object.keys(data),
+        ...(bankAlert && {
+          bankDetails: bankAlert.event === "pending" ? "CHANGE_PENDING_48H" : "SET",
+          effectiveAt: bankAlert.effectiveAt?.toISOString() ?? null,
+        }),
+      },
     });
+    if (bankAlert) {
+      const accepted = await sendBankChangeAlerts(bankAlert);
+      // Sans alerte acceptée, la tâche horaire la renvoie et rien n'est appliqué avant.
+      if (accepted > 0 && bankAlert.event === "pending" && bankAlert.effectiveAt) {
+        await markBankAlertSent({ kind: "society", id }, bankAlert.effectiveAt);
+      }
+    }
 
     revalidatePath("/societes");
     revalidatePath(`/societes/${id}`);
 
-    return { success: true };
+    return {
+      success: true,
+      ...(bankAlert?.event === "pending" && {
+        data: { bankChangeEffectiveAt: bankAlert.effectiveAt?.toISOString() ?? null },
+      }),
+    };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) {
       return { success: false, error: error.message };
     }
-    if (error instanceof ForbiddenError) {
+    if (error instanceof ForbiddenError || error instanceof BankChangedConcurrentlyError) {
       return { success: false, error: error.message };
     }
     console.error("[updateSociety]", error);
@@ -367,8 +428,21 @@ export async function getSocieties() {
 export async function getSocietyById(id: string) {
   if (!(await getOptionalSocietyActionContext(id))) return null;
 
-  return prisma.society.findUnique({
+  const society = await prisma.society.findUnique({
     where: { id },
+    // Jamais vers le navigateur (revue de sécurité du 20/12/2026) : IBAN/BIC chiffrés,
+    // changement en attente chiffré, jetons OAuth de la plateforme agréée. Remplacés par
+    // des indicateurs et l'IBAN masqué (BankSummary).
+    omit: {
+      ibanEncrypted: true,
+      bicEncrypted: true,
+      pendingIbanEncrypted: true,
+      pendingBicEncrypted: true,
+      pendingBankRequestedBy: true,
+      pendingBankAlertSentAt: true,
+      paOAuthAccessToken: true,
+      paOAuthRefreshToken: true,
+    },
     include: {
       buildings: {
         select: {
@@ -391,6 +465,65 @@ export async function getSocietyById(id: string) {
       },
     },
   });
+  if (!society) return null;
+  const bank = await prisma.society.findUnique({
+    where: { id },
+    select: { ibanEncrypted: true, bicEncrypted: true, pendingIbanEncrypted: true, pendingBankEffectiveAt: true },
+  });
+  return {
+    ...society,
+    bankSummary: {
+      ibanMasked: maskedFromEncrypted(bank?.ibanEncrypted ?? null),
+      hasBic: Boolean(bank?.bicEncrypted),
+      pendingIbanMasked: bank?.pendingBankEffectiveAt ? maskedFromEncrypted(bank.pendingIbanEncrypted) : null,
+      pendingEffectiveAt: bank?.pendingBankEffectiveAt?.toISOString() ?? null,
+    },
+  };
+}
+
+/**
+ * Annule le changement d'IBAN en attente de la société (tout administrateur, revue de
+ * sécurité du 20/12/2026). Écriture conditionnée à la date d'effet lue : une application
+ * concurrente l'emporte ou cède, jamais les deux.
+ */
+export async function cancelPendingSocietyBankChange(id: string): Promise<ActionResult> {
+  try {
+    const context = await requireSocietyActionContext(id, "ADMIN_SOCIETE");
+    const current = await prisma.society.findUnique({
+      where: { id },
+      select: { name: true, ibanEncrypted: true, pendingIbanEncrypted: true, pendingBankEffectiveAt: true },
+    });
+    if (!current?.pendingBankEffectiveAt) return { success: false, error: "Aucun changement d'IBAN en attente" };
+    const { count } = await prisma.society.updateMany({
+      where: { id, pendingBankEffectiveAt: current.pendingBankEffectiveAt },
+      data: CLEARED_PENDING,
+    });
+    if (count !== 1) return { success: false, error: "Le changement a déjà été appliqué ou annulé : rechargez la page." };
+    await createAuditLog({
+      societyId: id,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "Society",
+      entityId: id,
+      details: { bankDetails: "CHANGE_CANCELLED" },
+    });
+    await sendBankChangeAlerts({
+      holder: { kind: "society", id, label: current.name },
+      event: "cancelled",
+      oldIbanEncrypted: current.ibanEncrypted,
+      newIbanEncrypted: current.pendingIbanEncrypted,
+      effectiveAt: null,
+      actorUserId: context.userId,
+    });
+    revalidatePath(`/societes/${id}`);
+    return { success: true };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError || error instanceof ForbiddenError) {
+      return { success: false, error: error.message };
+    }
+    console.error("[cancelPendingSocietyBankChange]", error);
+    return { success: false, error: "Erreur lors de l'annulation" };
+  }
 }
 
 export async function deleteSociety(id: string): Promise<ActionResult> {

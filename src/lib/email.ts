@@ -1163,6 +1163,70 @@ export async function sendPortalLoginCodeEmail(params: PortalLoginCodeEmailParam
 }
 
 // ============================================================
+// SÉCURITÉ — CHANGEMENT DE COORDONNÉES BANCAIRES (revue du 20/12/2026)
+// ============================================================
+
+interface BankDetailsChangeEmailParams {
+  to: string;
+  /** Société ou propriétaire dont l'IBAN change. */
+  holderLabel: string;
+  event: "pending" | "applied" | "cancelled" | "consent";
+  oldIbanMasked: string | null;
+  newIbanMasked: string | null;
+  effectiveAt: Date | null;
+  actorLabel: string;
+  manageUrl: string;
+  senderSocietyId?: string | null;
+}
+
+export async function sendBankDetailsChangeAlertEmail(params: BankDetailsChangeEmailParams): Promise<EmailResult> {
+  const when = params.effectiveAt
+    ? params.effectiveAt.toLocaleString("fr-FR", { timeZone: "Europe/Paris", dateStyle: "long", timeStyle: "short" })
+    : null;
+  const title =
+    params.event === "pending"
+      ? "Changement d'IBAN demandé"
+      : params.event === "applied"
+        ? "Nouvel IBAN en vigueur"
+        : params.event === "consent"
+          ? "IBAN d'un propriétaire autorisé sur les factures"
+          : "Changement d'IBAN annulé";
+  const intro =
+    params.event === "pending"
+      ? `Un changement des coordonnées bancaires de <strong>${esc(params.holderLabel)}</strong> a été demandé par <strong>${esc(params.actorLabel)}</strong>. Il ne prendra effet que le <strong>${esc(when ?? "")}</strong> : d'ici là, les factures gardent l'ancien IBAN.`
+      : params.event === "applied"
+        ? `Le nouvel IBAN de <strong>${esc(params.holderLabel)}</strong> est désormais imprimé sur les factures.`
+        : params.event === "consent"
+          ? `<strong>${esc(params.actorLabel)}</strong> a autorisé l'impression de l'IBAN du propriétaire <strong>${esc(params.holderLabel)}</strong> sur les factures des locataires des lots dont il est usufruitier.`
+          : `Le changement d'IBAN de <strong>${esc(params.holderLabel)}</strong> a été annulé par <strong>${esc(params.actorLabel)}</strong>. L'ancien IBAN reste en vigueur.`;
+  const content = `
+    ${heading(title)}
+    ${para(intro)}
+    ${params.event === "consent"
+      ? infoTable([{ label: "IBAN imprimé", value: params.newIbanMasked ?? "aucun" }])
+      : infoTable([
+          { label: "IBAN actuel", value: params.oldIbanMasked ?? "aucun" },
+          { label: "Nouvel IBAN", value: params.newIbanMasked ?? "aucun (retrait)" },
+        ])}
+    ${params.event === "pending" || params.event === "consent"
+      ? infoBox("Si vous n'êtes pas à l'origine de ce changement, annulez-le immédiatement et changez votre mot de passe : un tiers pourrait chercher à détourner les loyers.", "warning")
+      : ""}
+    ${ctaButton(params.event === "pending" ? "Vérifier ou annuler" : "Voir les coordonnées bancaires", params.manageUrl)}
+    ${signature(APP_NAME)}
+  `;
+  return sendMail(
+    params.to,
+    `[Sécurité] ${title} — ${params.holderLabel}`,
+    baseTemplate(title, content),
+    undefined,
+    undefined,
+    undefined,
+    undefined,
+    params.senderSocietyId ?? null,
+  );
+}
+
+// ============================================================
 // DATAROOM — CODE DE VÉRIFICATION DU VISITEUR (mode « E-mail requis »)
 // ============================================================
 

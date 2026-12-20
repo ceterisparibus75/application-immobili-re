@@ -3,7 +3,8 @@
 import { useEffect, useState } from "react";
 import Image from "next/image";
 import { useRouter, useParams } from "next/navigation";
-import { getSocietyById, updateSociety } from "@/actions/society";
+import { cancelPendingSocietyBankChange, getSocietyById, updateSociety } from "@/actions/society";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -41,11 +42,28 @@ export default function ModifierSocietePage() {
   const [form, setForm] = useState<Record<string, string> | null>(null);
   // Bailleur personne physique ou défini à l'article 13 (décision du 16/12/2026).
   const [naturalPersonLessor, setNaturalPersonLessor] = useState(false);
+  // Coordonnées bancaires (revue de sécurité du 20/12/2026) : saisie séparée, mot de passe
+  // exigé, IBAN existant changé seulement après 48 h.
+  const [bank, setBank] = useState<{
+    ibanMasked: string | null;
+    pendingIbanMasked: string | null;
+    pendingEffectiveAt: string | null;
+  } | null>(null);
+  const [ibanInput, setIbanInput] = useState("");
+  const [bicInput, setBicInput] = useState("");
+  const [currentPassword, setCurrentPassword] = useState("");
+  const [cancellingBank, setCancellingBank] = useState(false);
+  const confirm = useConfirm();
 
   useEffect(() => {
     getSocietyById(id).then((s) => {
       if (!s) return router.push("/societes");
       setNaturalPersonLessor(s.naturalPersonLessor);
+      setBank({
+        ibanMasked: s.bankSummary.ibanMasked,
+        pendingIbanMasked: s.bankSummary.pendingIbanMasked,
+        pendingEffectiveAt: s.bankSummary.pendingEffectiveAt,
+      });
       setForm({
         name: s.name ?? "",
         legalForm: s.legalForm ?? "",
@@ -132,13 +150,35 @@ export default function ModifierSocietePage() {
       return;
     }
 
+    const bankChanging = ibanInput.trim() !== "" || bicInput.trim() !== "";
+    if (bankChanging && !currentPassword) {
+      setError("Saisissez votre mot de passe pour modifier les coordonnées bancaires.");
+      setErrorField("currentPassword");
+      return;
+    }
+
     setSaving(true);
     const payload: Record<string, string> = {
       ...form,
       shareCapital: capital.trim() === "" ? capital : normalizeNumberInput(capital),
     };
-    const result = await updateSociety({ id, ...payload, naturalPersonLessor });
+    const result = await updateSociety({
+      id,
+      ...payload,
+      naturalPersonLessor,
+      ...(bankChanging && {
+        ...(ibanInput.trim() ? { iban: ibanInput.trim() } : {}),
+        ...(bicInput.trim() ? { bic: bicInput.trim() } : {}),
+        currentPassword,
+      }),
+    });
+    setCurrentPassword("");
     if (result.success) {
+      if (result.data?.bankChangeEffectiveAt) {
+        toast.success(
+          `Nouvel IBAN enregistré : il prendra effet le ${new Date(result.data.bankChangeEffectiveAt).toLocaleString("fr-FR")}. Les administrateurs sont prévenus par courriel.`,
+        );
+      }
       router.push(`/societes/${id}`);
     } else {
       setError(result.error ?? "Erreur lors de la mise à jour");
@@ -297,14 +337,71 @@ export default function ModifierSocietePage() {
             <div className="grid gap-4 md:grid-cols-3">
               <div className="space-y-2 md:col-span-2">
                 <Label htmlFor="iban">IBAN</Label>
-                <Input id="iban" name="iban" placeholder="FR76 XXXX XXXX XXXX XXXX XXXX XXX" />
-                <p className="text-xs text-muted-foreground">Laissez vide pour ne pas modifier l&apos;IBAN existant</p>
+                <Input
+                  id="iban"
+                  name="iban"
+                  value={ibanInput}
+                  onChange={(e) => setIbanInput(e.target.value)}
+                  placeholder={bank?.ibanMasked ?? "FR76 XXXX XXXX XXXX XXXX XXXX XXX"}
+                  autoComplete="off"
+                />
+                <p className="text-xs text-muted-foreground">
+                  {bank?.ibanMasked ? `IBAN actuel : ${bank.ibanMasked}. ` : ""}Laissez vide pour ne pas le modifier.
+                  Un IBAN existant ne change qu&apos;après 48 h, et tous les administrateurs sont prévenus par courriel.
+                </p>
               </div>
               <div className="space-y-2">
                 <Label htmlFor="bic">BIC</Label>
-                <Input id="bic" name="bic" placeholder="XXXXXXXX" />
+                <Input id="bic" name="bic" value={bicInput} onChange={(e) => setBicInput(e.target.value)} placeholder="XXXXXXXX" autoComplete="off" />
               </div>
             </div>
+            {(ibanInput.trim() !== "" || bicInput.trim() !== "") && (
+              <div className="space-y-2">
+                <Label htmlFor="currentPassword">Votre mot de passe *</Label>
+                <Input
+                  id="currentPassword"
+                  type="password"
+                  value={currentPassword}
+                  onChange={(e) => setCurrentPassword(e.target.value)}
+                  autoComplete="current-password"
+                  aria-invalid={errorField === "currentPassword" || undefined}
+                />
+                <p className="text-xs text-muted-foreground">Exigé pour modifier les coordonnées bancaires.</p>
+              </div>
+            )}
+            {bank?.pendingEffectiveAt && (
+              <div role="status" className="rounded-md border border-warning-border bg-warning-soft p-3 text-sm space-y-2">
+                <p>
+                  Changement d&apos;IBAN en attente : <strong>{bank.pendingIbanMasked ?? "retrait de l'IBAN"}</strong> prendra effet le{" "}
+                  <strong>{new Date(bank.pendingEffectiveAt).toLocaleString("fr-FR")}</strong>. D&apos;ici là, les factures gardent l&apos;IBAN actuel.
+                </p>
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={cancellingBank}
+                  onClick={async () => {
+                    const ok = await confirm({
+                      title: "Annuler le changement d'IBAN ?",
+                      description: "L'IBAN actuel restera en vigueur. Les administrateurs seront prévenus.",
+                      confirmLabel: "Annuler le changement",
+                    });
+                    if (!ok) return;
+                    setCancellingBank(true);
+                    const res = await cancelPendingSocietyBankChange(id);
+                    setCancellingBank(false);
+                    if (res.success) {
+                      setBank((b) => (b ? { ...b, pendingIbanMasked: null, pendingEffectiveAt: null } : b));
+                      toast.success("Changement d'IBAN annulé");
+                    } else {
+                      toast.error(res.error ?? "Erreur");
+                    }
+                  }}
+                >
+                  Annuler ce changement
+                </Button>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="bankName">Nom de la banque</Label>
               <Input id="bankName" value={form.bankName} onChange={(e) => set("bankName", e.target.value)} />

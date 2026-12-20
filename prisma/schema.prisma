@@ -580,6 +580,15 @@ model Society {
   ibanEncrypted String?
   bicEncrypted  String?
   bankName      String?
+  /// Changement de coordonnées bancaires en attente (revue de sécurité du 20/12/2026) :
+  /// un IBAN existant ne change qu'après 48 h (src/lib/bank-change.ts), annulable entre-temps.
+  /// pendingBankEffectiveAt non nul = changement en attente ; pendingIbanEncrypted nul = retrait.
+  pendingIbanEncrypted   String?
+  pendingBicEncrypted    String?
+  pendingBankEffectiveAt DateTime?
+  pendingBankRequestedBy String?
+  /// Première alerte acceptée pour le changement en attente : sans elle, rien n'est appliqué.
+  pendingBankAlertSentAt DateTime?
 
   // Fiscalité
   taxRegime    TaxRegime
@@ -785,6 +794,15 @@ model Proprietaire {
   /// locataires quand il est usufruitier (option b, décision du 20/12/2026) ; NULL :
   /// pas d'accord, les factures portent le RIB de la société.
   invoiceIbanConsentAt DateTime?
+  /// Changement de coordonnées bancaires en attente (revue de sécurité du 20/12/2026) :
+  /// un IBAN existant ne change qu'après 48 h (src/lib/bank-change.ts), annulable entre-temps.
+  /// pendingBankEffectiveAt non nul = changement en attente ; pendingIbanEncrypted nul = retrait.
+  pendingIbanEncrypted   String?
+  pendingBicEncrypted    String?
+  pendingBankEffectiveAt DateTime?
+  pendingBankRequestedBy String?
+  /// Première alerte acceptée pour le changement en attente : sans elle, rien n'est appliqué.
+  pendingBankAlertSentAt DateTime?
 
   // Lien vers l'utilisateur créateur
   userId String

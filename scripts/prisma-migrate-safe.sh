@@ -64,6 +64,8 @@ FAILED_CANDIDATES=(
   "20261218060000_lease_is_furnished"
   # Interrupteur IA par société et accord de l'usufruitier (20/12/2026) : blocs DO idempotents.
   "20261220120000_ia_societe_accord_iban_usufruitier"
+  # Changement d'IBAN différé de 48 h (20/12/2026) : blocs DO idempotents.
+  "20261220140000_changement_iban_differe"
 )
 
 for m in "${FAILED_CANDIDATES[@]}"; do

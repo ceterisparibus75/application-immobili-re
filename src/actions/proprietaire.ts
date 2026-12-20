@@ -3,7 +3,6 @@
 import {
   getOptionalAuthenticatedActionContext,
 } from "@/lib/action-auth";
-import { encrypt } from "@/lib/encryption";
 import { createAuditLog } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
@@ -11,6 +10,18 @@ import type { ActionResult } from "@/actions/society";
 import type { ProprietaireEntityType } from "@/generated/prisma/client";
 import { isMandataireSiret, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import { ensureOwnerProprietaire } from "@/lib/proprietaire-migration";
+import {
+  BankChangedConcurrentlyError,
+  CLEARED_PENDING,
+  CURRENT_BANK_SELECT,
+  bankWriteGuard,
+  markBankAlertSent,
+  maskedFromEncrypted,
+  sendInvoiceIbanConsentAlerts,
+  planBankChange,
+  sendBankChangeAlerts,
+  verifyUserPassword,
+} from "@/lib/bank-change";
 
 const MANDATAIRE_SIRET_REFUSE =
   "Ce SIRET est réservé au groupe mandataire de la plateforme et ne peut pas être utilisé";
@@ -78,6 +89,11 @@ export type ProprietaireDetail = {
   hasBic: boolean;
   /** Date de l'accord pour imprimer l'IBAN sur les factures des locataires (usufruit). */
   invoiceIbanConsentAt: Date | null;
+  /** IBAN actuel masqué (« FR76 •••• 0189 »), jamais en clair. */
+  ibanMasked: string | null;
+  /** Changement d'IBAN en attente (délai de 48 h), masqué. */
+  pendingIbanMasked: string | null;
+  pendingBankEffectiveAt: Date | null;
   // Associés
   associes: ProprietaireAssocie[];
   /**
@@ -132,6 +148,8 @@ export type CreateProprietaireInput = {
   bankName?: string;
   iban?: string; // brut, sera chiffré côté action
   bic?: string;  // brut, sera chiffré côté action
+  /** Mot de passe de l'utilisateur, exigé dès que `iban` ou `bic` est envoyé. */
+  currentPassword?: string;
   /**
    * Accord pour imprimer l'IBAN sur les factures des locataires des lots dont ce
    * propriétaire est usufruitier (décision du 20/12/2026). undefined = inchangé.
@@ -248,6 +266,8 @@ export async function getProprietaire(proprietaireId: string): Promise<ActionRes
       ibanEncrypted: true,
       bicEncrypted: true,
       invoiceIbanConsentAt: true,
+      pendingIbanEncrypted: true,
+      pendingBankEffectiveAt: true,
       associes: {
         select: {
           id: true,
@@ -274,7 +294,14 @@ export async function getProprietaire(proprietaireId: string): Promise<ActionRes
 
   // Ne pas exposer les valeurs chiffrées au client ; ne renvoyer que des
   // booléens indiquant si l'IBAN/BIC sont renseignés.
-  const { ibanEncrypted, bicEncrypted, userId: _ownerId, ...rest } = proprietaire;
+  const {
+    ibanEncrypted,
+    bicEncrypted,
+    pendingIbanEncrypted,
+    pendingBankEffectiveAt,
+    userId: _ownerId,
+    ...rest
+  } = proprietaire;
   void _ownerId;
   if (!canEdit) {
     // Administrateur d'une société rattachée, sans être le propriétaire :
@@ -291,6 +318,9 @@ export async function getProprietaire(proprietaireId: string): Promise<ActionRes
         hasIban: false,
         hasBic: false,
         invoiceIbanConsentAt: null,
+        ibanMasked: null,
+        pendingIbanMasked: null,
+        pendingBankEffectiveAt: null,
         associes: [],
         canEdit: false,
       },
@@ -302,6 +332,9 @@ export async function getProprietaire(proprietaireId: string): Promise<ActionRes
       ...rest,
       hasIban: Boolean(ibanEncrypted),
       hasBic: Boolean(bicEncrypted),
+      ibanMasked: maskedFromEncrypted(ibanEncrypted),
+      pendingIbanMasked: maskedFromEncrypted(pendingIbanEncrypted),
+      pendingBankEffectiveAt,
       canEdit: true,
     },
   };
@@ -319,6 +352,15 @@ export async function createProprietaire(input: CreateProprietaireInput): Promis
   // aux SUPER_ADMIN.
   if (isMandataireSiret(input.siret) && !(await isUserSuperAdmin(context.userId))) {
     return { success: false, error: MANDATAIRE_SIRET_REFUSE };
+  }
+  // Coordonnées bancaires jamais posées à la création (relecture du 20/12/2026) : elles
+  // passent par la modification protégée (mot de passe, alerte). Sinon une session volée
+  // créait un usufruitier à l'IBAN de l'attaquant sans contrôle.
+  if (input.iban?.trim() || input.bic?.trim()) {
+    return {
+      success: false,
+      error: "Renseignez l'IBAN après la création, depuis la fiche du propriétaire (mot de passe demandé).",
+    };
   }
 
   const proprietaire = await prisma.proprietaire.create({
@@ -350,8 +392,6 @@ export async function createProprietaire(input: CreateProprietaireInput): Promis
       representativeRole: input.representativeRole?.trim() || null,
       // Coordonnées bancaires (chiffrement AES-256)
       bankName: input.bankName?.trim() || null,
-      ibanEncrypted: input.iban?.trim() ? encrypt(input.iban.replace(/\s+/g, "")) : null,
-      bicEncrypted: input.bic?.trim() ? encrypt(input.bic.replace(/\s+/g, "")) : null,
       // Associés
       ...(input.associes && input.associes.length > 0
         ? {
@@ -391,7 +431,14 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
   // l'identité, le SIRET, l'IBAN ou les associés du propriétaire.
   const existing = await prisma.proprietaire.findUnique({
     where: { id: input.id },
-    select: { id: true, userId: true, invoiceIbanConsentAt: true },
+    select: {
+      id: true,
+      userId: true,
+      label: true,
+      invoiceIbanConsentAt: true,
+      ...CURRENT_BANK_SELECT,
+      user: { select: { email: true } },
+    },
   });
   const isSuperAdmin = await isUserSuperAdmin(context.userId);
   if (!existing || (existing.userId !== context.userId && !isSuperAdmin)) {
@@ -403,10 +450,52 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
   if (input.invoiceIbanConsent !== undefined && typeof input.invoiceIbanConsent !== "boolean") {
     return { success: false, error: "Accord IBAN invalide" };
   }
-  const consentAt = nextInvoiceIbanConsentAt(input, existing.invoiceIbanConsentAt);
+  // Coordonnées bancaires protégées (revue de sécurité du 20/12/2026) : mot de passe,
+  // IBAN existant changé après 48 h seulement, alerte au titulaire (src/lib/bank-change.ts).
+  const bankInput = {
+    ...(input.iban !== undefined && { iban: input.iban?.trim() ?? "" }),
+    ...(input.bic !== undefined && { bic: input.bic?.trim() ?? "" }),
+  };
+  if (input.iban !== undefined || input.bic !== undefined) {
+    const reauthError = await verifyUserPassword(context.userId, input.currentPassword);
+    if (reauthError) return { success: false, error: reauthError };
+  }
+  const bankPlan = planBankChange(
+    existing,
+    bankInput,
+    context.userId,
+  );
+  // Donner l'accord d'impression fait figurer l'IBAN du propriétaire sur les factures des
+  // locataires : même protection qu'un changement d'IBAN (relecture du 20/12/2026).
+  const givingConsent = input.invoiceIbanConsent === true && existing.invoiceIbanConsentAt === null;
+  if (givingConsent && input.iban === undefined && input.bic === undefined) {
+    const reauthError = await verifyUserPassword(context.userId, input.currentPassword);
+    if (reauthError) return { success: false, error: reauthError };
+  }
+  // Un changement différé ne touche pas encore l'IBAN : l'accord vaut pour l'IBAN actuel
+  // et sera retiré à l'application du changement (applyDueBankChanges).
+  const consentAt = nextInvoiceIbanConsentAt(
+    bankPlan.kind === "immediate" ? input : { invoiceIbanConsent: input.invoiceIbanConsent },
+    existing.invoiceIbanConsentAt,
+  );
 
-  // Mettre à jour le propriétaire
-  await prisma.proprietaire.update({
+  // Mettre à jour le propriétaire ; coordonnées écrites seulement si inchangées depuis la lecture.
+  const bankData =
+    bankPlan.kind === "immediate"
+      ? { ...bankPlan.data, ...CLEARED_PENDING }
+      : bankPlan.kind === "pending"
+        ? bankPlan.data
+        : null;
+  try {
+    await prisma.$transaction(async (tx) => {
+      if (bankData) {
+        const { count } = await tx.proprietaire.updateMany({
+          where: { id: input.id, ...bankWriteGuard(existing) },
+          data: bankData,
+        });
+        if (count !== 1) throw new BankChangedConcurrentlyError();
+      }
+      await tx.proprietaire.update({
     where: { id: input.id },
     data: {
       label: input.label.trim(),
@@ -435,16 +524,15 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
       representativeRole: input.representativeRole?.trim() || null,
       // Coordonnées bancaires — undefined = ne pas toucher, null/string = mettre à jour
       ...(input.bankName !== undefined && { bankName: input.bankName?.trim() || null }),
-      ...(input.iban !== undefined && {
-        ibanEncrypted: input.iban?.trim() ? encrypt(input.iban.replace(/\s+/g, "")) : null,
-      }),
-      ...(input.bic !== undefined && {
-        bicEncrypted: input.bic?.trim() ? encrypt(input.bic.replace(/\s+/g, "")) : null,
-      }),
       // Accord IBAN sur les factures (règle : nextInvoiceIbanConsentAt).
       ...(consentAt !== undefined && { invoiceIbanConsentAt: consentAt }),
     },
   });
+    });
+  } catch (error) {
+    if (error instanceof BankChangedConcurrentlyError) return { success: false, error: error.message };
+    throw error;
+  }
 
   // Preuve de l'accord IBAN (pose, retrait, annulation par changement d'IBAN) : journal
   // d'audit de chaque société du propriétaire, dont les factures portent cet IBAN.
@@ -462,10 +550,49 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
         details: {
           event: consentAfter === null ? "INVOICE_IBAN_CONSENT_WITHDRAWN" : "INVOICE_IBAN_CONSENT_GIVEN",
           at: consentAt ? consentAt.toISOString() : null,
-          ibanChanged: input.iban !== undefined,
+          ibanChanged: bankPlan.kind === "immediate" && input.iban !== undefined,
         },
       });
     }
+  }
+
+  if (bankPlan.kind !== "none") {
+    const societies = await prisma.society.findMany({ where: { proprietaireId: input.id }, select: { id: true } });
+    for (const society of societies) {
+      await createAuditLog({
+        societyId: society.id,
+        userId: context.userId,
+        action: "UPDATE",
+        entity: "Proprietaire",
+        entityId: input.id,
+        details: {
+          event: bankPlan.kind === "pending" ? "BANK_DETAILS_CHANGE_REQUESTED" : "BANK_DETAILS_SET",
+          effectiveAt: bankPlan.kind === "pending" ? bankPlan.data.pendingBankEffectiveAt.toISOString() : null,
+        },
+      });
+    }
+    const accepted = await sendBankChangeAlerts({
+      holder: { kind: "proprietaire", id: input.id, label: existing.label, ownerEmail: existing.user?.email ?? null },
+      event: bankPlan.kind === "pending" ? "pending" : "applied",
+      oldIbanEncrypted: existing.ibanEncrypted,
+      newIbanEncrypted: bankPlan.kind === "pending" ? bankPlan.data.pendingIbanEncrypted : bankPlan.data.ibanEncrypted,
+      effectiveAt: bankPlan.kind === "pending" ? bankPlan.data.pendingBankEffectiveAt : new Date(),
+      actorUserId: context.userId,
+    });
+    if (accepted > 0 && bankPlan.kind === "pending") {
+      await markBankAlertSent({ kind: "proprietaire", id: input.id }, bankPlan.data.pendingBankEffectiveAt);
+    }
+  }
+
+  // Accord d'impression posé : les administrateurs des sociétés concernées sont prévenus.
+  if (consentBefore === null && consentAfter !== null) {
+    await sendInvoiceIbanConsentAlerts({
+      proprietaireId: input.id,
+      label: existing.label,
+      ownerEmail: existing.user?.email ?? null,
+      ibanEncrypted: bankPlan.kind === "immediate" ? bankPlan.data.ibanEncrypted : existing.ibanEncrypted,
+      actorUserId: context.userId,
+    });
   }
 
   // Gérer les associés si fournis
@@ -526,6 +653,58 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
     }
   }
 
+  revalidatePath("/proprietaire");
+  return { success: true };
+}
+
+/** Annule un changement d'IBAN en attente (titulaire de la fiche ou super-administrateur). */
+export async function cancelPendingProprietaireBankChange(proprietaireId: string): Promise<ActionResult<void>> {
+  const context = await getOptionalAuthenticatedActionContext();
+  if (!context) return { success: false, error: "Non authentifié" };
+  const existing = await prisma.proprietaire.findUnique({
+    where: { id: proprietaireId },
+    select: {
+      id: true,
+      userId: true,
+      label: true,
+      ibanEncrypted: true,
+      pendingIbanEncrypted: true,
+      pendingBankEffectiveAt: true,
+      user: { select: { email: true } },
+    },
+  });
+  if (!existing || (existing.userId !== context.userId && !(await isUserSuperAdmin(context.userId)))) {
+    return { success: false, error: "Propriétaire introuvable ou accès refusé" };
+  }
+  if (!existing.pendingBankEffectiveAt) {
+    return { success: false, error: "Aucun changement d'IBAN en attente" };
+  }
+  const { count } = await prisma.proprietaire.updateMany({
+    where: { id: proprietaireId, pendingBankEffectiveAt: existing.pendingBankEffectiveAt },
+    data: CLEARED_PENDING,
+  });
+  if (count !== 1) {
+    return { success: false, error: "Le changement d'IBAN a déjà été appliqué ou annulé : rechargez la page." };
+  }
+  const societies = await prisma.society.findMany({ where: { proprietaireId }, select: { id: true } });
+  for (const society of societies) {
+    await createAuditLog({
+      societyId: society.id,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "Proprietaire",
+      entityId: proprietaireId,
+      details: { event: "BANK_DETAILS_CHANGE_CANCELLED" },
+    });
+  }
+  await sendBankChangeAlerts({
+    holder: { kind: "proprietaire", id: proprietaireId, label: existing.label, ownerEmail: existing.user?.email ?? null },
+    event: "cancelled",
+    oldIbanEncrypted: existing.ibanEncrypted,
+    newIbanEncrypted: existing.pendingIbanEncrypted,
+    effectiveAt: null,
+    actorUserId: context.userId,
+  });
   revalidatePath("/proprietaire");
   return { success: true };
 }
