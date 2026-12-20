@@ -34,6 +34,7 @@ import {
   type LeaseHolderSource,
 } from "@/lib/lease-state-at";
 import { formatDateFr } from "@/lib/paris-date";
+import { maskIban } from "@/lib/supplier-iban-check";
 import { invoiceTotalsFromLines, roundInvoiceLine } from "@/lib/invoice-rounding";
 import { findBlockingRentCall, type RentCallGuardRow } from "@/lib/rent-call-guard";
 import {
@@ -125,7 +126,14 @@ export type InvoicePreview = {
   generationExcluded: boolean;
   generationExclusionId: string | null;
   generationExclusionReason: string | null;
+  /** Société de l'aperçu : la route /api/invoices/preview-pdf y relit l'IBAN. */
+  societyId: string;
   society: InvoicePreviewSociety | null;
+  /**
+   * IBAN MASQUÉ (« FR76 •••• 0189 ») et BIC toujours nul : les coordonnées bancaires ne
+   * partent jamais au navigateur (revue de sécurité du 20/12/2026). `pdfData.society.iban`
+   * / `bic` sont nuls ; le serveur les réinjecte au rendu du PDF d'aperçu.
+   */
   iban: string | null;
   bic: string | null;
   logoResolvedUrl: string | null;
@@ -794,8 +802,9 @@ export async function computeInvoicePreview(
       legalMentions: society.legalMentions,
       signatoryName: society.signatoryName,
       logoSignedUrl: logoResolvedUrl,
-      iban,
-      bic,
+      // Jamais en clair vers le navigateur : réinjectés par /api/invoices/preview-pdf.
+      iban: null,
+      bic: null,
       email: society.email,
     } : null,
     tenant: { name: tenantName, address: tenantAddress, email: tenantEmailValue, siren: tenantSiren(tenant) },
@@ -837,9 +846,10 @@ export async function computeInvoicePreview(
     generationExcluded: !!generationExclusion,
     generationExclusionId: generationExclusion?.id ?? null,
     generationExclusionReason: generationExclusion?.reason ?? null,
+    societyId,
     society: societyClean,
-    iban,
-    bic,
+    iban: iban ? maskIban(iban) : null,
+    bic: null,
     logoResolvedUrl,
     previousBalance,
     pdfData,

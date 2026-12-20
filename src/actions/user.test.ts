@@ -35,9 +35,13 @@ const mockBcryptHash = vi.hoisted(() => vi.fn().mockResolvedValue("hashed-passwo
 vi.mock("bcryptjs", () => ({ compare: mockBcryptCompare, hash: mockBcryptHash }));
 
 const mockRandomBytes = vi.hoisted(() => vi.fn().mockReturnValue({ toString: () => "random-token" }));
-vi.mock("crypto", () => ({ randomBytes: mockRandomBytes }));
+vi.mock("crypto", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("crypto")>()),
+  randomBytes: mockRandomBytes,
+}));
 
 import { sendNewUserInviteEmail } from "@/lib/email";
+import { hashResetToken, RESET_LINK_SCOPE } from "@/lib/reset-token";
 import { env } from "@/lib/env";
 
 import {
@@ -756,7 +760,7 @@ describe("createUser", () => {
 
     expect(r).toEqual({ success: true, data: { id: USER_ID } });
     expect(prismaMock.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: USER_ID }, data: expect.objectContaining({ resetToken: "random-token" }) })
+      expect.objectContaining({ where: { id: USER_ID }, data: expect.objectContaining({ resetToken: hashResetToken("random-token", RESET_LINK_SCOPE) }) })
     );
     expect(vi.mocked(sendNewUserInviteEmail)).toHaveBeenCalledWith(
       expect.objectContaining({ to: "alice@example.com", name: "Alice Marie", resetUrl: "https://app.test/reset-password?token=random-token" })

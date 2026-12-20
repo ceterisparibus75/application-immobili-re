@@ -542,7 +542,7 @@ describe("computeInvoicePreview", () => {
     }
   });
 
-  it("déchiffre l'IBAN et le BIC quand non nuls (lignes 375-376)", async () => {
+  it("ne renvoie au navigateur que l'IBAN masqué (revue de sécurité du 20/12/2026)", async () => {
     prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
     prismaMock.society.findUnique.mockResolvedValue(
       makeSociety({ ibanEncrypted: "enc:FR7612345678901234567890189", bicEncrypted: "enc:BNPAFRPP" }) as never,
@@ -553,8 +553,13 @@ describe("computeInvoicePreview", () => {
 
     const result = await computeInvoicePreview(SOCIETY_ID, PREVIEW_LEASE_ID, "2025-03");
     expect(result).not.toBeNull();
-    expect(result?.iban).toBe("FR7612345678901234567890189");
-    expect(result?.bic).toBe("BNPAFRPP");
+    expect(result?.iban).toBe("FR76 •••• 0189");
+    expect(result?.bic).toBeNull();
+    expect(result?.societyId).toBe(SOCIETY_ID);
+    expect(result?.pdfData.society?.iban).toBeNull();
+    expect(result?.pdfData.society?.bic).toBeNull();
+    expect(JSON.stringify(result)).not.toContain("FR7612345678901234567890189");
+    expect(JSON.stringify(result)).not.toContain("BNPAFRPP");
   });
 });
 

@@ -15,7 +15,6 @@ import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
-import { env } from "@/lib/env";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import {
   DATAROOM_ACTIVE_DOCUMENT_WHERE,
@@ -25,6 +24,10 @@ import {
 } from "@/lib/dataroom-documents";
 import { getDataroomAccessStats } from "@/lib/dataroom-stats";
 import { getDataroomTemplate, type DataroomChecklistItem } from "@/lib/dataroom-templates";
+import {
+  dataroomShareTokenLookup,
+  generateDataroomShareToken,
+} from "@/lib/dataroom-share-token";
 import {
   DATAROOM_REPORT_FREQUENCIES,
   MAX_DATAROOM_REPORT_RECIPIENTS,
@@ -38,14 +41,18 @@ export async function getDatarooms(societyId: string) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return [];
 
-  return prisma.dataroom.findMany({
+  const rooms = await prisma.dataroom.findMany({
     where: { societyId },
+    omit: { shareToken: true },
     include: {
       creator: { select: { name: true, email: true } },
       _count: { select: { documents: { where: DATAROOM_ACTIVE_DOCUMENT_WHERE }, accesses: true } },
     },
     orderBy: { createdAt: "desc" },
   });
+  // Empreintes du lien de partage et du mot de passe : jamais vers le navigateur
+  // (revue de sécurité du 20/12/2026).
+  return rooms.map(({ password, ...room }) => ({ ...room, hasPassword: password !== null }));
 }
 
 export async function getDataroom(societyId: string, dataroomId: string) {
@@ -54,6 +61,7 @@ export async function getDataroom(societyId: string, dataroomId: string) {
 
   const dataroom = await prisma.dataroom.findFirst({
     where: { id: dataroomId, societyId },
+    omit: { shareToken: true },
     include: {
       // A270 : même règle que la consultation externe (documents supprimés de la GED exclus).
       documents: {
@@ -89,8 +97,11 @@ export async function getDataroom(societyId: string, dataroomId: string) {
 
   // A268 : agrégats sur toute la période (count / groupBy), pas sur les 50 accès chargés.
   const stats = await getDataroomAccessStats(prisma, dataroom.id, new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
+  // Ni empreinte du lien de partage ni empreinte du mot de passe vers le navigateur.
+  const { password, ...room } = dataroom;
   return {
-    ...dataroom,
+    ...room,
+    hasPassword: password !== null,
     accessStats: {
       totalAccesses: stats.totalAccesses,
       uniqueVisitors: stats.uniqueVisitors,
@@ -185,10 +196,13 @@ export async function createDataroom(
 
     const passwordHash = parsed.data.password ? await bcrypt.hash(parsed.data.password, 10) : null;
 
+    // Lien de partage : seule l'empreinte est stockée, le jeton n'est rendu qu'ici.
+    const share = generateDataroomShareToken();
     const dataroom = await prisma.dataroom.create({
       data: {
         societyId,
         createdBy: context.userId,
+        shareToken: share.hash,
         name: parsed.data.name,
         description: parsed.data.description ?? null,
         expiresAt: parsed.data.expiresAt ? new Date(parsed.data.expiresAt) : null,
@@ -221,12 +235,57 @@ export async function createDataroom(
     });
 
     revalidatePath("/dataroom");
-    return { success: true, data: { id: dataroom.id, token: dataroom.shareToken || dataroom.id } };
+    return { success: true, data: { id: dataroom.id, token: share.token } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[createDataroom]", error);
     return { success: false, error: "Erreur lors de la création" };
+  }
+}
+
+/**
+ * Renouvelle le lien de partage public (revue de sécurité du 20/12/2026) : nouveau jeton
+ * de 256 bits, seule son empreinte est enregistrée, l'ancien lien cesse aussitôt de
+ * fonctionner. Le lien n'est rendu qu'ici (et à la création). Écriture conditionnée à
+ * l'empreinte lue : deux renouvellements simultanés n'en valident qu'un.
+ */
+export async function renewDataroomShareLink(
+  societyId: string,
+  dataroomId: string,
+): Promise<ActionResult<{ token: string }>> {
+  try {
+    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const room = await prisma.dataroom.findFirst({
+      where: { id: dataroomId, societyId },
+      select: { id: true, shareToken: true },
+    });
+    if (!room) return { success: false, error: "Dataroom introuvable" };
+
+    const share = generateDataroomShareToken();
+    const { count } = await prisma.dataroom.updateMany({
+      where: { id: room.id, societyId, shareToken: room.shareToken },
+      data: { shareToken: share.hash },
+    });
+    if (count !== 1) {
+      return { success: false, error: "Le lien a été renouvelé entre-temps : rechargez la page." };
+    }
+
+    await createAuditLog({
+      societyId,
+      userId: context.userId,
+      action: "UPDATE",
+      entity: "Dataroom",
+      entityId: room.id,
+      details: { event: "RENEW_SHARE_LINK" },
+    });
+    revalidatePath(`/dataroom/${room.id}`);
+    return { success: true, data: { token: share.token } };
+  } catch (error) {
+    if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    console.error("[renewDataroomShareLink]", error);
+    return { success: false, error: "Erreur lors du renouvellement du lien" };
   }
 }
 
@@ -440,7 +499,7 @@ export async function addDocumentsToDataroom(
     if (!result.room) return { success: false, error: result.error };
 
     const { room, names, count } = result;
-    if (names.length && room.status === "ACTIF" && room.recipientEmail && room.shareToken &&
+    if (names.length && room.status === "ACTIF" && room.recipientEmail &&
         (!room.expiresAt || room.expiresAt > new Date())) {
       try {
         if (!(await consumeEmailQuota(societyId))) {
@@ -453,7 +512,8 @@ export async function addDocumentsToDataroom(
             dataroomName: room.name,
             documentName: names.length <= 3 ? names.join(", ") : `${names.length} documents`,
             documentCount: count,
-            dataroomUrl: `${env.AUTH_URL}/dataroom/share/${room.shareToken}`,
+            // Pas de lien : seule l'empreinte du jeton est conservée (revue de sécurité
+            // du 20/12/2026) ; le destinataire utilise le lien qui lui a été transmis.
             societyName: room.society.name,
             sharedByName: user?.name ?? null,
             sharedByEmail: user?.email ?? null,
@@ -913,8 +973,10 @@ export async function reorderDocument(
 
 /** Retourne les métadonnées publiques d'une dataroom (sans incrémenter le compteur). */
 export async function getDataroomMeta(token: string) {
+  const shareTokenHash = dataroomShareTokenLookup(token);
+  if (!shareTokenHash) return null;
   const dataroom = await prisma.dataroom.findUnique({
-    where: { shareToken: token },
+    where: { shareToken: shareTokenHash },
     select: {
       name: true,
       description: true,

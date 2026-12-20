@@ -1,5 +1,6 @@
 "use server";
 
+import { hashResetToken, signupCodeScope } from "@/lib/reset-token";
 import { prisma } from "@/lib/prisma";
 import { hash } from "bcryptjs";
 import { randomInt } from "crypto";
@@ -67,7 +68,7 @@ export async function registerUser(
             // Plan choisi honoré à la première société (17/12/2026) :
             // l'inscription en attente rafraîchie met aussi le plan à jour.
             trialPlan: plan,
-            resetToken: refreshedCode,
+            resetToken: hashResetToken(refreshedCode, signupCodeScope(normalizedEmail)),
             resetTokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
           },
         });
@@ -102,7 +103,7 @@ export async function registerUser(
           passwordHash: placeholderHash,
           isActive: false,
           trialPlan: plan,
-          resetToken: confirmationCode,
+          resetToken: hashResetToken(confirmationCode, signupCodeScope(normalizedEmail)),
           resetTokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000), // 30 min
         },
       });
@@ -116,7 +117,7 @@ export async function registerUser(
             name: fullName,
             passwordHash: placeholderHash,
             isActive: false,
-            resetToken: confirmationCode,
+            resetToken: hashResetToken(confirmationCode, signupCodeScope(normalizedEmail)),
             resetTokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
           },
         });

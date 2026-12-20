@@ -3621,8 +3621,10 @@ model Dataroom {
 
   name             String
   description      String?   @db.Text
-  /// Token public unique pour l'accès sans authentification
-  shareToken       String    @unique @default(cuid())
+  /// Empreinte SHA-256 (préfixe « s1: ») du jeton du lien de partage public — jamais le
+  /// jeton lui-même (src/lib/dataroom-share-token.ts, revue de sécurité du 20/12/2026).
+  /// Valeur fournie par l'application (plus de défaut : un CUID n'est pas un secret).
+  shareToken       String    @unique
   status           String    @default("BROUILLON")
   expiresAt        DateTime?
   accessCount      Int       @default(0)

@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getLoginRatelimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
 import { randomBytes } from "crypto";
+import { hashResetToken, RESET_LINK_SCOPE } from "@/lib/reset-token";
 
 export async function POST(request: NextRequest) {
   // Rate limiting
@@ -38,7 +39,8 @@ export async function POST(request: NextRequest) {
     await prisma.user.update({
       where: { id: user.id },
       data: {
-        resetToken: token,
+        // Seule l'empreinte est stockée ; le jeton en clair ne part que dans le courriel.
+        resetToken: hashResetToken(token, RESET_LINK_SCOPE),
         resetTokenExpiresAt: expiresAt,
       },
     });

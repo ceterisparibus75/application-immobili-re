@@ -6,6 +6,7 @@ vi.mock("@/lib/email", () => ({
   sendMail: vi.fn().mockResolvedValue({ success: true }),
 }));
 
+import { hashResetToken, signupCodeScope } from "@/lib/reset-token";
 import { prismaMock } from "@/test/mocks/prisma";
 import { registerUser } from "./register";
 import { sendMail, sendSignupCodeEmail } from "@/lib/email";
@@ -68,11 +69,16 @@ describe("registerUser", () => {
     expect(prismaMock.user.create).not.toHaveBeenCalled();
     expect(prismaMock.user.update).toHaveBeenCalledWith({
       where: { id: "user-1" },
-      data: { trialPlan: "STARTER", resetToken: expect.stringMatching(/^\d{6}$/), resetTokenExpiresAt: expect.any(Date) },
+      // Seule l'empreinte du code est stockée (revue de sécurité du 20/12/2026).
+      data: { trialPlan: "STARTER", resetToken: expect.stringMatching(/^h1:[0-9a-f]{64}$/), resetTokenExpiresAt: expect.any(Date) },
     });
     expect(sendSignupCodeEmail).toHaveBeenCalledWith(
       expect.objectContaining({ to: "jean@example.com", name: "Jean Dupont" })
     );
+    const sentCode = vi.mocked(sendSignupCodeEmail).mock.calls[0][0].code;
+    expect(sentCode).toMatch(/^\d{6}$/);
+    const stored = prismaMock.user.update.mock.calls[0][0].data.resetToken as string;
+    expect(stored).toBe(hashResetToken(sentCode, signupCodeScope("jean@example.com")));
   });
 
   it("compte désactivé : même réponse, aucun code ni modification", async () => {

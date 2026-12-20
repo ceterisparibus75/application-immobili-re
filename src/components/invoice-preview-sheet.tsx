@@ -38,7 +38,7 @@ export function InvoicePreviewSheet({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    // eslint-disable-next-line react-hooks/set-state-in-effect
+     
     setLoading(true);
     setError(null);
     setPdfUrl(null);
@@ -48,7 +48,7 @@ export function InvoicePreviewSheet({
         const postRes = await fetch("/api/invoices/preview-pdf", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(preview.pdfData),
+          body: JSON.stringify({ societyId: preview.societyId, pdfData: preview.pdfData }),
         });
         if (!postRes.ok) {
           const text = await postRes.text();
@@ -84,7 +84,7 @@ export function InvoicePreviewSheet({
     return () => {
       cancelled = true;
     };
-  }, [open, preview.pdfData]);
+  }, [open, preview.pdfData, preview.societyId]);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

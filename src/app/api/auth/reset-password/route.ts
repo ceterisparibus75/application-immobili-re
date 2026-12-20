@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { hashSync } from "bcryptjs";
 import { getLoginRatelimit } from "@/lib/rate-limit";
 import { strongPasswordSchema } from "@/validations/auth";
+import { isResetLinkTokenFormat, RESET_LINK_SCOPE, resetTokenLookupValues, resetTokenMatches } from "@/lib/reset-token";
 
 export async function POST(request: NextRequest) {
   // Rate limiting
@@ -30,16 +31,29 @@ export async function POST(request: NextRequest) {
   }
 
   try {
-    const user = await prisma.user.findUnique({ where: { resetToken: token } });
+    // La base ne garde que l'empreinte du jeton (src/lib/reset-token.ts).
+    // Seuls les liens (64 caractères hexadécimaux) sont acceptés ici : un code
+    // d'inscription à 6 chiffres ne peut pas servir de lien de réinitialisation.
+    const lookupValues = isResetLinkTokenFormat(token) ? resetTokenLookupValues(token, RESET_LINK_SCOPE) : [];
+    const user = lookupValues.length
+      ? await prisma.user.findFirst({ where: { resetToken: { in: lookupValues } } })
+      : null;
 
-    if (!user || !user.resetTokenExpiresAt || user.resetTokenExpiresAt < new Date()) {
+    if (
+      !user ||
+      !resetTokenMatches(user.resetToken, token, RESET_LINK_SCOPE) ||
+      !user.resetTokenExpiresAt ||
+      user.resetTokenExpiresAt < new Date()
+    ) {
       return NextResponse.json({ error: "Lien invalide ou expire" }, { status: 400 });
     }
 
     const passwordHash = hashSync(password, 12);
 
-    await prisma.user.update({
-      where: { id: user.id },
+    // Usage unique : écriture conditionnée à la valeur lue (deux envois simultanés du
+    // même lien ne réinitialisent qu'une fois).
+    const { count } = await prisma.user.updateMany({
+      where: { id: user.id, resetToken: user.resetToken },
       data: {
         passwordHash,
         resetToken: null,
@@ -48,6 +62,9 @@ export async function POST(request: NextRequest) {
         lockedUntil: null,
       },
     });
+    if (count !== 1) {
+      return NextResponse.json({ error: "Lien invalide ou expire" }, { status: 400 });
+    }
 
     return NextResponse.json({ message: "Mot de passe réinitialisé avec succès" });
   } catch (err) {

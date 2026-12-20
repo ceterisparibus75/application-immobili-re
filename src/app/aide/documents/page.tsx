@@ -95,7 +95,7 @@ export default function DocumentsPage() {
           <p>Définissez la durée de validité du lien (7 jours, 30 jours, etc.) et un éventuel mot de passe. Le destinataire pourra consulter et télécharger les documents sans se connecter à {APP_NAME}.</p>
         </HelpStep>
         <HelpStep number={3} title="Partagez le lien">
-          <p>Copiez le lien et envoyez-le à votre interlocuteur par email ou messagerie. Vous pouvez révoquer l'accès à tout moment.</p>
+          <p>Copiez le lien et envoyez-le à votre interlocuteur par email ou messagerie. Pour votre sécurité, {APP_NAME} ne conserve pas le lien lui-même : il n'est affiché qu'une fois, à la création de la dataroom ou lorsque vous cliquez sur <strong>Générer un nouveau lien</strong>. Pour une dataroom créée en brouillon, activez-la puis générez le lien depuis sa fiche. Générer un nouveau lien rend l'ancien inutilisable : transmettez-le alors à chaque destinataire. Les courriels qui annoncent un nouveau document ne contiennent pas le lien ; le destinataire utilise celui que vous lui avez transmis.</p>
         </HelpStep>
         <p>
           Sur la fiche d'une dataroom, <strong>Ajouter un document</strong> ouvre une recherche par nom dans la GED (20 documents à la fois, du plus récent au plus ancien, bouton <strong>Afficher plus</strong> jusqu'au dernier document, quel que soit le nombre de documents de la GED ; le bouton disparaît une fois la liste complète). Un document placé dans la corbeille de la GED disparaît de la dataroom, côté gestion comme côté destinataire.
@@ -191,7 +191,7 @@ export default function DocumentsPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment révoquer l'accès à une salle de données ?</p>
-            <p>Depuis la page Dataroom, cliquez sur le lien de partage et supprimez-le. L'accès est immédiatement révoqué pour le destinataire.</p>
+            <p>Depuis la fiche de la dataroom, archivez-la ou cliquez sur <strong>Générer un nouveau lien</strong> : l'ancien lien cesse aussitôt de fonctionner.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Puis-je classer automatiquement mes documents ?</p>

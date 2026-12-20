@@ -321,22 +321,26 @@ export async function getBankAccounts(societyId: string) {
     orderBy: { accountName: "asc" },
   });
 
-  // Déchiffrer les IBAN pour l'affichage (masqués)
-  return accounts.map((account) => {
-    let ibanMasked = "****";
-    try {
-      const iban = decrypt(account.ibanEncrypted);
-      ibanMasked = iban.slice(0, 4) + " **** **** " + iban.slice(-4);
-    } catch {
-      // ignore
-    }
+  // Déchiffrer les IBAN pour l'affichage (masqués). Le chiffré n'est jamais renvoyé
+  // au navigateur (revue de sécurité du 20/12/2026).
+  return accounts.map(({ ibanEncrypted, ...account }) => {
     return {
       ...account,
       initialBalance: normalizeBankNumber(account.initialBalance),
       currentBalance: normalizeBankNumber(account.currentBalance),
-      ibanMasked,
+      ibanMasked: maskedBankIban(ibanEncrypted),
     };
   });
+}
+
+/** IBAN masqué (« FR76 **** **** 0189 ») ; « **** » s'il est illisible. */
+function maskedBankIban(ibanEncrypted: string): string {
+  try {
+    const iban = decrypt(ibanEncrypted);
+    return iban.slice(0, 4) + " **** **** " + iban.slice(-4);
+  } catch {
+    return "****";
+  }
 }
 
 export async function getBankAccountById(
@@ -385,16 +389,11 @@ export async function getBankAccountById(
 
   if (!account) return null;
 
-  let ibanMasked = "****";
-  try {
-    const iban = decrypt(account.ibanEncrypted);
-    ibanMasked = iban.slice(0, 4) + " **** **** " + iban.slice(-4);
-  } catch {
-    // ignore
-  }
+  const { ibanEncrypted, ...accountWithoutIban } = account;
+  const ibanMasked = maskedBankIban(ibanEncrypted);
 
   return {
-    ...account,
+    ...accountWithoutIban,
     initialBalance: normalizeBankNumber(account.initialBalance),
     currentBalance: normalizeBankNumber(account.currentBalance),
     transactions: account.transactions.map((transaction) => ({

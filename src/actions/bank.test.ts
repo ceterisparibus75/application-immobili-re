@@ -297,6 +297,8 @@ describe("getBankAccounts", () => {
 
     expect(r).toHaveLength(1)
     expect(r[0].ibanMasked).toBe("FR76 **** **** 0189")
+    // Le chiffré ne part jamais au navigateur (revue de sécurité du 20/12/2026).
+    expect(r[0]).not.toHaveProperty("ibanEncrypted")
     expect(r[0].bankName).toBe("BNP")
   })
 

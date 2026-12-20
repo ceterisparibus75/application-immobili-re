@@ -50,7 +50,7 @@ describe("supplier invoice routes", () => {
   it("échoue proprement si le stockage manque pour l'analyse IA", async () => {
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    prismaMock.supplierInvoice.findUnique.mockResolvedValue({
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
       status: "PENDING_REVIEW",
@@ -77,7 +77,7 @@ describe("supplier invoice routes", () => {
   it("utilise la société active de session quand le header x-society-id n'est pas injecté", async () => {
     delete process.env.NEXT_PUBLIC_SUPABASE_URL;
     delete process.env.SUPABASE_SERVICE_ROLE_KEY;
-    prismaMock.supplierInvoice.findUnique.mockResolvedValue({
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
       status: "PENDING_REVIEW",
@@ -96,8 +96,23 @@ describe("supplier invoice routes", () => {
     expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "GESTIONNAIRE" });
   });
 
+  it("ne cherche la facture que dans la société active : 404 identique pour une autre société (revue du 20/12/2026)", async () => {
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(null);
+
+    const response = await analyzeRoute(
+      new Request("http://localhost/api/supplier-invoices/inv-autre/analyze", { method: "POST" }) as never,
+      { params: Promise.resolve({ id: "inv-autre" }) }
+    );
+
+    expect(response.status).toBe(404);
+    expect(prismaMock.supplierInvoice.findFirst).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { id: "inv-autre", societyId: "soc-1" } })
+    );
+    expect(prismaMock.supplierInvoice.findUnique).not.toHaveBeenCalled();
+  });
+
   it.each(["VALIDATED", "PAID"])("refuse de réanalyser une facture %s", async (status) => {
-    prismaMock.supplierInvoice.findUnique.mockResolvedValue({
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
       status,
@@ -119,7 +134,7 @@ describe("supplier invoice routes", () => {
   });
 
   it("marque l'analyse en erreur si l'IA ne retourne aucune donnée exploitable", async () => {
-    prismaMock.supplierInvoice.findUnique.mockResolvedValue({
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
       status: "PENDING_REVIEW",
@@ -174,7 +189,7 @@ describe("supplier invoice routes", () => {
   });
 
   it("réutilise une affectation fournisseur historique non ambiguë après analyse IA", async () => {
-    prismaMock.supplierInvoice.findUnique.mockResolvedValue({
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
       status: "PENDING_REVIEW",
@@ -237,7 +252,7 @@ describe("supplier invoice routes", () => {
   });
 
   it("A65 — n'écrase pas une facture validée pendant l'analyse (240 € lus par l'IA, 120 € validés)", async () => {
-    prismaMock.supplierInvoice.findUnique.mockResolvedValue({
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue({
       id: "inv-1",
       societyId: "soc-1",
       status: "PENDING_REVIEW",

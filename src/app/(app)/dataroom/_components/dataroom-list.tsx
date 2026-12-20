@@ -1,5 +1,6 @@
 "use client";
 
+import { rememberNewShareToken } from "./share-link-handoff";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
 import Link from "next/link";
@@ -50,8 +51,7 @@ type DataroomItem = {
   description: string | null;
   purpose: string | null;
   status: string;
-  shareToken: string | null;
-  password: string | null;
+  hasPassword: boolean;
   expiresAt: Date | null;
   accessCount: number;
   lastAccessedAt: Date | null;
@@ -146,7 +146,11 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
         toast.success("Dataroom créée");
         setDialogOpen(false);
         resetForm();
-        if (result.data?.id) router.push(`/dataroom/${result.data.id}`);
+        if (result.data?.id) {
+          // Le lien de partage n'est connu qu'ici : la fiche l'affiche une seule fois.
+          if (result.data.token) rememberNewShareToken(result.data.id, result.data.token);
+          router.push(`/dataroom/${result.data.id}`);
+        }
       } else {
         toast.error(result.error ?? "Erreur");
       }
@@ -414,7 +418,7 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                     <Eye className="h-3.5 w-3.5" />
                     {dr.accessCount} accès
                   </span>
-                  {dr.password && (
+                  {dr.hasPassword && (
                     <span className="flex items-center gap-1"><Lock className="h-3.5 w-3.5" />Protégé</span>
                   )}
                   {dr.expiresAt && (

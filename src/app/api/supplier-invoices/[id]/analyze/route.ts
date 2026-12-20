@@ -112,10 +112,18 @@ export async function POST(
     }
     sessionSocietyId = context.societyId;
   }
+  // Garde-fou : jamais de recherche sans filtre de société hors appel planifié
+  // (Prisma ignore un `societyId: undefined`).
+  if (!isCronCall && !sessionSocietyId) {
+    return NextResponse.json({ error: "Facture introuvable" }, { status: 404 });
+  }
 
   // ── Récupérer la facture ───────────────────────────────────────────────────
-  const invoice = await prisma.supplierInvoice.findUnique({
-    where: { id },
+  // Appel depuis une session : recherche limitée à la société active, réponse 404
+  // identique pour une facture inconnue ou d'une autre société (aucun oracle
+  // d'existence — revue de sécurité du 20/12/2026).
+  const invoice = await prisma.supplierInvoice.findFirst({
+    where: isCronCall ? { id } : { id, societyId: sessionSocietyId },
     select: {
       id: true,
       societyId: true,
@@ -129,11 +137,6 @@ export async function POST(
 
   if (!invoice) {
     return NextResponse.json({ error: "Facture introuvable" }, { status: 404 });
-  }
-
-  // Vérifier que la session a accès à cette société (si appel depuis session)
-  if (!isCronCall && sessionSocietyId && invoice.societyId !== sessionSocietyId) {
-    return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
   }
 
   // Une facture validée (ou payée) a déjà produit ses écritures : une nouvelle

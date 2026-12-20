@@ -16,6 +16,9 @@ vi.mock("@/lib/rate-limit", () => ({
 }));
 
 import { GET } from "./route";
+import { hashDataroomShareToken } from "@/lib/dataroom-share-token";
+
+const SHARE_TOKEN = "B".repeat(43);
 
 describe("GET /api/dataroom/[token]", () => {
   beforeEach(() => {
@@ -65,10 +68,10 @@ describe("GET /api/dataroom/[token]", () => {
 
   it("utilise le bucket configuré et l'URL applicative pour les notifications", async () => {
     const response = await GET(
-      new NextRequest("http://localhost/api/dataroom/share-token", {
+      new NextRequest("http://localhost/api/dataroom/token", {
         headers: { "x-forwarded-for": "203.0.113.10", "x-viewer-email": "viewer@test.fr" },
       }),
-      { params: Promise.resolve({ token: "share-token" }) }
+      { params: Promise.resolve({ token: SHARE_TOKEN }) }
     );
     const body = await response.json();
 
@@ -85,8 +88,8 @@ describe("GET /api/dataroom/[token]", () => {
   });
 
   it("exclut les documents supprimés et masqués dès la requête", async () => {
-    await GET(new NextRequest("http://localhost/api/dataroom/share-token"), {
-      params: Promise.resolve({ token: "share-token" }),
+    await GET(new NextRequest("http://localhost/api/dataroom/token"), {
+      params: Promise.resolve({ token: SHARE_TOKEN }),
     });
 
     expect(prismaMock.dataroom.findUnique).toHaveBeenCalledWith(
@@ -128,8 +131,8 @@ describe("GET /api/dataroom/[token]", () => {
       ],
     } as never);
 
-    const response = await GET(new NextRequest("http://localhost/api/dataroom/share-token"), {
-      params: Promise.resolve({ token: "share-token" }),
+    const response = await GET(new NextRequest("http://localhost/api/dataroom/token"), {
+      params: Promise.resolve({ token: SHARE_TOKEN }),
     });
     const body = await response.json();
 
@@ -138,13 +141,13 @@ describe("GET /api/dataroom/[token]", () => {
 
   it("échappe l'email et l'IP fournis par le visiteur avant la notification", async () => {
     await GET(
-      new NextRequest("http://localhost/api/dataroom/share-token", {
+      new NextRequest("http://localhost/api/dataroom/token", {
         headers: {
           "x-forwarded-for": "<b>1.2.3.4</b>",
           "x-viewer-email": '<a href="https://phish.test">cliquez</a>',
         },
       }),
-      { params: Promise.resolve({ token: "share-token" }) }
+      { params: Promise.resolve({ token: SHARE_TOKEN }) }
     );
 
     expect(sendDataroomAccessEmail).toHaveBeenCalledWith(
@@ -153,5 +156,20 @@ describe("GET /api/dataroom/[token]", () => {
         viewerEmail: "&lt;a href=&quot;https://phish.test&quot;&gt;cliquez&lt;/a&gt;",
       })
     );
+  });
+
+  it("cherche l'empreinte du jeton ; un ancien CUID ou une empreinte rejouée → 404 sans requête (revue du 20/12/2026)", async () => {
+    prismaMock.dataroom.findUnique.mockResolvedValue(null);
+    await GET(new NextRequest("http://localhost/api/dataroom/token"), { params: Promise.resolve({ token: SHARE_TOKEN }) });
+    expect(prismaMock.dataroom.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { shareToken: hashDataroomShareToken(SHARE_TOKEN) } }),
+    );
+
+    prismaMock.dataroom.findUnique.mockClear();
+    for (const token of ["cmn0i838h0001u1twh40z9zsg", hashDataroomShareToken(SHARE_TOKEN)]) {
+      const res = await GET(new NextRequest("http://localhost/api/dataroom/token"), { params: Promise.resolve({ token }) });
+      expect(res.status).toBe(404);
+    }
+    expect(prismaMock.dataroom.findUnique).not.toHaveBeenCalled();
   });
 });

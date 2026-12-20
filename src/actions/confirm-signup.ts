@@ -2,7 +2,8 @@
 
 import { prisma } from "@/lib/prisma";
 import { hash } from "bcryptjs";
-import { randomInt, timingSafeEqual } from "crypto";
+import { randomInt } from "crypto";
+import { hashResetToken, resetTokenMatches, signupCodeScope } from "@/lib/reset-token";
 import { z } from "zod";
 import type { ActionResult } from "@/actions/society";
 import { strongPasswordSchema } from "@/validations/auth";
@@ -11,11 +12,6 @@ import { getSignupConfirmAttemptRatelimit } from "@/lib/rate-limit";
 const INVALID_CODE = "Code de confirmation invalide ou expiré. Demandez un nouveau code si besoin.";
 const TOO_MANY_ATTEMPTS = "Trop de tentatives. Demandez un nouveau code de confirmation.";
 
-function codesMatch(expected: string, received: string): boolean {
-  const a = Buffer.from(expected);
-  const b = Buffer.from(received);
-  return a.length === b.length && timingSafeEqual(a, b);
-}
 
 const confirmSignupSchema = z.object({
   email: z.string().email("Adresse email invalide"),
@@ -80,7 +76,7 @@ export async function confirmSignup(
       !user ||
       !isPendingSignup(user) ||
       !user.resetToken ||
-      !codesMatch(user.resetToken, code) ||
+      !resetTokenMatches(user.resetToken, code, signupCodeScope(normalizedEmail)) ||
       (user.resetTokenExpiresAt && new Date() > user.resetTokenExpiresAt)
     ) {
       return { success: false, error: INVALID_CODE };
@@ -89,8 +85,10 @@ export async function confirmSignup(
     // Activer le compte avec le mot de passe définitif
     const passwordHash = await hash(password, 12);
 
-    await prisma.user.update({
-      where: { id: user.id },
+    // Usage unique : écriture conditionnée au code lu (deux confirmations simultanées,
+    // une seule aboutit).
+    const { count } = await prisma.user.updateMany({
+      where: { id: user.id, resetToken: user.resetToken },
       data: {
         passwordHash,
         isActive: true,
@@ -99,6 +97,7 @@ export async function confirmSignup(
         resetTokenExpiresAt: null,
       },
     });
+    if (count !== 1) return { success: false, error: INVALID_CODE };
 
     await attempts.resetUsedTokens?.(attemptKey);
 
@@ -130,7 +129,7 @@ export async function resendConfirmationCode(
     await prisma.user.update({
       where: { id: user.id },
       data: {
-        resetToken: newCode,
+        resetToken: hashResetToken(newCode, signupCodeScope(normalizedEmail)),
         resetTokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
       },
     });

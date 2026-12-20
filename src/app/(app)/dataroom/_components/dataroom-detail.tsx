@@ -1,7 +1,7 @@
 "use client";
 
 import { useConfirm } from "@/components/ui/confirm-dialog";
-import { useState, useTransition } from "react";
+import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -30,8 +30,11 @@ import {
   addDocumentToDataroom, removeDocumentFromDataroom, reorderDocument,
   updateDataroomDocumentSettings, addDataroomQuestion, answerDataroomQuestion,
   setDataroomChecklistItem, updateDataroomReportSettings,
+  renewDataroomShareLink,
 } from "@/actions/dataroom";
 import { DataroomDocumentPicker } from "./dataroom-document-picker";
+import { takeNewShareToken } from "./share-link-handoff";
+import { dataroomPasswordUpdate } from "@/lib/dataroom-password-input";
 import { formatFileSize } from "@/lib/file-size";
 
 const PURPOSE_OPTIONS = [
@@ -55,8 +58,7 @@ type DataroomFull = {
   description: string | null;
   purpose: string | null;
   status: string;
-  shareToken: string | null;
-  password: string | null;
+  hasPassword: boolean;
   expiresAt: Date | null;
   accessCount: number;
   lastAccessedAt: Date | null;
@@ -162,6 +164,14 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
 
   const [pending, startTransition] = useTransition();
   const [copied, setCopied] = useState(false);
+  // Lien de partage : connu seulement à sa génération (création ou renouvellement).
+  const [newShareToken, setNewShareToken] = useState<string | null>(null);
+  const [renewingLink, startRenewingLink] = useTransition();
+  useEffect(() => {
+    const token = takeNewShareToken(dataroom.id);
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (token) setNewShareToken(token);
+  }, [dataroom.id]);
   const [editOpen, setEditOpen] = useState(false);
   const [addDocOpen, setAddDocOpen] = useState(false);
 
@@ -169,6 +179,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
   const [editDesc, setEditDesc] = useState(dataroom.description ?? "");
   const [editPurpose, setEditPurpose] = useState(dataroom.purpose ?? NO_PURPOSE_VALUE);
   const [editPassword, setEditPassword] = useState("");
+  const [editRemovePassword, setEditRemovePassword] = useState(false);
   const [editExpires, setEditExpires] = useState(dataroom.expiresAt ? new Date(dataroom.expiresAt).toISOString().split("T")[0] : "");
   const [editRecipientEmail, setEditRecipientEmail] = useState(dataroom.recipientEmail ?? "");
   const [editRecipientName, setEditRecipientName] = useState(dataroom.recipientName ?? "");
@@ -202,7 +213,27 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
   const lastReportSentAt = initialReportSettings.lastSentAt ? new Date(initialReportSettings.lastSentAt) : null;
 
   const expired = dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date();
-  const shareUrl = !expired && dataroom.status === "ACTIF" && dataroom.shareToken ? (typeof window !== "undefined" ? window.location.origin : "") + "/dataroom/share/" + dataroom.shareToken : null;
+  const shareable = !expired && dataroom.status === "ACTIF";
+  const shareUrl = shareable && newShareToken ? (typeof window !== "undefined" ? window.location.origin : "") + "/dataroom/share/" + newShareToken : null;
+
+  async function renewShareLink() {
+    const ok = await confirm({
+      title: "Générer un nouveau lien de partage ?",
+      description: "L'ancien lien cessera aussitôt de fonctionner : transmettez le nouveau à chaque destinataire. Il ne sera affiché qu'une fois.",
+      confirmLabel: "Générer le lien",
+    });
+    if (!ok) return;
+    startRenewingLink(async () => {
+      const result = await renewDataroomShareLink(societyId, dataroom.id);
+      if (result.success && result.data) {
+        setNewShareToken(result.data.token);
+        setCopied(false);
+        toast.success("Nouveau lien généré : copiez-le maintenant");
+      } else {
+        toast.error(result.error ?? "Erreur");
+      }
+    });
+  }
   const groups = readGroups(dataroom.groups, dataroom.templateKey);
   const template = getDataroomTemplate(dataroom.templateKey);
   const checklistScore = getChecklistScore(detailChecklist);
@@ -224,7 +255,8 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
         name: editName.trim(),
         description: editDesc.trim() || null,
         purpose: editPurpose === NO_PURPOSE_VALUE ? null : (editPurpose as "VENTE" | "AUDIT" | "FINANCEMENT" | "DUE_DILIGENCE" | "AUTRE"),
-        password: editPassword || null,
+        // Champ vide = mot de passe conservé ; retrait seulement sur demande explicite.
+        password: dataroomPasswordUpdate(editPassword, editRemovePassword),
         expiresAt: editExpires || null,
         recipientEmail: editRecipientEmail.trim() || null,
         recipientName: editRecipientName.trim() || null,
@@ -238,6 +270,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
         toast.success("Dataroom mise à jour");
         setEditOpen(false);
         setEditPassword("");
+        setEditRemovePassword(false);
       } else {
         toast.error(result.error ?? "Erreur");
       }
@@ -488,8 +521,15 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                     type="password"
                     value={editPassword}
                     onChange={(e) => setEditPassword(e.target.value)}
-                    placeholder={dataroom.password ? "Laisser vide pour conserver" : "Laisser vide pour aucun"}
+                    placeholder={dataroom.hasPassword ? "Laisser vide pour conserver" : "Laisser vide pour aucun"}
+                    disabled={editRemovePassword}
                   />
+                  {dataroom.hasPassword && (
+                    <label className="mt-2 flex items-center gap-2 text-sm">
+                      <Checkbox checked={editRemovePassword} onCheckedChange={(checked) => setEditRemovePassword(checked === true)} />
+                      Retirer le mot de passe (le lien s&apos;ouvrira sans mot de passe)
+                    </label>
+                  )}
                 </div>
                 <div>
                   <Label>Date d'expiration</Label>
@@ -573,6 +613,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
             {shareUrl ? (
               <div className="space-y-2">
                 <p className="text-xs font-medium text-muted-foreground">Lien de partage</p>
+                <p className="text-xs text-warning">Copiez-le maintenant : il ne sera plus affiché.</p>
                 <div className="flex gap-1">
                   <Input value={shareUrl} readOnly className="text-xs h-8" />
                   <Button aria-label="Copier le lien de partage" variant="outline" size="sm" className="h-8 shrink-0" onClick={copyLink}>
@@ -585,11 +626,21 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                   </Button>
                 </div>
               </div>
+            ) : shareable ? (
+              <div className="space-y-2">
+                <p className="text-xs font-medium text-muted-foreground">Lien de partage</p>
+                <p className="text-xs text-muted-foreground">Pour votre sécurité, le lien n&apos;est affiché qu&apos;à sa génération.</p>
+                <Button variant="outline" size="sm" className="h-8" onClick={renewShareLink} disabled={renewingLink}>
+                  <Share2 className="h-3.5 w-3.5 mr-1" />
+                  Générer un nouveau lien
+                </Button>
+              </div>
             ) : (
               <div className="flex items-center gap-3">
                 <Share2 className="h-8 w-8 text-muted-foreground" />
                 <div>
                   <p className="text-sm font-medium">{expired ? "Date de partage dépassée" : "Lien inactif"}</p>
+                  {!expired && <p className="text-xs text-muted-foreground">Une fois la dataroom activée, cliquez sur « Générer un nouveau lien » pour obtenir le lien à transmettre.</p>}
                   <p className="text-xs text-muted-foreground">{expired ? "Modifiez la date d’expiration pour partager ce dossier." : "Activez la dataroom pour partager son lien."}</p>
                 </div>
               </div>
@@ -1037,7 +1088,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
           <span>Créée le {formatDate(dataroom.createdAt)}</span>
           {dataroom.creator && <span>Par {dataroom.creator.name ?? dataroom.creator.email}</span>}
           {dataroom.purpose && <span>Objectif : {getPurposeLabel(dataroom.purpose)}</span>}
-          {dataroom.password && (
+          {dataroom.hasPassword && (
             <span className="flex items-center gap-1"><Lock className="h-3 w-3" />Protégée par mot de passe</span>
           )}
           {dataroom.expiresAt && (

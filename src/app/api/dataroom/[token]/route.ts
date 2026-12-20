@@ -13,6 +13,7 @@ import { env } from "@/lib/env";
 import { escapeHtml } from "@/lib/escape-html";
 import { consumeEmailQuota } from "@/lib/email-quota";
 import { DATAROOM_PUBLIC_DOCUMENT_WHERE } from "@/lib/dataroom-documents";
+import { dataroomShareTokenLookup } from "@/lib/dataroom-share-token";
 
 export async function GET(
   req: NextRequest,
@@ -34,8 +35,12 @@ export async function GET(
     );
   }
 
-  const dataroom = await prisma.dataroom.findUnique({
-    where: { shareToken: token },
+  // Seule l'empreinte du jeton est stockée (src/lib/dataroom-share-token.ts) ; un
+  // jeton mal formé (ancien CUID compris) ne déclenche aucune requête.
+  const shareTokenHash = dataroomShareTokenLookup(token);
+  const dataroom = shareTokenHash
+    ? await prisma.dataroom.findUnique({
+    where: { shareToken: shareTokenHash },
     include: {
       documents: {
         // Documents supprimés (corbeille) et masqués exclus d'office — règle commune
@@ -59,7 +64,8 @@ export async function GET(
       },
       creator: { select: { email: true } },
     },
-  });
+  })
+    : null;
 
   if (!dataroom || dataroom.status !== "ACTIF") {
     return NextResponse.json({ error: "Dataroom introuvable ou inactive" }, { status: 404 });

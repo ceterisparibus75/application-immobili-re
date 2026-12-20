@@ -16,6 +16,7 @@ vi.mock("@/lib/rate-limit", () => ({
 import { prismaMock } from "@/test/mocks/prisma";
 import { confirmSignup, resendConfirmationCode } from "./confirm-signup";
 import { sendSignupCodeEmail } from "@/lib/email";
+import { hashResetToken, signupCodeScope } from "@/lib/reset-token";
 
 const FUTURE = new Date(Date.now() + 60 * 60 * 1000); // dans 1h
 
@@ -25,7 +26,8 @@ function makeUser(overrides = {}) {
     email: "jean@example.com",
     name: "Jean Dupont",
     isActive: false,
-    resetToken: "123456",
+    // Empreinte du code « 123456 » pour cette adresse (revue de sécurité du 20/12/2026).
+    resetToken: hashResetToken("123456", signupCodeScope("jean@example.com")),
     resetTokenExpiresAt: FUTURE,
     ...overrides,
   };
@@ -122,13 +124,14 @@ describe("confirmSignup", () => {
 
   it("active le compte avec succès", async () => {
     prismaMock.user.findUnique.mockResolvedValue(makeUser() as never);
-    prismaMock.user.update.mockResolvedValue(makeUser({ isActive: true }) as never);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await confirmSignup(validInput);
     expect(result.success).toBe(true);
     expect(result.data?.email).toBe("jean@example.com");
-    expect(prismaMock.user.update).toHaveBeenCalledWith(
+    expect(prismaMock.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
+        where: { id: "user-1", resetToken: makeUser().resetToken },
         data: expect.objectContaining({ isActive: true, resetToken: null }),
       })
     );
@@ -137,7 +140,7 @@ describe("confirmSignup", () => {
 
   it("normalise l'email en minuscules", async () => {
     prismaMock.user.findUnique.mockResolvedValue(makeUser() as never);
-    prismaMock.user.update.mockResolvedValue(makeUser() as never);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
 
     const result = await confirmSignup({ ...validInput, email: "JEAN@EXAMPLE.COM" });
     expect(result.success).toBe(true);
@@ -146,9 +149,32 @@ describe("confirmSignup", () => {
 
   it("retourne une erreur générique si la BDD échoue dans confirmSignup (lignes 80-81)", async () => {
     prismaMock.user.findUnique.mockResolvedValue(makeUser() as never);
-    prismaMock.user.update.mockRejectedValue(new Error("DB error"));
+    prismaMock.user.updateMany.mockRejectedValue(new Error("DB error"));
     const result = await confirmSignup(validInput);
     expect(result).toEqual({ success: false, error: "Erreur lors de la confirmation du compte" });
+  });
+
+  it("deux confirmations simultanées : la seconde est refusée (relecture du 20/12/2026)", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(makeUser() as never);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 0 });
+    const result = await confirmSignup(validInput);
+    expect(result.success).toBe(false);
+    expect(rateLimit.resetUsedTokens).not.toHaveBeenCalled();
+  });
+
+  it("le code d'une autre adresse ne confirme pas ce compte", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(
+      makeUser({ resetToken: hashResetToken("123456", signupCodeScope("autre@example.com")) }) as never,
+    );
+    const result = await confirmSignup(validInput);
+    expect(result.success).toBe(false);
+    expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("transition : un code stocké en clair avant le correctif est encore accepté", async () => {
+    prismaMock.user.findUnique.mockResolvedValue(makeUser({ resetToken: "123456" }) as never);
+    prismaMock.user.updateMany.mockResolvedValue({ count: 1 });
+    expect((await confirmSignup(validInput)).success).toBe(true);
   });
 });
 
@@ -184,8 +210,12 @@ describe("resendConfirmationCode", () => {
     expect(result.data?.email).toBe("jean@example.com");
     expect(prismaMock.user.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        data: expect.objectContaining({ resetToken: expect.any(String) }),
+        data: expect.objectContaining({ resetToken: expect.stringMatching(/^h1:[0-9a-f]{64}$/) }),
       })
+    );
+    const sentCode = vi.mocked(sendSignupCodeEmail).mock.calls[0][0].code;
+    expect(prismaMock.user.update.mock.calls[0][0].data.resetToken).toBe(
+      hashResetToken(sentCode, signupCodeScope("jean@example.com")),
     );
   });
 

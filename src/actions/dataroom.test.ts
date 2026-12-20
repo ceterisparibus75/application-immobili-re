@@ -29,13 +29,16 @@ import {
   getDataroom,
   getDataroomsForDocument,
   getDataroomMeta,
+  renewDataroomShareLink,
 } from "./dataroom";
+import { hashDataroomShareToken } from "@/lib/dataroom-share-token";
 import { createAuditLog } from "@/lib/audit";
 
 const SOCIETY_ID = "society-1";
 const DATAROOM_ID = "dr-1";
 const DOC_ID = "doc-1";
-const SHARE_TOKEN = "token-abc123";
+// Jeton au format réel (256 bits base64url) : un jeton mal formé ne déclenche aucune requête.
+const SHARE_TOKEN = "A".repeat(43);
 
 const buildDataroom = (overrides = {}) => ({
   id: DATAROOM_ID,
@@ -762,8 +765,68 @@ describe("createDataroom — branches restantes", () => {
     expect(prismaMock.dataroom.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ expiresAt: expect.any(Date) }) })
     );
-    // shareToken is null → token fallback to dataroom.id (B9 arm1)
-    expect(r.data?.token).toBe(DATAROOM_ID);
+    // Le jeton rendu n'est jamais celui stocké : seule son empreinte va en base.
+    const stored = prismaMock.dataroom.create.mock.calls[0][0].data.shareToken as string;
+    expect(r.data?.token).toMatch(/^[A-Za-z0-9_-]{43}$/);
+    expect(stored).toBe(hashDataroomShareToken(r.data!.token));
+  });
+});
+
+describe("lien de partage — revue de sécurité du 20/12/2026", () => {
+  beforeEach(() => mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID));
+
+  it("getDataroomMeta cherche l'empreinte du jeton, jamais le jeton", async () => {
+    prismaMock.dataroom.findUnique.mockResolvedValue(null);
+    await getDataroomMeta(SHARE_TOKEN);
+    expect(prismaMock.dataroom.findUnique).toHaveBeenCalledWith(
+      expect.objectContaining({ where: { shareToken: hashDataroomShareToken(SHARE_TOKEN) } }),
+    );
+  });
+
+  it("getDataroomMeta ne fait aucune requête pour un ancien jeton CUID ou une empreinte rejouée", async () => {
+    expect(await getDataroomMeta("cmn0i838h0001u1twh40z9zsg")).toBeNull();
+    expect(await getDataroomMeta(hashDataroomShareToken(SHARE_TOKEN))).toBeNull();
+    expect(prismaMock.dataroom.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("renouvelle le lien sous condition et ne stocke que l'empreinte", async () => {
+    prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID, shareToken: "s1:ancien" } as never);
+    prismaMock.dataroom.updateMany.mockResolvedValue({ count: 1 });
+    const r = await renewDataroomShareLink(SOCIETY_ID, DATAROOM_ID);
+    expect(r.success).toBe(true);
+    const args = prismaMock.dataroom.updateMany.mock.calls[0][0]!;
+    expect(args.where).toEqual({ id: DATAROOM_ID, societyId: SOCIETY_ID, shareToken: "s1:ancien" });
+    expect(args.data).toEqual({ shareToken: hashDataroomShareToken(r.data!.token) });
+  });
+
+  it("refuse le second de deux renouvellements simultanés", async () => {
+    prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID, shareToken: "s1:ancien" } as never);
+    prismaMock.dataroom.updateMany.mockResolvedValue({ count: 0 });
+    const r = await renewDataroomShareLink(SOCIETY_ID, DATAROOM_ID);
+    expect(r.success).toBe(false);
+    expect(r.error).toContain("renouvelé entre-temps");
+  });
+
+  it("refuse une dataroom d'une autre société", async () => {
+    prismaMock.dataroom.findFirst.mockResolvedValue(null);
+    const r = await renewDataroomShareLink(SOCIETY_ID, "autre");
+    expect(r).toEqual({ success: false, error: "Dataroom introuvable" });
+    expect(prismaMock.dataroom.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuse le rôle LECTURE", async () => {
+    mockAuthSession(UserRole.LECTURE, SOCIETY_ID);
+    const r = await renewDataroomShareLink(SOCIETY_ID, DATAROOM_ID);
+    expect(r.success).toBe(false);
+    expect(prismaMock.dataroom.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("ne renvoie au navigateur ni l'empreinte du lien ni celle du mot de passe", async () => {
+    prismaMock.dataroom.findMany.mockResolvedValue([{ ...buildDataroom({ password: "$2a$hash" }), shareToken: undefined }] as never);
+    const rooms = await getDatarooms(SOCIETY_ID);
+    expect(prismaMock.dataroom.findMany).toHaveBeenCalledWith(expect.objectContaining({ omit: { shareToken: true } }));
+    expect(rooms[0]).not.toHaveProperty("password");
+    expect(rooms[0].hasPassword).toBe(true);
   });
 });
 

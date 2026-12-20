@@ -1332,7 +1332,8 @@ interface DataroomDocumentAddedEmailParams {
   dataroomName: string;
   documentName: string;
   documentCount: number;
-  dataroomUrl: string;
+  /** Absent : le lien n'est pas connu (seule son empreinte est conservée). */
+  dataroomUrl?: string | null;
   societyName: string;
   sharedByName?: string | null;
   sharedByEmail?: string | null;
@@ -1356,7 +1357,9 @@ export async function sendDataroomDocumentAddedEmail(params: DataroomDocumentAdd
       { label: "Document ajouté", value: params.documentName },
       { label: "Total documents", value: String(params.documentCount) },
     ])}
-    ${ctaButton("Accéder à la dataroom", params.dataroomUrl)}
+    ${params.dataroomUrl
+      ? ctaButton("Accéder à la dataroom", params.dataroomUrl)
+      : para("Ouvrez la dataroom avec le lien d'accès qui vous a été communiqué. Si vous ne l'avez plus, demandez-le à l'expéditeur.")}
     ${signature(params.societyName)}
   `;
 

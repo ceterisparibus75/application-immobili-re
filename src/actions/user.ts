@@ -1,5 +1,6 @@
 "use server";
 
+import { hashResetToken, RESET_LINK_SCOPE } from "@/lib/reset-token";
 import {
   getOptionalAuthenticatedActionContext,
   requireAuthenticatedActionContext,
@@ -146,7 +147,7 @@ export async function createUser(
         const user = existing
           ? await tx.user.update({
               where: { id: existing.id },
-              data: { resetToken, resetTokenExpiresAt },
+              data: { resetToken: hashResetToken(resetToken, RESET_LINK_SCOPE), resetTokenExpiresAt },
               select: { id: true },
             })
           : await tx.user.create({
@@ -155,7 +156,7 @@ export async function createUser(
                 name: data.name,
                 firstName: data.firstName || null,
                 passwordHash: passwordHash!,
-                resetToken,
+                resetToken: hashResetToken(resetToken, RESET_LINK_SCOPE),
                 resetTokenExpiresAt,
               },
               select: { id: true },
@@ -270,7 +271,7 @@ export async function resendInvitation(
     const resetToken = randomBytes(32).toString("hex");
     await prisma.user.update({
       where: { id: userId },
-      data: { resetToken, resetTokenExpiresAt: new Date(Date.now() + INVITATION_TOKEN_TTL_MS) },
+      data: { resetToken: hashResetToken(resetToken, RESET_LINK_SCOPE), resetTokenExpiresAt: new Date(Date.now() + INVITATION_TOKEN_TTL_MS) },
     });
 
     const delivery = await deliverInvitation(
