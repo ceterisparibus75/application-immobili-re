@@ -1,6 +1,6 @@
 import { beforeEach, it, expect, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
-import { createInvoicePaymentLink, disconnectStripeConnect } from "./tenant-payment";
+import { createInvoicePaymentLink, disconnectStripeConnect, startStripeConnectOAuth } from "./tenant-payment";
 import { invoiceRemainingDue } from "@/lib/invoice-unpaid";
 
 const sessions = vi.hoisted(() => ({ create: vi.fn(), retrieve: vi.fn(), expire: vi.fn() }));
@@ -9,6 +9,12 @@ vi.mock("@/lib/action-society", () => ({
   requireSocietyActionContext: async () => ({ userId: "test" }), UnauthenticatedActionError: Error,
 }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
+const security = vi.hoisted(() => ({ verifyUserPassword: vi.fn(), recentAdminRefusal: vi.fn(), alertStripeConnectChange: vi.fn() }));
+vi.mock("@/lib/bank-change", () => ({ verifyUserPassword: security.verifyUserPassword }));
+vi.mock("@/lib/security-alerts", () => ({
+  recentAdminRefusal: security.recentAdminRefusal,
+  alertStripeConnectChange: security.alertStripeConnectChange,
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 const balances = vi.hoisted(() => ({ value: 1000 }));
 vi.mock("@/lib/tenant-balances", () => ({
@@ -26,6 +32,9 @@ const openSession = {
 
 beforeEach(() => {
   vi.clearAllMocks();
+  security.verifyUserPassword.mockResolvedValue(null);
+  security.recentAdminRefusal.mockResolvedValue(null);
+  security.alertStripeConnectChange.mockResolvedValue(1);
   balances.value = 1000;
   sessions.create.mockResolvedValue({ id: "test", url: "https://example.org/nouveau" });
   prismaMock.society.findUnique.mockResolvedValue({ stripeConnectId: "acct", stripeConnectStatus: "active" } as never);
@@ -150,10 +159,26 @@ it("revue A299 — la déconnexion du compte Stripe oublie les sessions mémoris
   vi.spyOn(console, "warn").mockImplementation(() => undefined);
   prismaMock.society.findUnique.mockResolvedValue({ stripeConnectId: "acct" } as never);
   prismaMock.invoice.updateMany.mockResolvedValue({ count: 3 } as never);
-  const res = await disconnectStripeConnect("s");
+  const res = await disconnectStripeConnect("s", "pw");
   expect(res.success).toBe(true);
+  expect(security.alertStripeConnectChange).toHaveBeenCalledWith({ societyId: "s", event: "disconnected", actorUserId: "test" });
   expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
     where: { societyId: "s", stripeCheckoutSessionId: { not: null } },
     data: { stripeCheckoutSessionId: null, stripePaymentUrl: null },
   });
+});
+
+it("sécurité du 20/12/2026 — déconnexion sans bon mot de passe : refus, compte Stripe conservé", async () => {
+  security.verifyUserPassword.mockResolvedValue("Mot de passe incorrect : rien n'a été modifié.");
+  const res = await disconnectStripeConnect("s", "faux");
+  expect(res).toEqual({ success: false, error: "Mot de passe incorrect : rien n'a été modifié." });
+  expect(prismaMock.society.update).not.toHaveBeenCalled();
+  expect(security.alertStripeConnectChange).not.toHaveBeenCalled();
+});
+
+it("sécurité du 20/12/2026 — connexion d'un compte : mot de passe exigé et administrateur récent refusé", async () => {
+  security.verifyUserPassword.mockResolvedValueOnce("Saisissez votre mot de passe");
+  expect(await startStripeConnectOAuth("s")).toEqual({ success: false, error: "Saisissez votre mot de passe" });
+  security.recentAdminRefusal.mockResolvedValueOnce("depuis moins de 48 heures");
+  expect(await startStripeConnectOAuth("s", "pw")).toEqual({ success: false, error: "depuis moins de 48 heures" });
 });

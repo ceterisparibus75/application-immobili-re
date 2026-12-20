@@ -436,6 +436,7 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
       userId: true,
       label: true,
       invoiceIbanConsentAt: true,
+      bankName: true,
       ...CURRENT_BANK_SELECT,
       user: { select: { email: true } },
     },
@@ -468,7 +469,10 @@ export async function updateProprietaire(input: UpdateProprietaireInput): Promis
   // Donner l'accord d'impression fait figurer l'IBAN du propriétaire sur les factures des
   // locataires : même protection qu'un changement d'IBAN (relecture du 20/12/2026).
   const givingConsent = input.invoiceIbanConsent === true && existing.invoiceIbanConsentAt === null;
-  if (givingConsent && input.iban === undefined && input.bic === undefined) {
+  // Nom de la banque : même mot de passe (relecture du 20/12/2026).
+  const bankNameChanging =
+    input.bankName !== undefined && (input.bankName?.trim() || null) !== (existing.bankName?.trim() || null);
+  if ((givingConsent || bankNameChanging) && input.iban === undefined && input.bic === undefined) {
     const reauthError = await verifyUserPassword(context.userId, input.currentPassword);
     if (reauthError) return { success: false, error: reauthError };
   }

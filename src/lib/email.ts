@@ -1226,6 +1226,29 @@ export async function sendBankDetailsChangeAlertEmail(params: BankDetailsChangeE
   );
 }
 
+/**
+ * Alerte de sécurité générique (revue de sécurité du 20/12/2026) : ajout d'un
+ * administrateur, compte Stripe connecté ou déconnecté, nom de la banque modifié.
+ * Toujours depuis l'adresse de la plateforme. `intro` est déjà échappé par l'appelant.
+ */
+export async function sendSecurityAlertEmail(params: {
+  to: string;
+  title: string;
+  introHtml: string;
+  warning: string;
+  ctaLabel: string;
+  manageUrl: string;
+}): Promise<EmailResult> {
+  const content = `
+    ${heading(params.title)}
+    ${para(params.introHtml)}
+    ${infoBox(params.warning, "warning")}
+    ${ctaButton(params.ctaLabel, params.manageUrl)}
+    ${signature(APP_NAME)}
+  `;
+  return sendMail(params.to, `[Sécurité] ${params.title}`, baseTemplate(params.title, content));
+}
+
 // ============================================================
 // DATAROOM — CODE DE VÉRIFICATION DU VISITEUR (mode « E-mail requis »)
 // ============================================================

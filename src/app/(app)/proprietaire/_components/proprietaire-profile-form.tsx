@@ -160,7 +160,11 @@ export function ProprietaireProfileForm({ proprietaire }: Props) {
   const router = useRouter();
   const bankChanging = form.iban.trim() !== "" || form.bic.trim() !== "";
   // Donner l'accord d'impression de l'IBAN demande aussi le mot de passe.
-  const needsPassword = bankChanging || (ibanConsent && proprietaire.invoiceIbanConsentAt === null);
+  const needsPassword =
+    bankChanging ||
+    (ibanConsent && proprietaire.invoiceIbanConsentAt === null) ||
+    // Champ vidé = non envoyé (inchangé) : pas de mot de passe dans ce cas.
+    (form.bankName.trim() !== "" && form.bankName.trim() !== (proprietaire.bankName ?? "").trim());
   const [associes, setAssocies] = useState<AssocieForm[]>(
     proprietaire.associes.map(associeToForm)
   );

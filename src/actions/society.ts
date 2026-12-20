@@ -27,6 +27,7 @@ import {
   verifyUserPassword,
   type BankAlert,
 } from "@/lib/bank-change";
+import { alertBankNameChanged, recentAdminRefusal } from "@/lib/security-alerts";
 import { checkProprietaireLinkable, isUserSuperAdmin } from "@/lib/proprietaire-access";
 import {
   createSocietySchema,
@@ -287,9 +288,24 @@ export async function updateSociety(
     let bankAlert: BankAlert | null = null;
     let bankData: Record<string, unknown> | null = null;
     let bankGuard: ReturnType<typeof bankWriteGuard> | null = null;
-    if (iban !== undefined || bic !== undefined) {
+    // Nom de la banque : même mot de passe et alerte (relecture du 20/12/2026), sans délai.
+    let bankNameChange: { oldName: string | null; newName: string | null } | null = null;
+    if (data.bankName !== undefined) {
+      const before = await prisma.society.findUnique({ where: { id }, select: { bankName: true } });
+      const newName = data.bankName?.trim() || null;
+      const oldName = before?.bankName?.trim() || null;
+      // Toujours écrit nettoyé : une espace finale ne doit pas redemander le mot de passe.
+      updateData.bankName = newName;
+      if (oldName !== newName) bankNameChange = { oldName, newName };
+    }
+    if (iban !== undefined || bic !== undefined || bankNameChange) {
       const passwordError = await verifyUserPassword(context.userId, currentPassword);
       if (passwordError) return { success: false, error: passwordError };
+      // Administrateur ajouté depuis moins de 48 h : refus (le propriétaire n'est pas concerné).
+      const recentRefusal = await recentAdminRefusal(context.userId, id);
+      if (recentRefusal) return { success: false, error: recentRefusal };
+    }
+    if (iban !== undefined || bic !== undefined) {
       const current = await prisma.society.findUnique({
         where: { id },
         select: { name: true, ...CURRENT_BANK_SELECT },
@@ -350,6 +366,9 @@ export async function updateSociety(
         }),
       },
     });
+    if (bankNameChange) {
+      await alertBankNameChanged({ societyId: id, ...bankNameChange, actorUserId: context.userId });
+    }
     if (bankAlert) {
       const accepted = await sendBankChangeAlerts(bankAlert);
       // Sans alerte acceptée, la tâche horaire la renvoie et rien n'est appliqué avant.

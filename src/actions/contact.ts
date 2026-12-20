@@ -3,6 +3,7 @@
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
+import { alertAdminGranted } from "@/lib/security-alerts";
 import {
   createContactSchema,
   updateContactSchema,
@@ -246,6 +247,8 @@ export async function inviteContactAsUser(
         entityId: existing.id,
         details: { email, role, source: "contact_invite" },
       });
+      // Alerte de sécurité aux administrateurs (revue du 20/12/2026).
+      await alertAdminGranted({ societyId, targetUserId: existing.id, role: roleInvite, actorUserId: context.userId });
       revalidatePath("/contacts");
       revalidatePath(`/contacts/${contactId}`);
       revalidatePath("/administration/utilisateurs");
@@ -335,6 +338,9 @@ export async function inviteContactAsUser(
         event: delivery.ok ? (existing ? "INVITATION_RESENT" : "INVITATION_SENT") : "INVITATION_NOT_SENT",
       },
     });
+    if (!alreadyMember) {
+      await alertAdminGranted({ societyId, targetUserId: userId, role: roleInvite, actorUserId: context.userId });
+    }
 
     revalidatePath("/contacts");
     revalidatePath(`/contacts/${contactId}`);

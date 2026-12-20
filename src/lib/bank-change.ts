@@ -26,10 +26,10 @@ import { reportError } from "@/lib/non-blocking-log";
 export const BANK_CHANGE_DELAY_MS = 48 * 60 * 60 * 1000;
 
 export const REAUTH_REQUIRED_MESSAGE =
-  "Pour modifier les coordonnées bancaires, saisissez votre mot de passe.";
-export const REAUTH_FAILED_MESSAGE = "Mot de passe incorrect : les coordonnées bancaires n'ont pas été modifiées.";
+  "Saisissez votre mot de passe pour confirmer cette modification (coordonnées bancaires, paiement en ligne).";
+export const REAUTH_FAILED_MESSAGE = "Mot de passe incorrect : rien n'a été modifié.";
 export const REAUTH_LOCKED_MESSAGE =
-  "Trop d'essais de mot de passe. Réessayez dans 15 minutes : les coordonnées bancaires n'ont pas été modifiées.";
+  "Trop d'essais de mot de passe. Réessayez dans 15 minutes : rien n'a été modifié.";
 
 /** Vérifie le mot de passe de l'utilisateur ; `null` si correct, sinon le message d'erreur. */
 export async function verifyUserPassword(userId: string, password: string | undefined | null): Promise<string | null> {

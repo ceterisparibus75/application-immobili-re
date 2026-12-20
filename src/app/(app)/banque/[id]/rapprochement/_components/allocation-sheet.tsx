@@ -53,8 +53,22 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
   const [errorField, setErrorField] = useState<string | null>(null);
   const errorRef = useScrollToError(error);
 
+  function applySuggestionFromGroup(group: AllocationContext["groups"][number]) {
+    const exact = group.suggestions.find((s) => s.delta === 0) ?? group.suggestions[0];
+    const map = new Map<string, LineSelection>();
+    for (const inv of group.invoices) {
+      const selected = !!exact && exact.invoiceIds.includes(inv.id);
+      map.set(inv.id, {
+        selected,
+        amount: String(inv.remaining).replace(".", ","),
+      });
+    }
+    setSelections(map);
+  }
+
   useEffect(() => {
     if (!transactionId) {
+      // Remise à zéro et chargement déclenchés par le changement de transaction.
       // eslint-disable-next-line react-hooks/set-state-in-effect
       setCtx(null);
       return;
@@ -80,18 +94,6 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
      
   }, [transactionId, societyId]);
 
-  function applySuggestionFromGroup(group: AllocationContext["groups"][number]) {
-    const exact = group.suggestions.find((s) => s.delta === 0) ?? group.suggestions[0];
-    const map = new Map<string, LineSelection>();
-    for (const inv of group.invoices) {
-      const selected = !!exact && exact.invoiceIds.includes(inv.id);
-      map.set(inv.id, {
-        selected,
-        amount: String(inv.remaining).replace(".", ","),
-      });
-    }
-    setSelections(map);
-  }
 
   function selectTenant(tenantId: string) {
     setActiveTenantId(tenantId);

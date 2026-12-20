@@ -2,7 +2,7 @@
 
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
-import { useConfirm } from "@/components/ui/confirm-dialog";
+import { PasswordPromptDialog } from "@/components/security/password-prompt-dialog";
 import {
   Card,
   CardContent,
@@ -28,13 +28,18 @@ interface Props {
 export function StripeConnectCard({ societyId, initial }: Props) {
   const [overview, setOverview] = useState(initial);
   const [isPending, startTransition] = useTransition();
-  const confirm = useConfirm();
+  // Connexion et déconnexion confirmées par le mot de passe (revue de sécurité du 20/12/2026).
+  const [prompt, setPrompt] = useState<"connect" | "disconnect" | null>(null);
   const isActive = overview.status === "active";
   const isConnected = Boolean(overview.accountId);
 
   function handleConnect() {
+    setPrompt("connect");
+  }
+
+  function connectWithPassword(password: string) {
     startTransition(async () => {
-      const res = await startStripeConnectOAuth(societyId);
+      const res = await startStripeConnectOAuth(societyId, password);
       if (res.success && res.data?.url) {
         window.location.href = res.data.url;
       } else {
@@ -43,19 +48,15 @@ export function StripeConnectCard({ societyId, initial }: Props) {
     });
   }
 
-  async function handleDisconnect() {
-    if (
-      !(await confirm({
-        title: "Déconnecter Stripe ?",
-        description: "Vos locataires ne pourront plus payer en ligne tant qu'un compte n'est pas reconnecté.",
-        confirmLabel: "Déconnecter",
-        destructive: true,
-      }))
-    )
-      return;
+  function handleDisconnect() {
+    setPrompt("disconnect");
+  }
+
+  function disconnectWithPassword(password: string) {
     startTransition(async () => {
-      const res = await disconnectStripeConnect(societyId);
+      const res = await disconnectStripeConnect(societyId, password);
       if (res.success) {
+        setPrompt(null);
         toast.success("Compte Stripe déconnecté");
         setOverview({
           ...overview,
@@ -81,6 +82,7 @@ export function StripeConnectCard({ societyId, initial }: Props) {
   }
 
   return (
+    <>
     <Card>
       <CardHeader>
         <div className="flex items-start justify-between gap-3">
@@ -172,5 +174,19 @@ export function StripeConnectCard({ societyId, initial }: Props) {
         </p>
       </CardContent>
     </Card>
+    <PasswordPromptDialog
+      open={prompt !== null}
+      title={prompt === "disconnect" ? "Déconnecter Stripe ?" : "Connecter un compte Stripe"}
+      description={
+        prompt === "disconnect"
+          ? "Vos locataires ne pourront plus payer en ligne tant qu'un compte n'est pas reconnecté. Les administrateurs seront prévenus par courriel."
+          : "Les paiements par carte des locataires seront versés sur ce compte. Les administrateurs seront prévenus par courriel."
+      }
+      confirmLabel={prompt === "disconnect" ? "Déconnecter" : "Continuer vers Stripe"}
+      pending={isPending}
+      onCancel={() => setPrompt(null)}
+      onSubmit={(password) => (prompt === "disconnect" ? disconnectWithPassword(password) : connectWithPassword(password))}
+    />
+    </>
   );
 }

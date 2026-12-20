@@ -15,6 +15,7 @@ import {
 } from "@/lib/action-society";
 import { checkSubscriptionActive, getUserSeatLimit, userEndOfPeriodWarning, type UserSeatLimit } from "@/lib/plan-limits";
 import { createAuditLog } from "@/lib/audit";
+import { alertAdminGranted } from "@/lib/security-alerts";
 import { hash, compare } from "bcryptjs";
 import { randomBytes } from "crypto";
 import {
@@ -208,6 +209,10 @@ export async function createUser(
         event: delivery.ok ? (existing ? "INVITATION_RESENT" : "INVITATION_SENT") : "INVITATION_NOT_SENT",
       },
     });
+    // Alerte de sécurité aux administrateurs (revue du 20/12/2026).
+    if (!alreadyMember) {
+      await alertAdminGranted({ societyId, targetUserId: userId, role, actorUserId: context.userId });
+    }
 
     revalidatePath("/administration/utilisateurs");
     revalidatePath("/compte/utilisateurs");
@@ -422,6 +427,10 @@ export async function assignUserToSociety(
         role,
       },
     });
+    // Alerte de sécurité aux administrateurs : nouvel administrateur ou promotion.
+    if (existingMembership?.role !== "ADMIN_SOCIETE" && existingMembership?.role !== "SUPER_ADMIN") {
+      await alertAdminGranted({ societyId, targetUserId: userId, role, actorUserId: context.userId });
+    }
 
     revalidatePath("/administration/utilisateurs");
 

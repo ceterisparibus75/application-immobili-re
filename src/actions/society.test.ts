@@ -5,6 +5,11 @@ import type { PrismaClient } from "@/generated/prisma/client";
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 const bankMocks = vi.hoisted(() => ({ verifyUserPassword: vi.fn(), sendBankChangeAlerts: vi.fn() }));
+const securityMocks = vi.hoisted(() => ({ recentAdminRefusal: vi.fn(), alertBankNameChanged: vi.fn() }));
+vi.mock("@/lib/security-alerts", () => ({
+  recentAdminRefusal: securityMocks.recentAdminRefusal.mockResolvedValue(null),
+  alertBankNameChanged: securityMocks.alertBankNameChanged.mockResolvedValue(1),
+}));
 vi.mock("@/lib/bank-change", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/bank-change")>()),
   verifyUserPassword: bankMocks.verifyUserPassword,
@@ -300,6 +305,37 @@ describe("updateSociety", () => {
     beforeEach(() => {
       bankMocks.verifyUserPassword.mockReset();
       bankMocks.sendBankChangeAlerts.mockReset().mockResolvedValue(1);
+    });
+
+    it("administrateur ajouté depuis moins de 48 h : refus, rien n'est écrit", async () => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      bankMocks.verifyUserPassword.mockResolvedValue(null);
+      securityMocks.recentAdminRefusal.mockResolvedValueOnce("administrateur depuis moins de 48 heures");
+      const result = await updateSociety({ id: SOCIETY_ID, iban: "FR7630006000011234567890189", currentPassword: "pw" });
+      expect(result).toEqual({ success: false, error: "administrateur depuis moins de 48 heures" });
+      expect(prismaMock.society.update).not.toHaveBeenCalled();
+    });
+
+    it("nom de banque identique aux espaces près : ni mot de passe ni alerte, valeur écrite nettoyée", async () => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      prismaMock.society.findUnique.mockResolvedValue({ bankName: "Crédit Agricole  " } as never);
+      prismaMock.society.update.mockResolvedValue(makeSociety() as never);
+      const result = await updateSociety({ id: SOCIETY_ID, bankName: " Crédit Agricole " });
+      expect(result.success).toBe(true);
+      expect(bankMocks.verifyUserPassword).not.toHaveBeenCalled();
+      expect(prismaMock.society.update.mock.calls[0][0].data).toMatchObject({ bankName: "Crédit Agricole" });
+    });
+
+    it("nom de la banque modifié : mot de passe exigé puis alerte aux administrateurs", async () => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      prismaMock.society.findUnique.mockResolvedValue({ bankName: "Banque A" } as never);
+      bankMocks.verifyUserPassword.mockResolvedValueOnce("Mot de passe requis");
+      expect(await updateSociety({ id: SOCIETY_ID, bankName: "Banque B" })).toEqual({ success: false, error: "Mot de passe requis" });
+      bankMocks.verifyUserPassword.mockResolvedValue(null);
+      prismaMock.society.update.mockResolvedValue(makeSociety() as never);
+      const ok = await updateSociety({ id: SOCIETY_ID, bankName: "Banque B", currentPassword: "pw" });
+      expect(ok.success).toBe(true);
+      expect(securityMocks.alertBankNameChanged).toHaveBeenCalledWith(expect.objectContaining({ oldName: "Banque A", newName: "Banque B" }));
     });
 
     it("mot de passe refusé : rien n'est écrit", async () => {

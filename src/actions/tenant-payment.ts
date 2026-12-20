@@ -24,6 +24,8 @@ import {
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { randomBytes } from "node:crypto";
 import { cookies } from "next/headers";
+import { verifyUserPassword } from "@/lib/bank-change";
+import { alertStripeConnectChange, recentAdminRefusal } from "@/lib/security-alerts";
 import {
   STRIPE_CONNECT_NONCE_COOKIE,
   stripeConnectNonceCookieOptions,
@@ -116,10 +118,17 @@ export async function getStripeConnectOverview(
 // ─── Démarrage de la connexion OAuth ───────────────────────────────────────
 
 export async function startStripeConnectOAuth(
-  societyId: string
+  societyId: string,
+  password?: string
 ): Promise<ActionResult<{ url: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    // Le compte connecté reçoit les paiements par carte des locataires : mot de passe
+    // exigé et administrateur récent refusé (revue de sécurité du 20/12/2026).
+    const reauthError = await verifyUserPassword(context.userId, password);
+    if (reauthError) return { success: false, error: reauthError };
+    const recentRefusal = await recentAdminRefusal(context.userId, societyId);
+    if (recentRefusal) return { success: false, error: recentRefusal };
     if (!isStripeConnectConfigured()) {
       return { success: false, error: "Le paiement en ligne n'est pas configuré côté serveur." };
     }
@@ -158,9 +167,13 @@ export async function startStripeConnectOAuth(
 
 // ─── Déconnexion ───────────────────────────────────────────────────────────
 
-export async function disconnectStripeConnect(societyId: string): Promise<ActionResult> {
+export async function disconnectStripeConnect(societyId: string, password?: string): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const reauthError = await verifyUserPassword(context.userId, password);
+    if (reauthError) return { success: false, error: reauthError };
+    const recentRefusal = await recentAdminRefusal(context.userId, societyId);
+    if (recentRefusal) return { success: false, error: recentRefusal };
     const society = await prisma.society.findUnique({
       where: { id: societyId },
       select: { stripeConnectId: true },
@@ -201,6 +214,7 @@ export async function disconnectStripeConnect(societyId: string): Promise<Action
       entityId: societyId,
       details: { action: "stripe_connect_disconnected" },
     });
+    await alertStripeConnectChange({ societyId, event: "disconnected", actorUserId: context.userId });
 
     revalidatePath("/parametres/facturation");
     return { success: true };

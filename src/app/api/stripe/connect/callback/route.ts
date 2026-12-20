@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from "next/server";
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
+import { alertStripeConnectChange } from "@/lib/security-alerts";
 import { exchangeConnectOAuthCode, retrieveConnectAccount } from "@/lib/stripe-connect";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { safeEqual } from "@/lib/signed-token";
@@ -94,6 +95,9 @@ export async function GET(req: NextRequest) {
       entityId: societyId,
       details: { action: "stripe_connect_completed", stripeUserId, status },
     });
+    // Alerte de sécurité aux administrateurs (revue du 20/12/2026) : les paiements par
+    // carte des locataires seront versés sur ce compte.
+    await alertStripeConnectChange({ societyId, event: "connected", actorUserId: session.user.id });
 
     return redirectWithFlash("ok", "Compte Stripe connecté");
   } catch (error) {

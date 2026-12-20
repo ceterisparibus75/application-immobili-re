@@ -53,12 +53,14 @@ export default function ModifierSocietePage() {
   const [bicInput, setBicInput] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [cancellingBank, setCancellingBank] = useState(false);
+  const [initialBankName, setInitialBankName] = useState("");
   const confirm = useConfirm();
 
   useEffect(() => {
     getSocietyById(id).then((s) => {
       if (!s) return router.push("/societes");
       setNaturalPersonLessor(s.naturalPersonLessor);
+      setInitialBankName(s.bankName ?? "");
       setBank({
         ibanMasked: s.bankSummary.ibanMasked,
         pendingIbanMasked: s.bankSummary.pendingIbanMasked,
@@ -150,7 +152,8 @@ export default function ModifierSocietePage() {
       return;
     }
 
-    const bankChanging = ibanInput.trim() !== "" || bicInput.trim() !== "";
+    const bankChanging =
+      ibanInput.trim() !== "" || bicInput.trim() !== "" || form.bankName.trim() !== initialBankName.trim();
     if (bankChanging && !currentPassword) {
       setError("Saisissez votre mot de passe pour modifier les coordonnées bancaires.");
       setErrorField("currentPassword");
@@ -355,7 +358,7 @@ export default function ModifierSocietePage() {
                 <Input id="bic" name="bic" value={bicInput} onChange={(e) => setBicInput(e.target.value)} placeholder="XXXXXXXX" autoComplete="off" />
               </div>
             </div>
-            {(ibanInput.trim() !== "" || bicInput.trim() !== "") && (
+            {(ibanInput.trim() !== "" || bicInput.trim() !== "" || form.bankName.trim() !== initialBankName.trim()) && (
               <div className="space-y-2">
                 <Label htmlFor="currentPassword">Votre mot de passe *</Label>
                 <Input
