@@ -23,7 +23,11 @@ type Props = {
  * stricte + @react-pdf/renderer client-side nécessite WebAssembly + 'unsafe-
  * eval' selon les navigateurs).
  */
-export function InvoicePreviewSheet({
+export function InvoicePreviewSheet(props: Props) {
+  return props.open ? <OpenInvoicePreview {...props} /> : null;
+}
+
+function OpenInvoicePreview({
   open,
   onOpenChange,
   preview,
@@ -31,17 +35,20 @@ export function InvoicePreviewSheet({
   confirmLabel = "Confirmer et générer",
   isConfirming = false,
 }: Props) {
-  const [pdfUrl, setPdfUrl] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [result, setResult] = useState<{
+    data: InvoicePreview["pdfData"];
+    societyId: string;
+    pdfUrl?: string;
+    error?: string;
+  } | null>(null);
+  const current = result?.data === preview.pdfData && result?.societyId === preview.societyId ? result : null;
+  const loading = !current;
+  const pdfUrl = current?.pdfUrl;
+  const error = current?.error;
 
   useEffect(() => {
-    if (!open) return;
     let cancelled = false;
-     
-    setLoading(true);
-    setError(null);
-    setPdfUrl(null);
+    const source = { data: preview.pdfData, societyId: preview.societyId };
 
     (async () => {
       try {
@@ -71,20 +78,18 @@ export function InvoicePreviewSheet({
           throw new Error(`Réponse inattendue : ${contentType || "type inconnu"}`);
         }
         if (cancelled) return;
-        setPdfUrl(`/api/invoices/preview-pdf?token=${token}`);
+        setResult({ ...source, pdfUrl: `/api/invoices/preview-pdf?token=${token}` });
       } catch (err) {
         if (cancelled) return;
         console.error("[InvoicePreviewSheet] erreur d'aperçu", err);
-        setError(err instanceof Error ? err.message : "Erreur inconnue");
-      } finally {
-        if (!cancelled) setLoading(false);
+        setResult({ ...source, error: err instanceof Error ? err.message : "Erreur inconnue" });
       }
     })();
 
     return () => {
       cancelled = true;
     };
-  }, [open, preview.pdfData, preview.societyId]);
+  }, [preview.pdfData, preview.societyId]);
 
   return (
     <Sheet open={open} onOpenChange={onOpenChange}>

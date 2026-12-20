@@ -258,3 +258,5 @@ Les tickets utilisent une séquence annuelle globale. Le premier message est enr
 Les ajouts individuels et groupés partagent le même traitement. Une pièce déjà présente ne déclenche aucun email. Le partage exige une dataroom active, un mot de passe (12 caractères minimum à la saisie) et une échéance future. Les questions et les déplacements sont sérialisés par dossier. Les anciennes positions identiques sont départagées lors du prochain déplacement.
 
 Le [mode opératoire de sauvegarde sur Mac](docs/pra-storage.md#exploitation-sur-mac-avec-google-drive) précise les alertes et les limites de la synchronisation Drive.
+
+L’aperçu de facture masque le PDF précédent pendant le chargement d’une autre facture ou société. La fermeture du panneau efface son état local.

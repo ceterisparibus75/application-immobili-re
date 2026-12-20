@@ -80,6 +80,7 @@ export default function FacturationPage() {
           <li><strong>Courriel « Brouillons prêts »</strong> : envoyé une seule fois aux gestionnaires qui ne reçoivent pas le digest quotidien. S&apos;il n&apos;a pas pu partir, même pour un seul destinataire, la partie brouillons est renvoyée à tous les destinataires des brouillons au passage suivant, pendant 7 jours au plus, tant que les brouillons ne sont ni validés ni annulés : un gestionnaire déjà joint peut donc la recevoir plusieurs fois. Au-delà de 7 jours après sa création, un brouillon n&apos;est abandonné que si un nouvel essai échoue encore ; les jours où personne ne pouvait recevoir comptent dans ces 7 jours. La mention « Le courriel précédent n&apos;a pas pu être envoyé » n&apos;apparaît que si un envoi a réellement échoué. Si personne ne peut recevoir le courriel, les brouillons restent à annoncer et partent dès qu&apos;un destinataire peut le recevoir, s&apos;ils sont encore à l&apos;état de brouillon. Les signalements suivent leur propre règle (ci-dessus).</li>
         </ul>
         <HelpStep number={1} title="Vérifiez les brouillons">
+          <p>Lors de la génération manuelle, attendez que le nouvel aperçu s’affiche et vérifiez la société et les coordonnées de règlement avant de confirmer.</p>
           <p>Les factures générées ont le statut <strong>Brouillon</strong>. Consultez-les dans l'onglet Brouillons pour vérifier les montants (loyer + charges + taxes).</p>
         </HelpStep>
         <HelpStep number={2} title="Validez les factures">

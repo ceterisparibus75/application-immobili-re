@@ -1609,3 +1609,5 @@ Les administrateurs enregistrent leurs codes de secours puis se reconnectent ave
 Les événements DOCUMENT_VIEW et DOCUMENT_DOWNLOAD distinguent la réponse intégrée de la pièce jointe. Le chemin du fichier est remplacé par son empreinte. PORTAL_VIEW et PORTAL_DOWNLOAD indiquent la remise d’un document au portail. SHARE_VIEW décompte les URL signées émises. La lecture effective par le destinataire reste inconnue.
 
 Le journal applicatif est purgé après un an par data-retention-cleanup. Réserver son export aux administrateurs de la société. Pour une alerte de verrouillage, filtrer les journaux serveur sur [SECURITY] ACCOUNT_LOCKED et rapprocher l’heure des événements du journal applicatif. Vérifier les droits et les connexions récentes. Ne transmettre aucun secret dans les tickets.
+
+L’aperçu de facture masque le PDF précédent pendant le chargement d’une autre facture ou société. La fermeture du panneau efface son état local.
