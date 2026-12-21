@@ -69,3 +69,5 @@ next-panic-*.log
 src/app/api/debug/
 
 /coverage-interfaces/
+
+/.claude/settings.local.json

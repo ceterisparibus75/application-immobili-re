@@ -183,32 +183,21 @@ export async function getActiveTenants(societyId: string) {
 }
 
 export async function getTenantById(societyId: string, tenantId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE");
   if (!context) return null;
 
   return prisma.tenant.findFirst({
     where: { id: tenantId, societyId, deletedAt: null },
-    include: {
+    select: {
+      id: true,
       leases: {
-        where: { deletedAt: null },
-        include: {
-          lot: {
-            include: { building: { select: { id: true, name: true, city: true } } },
-          },
-        },
+        where: { societyId, deletedAt: null },
         orderBy: { startDate: "desc" },
-      },
-      guarantees: true,
-      documentChecklist: true,
-      secondaryContacts: { orderBy: { name: "asc" } },
-      portalAccess: {
         select: {
-          isActive: true,
-          lastLoginAt: true,
-          invitedAt: true,
+          id: true, status: true, startDate: true,
+          lot: { select: { number: true, building: { select: { name: true } } } },
         },
       },
-      _count: { select: { leases: true, documents: true } },
     },
   });
 }

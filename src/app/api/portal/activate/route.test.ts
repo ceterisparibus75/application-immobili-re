@@ -40,7 +40,7 @@ describe("POST /api/portal/activate", () => {
   it("compte les essais par courriel normalisé", async () => {
     prismaMock.tenant.findMany.mockResolvedValue([tenantWithCode] as never);
     await POST(request({ email: "Jean@Example.com", code: "123456" }));
-    expect(mocks.limit).toHaveBeenCalledWith("email:jean@example.com");
+    expect(mocks.limit).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
   });
 
   it("après 5 essais : 429 et codes en attente invalidés, même avec le bon code", async () => {

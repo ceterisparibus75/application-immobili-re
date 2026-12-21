@@ -2,7 +2,8 @@ vi.mock("@/lib/stripe-delay", () => ({ planStripe: vi.fn().mockResolvedValue(nul
 import { planStripe } from "@/lib/stripe-delay";
 import { beforeEach, it, expect, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
-import { createInvoicePaymentLink, disconnectStripeConnect, startStripeConnectOAuth } from "./tenant-payment";
+import { attestRequester } from "./rgpd-identity";
+import { cancelStripeRequest, createInvoicePaymentLink, disconnectStripeConnect, startStripeConnectOAuth } from "./tenant-payment";
 import { invoiceRemainingDue } from "@/lib/invoice-unpaid";
 
 const sessions = vi.hoisted(() => ({ create: vi.fn(), retrieve: vi.fn(), expire: vi.fn() }));
@@ -194,4 +195,16 @@ it("un changement de compte pendant la création empêche la publication du lien
   prismaMock.$queryRaw.mockResolvedValueOnce([]);
   expect((await createInvoicePaymentLink("s","i")).success).toBe(false);
   expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+});
+
+it("refuse l’annulation Stripe et l’attestation RGPD sans réauthentification réussie", async () => {
+  security.verifyUserPassword.mockResolvedValue("Refus");
+  expect(await cancelStripeRequest("s", "r", "incorrect")).toBe(false);
+  expect(prismaMock.society.updateMany).not.toHaveBeenCalled();
+  const form = new FormData();
+  form.set("verified", "on");
+  form.set("currentPassword", "incorrect");
+  await expect(attestRequester("s", "request", form)).rejects.toThrow("NEXT_REDIRECT");
+  expect(security.verifyUserPassword).toHaveBeenCalledTimes(2);
+  expect(prismaMock.gdprRequest.updateMany).not.toHaveBeenCalled();
 });

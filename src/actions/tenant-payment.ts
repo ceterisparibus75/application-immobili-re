@@ -340,9 +340,9 @@ export async function createInvoicePaymentLink(
   }
 }
 
-export async function cancelStripeRequest(societyId: string, request: string) {
+export async function cancelStripeRequest(societyId: string, request: string, password: string) {
   const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
-  if (!request) return false;
+  if (!request || typeof password !== "string" || await verifyUserPassword(userId, password)) return false;
   const result = await prisma.society.updateMany({ where: { id: societyId, stripePendingRequest: request }, data: clearStripe });
   if (result.count) await createAuditLog({ societyId, userId, entity: "Society", entityId: societyId, action: "UPDATE", details: { event: "STRIPE_CANCELLED" } });
   revalidatePath("/parametres/facturation");

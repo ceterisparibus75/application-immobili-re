@@ -77,6 +77,17 @@ function pdfResponse(content: Buffer = PDF) {
   return { ok: true, status: 200, arrayBuffer: async () => content.buffer.slice(content.byteOffset, content.byteOffset + content.length) };
 }
 
+async function replayAfterReview() {
+  expect((await POST(request())).status).toBe(200);
+  expect(fetchMock).not.toHaveBeenCalled();
+  expect(inboundRows.length).toBeGreaterThan(0);
+  for (const row of inboundRows) {
+    expect(row.senderReviewRequired).toBe(true);
+    row.senderReviewRequired = false; // validation administrative simulée
+  }
+  return POST(request());
+}
+
 describe("POST /api/webhooks/email-inbound — scénarios de réception", () => {
   beforeEach(() => {
     prismaMock.supplierInboxConfig.findUnique.mockResolvedValue({
@@ -109,10 +120,7 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
     })) as never);
   });
 
-  it("ne télécharge rien pour un expéditeur non approuvé", async () => {
-    prismaMock.supplierInboxConfig.findUnique.mockResolvedValueOnce({
-      isActive:true, inboxEmail:"factures-abc@inbox.mygestia.immo", trustedSenders:[]
-    } as never);
+  it("exige une revue même pour une adresse connue sans preuve du domaine", async () => {
     verify.mockReturnValue(receivedEvent({attachments:[{id:"att-1",filename:"f.pdf",content_type:"application/pdf",content_disposition:"attachment",content_id:null}]}));
     expect((await POST(request())).status).toBe(200);
     expect(prismaMock.supplierInboundAttachment.upsert).toHaveBeenCalledWith(expect.objectContaining({
@@ -142,7 +150,7 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
       error: null,
     });
 
-    const response = await POST(request());
+    const response = await replayAfterReview();
 
     expect(response.status).toBe(200);
     expect(fetchMock).toHaveBeenCalledWith("https://dl.test/att-1");
@@ -172,7 +180,7 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
       error: null,
     });
 
-    const response = await POST(request());
+    const response = await replayAfterReview();
 
     expect(response.status).toBe(200);
     const where = prismaMock.supplierInboxConfig.findMany.mock.calls[0][0]?.where as { inboxEmail: { in: string[] } };
@@ -207,7 +215,7 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
       url.endsWith("att-3") ? pdfResponse(Buffer.from("PK\u0003\u0004 archive zip")) : pdfResponse(),
     );
 
-    const response = await POST(request());
+    const response = await replayAfterReview();
 
     expect(response.status).toBe(200);
     const names = prismaMock.supplierInvoice.create.mock.calls.map((call) => call[0].data.fileName);
@@ -228,7 +236,7 @@ describe("POST /api/webhooks/email-inbound — scénarios de réception", () => 
     });
     fetchMock.mockResolvedValueOnce({ ok: false, status: 503, arrayBuffer: async () => new ArrayBuffer(0) });
 
-    const response = await POST(request());
+    const response = await replayAfterReview();
 
     // Accusé de réception 200 seulement parce que la pièce est enregistrée et sera reprise.
     expect(response.status).toBe(200);

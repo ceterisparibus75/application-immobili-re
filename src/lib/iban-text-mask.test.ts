@@ -49,3 +49,11 @@ describe("masquage des IBAN dans un texte (revue de sécurité du 20/12/2026)", 
     });
   });
 });
+
+it.each(["/", "_", " / _ ", "…"])("masque et refuse les coordonnées séparées par %s", async sep => {
+  const { containsBankCoordinates } = await import("./bank-coordinates-detection");
+  const input = VALID.replaceAll(" ", sep);
+  expect(hasValidIbanChecksum(input)).toBe(true);
+  expect(maskIbansInText(input)).toBe(maskIbansInText(VALID));
+  expect(containsBankCoordinates(input)).toBe(true);
+});

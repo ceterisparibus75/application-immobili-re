@@ -8,7 +8,7 @@ export function containsBankCoordinates(value: unknown): boolean {
   if (maskIbansInText(text) !== text) return true;
   if (/\b(?:BIC|SWIFT|IBAN)\s*[:=-]?\s*[A-Z0-9]{6,}/i.test(text)) return true;
   // Refuser aussi les numéros mal recopiés. Un BIC isolé doit porter un code pays.
-  const compact = text.toUpperCase().replace(/[\s.\p{Pd}]/gu, "");
+  const compact = text.toUpperCase().replace(/[\s\p{P}]/gu, "");
   for (const match of compact.matchAll(/[A-Z]{2}\d{2}/g)) {
     const length = IBAN_LENGTHS[match[0].slice(0, 2)];
     if (!length) continue;

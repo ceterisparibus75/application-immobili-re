@@ -110,7 +110,7 @@ export async function getSupplierInboxConfig(
 // La signature du webhook Resend est vérifiée par Svix avant tout enregistrement.
 export async function reviewInbound(societyId: string, id: string, decision: string) {
   const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
-  if (!["once", "trust", "reject"].includes(decision)) throw new Error("Choix invalide");
+  if (!["once", "reject"].includes(decision)) throw new Error("Choix invalide");
   const changed = await prisma.$transaction(async tx => {
     const where = { id, societyId, senderReviewRequired: true, status: "RECEIVED" as const };
     const row = await tx.supplierInboundAttachment.findFirst({ where, select: { senderEmail: true, inboxEmail: true } });
@@ -119,12 +119,6 @@ export async function reviewInbound(societyId: string, id: string, decision: str
       senderReviewRequired: false, status: decision === "reject" ? "IGNORED" : "RECEIVED",
     } });
     if (!updated.count) return false;
-    if (decision === "trust" && row.senderEmail) {
-      await tx.supplierInboxConfig.updateMany({
-        where: { societyId, inboxEmail: row.inboxEmail, isActive: true, NOT: { trustedSenders: { has: row.senderEmail } } },
-        data: { trustedSenders: { push: row.senderEmail } },
-      });
-    }
     return true;
   });
   if (changed) await createAuditLog({ societyId, userId, entity: "SupplierInboundAttachment", entityId: id, action: "UPDATE", details: { decision } });

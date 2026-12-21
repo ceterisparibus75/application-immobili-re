@@ -263,6 +263,22 @@ describe("getActiveTenants", () => {
 // ── getTenantById ─────────────────────────────────────────────────
 
 describe("getTenantById", () => {
+  it("refuse la lecture seule avant de charger le dossier", async () => {
+    mockAuthSession(UserRole.LECTURE, SOCIETY_ID);
+    expect(await getTenantById(SOCIETY_ID, TENANT_ID)).toBeNull();
+    expect(prismaMock.tenant.findFirst).not.toHaveBeenCalled();
+  });
+
+  it("limite la réponse aux options du bail de la société", async () => {
+    await getTenantById(SOCIETY_ID, TENANT_ID);
+    expect(prismaMock.tenant.findFirst).toHaveBeenCalledWith({
+      where: { id: TENANT_ID, societyId: SOCIETY_ID, deletedAt: null },
+      select: { id: true, leases: { where: { societyId: SOCIETY_ID, deletedAt: null },
+        orderBy: { startDate: "desc" }, select: { id: true, status: true, startDate: true,
+          lot: { select: { number: true, building: { select: { name: true } } } } } } },
+    });
+  });
+
   it("retourne null si non authentifié", async () => {
     mockUnauthenticated();
     const result = await getTenantById(SOCIETY_ID, TENANT_ID);

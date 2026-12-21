@@ -1,3 +1,4 @@
+import { emailLimitKey } from "@/lib/email-limit-key";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { compare } from "bcryptjs";
@@ -20,7 +21,7 @@ export async function POST(req: NextRequest) {
     }
 
     const { email, code } = parsed.data;
-    const attemptKey = `email:${email.toLowerCase().trim()}`;
+    const attemptKey = `email:${emailLimitKey(email)}`;
     const { success: allowed } = await getPortalActivateAttemptRatelimit().limit(attemptKey);
 
     // Trouver tous les locataires avec cet email (multi-société)

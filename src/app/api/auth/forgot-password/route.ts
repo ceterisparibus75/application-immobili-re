@@ -1,3 +1,4 @@
+import { runAfterResponse } from "@/lib/after-response";
 import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -27,10 +28,10 @@ export async function POST(request: NextRequest) {
     message: "Si un compte existe avec cet email, un lien de réinitialisation a été envoyé.",
   });
 
-  try {
+  runAfterResponse("forgot-password", async () => {
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user || !user.isActive) {
-      return genericResponse;
+      return;
     }
 
     // Generer un token securise
@@ -56,9 +57,7 @@ export async function POST(request: NextRequest) {
       name: user.name ?? user.firstName ?? user.email,
       resetUrl,
     });
-  } catch (err) {
-    console.error("[forgot-password]", err);
-  }
+  });
 
   return genericResponse;
 }

@@ -26,12 +26,12 @@ export const IBAN_LENGTHS: Record<string, number> = {
 
 const MAX_IBAN_LENGTH = 34;
 const START = /(?<![A-Za-z0-9])[A-Za-z]{2}\d{2}/g;
-const SEPARATOR = /[\s.\-\u00A0]/;
+const SEPARATOR = /[\s\p{P}]/u;
 const ALNUM = /[A-Za-z0-9]/;
 
 /** Clé de contrôle ISO 13616 : (BBAN + pays + clé) modulo 97 = 1. */
 export function hasValidIbanChecksum(value: string): boolean {
-  const iban = value.replace(/[\s.\-\u00A0]/g, "").toUpperCase();
+  const iban = value.replace(/[\s\p{P}]/ug, "").toUpperCase();
   if (!/^[A-Z]{2}\d{2}[A-Z0-9]{11,30}$/.test(iban)) return false;
   const rearranged = iban.slice(4) + iban.slice(0, 4);
   let remainder = 0;
@@ -44,20 +44,16 @@ export function hasValidIbanChecksum(value: string): boolean {
 
 /**
  * Positions (dans le texte) des caractères alphanumériques qui suivent `start`, au plus
- * `max`, séparés par au plus deux séparateurs consécutifs.
+ * `max`, séparés par des espaces ou signes de ponctuation.
  */
 function collectRun(text: string, start: number, max: number): number[] {
   const positions: number[] = [];
   let i = start;
-  let separators = 0;
   while (i < text.length && positions.length < max) {
     const char = text[i];
     if (ALNUM.test(char)) {
       positions.push(i);
-      separators = 0;
-    } else if (SEPARATOR.test(char) && separators < 2 && positions.length > 0) {
-      separators++;
-    } else {
+    } else if (!SEPARATOR.test(char) || positions.length === 0) {
       break;
     }
     i++;

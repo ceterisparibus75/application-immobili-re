@@ -30,7 +30,7 @@ export function StripeConnectCard({ societyId, initial }: Props) {
   const overview = initial;
   const [isPending, startTransition] = useTransition();
   // Connexion et déconnexion confirmées par le mot de passe (revue de sécurité du 20/12/2026).
-  const [prompt, setPrompt] = useState<"connect" | "disconnect" | null>(null);
+  const [prompt, setPrompt] = useState<"connect" | "disconnect" | "cancel" | null>(null);
   const isActive = overview.status === "active";
   const isConnected = Boolean(overview.accountId);
 
@@ -105,10 +105,7 @@ export function StripeConnectCard({ societyId, initial }: Props) {
       <CardContent className="space-y-4">
         <p>Les connexions et déconnexions demandées ici prennent effet après 48 heures minimum.</p>
         {overview.pendingAt && <div role="status">Modification en attente jusqu’au {new Date(overview.pendingAt).toLocaleString("fr-FR")} au plus tôt.
-          <Button variant="outline" onClick={() => startTransition(async () => {
-            if (!await cancelStripeRequest(societyId, overview.pendingRequest!)) toast.error("Demande déjà traitée");
-            window.location.reload();
-          })}>Annuler la demande</Button></div>}
+          <Button variant="outline" disabled={isPending} onClick={() => setPrompt("cancel")}>Annuler la demande</Button></div>}
         <p className="text-xs text-muted-foreground">{STRIPE_CONNECT_STATUS_DESCRIPTIONS[overview.status]}</p>
 
         {isConnected && (
@@ -175,16 +172,22 @@ export function StripeConnectCard({ societyId, initial }: Props) {
     </Card>
     <PasswordPromptDialog
       open={prompt !== null}
-      title={prompt === "disconnect" ? "Déconnecter Stripe ?" : "Connecter un compte Stripe"}
+      title={prompt === "cancel" ? "Annuler la demande Stripe ?" : prompt === "disconnect" ? "Déconnecter Stripe ?" : "Connecter un compte Stripe"}
       description={
-        prompt === "disconnect"
+        prompt === "cancel" ? "Confirmez votre mot de passe pour conserver la configuration actuelle." : prompt === "disconnect"
           ? "Vos locataires ne pourront plus payer en ligne tant qu'un compte n'est pas reconnecté. Les administrateurs seront prévenus par courriel."
           : "Les paiements par carte des locataires seront versés sur ce compte. Les administrateurs seront prévenus par courriel."
       }
-      confirmLabel={prompt === "disconnect" ? "Déconnecter" : "Continuer vers Stripe"}
+      confirmLabel={prompt === "cancel" ? "Annuler la demande" : prompt === "disconnect" ? "Déconnecter" : "Continuer vers Stripe"}
       pending={isPending}
       onCancel={() => setPrompt(null)}
-      onSubmit={(password) => (prompt === "disconnect" ? disconnectWithPassword(password) : connectWithPassword(password))}
+      onSubmit={(password) => prompt === "cancel" ? startTransition(async () => {
+        if (!await cancelStripeRequest(societyId, overview.pendingRequest!, password)) {
+          toast.error("Annulation refusée. Vérifiez le mot de passe et la demande en cours.");
+          return;
+        }
+        window.location.reload();
+      }) : (prompt === "disconnect" ? disconnectWithPassword(password) : connectWithPassword(password))}
     />
     </>
   );

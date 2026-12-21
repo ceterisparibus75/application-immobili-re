@@ -27,7 +27,8 @@ function staleProcessingCutoff(): number {
   return Date.now() - STALE_PROCESSING_MS;
 }
 
-export default async function RgpdPage() {
+export default async function RgpdPage({ searchParams }: { searchParams: Promise<{ verification?: string }> }) {
+  const { verification } = await searchParams;
   const h = await headers();
   const societyId = h.get("x-society-id");
   const session = await getFullSession();
@@ -100,6 +101,7 @@ export default async function RgpdPage() {
       <div className="flex items-center justify-between">
         <div>
           <h1 className="text-2xl font-bold tracking-tight">RGPD</h1>
+          {verification === "refusee" && <p role="alert">Attestation refusée. Vérifiez votre mot de passe ou réessayez plus tard.</p>}
           <p className="text-muted-foreground">
             Registre des traitements, droits des personnes et consentements
           </p>
@@ -162,6 +164,7 @@ export default async function RgpdPage() {
                     {canProcess && societyId && !r.identityVerifiedAt && r.status !== "refused" &&
                       <form action={attestRequester.bind(null, societyId, r.id)} className="space-y-1">
                         <label className="text-sm"><input type="checkbox" required name="verified" /> Identité vérifiée par un canal indépendant</label>
+                        <label className="block text-sm">Votre mot de passe <input className="rounded border p-1" type="password" autoComplete="current-password" name="currentPassword" required /></label>
                         <button className="block underline">Consigner ma vérification</button>
                       </form>}
                     {r.identityVerifiedAt && canProcess && (r.requestType === "access" ||

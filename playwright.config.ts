@@ -25,7 +25,7 @@ export default defineConfig({
     },
   ],
   webServer: shouldStartLocalServer ? {
-    command: `npm run build && npm run start -- -p ${localPort}`,
+    command: `npm run build && TRUSTED_IP_HEADER=x-forwarded-for npm run start -- -p ${localPort}`,
     url: baseURL,
     reuseExistingServer: !process.env.CI,
     timeout: 360_000,

@@ -64,7 +64,7 @@ describe("vérification d'adresse d'une dataroom (revue du 20/12/2026, constat 6
     const sent = mocks.send.mock.calls[0][0] as { to: string; code: string; societyId: string };
     expect(sent.to).toBe("jean@exemple.fr");
     expect(sent.societyId).toBe("s1");
-    expect(mocks.codeLimit).toHaveBeenCalledWith("dr1:jean@exemple.fr");
+    expect(mocks.codeLimit).toHaveBeenCalledWith(expect.stringMatching(/^dr1:[a-f0-9]{64}$/));
 
     const bad = await verifyEmail(post("verify-email", { email: "jean@exemple.fr", code: sent.code === "000000" ? "111111" : "000000", challenge }), params);
     expect(bad.status).toBe(400);

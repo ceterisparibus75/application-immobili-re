@@ -137,10 +137,8 @@ export function createInboundImportDeps(): InboundImportDeps {
 export async function registerInboundAttachments(email: InboundEmail): Promise<string[]> {
   const ids: string[] = [];
   const sender = extractEmailAddress(email.from)?.trim().toLowerCase();
-  const box = await prisma.supplierInboxConfig.findUnique({
-    where: { societyId: email.societyId }, select: { trustedSenders: true, isActive: true, inboxEmail: true },
-  });
-  const held = !sender || !box?.isActive || box.inboxEmail !== email.inboxEmail || !box.trustedSenders?.includes(sender);
+  // La signature du webhook ne certifie pas le domaine de l’expéditeur.
+  // Sans verdict authentifié du fournisseur, chaque nouvelle pièce passe en revue.
   const receivedAt = email.receivedAt ? new Date(email.receivedAt) : null;
   for (const [index, meta] of email.attachments.entries()) {
     if (!isPdfCandidate(meta)) continue;
@@ -165,7 +163,7 @@ export async function registerInboundAttachments(email: InboundEmail): Promise<s
         contentType: meta.content_type ?? null,
         inboxEmail: email.inboxEmail,
         senderEmail: sender || null,
-        senderReviewRequired: held,
+        senderReviewRequired: true,
         emailSubject: email.subject ?? null,
         emailReceivedAt: receivedAt && !Number.isNaN(receivedAt.getTime()) ? receivedAt : null,
       },

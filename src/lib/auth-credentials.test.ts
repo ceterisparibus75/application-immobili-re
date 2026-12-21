@@ -84,7 +84,7 @@ describe("authorizeCredentials — rejets silencieux", () => {
     prismaMock.user.findUnique.mockResolvedValue(null);
     const result = await authorizeCredentials({ email: "ghost@x.com", password: "pw" });
     expect(result).toBeNull();
-    expect(compareSyncMock).not.toHaveBeenCalled();
+    expect(compareSyncMock).toHaveBeenCalledWith("pw", expect.stringMatching(/^\$2a\$12\$/));
   });
 
   it("retourne null si user désactivé", async () => {
@@ -93,7 +93,7 @@ describe("authorizeCredentials — rejets silencieux", () => {
     );
     const result = await authorizeCredentials({ email: "alice@example.com", password: "pw" });
     expect(result).toBeNull();
-    expect(compareSyncMock).not.toHaveBeenCalled();
+    expect(compareSyncMock).toHaveBeenCalledWith("pw", expect.stringMatching(/^\$2a\$12\$/));
   });
 
   it("retourne null si compte verrouillé et lockedUntil dans le futur", async () => {
@@ -102,7 +102,7 @@ describe("authorizeCredentials — rejets silencieux", () => {
     );
     const result = await authorizeCredentials({ email: "alice@example.com", password: "pw" });
     expect(result).toBeNull();
-    expect(compareSyncMock).not.toHaveBeenCalled();
+    expect(compareSyncMock).toHaveBeenCalledWith("pw", expect.stringMatching(/^\$2a\$12\$/));
   });
 
   it("ne rejette PAS si lockedUntil est dans le passé (verrou expiré)", async () => {

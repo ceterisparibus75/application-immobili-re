@@ -1,4 +1,5 @@
-import { getTenantById, getTenantAccountStatement } from "@/actions/tenant";
+import { loadTenantDetail } from "@/lib/tenant-detail-server";
+import { getTenantAccountStatement } from "@/actions/tenant";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -111,7 +112,7 @@ export default async function LocataireDetailPage({
   if (!societyId) redirect("/societes");
 
   const [tenant, accountData] = await Promise.all([
-    getTenantById(societyId, id),
+    loadTenantDetail(societyId, id),
     getTenantAccountStatement(societyId, id),
   ]);
   if (!tenant) {

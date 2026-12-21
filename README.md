@@ -294,3 +294,11 @@ Dans Banque, la section Rapprochements effectués permet aux comptables de venti
 
 ## Préparation des sondes privées et des approbations fournisseurs
 Avant la mise en service, appliquer la migration 20261222110000_supplier_approval. Garder MYGESTIA_BANK_DUAL_APPROVAL désactivée. Installer un même jeton dédié aléatoire de 32 octets encodé en hexadécimal dans MYGESTIA_PROBE_TOKEN sur Vercel et dans les secrets des deux dépôts GitHub. Installer les clients de supervision avant de protéger les routes. Vérifier les réponses 401 sans jeton et 204 en bonne santé avec jeton, puis le contrôle interne bank-watch. En cas de retour arrière conserver la colonne nullable et les clients compatibles.
+
+### Protection des dossiers et des échanges du 21 décembre 2026
+
+La fiche complète reste côté serveur. Les choix de bail sont limités à la société active et au rôle GESTIONNAIRE ou supérieur. Le masquage et le contrôle bancaire prennent en compte la ponctuation. L’attestation RGPD et l’annulation Stripe exigent une nouvelle vérification du mot de passe. Sans verdict fiable sur le domaine expéditeur, chaque nouvelle pièce fournisseur requiert une revue administrative, même pour les adresses déjà enregistrées.
+
+Les compteurs de courriel du portail et des codes de salle de données utilisent un HMAC avec AUTH_SECRET. Sa rotation renouvelle les compteurs. Le traitement du mot de passe oublié est différé et les refus de connexion utilisent aussi bcrypt. Les messages et valeurs des exceptions Sentry côté serveur sont masqués. Le chargement de Zendesk est limité aux pages vitrine sélectionnées après consentement.
+
+En production hors Vercel, configurer TRUSTED_IP_HEADER uniquement derrière un proxy qui réécrit cet en-tête et empêche tout accès direct. Les requêtes soumises à une limite par IP sans adresse fiable reçoivent une erreur 503. Le serveur local Playwright simule ce proxy. La révocation des sessions reste assurée par le déclencheur SQL, sans double incrément applicatif. Garder les préférences locales Claude hors du dépôt.

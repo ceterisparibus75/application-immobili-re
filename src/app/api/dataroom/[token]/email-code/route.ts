@@ -1,3 +1,4 @@
+import { emailLimitKey } from "@/lib/email-limit-key";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { loadEmailRequiredDataroom } from "@/lib/dataroom-share-access";
@@ -25,7 +26,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
   }
   const email = normalizeViewerEmail(parsed.data.email);
 
-  const { success } = await getDataroomViewerCodeRatelimit().limit(`${room.id}:${email}`);
+  const { success } = await getDataroomViewerCodeRatelimit().limit(`${room.id}:${emailLimitKey(email)}`);
   if (!success) {
     return NextResponse.json({ error: "Trop de codes demandés pour cette adresse. Réessayez dans 15 minutes." }, { status: 429 });
   }

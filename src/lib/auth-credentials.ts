@@ -46,13 +46,12 @@ export async function authorizeCredentials(
     return null;
   }
 
-  if (!user || !user.isActive) {
+  if (!user || !user.isActive || (user.lockedUntil && new Date() < user.lockedUntil)) {
+    // Même coût bcrypt que pour un compte actif. Résultat volontairement ignoré.
+    compareSync(password, "$2a$12$gwLqbQ6b6wyH.9hD5RFLJeL42SumANJ6XjVsANgUr1bvgsz3.Xyve");
     return null;
   }
 
-  if (user.lockedUntil && new Date() < user.lockedUntil) {
-    return null;
-  }
 
   const isPasswordValid = compareSync(password, user.passwordHash);
   if (!isPasswordValid) {

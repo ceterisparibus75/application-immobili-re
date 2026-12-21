@@ -48,7 +48,7 @@ describe("POST /api/portal/login — étape 2 (code)", () => {
 
   it("compte les essais par courriel (indépendamment de l'IP)", async () => {
     await POST(request({ email: "Jean@Example.com", code: "123456" }));
-    expect(mocks.accountLimit).toHaveBeenCalledWith("email:jean@example.com");
+    expect(mocks.accountLimit).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
   });
 
   it("après 5 essais : 429, code invalidé, aucune session même avec le bon code", async () => {
@@ -83,7 +83,7 @@ describe("POST /api/portal/login — étape 2 (code)", () => {
 
     const res = await POST(request({ email: "jean@example.com", code: "123456" }));
     expect(res.status).toBe(200);
-    expect(mocks.resetUsedTokens).toHaveBeenCalledWith("email:jean@example.com");
+    expect(mocks.resetUsedTokens).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
     expect(mocks.createPortalSession).toHaveBeenCalledWith("tenant-1", "jean@example.com");
   });
 });
@@ -124,7 +124,7 @@ describe("POST /api/portal/login — blocage par un tiers (revue de sécurité d
   it("un nouveau code remet le compteur d'essais à zéro : le locataire peut toujours se reconnecter", async () => {
     const res = await POST(request({ email: "Jean@Example.com" }));
     expect(res.status).toBe(200);
-    expect(mocks.resetUsedTokens).toHaveBeenCalledWith("email:jean@example.com");
+    expect(mocks.resetUsedTokens).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
   });
 
   it("aucune remise à zéro pour une adresse sans portail (pas d'oracle)", async () => {
@@ -139,7 +139,7 @@ describe("POST /api/portal/login — blocage par un tiers (revue de sécurité d
     mocks.requestLimit.mockResolvedValue({ success: false });
     const res = await POST(request({ email: "Jean@Example.com" }));
     expect(res.status).toBe(429);
-    expect(mocks.requestLimit).toHaveBeenCalledWith("email:jean@example.com");
+    expect(mocks.requestLimit).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
     expect(mocks.resetUsedTokens).not.toHaveBeenCalled();
     expect(prismaMock.tenantPortalAccess.update).not.toHaveBeenCalled();
   });

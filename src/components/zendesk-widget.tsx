@@ -41,9 +41,14 @@ export function useCookieConsentAccepted(): boolean {
 export function ZendeskWidget() {
   const consented = useCookieConsentAccepted();
   const pathname = usePathname();
+  const marketing = ["/", "/tarifs", "/fonctionnalites", "/contact"].includes(pathname);
   const [unavailable, setUnavailable] = useState(false);
 
   useEffect(() => {
+    if (!marketing) {
+      window.zE?.("webWidget", "hide");
+      return;
+    }
     if (!ZENDESK_KEY || !ENABLED || !consented || unavailable) return;
     if (document.getElementById("ze-snippet")) {
       window.zE?.("webWidget", "show");
@@ -68,9 +73,9 @@ export function ZendeskWidget() {
     script.addEventListener("error", onError, { once: true });
     document.head.appendChild(script);
     return () => script.removeEventListener("error", onError);
-  }, [consented, unavailable]);
+  }, [consented, unavailable, marketing]);
 
-  if (!ZENDESK_KEY || !consented || (ENABLED && !unavailable) || pathname === "/contact" || pathname?.startsWith("/contact/")) {
+  if (!marketing || !ZENDESK_KEY || !consented || (ENABLED && !unavailable) || pathname === "/contact" || pathname?.startsWith("/contact/")) {
     return null;
   }
 

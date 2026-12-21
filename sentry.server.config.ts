@@ -38,6 +38,10 @@ Sentry.init({
       delete event.user.ip_address;
       delete event.user.email;
     }
+    if (event.message) event.message = "[message masqué]";
+    for (const exception of event.exception?.values ?? []) {
+      if (exception.value) exception.value = "[détails masqués]";
+    }
     return event;
   },
 });

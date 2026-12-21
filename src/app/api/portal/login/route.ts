@@ -1,3 +1,4 @@
+import { emailLimitKey } from "@/lib/email-limit-key";
 import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -89,7 +90,7 @@ export async function POST(req: NextRequest) {
       }
 
       const { email, code } = parsed.data;
-      const attemptKey = `email:${email.toLowerCase().trim()}`;
+      const attemptKey = `email:${emailLimitKey(email)}`;
       const { success: allowed } = await getPortalLoginAttemptRatelimit().limit(attemptKey);
       const identity = await resolvePortalIdentity(email);
 
@@ -164,7 +165,7 @@ export async function POST(req: NextRequest) {
     // Demandes de code limitées par adresse, compte existant ou non (pas d'oracle) :
     // borne les essais malgré la remise à zéro du compteur à chaque nouveau code.
     const { success: requestAllowed } = await getPortalCodeRequestRatelimit().limit(
-      `email:${email.toLowerCase().trim()}`,
+      `email:${emailLimitKey(email)}`,
     );
     if (!requestAllowed) {
       return NextResponse.json(
@@ -204,7 +205,7 @@ export async function POST(req: NextRequest) {
     // l'adresse d'un locataire (code invalidé) ne l'empêche pas de se reconnecter en
     // redemandant un code (revue de sécurité du 20/12/2026). Chaque code reste limité
     // à 5 essais, et les demandes de code à 3 par heure et par adresse.
-    await getPortalLoginAttemptRatelimit().resetUsedTokens?.(`email:${email.toLowerCase().trim()}`);
+    await getPortalLoginAttemptRatelimit().resetUsedTokens?.(`email:${emailLimitKey(email)}`);
 
     await sendPortalLoginCodeEmail({
       to: email,

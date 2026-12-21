@@ -210,7 +210,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
       </div>
 
       {inbox?.trustedSenders?.map(sender => <form key={sender} action={revokeSender.bind(null, societyId, sender)}>
-        {sender} <button className="underline">Retirer des expéditeurs autorisés</button>
+        {sender} <button className="underline">Retirer de l’ancienne liste</button>
       </form>)}
       {(pendingInbound.length > 0 || inboxPage > 1) && (
         <Card className="border-warning-border">
@@ -224,7 +224,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                   {pendingInbound.length > 50 && <a className="ml-3 underline" href={`?inboxPage=${inboxPage + 1}`}>Suivante</a>}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Vérifiez l’expéditeur par un canal connu avant de l’autoriser. Pour les pièces acceptées, un nouvel essai automatique a lieu toutes les 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
+                  Vérifiez chaque pièce par un canal connu. Une adresse enregistrée ne suffit plus pour autoriser l’import. Pour les pièces acceptées, un nouvel essai automatique a lieu toutes les 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
                 </p>
               </div>
             </div>
@@ -260,7 +260,6 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                       <td className="px-4 py-2 text-right">
                         {admin && piece.senderReviewRequired && <div className="flex flex-wrap gap-2">
                           <form action={reviewInbound.bind(null, societyId, piece.id, "once")}><button className="underline">Importer une fois</button></form>
-                          {piece.senderEmail && <form action={reviewInbound.bind(null, societyId, piece.id, "trust")}><button className="underline">Importer et autoriser cet expéditeur</button></form>}
                           <form action={reviewInbound.bind(null, societyId, piece.id, "reject")}><button className="underline">Refuser</button></form>
                         </div>}
                         {piece.status === "ERROR" && <InboundRetryButton societyId={societyId} attachmentId={piece.id} />}

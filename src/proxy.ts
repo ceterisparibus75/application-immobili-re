@@ -14,13 +14,6 @@ import { applyPublicCsp, buildNonceCsp } from "@/lib/csp";
 
 type Limiter = { limit: (key: string) => Promise<{ success: boolean; reset: number }> };
 
-function clientIp(req: Request): string {
-  return (
-    trustedIp(req.headers) ??
-    "127.0.0.1"
-  );
-}
-
 function tooManyRequests(reset: number): Response {
   const retryAfterSeconds = Math.max(1, Math.ceil((reset - Date.now()) / 1000));
   return new Response(
@@ -53,13 +46,17 @@ export default auth(async (req) => {
   // Rate limiting des routes sensibles AVANT tout retour anticipé (routes publiques,
   // pages d'authentification, portail) — toujours actif (repli en mémoire sans Redis).
   // Qui compte : l'utilisateur de la session déjà décodée (aucune requête en base), sinon l'IP.
-  const rateLimitWho = { userId: rateLimitUserId(req.auth), ip: clientIp(req) };
+  const ip = trustedIp(req.headers);
+  const rateLimitWho = { userId: rateLimitUserId(req.auth), ip: ip ?? "local" };
   let internalCall = false;
   if (isAnalyzeApiRoute(pathname)) {
     const { verifyCronSecret } = await import("@/lib/cron-auth");
     internalCall = verifyCronSecret(req.headers.get("x-cron-secret"));
   }
   const preAuthKind = selectPreAuthRateLimit(pathname, req.method, { internalCall });
+  if (!ip && process.env.NODE_ENV === "production" && (preAuthKind || (!rateLimitWho.userId && selectApiRateLimit(pathname, rateLimitWho)))) {
+    return NextResponse.json({ error: "Adresse réseau indisponible" }, { status: 503 });
+  }
   if (preAuthKind) {
     const rl = await import("@/lib/rate-limit");
     const limiters: Record<typeof preAuthKind, () => Limiter> = {

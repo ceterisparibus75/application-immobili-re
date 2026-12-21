@@ -60,7 +60,7 @@ describe("Page RGPD", () => {
   });
 
   it("A255 — compte les demandes en attente sur TOUTES les demandes, pas sur les 20 affichées", async () => {
-    render(await RgpdPage());
+    render(await RgpdPage({ searchParams: Promise.resolve({}) }));
 
     expect(prismaMock.gdprRequest.count).toHaveBeenCalledWith({ where: { societyId: "society-1", status: "pending" } });
     expect(screen.getByText("37")).toBeTruthy();
@@ -68,14 +68,14 @@ describe("Page RGPD", () => {
   });
 
   it("A256 — affiche Approuver / Refuser sur les demandes en attente pour un administrateur", async () => {
-    render(await RgpdPage());
+    render(await RgpdPage({ searchParams: Promise.resolve({}) }));
     expect(screen.getByTestId("actions-r1")).toBeTruthy();
     expect(screen.queryByTestId("actions-r2")).toBeNull();
   });
 
   it("A256 — pas de boutons sous le rôle requis par la route (ADMIN_SOCIETE)", async () => {
     requireSocietyAccess.mockResolvedValue({ userId: "user-1", societyId: "society-1", role: "GESTIONNAIRE" });
-    render(await RgpdPage());
+    render(await RgpdPage({ searchParams: Promise.resolve({}) }));
     expect(screen.queryByTestId("actions-r1")).toBeNull();
   });
 
@@ -85,7 +85,7 @@ describe("Page RGPD", () => {
       request("r3", "interrupted"),
       request("r4", "processing", new Date(Date.now() - 60 * 60 * 1000)),
     ] as never);
-    render(await RgpdPage());
+    render(await RgpdPage({ searchParams: Promise.resolve({}) }));
     expect(screen.getByTestId("actions-r1").getAttribute("data-can-refuse")).toBe("true");
     expect(screen.getByTestId("actions-r3").getAttribute("data-can-refuse")).toBe("false");
     expect(screen.getByTestId("actions-r4").getAttribute("data-can-refuse")).toBe("false");
@@ -101,7 +101,7 @@ describe("Page RGPD", () => {
     prismaMock.gdprRequest.count.mockImplementation((async (args: { where: { status: string } }) =>
       args.where.status === "pending" ? 0 : args.where.status === "interrupted" ? 1 : 1) as never);
 
-    const { container } = render(await RgpdPage());
+    const { container } = render(await RgpdPage({ searchParams: Promise.resolve({}) }));
 
     expect(prismaMock.gdprRequest.findMany).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -122,7 +122,7 @@ describe("Page RGPD", () => {
     const both = request("r3", "interrupted");
     prismaMock.gdprRequest.findMany.mockImplementation((async (args: { where: { status?: unknown } }) =>
       args.where.status ? [both] : [request("r1", "pending"), both]) as never);
-    render(await RgpdPage());
+    render(await RgpdPage({ searchParams: Promise.resolve({}) }));
     expect(screen.getAllByTestId("actions-r3")).toHaveLength(1);
     expect(screen.getByTestId("actions-r1").getAttribute("data-can-close")).toBe("false");
   });

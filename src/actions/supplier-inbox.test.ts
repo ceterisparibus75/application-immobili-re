@@ -98,6 +98,7 @@ describe("supplier-inbox actions", () => {
 
   it("refuse une décision inconnue", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    await expect(reviewInbound(SOCIETY_ID,"a","trust")).rejects.toThrow("Choix invalide");
     await expect(reviewInbound(SOCIETY_ID,"a","other")).rejects.toThrow("Choix invalide");
   });
 
