@@ -253,6 +253,10 @@ NEXT_PUBLIC_ZENDESK_ENABLED                       # true seulement après vérif
 - Le changement des mentions légales, du signataire et du nom affiché du locataire requiert le mot de passe actuel. Refuser les coordonnées bancaires dans les textes libres à la saisie et à l’émission. Le préfixe accepte dix lettres ASCII, chiffres, tirets ou tirets bas au maximum. Sur Vercel, conserver la source IP de la plateforme dans `trustedIp`.
 - La veille privée `mygestia-supervision` signale son premier lancement automatique à Healthchecks via le secret Actions `HEALTHCHECKS_ID`. Période et grâce durent chacune une heure. Un lancement manuel ou une relance ne réarme pas le contrôle. Le plafond de dépassement Actions reste à zéro.
 
+## Tableau de bord et vue propriétaire (21/12/2026)
+
+Dans « À traiter », conserver la société d’origine de chaque tâche et la sélectionner avant la navigation native. La page cible vérifie toujours les droits côté serveur. Un titre commun à plusieurs sociétés propose un choix. Le lien d’une révision ouvre le bail avec `?tab=loyer`, lu par la page de détail. Vérifier ces comportements dans `today-tasks.test.tsx`.
+
 ## Git, scripts SQL, déploiement et supervision
 
 **Consigne du propriétaire du 21/12/2026.** Enregistrer chaque modification fonctionnelle et sa documentation dans un commit Git avant tout déploiement. Isoler les changements sans rapport, valider la version commitée et vérifier le SHA réellement livré. Toute correction ultérieure fait l’objet d’un nouveau commit avant redéploiement.

@@ -21,6 +21,10 @@ Pour modifier les mentions légales, le signataire ou le nom affiché du locatai
 
 Le contrôle indépendant de la veille GitHub prévient contact@mygestia.immo après deux heures sans signal automatique. Vérifier les événements `schedule` du dépôt privé de supervision avant de conclure à une panne du site.
 
+## Tableau de bord
+
+Dans « À traiter », sélectionner une ligne pour ouvrir directement sa fiche dans la société concernée. Le titre mène à la liste correspondante et propose un choix lorsque plusieurs sociétés sont concernées. Les révisions ouvrent l’onglet Loyer du bail.
+
 ## Vérifications des traitements automatiques
 
 La migration `20261220180000_tenant_retention_rotation` ajoute une date facultative pour reprendre les dossiers de conservation en échec. Avant déploiement, exécuter `scripts/20261220_tenant_retention_rotation.sql` et vérifier la colonne nullable. La migration Prisma peut ensuite être rejouée. Un bilan HTTP 207 nécessite une vérification des erreurs par étape.

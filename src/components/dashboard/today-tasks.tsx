@@ -1,8 +1,10 @@
-import Link from "next/link";
+import { TaskLink } from "./task-link";
 import { prisma } from "@/lib/prisma";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { AlertTriangle, Calendar, FileWarning, CheckSquare, TrendingUp, ArrowRight } from "lucide-react";
+
+const companySelect = { society: { select: { id: true, name: true } } } as const;
 
 async function getTodayTasks(societyId: string | string[]) {
   const now = new Date();
@@ -22,7 +24,7 @@ async function getTodayTasks(societyId: string | string[]) {
         id: true,
         type: true,
         expiresAt: true,
-        building: { select: { id: true, name: true } },
+        building: { select: { id: true, name: true, ...companySelect } },
       },
       orderBy: { expiresAt: "asc" },
       take: 5,
@@ -35,6 +37,7 @@ async function getTodayTasks(societyId: string | string[]) {
       },
       select: {
         id: true,
+        ...companySelect,
         endDate: true,
         lot: { select: { number: true, building: { select: { name: true } } } },
         tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
@@ -48,6 +51,8 @@ async function getTodayTasks(societyId: string | string[]) {
       where: unpaidInvoiceWhere({ societyId, overdueAt: ago30days }),
       select: {
         ...INVOICE_REMAINING_DUE_SELECT,
+        ...companySelect,
+        tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
         id: true,
         invoiceNumber: true,
         invoiceType: true,
@@ -80,6 +85,7 @@ async function getTodayTasks(societyId: string | string[]) {
         lease: {
           select: {
             id: true,
+            ...companySelect,
             tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
           },
         },
@@ -114,12 +120,29 @@ function fmt(v: number) {
 
 // ─── Section header ───────────────────────────────────────────────────────────
 
-function SectionLabel({ label, count }: { label: string; count: number }) {
+function SectionLabel({ label, href, companies }: {
+  label: string;
+  href: string;
+  companies: { id: string; name: string }[];
+}) {
+  const unique = [...new Map(companies.filter(Boolean).map(company => [company.id, company])).values()];
+  const className = "text-xs font-semibold uppercase tracking-wide text-muted-foreground px-1 pt-2 pb-1 flex items-center justify-between cursor-pointer hover:underline focus-visible:outline-primary";
+  const title = <>{label}<span className="font-medium normal-case">{companies.length}</span></>;
+  if (unique.length <= 1) {
+    return <TaskLink href={href} societyId={unique[0]?.id} className={className}>{title}</TaskLink>;
+  }
   return (
-    <p className="text-xs font-semibold uppercase tracking-wide text-muted-foreground px-1 pt-2 pb-1 flex items-center justify-between">
-      {label}
-      <span className="text-xs font-medium normal-case">{count}</span>
-    </p>
+    <details>
+      <summary className={className}>{title}<span aria-hidden="true">⌄</span></summary>
+      <div className="rounded-lg bg-accent/30 p-2 text-sm">
+        <p className="text-xs text-muted-foreground">Ouvrir pour une société</p>
+        {unique.map(company => (
+          <TaskLink key={company.id} href={href} societyId={company.id} className="block p-2 hover:underline">
+            {company.name}
+          </TaskLink>
+        ))}
+      </div>
+    </details>
   );
 }
 
@@ -152,9 +175,9 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
         {/* ── Impayés > 30j ── */}
         {overdueInvoices.length > 0 && (
           <>
-            <SectionLabel label="Impayés anciens" count={overdueInvoices.length} />
+            <SectionLabel label="Impayés anciens" href="/relances" companies={overdueInvoices.map(inv => inv.society)} />
             {overdueInvoices.map((inv) => (
-              <Link
+              <TaskLink societyId={inv.society?.id ?? societyId}
                 key={inv.id}
                 href={`/facturation/${inv.id}`}
                 className="flex items-center gap-3 text-sm hover:bg-accent/30 rounded-lg p-2.5 -mx-1 transition-colors group"
@@ -163,7 +186,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                   <AlertTriangle className="h-3.5 w-3.5 text-danger" />
                 </div>
                 <div className="flex-1 min-w-0">
-                  <p className="font-medium truncate text-foreground">{tenantName(inv.lease?.tenant ?? null)}</p>
+                  <p className="font-medium truncate text-foreground">{tenantName(inv.tenant ?? inv.lease?.tenant ?? null)}</p>
                   <p className="text-xs text-muted-foreground">
                     {inv.invoiceNumber} · {fmt(inv.remaining)}
                   </p>
@@ -174,7 +197,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
                 </div>
-              </Link>
+              </TaskLink>
             ))}
           </>
         )}
@@ -182,14 +205,14 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
         {/* ── Révisions à valider ── */}
         {pendingRevisions.length > 0 && (
           <>
-            <SectionLabel label="Révisions à valider" count={pendingRevisions.length} />
+            <SectionLabel label="Révisions à valider" href="/baux/revisions" companies={pendingRevisions.map(r => r.lease.society)} />
             {pendingRevisions.map((r) => {
               const days = daysUntil(r.effectiveDate);
               const isPast = days < 0;
               return (
-                <Link
+                <TaskLink societyId={r.lease.society?.id ?? societyId}
                   key={r.id}
-                  href={`/baux/${r.lease.id}#loyer`}
+                  href={`/baux/${r.lease.id}?tab=loyer`}
                   className="flex items-center gap-3 text-sm hover:bg-accent/30 rounded-lg p-2.5 -mx-1 transition-colors group"
                 >
                   <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-highlight-soft">
@@ -207,7 +230,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                     </span>
                     <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
                   </div>
-                </Link>
+                </TaskLink>
               );
             })}
           </>
@@ -216,9 +239,9 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
         {/* ── Baux à renouveler ── */}
         {expiringLeases.length > 0 && (
           <>
-            <SectionLabel label="Baux à renouveler" count={expiringLeases.length} />
+            <SectionLabel label="Baux à renouveler" href="/baux" companies={expiringLeases.map(l => l.society)} />
             {expiringLeases.map((l) => (
-              <Link
+              <TaskLink societyId={l.society?.id ?? societyId}
                 key={l.id}
                 href={`/baux/${l.id}`}
                 className="flex items-center gap-3 text-sm hover:bg-accent/30 rounded-lg p-2.5 -mx-1 transition-colors group"
@@ -238,7 +261,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
                 </div>
-              </Link>
+              </TaskLink>
             ))}
           </>
         )}
@@ -246,9 +269,9 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
         {/* ── Diagnostics ── */}
         {expiringDiagnostics.length > 0 && (
           <>
-            <SectionLabel label="Diagnostics à renouveler" count={expiringDiagnostics.length} />
+            <SectionLabel label="Diagnostics à renouveler" href="/patrimoine/immeubles" companies={expiringDiagnostics.map(d => d.building.society)} />
             {expiringDiagnostics.map((d) => (
-              <Link
+              <TaskLink societyId={d.building.society?.id ?? societyId}
                 key={d.id}
                 href={`/patrimoine/immeubles/${d.building.id}`}
                 className="flex items-center gap-3 text-sm hover:bg-accent/30 rounded-lg p-2.5 -mx-1 transition-colors group"
@@ -266,7 +289,7 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
                 </div>
-              </Link>
+              </TaskLink>
             ))}
           </>
         )}

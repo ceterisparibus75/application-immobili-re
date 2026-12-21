@@ -1,12 +1,7 @@
 // @vitest-environment jsdom
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
-
-vi.mock("next/link", () => ({
-  default: ({ href, children, className }: { href: string; children: React.ReactNode; className?: string }) =>
-    React.createElement("a", { href, className }, children),
-}));
 
 import { prismaMock } from "@/test/mocks/prisma";
 import { TodayTasks } from "./today-tasks";
@@ -121,14 +116,14 @@ describe("TodayTasks", () => {
     expect(screen.getByText("Bob Durand")).toBeInTheDocument();
   });
 
-  it("le lien de la révision pointe vers /baux/[leaseId]#loyer", async () => {
+  it("le lien de la révision pointe vers /baux/[leaseId]?tab=loyer", async () => {
     prismaMock.rentRevision.findMany.mockResolvedValue([
       makePendingRevision({ lease: { id: "lease-rev-99", tenant: makeTenant() } }),
     ] as never);
     await renderTasks({ societyId: "soc-1" });
-    const link = screen.getAllByRole("link").find((l) => l.getAttribute("href")?.includes("#loyer"));
+    const link = screen.getAllByRole("link").find((l) => l.getAttribute("href")?.includes("?tab=loyer"));
     expect(link).toBeDefined();
-    expect(link!.getAttribute("href")).toBe("/baux/lease-rev-99#loyer");
+    expect(link!.getAttribute("href")).toBe("/baux/lease-rev-99?tab=loyer");
   });
 
   it("affiche la section Baux à renouveler", async () => {
@@ -174,6 +169,40 @@ describe("TodayTasks", () => {
     await renderTasks({ societyId: "soc-1" });
     expect(screen.getByText(/Impayés anciens/)).toBeInTheDocument();
     expect(screen.getByText(/Baux à renouveler/)).toBeInTheDocument();
+  });
+
+  it("sélectionne la société de la ligne ou celle choisie dans la rubrique", async () => {
+    const cookie = vi.spyOn(document, "cookie", "set").mockImplementation(() => {});
+    try {
+      prismaMock.invoice.findMany.mockResolvedValue([
+        makeOverdueInvoice({ id: "a", society: { id: "soc-a", name: "SCI A" } }),
+        makeOverdueInvoice({ id: "b", society: { id: "soc-b", name: "SCI B" } }),
+      ] as never);
+      const { container } = await renderTasks({ societyIds: ["soc-a", "soc-b"] });
+      container.addEventListener("click", event => {
+        if ((event.target as Element).closest("a")) event.preventDefault();
+      });
+      fireEvent.click(container.querySelector('a[href="/facturation/b"]')!);
+      expect(cookie).toHaveBeenLastCalledWith(expect.stringContaining("active-society-id=soc-b;"));
+      fireEvent.click(screen.getByText("Impayés anciens"));
+      const link = screen.getByRole("link", { name: "SCI A" });
+      expect(link).toHaveAttribute("href", "/relances");
+      fireEvent.click(link);
+      expect(cookie).toHaveBeenLastCalledWith(expect.stringContaining("active-society-id=soc-a;"));
+    } finally { cookie.mockRestore(); }
+  });
+
+  it("ouvre les listes des rubriques et affiche le locataire sans bail", async () => {
+    const society = { id: "soc-1", name: "SCI A" };
+    prismaMock.invoice.findMany.mockResolvedValue([makeOverdueInvoice({ society, lease: null, tenant: makeTenant({ firstName: "Anne" }) })] as never);
+    prismaMock.rentRevision.findMany.mockResolvedValue([makePendingRevision()] as never);
+    prismaMock.lease.findMany.mockResolvedValue([makeExpiringLease()] as never);
+    prismaMock.diagnostic.findMany.mockResolvedValue([makeExpiringDiagnostic()] as never);
+    await renderTasks({ societyId: "soc-1" });
+    expect(screen.getByText("Anne Durand")).toBeInTheDocument();
+    for (const [label, href] of [["Impayés anciens", "/relances"], ["Révisions à valider", "/baux/revisions"], ["Baux à renouveler", "/baux"], ["Diagnostics à renouveler", "/patrimoine/immeubles"]]) {
+      expect(screen.getByText(label).closest("a")).toHaveAttribute("href", href);
+    }
   });
 
   it("accepte societyIds[] et affiche les items", async () => {

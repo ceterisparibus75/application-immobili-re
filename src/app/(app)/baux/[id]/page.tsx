@@ -127,10 +127,13 @@ function tenantName(t: {
 
 export default async function BailDetailPage({
   params,
+  searchParams,
 }: {
   params: Promise<{ id: string }>;
+  searchParams?: Promise<{ tab?: string | string[] }>;
 }) {
   const { id } = await params;
+  const initialTab = (await searchParams)?.tab === "loyer" ? "loyer" : "contrat";
   const headersList = await headers();
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
@@ -275,6 +278,7 @@ export default async function BailDetailPage({
         {/* Onglets (2/3) */}
         <div className="lg:col-span-2">
           <LeaseDetailTabs
+            initialTab={initialTab}
             leaseId={lease.id}
             societyId={societyId}
             canManageSignatures={canManageSignatures}

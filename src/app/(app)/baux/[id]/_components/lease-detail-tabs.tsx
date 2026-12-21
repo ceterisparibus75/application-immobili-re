@@ -228,6 +228,7 @@ type DocumentsData = {
 };
 
 export type LeaseDetailTabsProps = {
+  initialTab?: "contrat" | "loyer";
   leaseId: string;
   societyId: string;
   lotId: string;
@@ -267,6 +268,7 @@ function DataRow({ label, value }: { label: string; value: React.ReactNode }) {
 // ─── Composant principal ───────────────────────────────────────────────────────
 
 export function LeaseDetailTabs({
+  initialTab = "contrat",
   leaseId,
   societyId,
   lotId,
@@ -286,7 +288,7 @@ export function LeaseDetailTabs({
   canManageSignatures = false,
 }: LeaseDetailTabsProps) {
   return (
-    <Tabs defaultValue="contrat" className="w-full">
+    <Tabs key={initialTab} defaultValue={initialTab} className="w-full">
       <TabsList className="w-full grid grid-cols-4 mb-4">
         <TabsTrigger value="contrat" className="text-xs sm:text-sm">
           <FileText className="h-3.5 w-3.5 mr-1.5 hidden sm:inline" />

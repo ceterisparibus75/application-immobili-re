@@ -14,6 +14,11 @@ export default function DashboardPage() {
       title="Tableau de bord et rapports"
       description="Visualisez vos indicateurs clés en temps réel, analysez les tendances et générez des rapports détaillés."
     >
+      <HelpSection id="a-traiter" title="Ouvrir les éléments à traiter">
+        <p>Cliquez sur une ligne pour consulter la facture, le bail ou l’immeuble dans la bonne société. Une révision ouvre directement l’onglet Loyer.</p>
+        <p>Cliquez sur le titre de la rubrique pour accéder à sa liste. Si plusieurs sociétés sont concernées, choisissez celle à consulter.</p>
+      </HelpSection>
+
       <HelpSection id="kpi" title="Indicateurs clés (KPI)">
         <p>
           Le tableau de bord affiche 4 indicateurs principaux en haut de page, recalculés à chaque chargement avec les données les plus récentes :
