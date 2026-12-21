@@ -1,7 +1,9 @@
-import { prisma } from "@/lib/prisma";
+import { monitorHealth } from "@/lib/security-health";
+import { probeAuthorized } from "@/lib/probe-auth";
+
 export const dynamic = "force-dynamic";
-export async function GET() {
-  const row = await prisma.bankJobStatus.findUnique({ where: { id: "security-monitor" } }).catch(() => null);
-  const ok = row?.healthy && Date.now() - row.checkedAt.getTime() < 15 * 60000;
-  return new Response(null, { status: ok ? 204 : 503, headers: { "Cache-Control": "no-store" } });
+
+export async function GET(req: Request) {
+  if (!probeAuthorized(req)) return new Response(null, { status: 401, headers: { "Cache-Control": "no-store" } });
+  return monitorHealth();
 }

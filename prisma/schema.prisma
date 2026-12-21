@@ -4996,6 +4996,7 @@ model SupplierInvoice {
   pendingBankRequestId String?
   pendingBankEffectiveAt DateTime?
   pendingBankRequestedBy String?
+  pendingBankApprovedBy String?
   pendingBankAlertSentAt DateTime?
   supplierIbanSetBy String?
   supplierIbanEncrypted String? // IBAN chiffré AES-256

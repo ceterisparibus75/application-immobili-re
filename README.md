@@ -291,3 +291,6 @@ Dans Révisions, ouvrir la proposition et choisir « Valider et notifier ». La 
 ## Tableau de bord locataire
 Les factures échues avec solde locataire nul ou créditeur sont classées dans « Factures à rapprocher ». Le détail du compte précise le montant bancaire déjà crédité qui reste à affecter. Ce classement visuel ne modifie ni les écritures ni les relances automatisées.
 Dans Banque, la section Rapprochements effectués permet aux comptables de ventiler un reliquat déjà crédité au même locataire. Le serveur vérifie de nouveau le disponible en centimes.
+
+## Préparation des sondes privées et des approbations fournisseurs
+Avant la mise en service, appliquer la migration 20261222110000_supplier_approval. Garder MYGESTIA_BANK_DUAL_APPROVAL désactivée. Installer un même jeton dédié aléatoire de 32 octets encodé en hexadécimal dans MYGESTIA_PROBE_TOKEN sur Vercel et dans les secrets des deux dépôts GitHub. Installer les clients de supervision avant de protéger les routes. Vérifier les réponses 401 sans jeton et 204 en bonne santé avec jeton, puis le contrôle interne bank-watch. En cas de retour arrière conserver la colonne nullable et les clients compatibles.

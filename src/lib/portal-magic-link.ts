@@ -12,8 +12,7 @@ import { env } from "@/lib/env";
  *
  * Sécurité :
  *  - Seule l'empreinte SHA-256 du jeton est stockée (`h:<hex>`) : une lecture de
- *    la base ne livre pas de lien utilisable. Les liens émis avant ce changement
- *    (jeton en clair) restent acceptés jusqu'à leur expiration (7 jours).
+ *    la base ne livre pas de lien utilisable. Les anciens liens en clair sont refusés.
  *  - Usage unique, consommé atomiquement (deux clics simultanés : une seule session)
  *  - Expiration configurable (défaut : 7 jours)
  *  - IP + userAgent tracés à l'usage pour audit
@@ -71,7 +70,7 @@ export async function consumePortalMagicLink(
   if (!TOKEN_FORMAT.test(token)) return null;
 
   const link = await prisma.portalMagicLink.findFirst({
-    where: { token: { in: [hashPortalMagicToken(token), token] } },
+    where: { token: hashPortalMagicToken(token) },
     include: {
       tenant: { select: { id: true, email: true, isActive: true, deletedAt: true } },
       mandataire: { select: { id: true, email: true, canAccessPortal: true } },

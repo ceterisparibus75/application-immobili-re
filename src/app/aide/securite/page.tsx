@@ -17,6 +17,8 @@ export default function SecuritePage() {
       description="Protection des données, RGPD, authentification à deux facteurs et portail locataire sécurisé."
     >
       <HelpSection id="controle-acces" title="Contrôler les accès sensibles">
+        <p>Si un ancien lien du portail est refusé, demandez un nouveau lien. Les fichiers XML et les pièces SEPA sont réservés aux administrateurs dans la GED. Les automatisations acceptent les méthodes GET et POST vers une adresse HTTPS publique sans redirection.</p>
+        <p>Si la double approbation est activée, un autre administrateur de la société doit approuver la modification bancaire du fournisseur avant son application.</p>
         <p>Changer ou réinitialiser votre mot de passe déconnecte vos sessions à leur prochaine vérification. Reconnectez-vous sur chaque appareil.</p>
         <p>Pour nommer un administrateur, confirmez votre mot de passe. Un nouvel administrateur doit attendre 48 heures avant de pouvoir en nommer un autre. Le tableau de bord propriétaire exige un rattachement à la société.</p>
         <p>Seul un administrateur peut gérer les destinataires des rapports et attester la vérification d’identité avant de traiter ou exporter une demande RGPD. Vérifiez la personne par un canal déjà connu.</p>

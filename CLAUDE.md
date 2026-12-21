@@ -1658,3 +1658,6 @@ Conserver les actions séparées et le bouton « Valider et notifier » sur les 
 ## Suivi locataire
 Distinguer le solde global et le reste par facture. Conserver les centimes, isoler les soldes par société et utiliser creditedUnassigned pour les reliquats déjà crédités. Ne jamais comptabiliser ces reliquats une seconde fois.
 Pour réaffecter un crédit de virement clôturé, relire la part unique du locataire sous verrou et refuser les dépassements, les partages ambigus et les pièces ignorées. Réutiliser la ventilation et l’écriture bancaire existante. Ne pas créer de seconde reprise.
+
+## Lot 3 de sécurité
+Conserver les tests des liens par empreinte seule, des destinations HTTPS contrôlées à la connexion, des pièces SEPA, de la recherche IA et des approbations fournisseurs. La double approbation reste désactivée. Avant toute livraison, appliquer la migration additive, configurer MYGESTIA_PROBE_TOKEN sur Vercel et les deux dépôts Actions, installer les deux clients puis vérifier les sondes authentifiées et le cron interne. Aucun secret serveur privilégié dans Actions.

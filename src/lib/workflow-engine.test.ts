@@ -1,5 +1,7 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 
+const sendSafeWebhook = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/webhooks/delivery", () => ({ sendSafeWebhook }));
 vi.mock("@/lib/email", () => ({ sendMail: vi.fn().mockResolvedValue({ success: true }) }));
 vi.mock("@/lib/workflow-engine", async (importOriginal) => {
   return await importOriginal();
@@ -236,6 +238,13 @@ describe("executeWorkflowSteps", () => {
   describe("webhook", () => {
     afterEach(() => vi.unstubAllGlobals());
 
+    it.each(["DELETE", "PATCH"])("refuse la méthode %s avant tout envoi", async method => {
+      sendSafeWebhook.mockClear();
+      const [step] = await executeWorkflowSteps([{ id: "s", type: "webhook", config: { url: "https://example.com", method } }], baseCtx);
+      expect(step.status).toBe("failed");
+      expect(sendSafeWebhook).not.toHaveBeenCalled();
+    });
+
     it("retourne failed si URL sans HTTPS", async () => {
       const results = await executeWorkflowSteps(
         [{ id: "s1", type: "webhook", config: { url: "http://example.com", method: "POST" } }],
@@ -246,7 +255,7 @@ describe("executeWorkflowSteps", () => {
     });
 
     it("appelle le webhook et retourne success si HTTPS (lignes 116, 127, 174, 175)", async () => {
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200 }));
+      sendSafeWebhook.mockResolvedValue({ status: 200 });
 
       const results = await executeWorkflowSteps(
         [{ id: "s1", type: "webhook", config: { url: "https://hook.example.com/notify", method: "GET" } }],
@@ -257,7 +266,7 @@ describe("executeWorkflowSteps", () => {
     });
 
     it("retourne failed si le webhook répond avec erreur HTTP (ligne 126)", async () => {
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: false, status: 503 }));
+      sendSafeWebhook.mockResolvedValue({ status: 503 });
 
       const results = await executeWorkflowSteps(
         [{ id: "s1", type: "webhook", config: { url: "https://hook.example.com/notify" } }],
@@ -268,7 +277,7 @@ describe("executeWorkflowSteps", () => {
     });
 
     it("passe le body configuré au fetch (ligne 117)", async () => {
-      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ ok: true, status: 200 }));
+      sendSafeWebhook.mockResolvedValue({ status: 200 });
 
       const results = await executeWorkflowSteps(
         [{ id: "s1", type: "webhook", config: { url: "https://hook.example.com", method: "POST", body: '{"key":"val"}' } }],

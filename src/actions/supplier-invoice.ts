@@ -426,7 +426,7 @@ export async function updateSupplierInvoiceData(
       if (existing.pendingBankRequestId) return { success: false, error: "Annulez d’abord la demande en cours." };
       Object.assign(updateData, {
         pendingIbanEncrypted: supplierIban ? encrypt(supplierIban) : null,
-        pendingBankRequestId: request, pendingBankRequestedBy: context.userId,
+        pendingBankRequestId: request, pendingBankApprovedBy: null, pendingBankRequestedBy: context.userId,
         pendingBankAlertSentAt: null, pendingBankEffectiveAt: new Date(Date.now() + BANK_CHANGE_DELAY_MS),
       });
     }

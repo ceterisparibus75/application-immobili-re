@@ -40,13 +40,13 @@ describe("consumePortalMagicLink", () => {
     prismaMock.tenantPortalAccess.updateMany.mockResolvedValue({ count: 1 });
   });
 
-  it("cherche l'empreinte (et l'ancien format en clair) puis consomme atomiquement", async () => {
+  it("cherche l'empreinte uniquement puis consomme atomiquement", async () => {
     mockLink();
     const identity = await consumePortalMagicLink(TOKEN, { ipAddress: "1.2.3.4" });
 
     expect(identity).toEqual({ tenantId: "t-1", tenantEmail: "loc@test.fr", mandataireId: null, mandataireEmail: null });
     expect(prismaMock.portalMagicLink.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { token: { in: [hashPortalMagicToken(TOKEN), TOKEN] } } })
+      expect.objectContaining({ where: { token: hashPortalMagicToken(TOKEN) } })
     );
     expect(prismaMock.portalMagicLink.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ id: "ml-1", usedAt: null }) })

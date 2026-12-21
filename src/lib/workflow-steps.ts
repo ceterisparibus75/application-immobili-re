@@ -1,3 +1,5 @@
+import { sendSafeWebhook } from "@/lib/webhooks/delivery";
+import { checkWebhookUrlSyntax } from "@/lib/webhooks/url-safety";
 import { prisma } from "@/lib/prisma";
 import { sendMail } from "@/lib/email";
 import { assertUserMemberOfSociety } from "@/lib/society-ownership";
@@ -137,20 +139,16 @@ async function handleWebhook(
   ctx: WorkflowContext
 ): Promise<{ output: string }> {
   const url = resolveTemplate(String(config.url ?? ""), ctx);
-  if (!url.startsWith("https://")) throw new Error("URL webhook invalide (HTTPS requis)");
-
+  const target = checkWebhookUrlSyntax(url);
+  if (!target.ok) throw new Error("URL webhook invalide (HTTPS public requis)");
   const method = String(config.method ?? "POST").toUpperCase();
-  const bodyTemplate = config.body ? resolveTemplate(String(config.body), ctx) : null;
+  if (method !== "GET" && method !== "POST") throw new Error("Méthode webhook refusée");
+  const body = config.body ? resolveTemplate(String(config.body), ctx)
+    : JSON.stringify({ event: ctx.event, entityId: ctx.entityId });
+  const res = await sendSafeWebhook(target.url.href, body, { "Content-Type": "application/json" }, method);
+  if (res.status < 200 || res.status >= 300) throw new Error(`Webhook HTTP ${res.status}`);
+  return { output: `Webhook ${method} ${target.url.hostname} → ${res.status}` };
 
-  const res = await fetch(url, {
-    method,
-    headers: { "Content-Type": "application/json" },
-    body: bodyTemplate ?? JSON.stringify({ event: ctx.event, entityId: ctx.entityId }),
-    signal: AbortSignal.timeout(10_000), // 10s max
-  });
-
-  if (!res.ok) throw new Error(`Webhook HTTP ${res.status}`);
-  return { output: `Webhook ${method} ${url} → ${res.status}` };
 }
 
 function handleCondition(config: StepConfig, ctx: WorkflowContext): boolean {

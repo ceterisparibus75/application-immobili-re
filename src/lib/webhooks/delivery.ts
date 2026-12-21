@@ -51,7 +51,9 @@ export type PostResult = { status: number };
 export type WebhookPoster = (url: string, body: string, headers: Record<string, string>) => Promise<PostResult>;
 
 /** POST HTTPS avec résolution DNS contrôlée à la connexion (anti-SSRF, anti-rebinding). */
-export const postWebhook: WebhookPoster = (url, body, headers) =>
+export const postWebhook: WebhookPoster = (url, body, headers) => sendSafeWebhook(url, body, headers, "POST");
+
+export const sendSafeWebhook = (url: string, body: string, headers: Record<string, string>, method: "POST" | "GET"): Promise<PostResult> =>
   new Promise((resolve, reject) => {
     const syntax = checkWebhookUrlSyntax(url);
     if (!syntax.ok) {
@@ -61,8 +63,10 @@ export const postWebhook: WebhookPoster = (url, body, headers) =>
     const req = httpsRequest(
       syntax.url,
       {
-        method: "POST",
-        headers: { ...headers, "Content-Length": Buffer.byteLength(body).toString() },
+        method,
+        agent: false,
+        signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+        headers: method === "GET" ? {} : { ...headers, "Content-Length": Buffer.byteLength(body).toString() },
         lookup: createSafeLookup() as never,
         timeout: REQUEST_TIMEOUT_MS,
       },
@@ -74,7 +78,7 @@ export const postWebhook: WebhookPoster = (url, body, headers) =>
     );
     req.on("timeout", () => req.destroy(new Error("Délai de réponse dépassé (10 s)")));
     req.on("error", reject);
-    req.end(body);
+    req.end(method === "GET" ? undefined : body);
   });
 
 function truncate(text: string, max = 500): string {

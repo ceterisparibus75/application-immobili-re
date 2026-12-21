@@ -1,7 +1,7 @@
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { sendSecurityAlertEmail } from "@/lib/email";
-import { GET as monitorHealth } from "@/app/api/security-health/route";
-import { GET as check } from "@/app/api/bank-job-health/route";
+import { monitorHealth } from "@/lib/security-health";
+import { check } from "@/lib/bank-job-health";
 
 export async function GET(req: Request) {
   if (!verifyCronSecret(req.headers.get("authorization"))) return new Response(null, { status: 401 });

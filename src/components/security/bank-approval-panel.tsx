@@ -30,7 +30,7 @@ export function BankApprovalPanel({ societyId }: { societyId: string }) {
     confirmLabel="Approuver" onCancel={() => setActive(undefined)} onSubmit={async password => {
       setBusy(true);
       try {
-        const error = await approveBankRequest(societyId, active.request, active.owner, password);
+        const error = await approveBankRequest(societyId, active.request, active.owner, password, active.supplierId);
         if (error) toast.error(error);
         else { toast.success("Approbation enregistrée"); setRows(await bankRequests(societyId)); }
       } catch { toast.error("Vérifiez l’état de la demande avant de réessayer."); }

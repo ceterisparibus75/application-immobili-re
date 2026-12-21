@@ -1,13 +1,14 @@
+import { dualApprovalEnabled, eligibleBankApprover } from "./bank-approval";
 import { prisma } from "@/lib/prisma";
 import { BANK_CHANGE_DELAY_MS, sendBankChangeAlerts } from "./bank-change";
 import { SUPPLIER_INVOICE_EDITABLE_STATUSES } from "./supplier-invoice-editing";
 
 const editable = { in: [...SUPPLIER_INVOICE_EDITABLE_STATUSES] };
-const select = { id: true, societyId: true, reference: true, pendingBankRequestId: true, supplierIbanEncrypted: true,
+const select = { id: true, societyId: true, reference: true, pendingBankRequestId: true, pendingBankApprovedBy: true, supplierIbanEncrypted: true,
   pendingIbanEncrypted: true, pendingBankRequestedBy: true, pendingBankEffectiveAt: true };
 
 export const clearSupplierRequest = {
-  pendingBankRequestId: null, pendingBankAlertSentAt: null, pendingBankRequestedBy: null,
+  pendingBankRequestId: null, pendingBankApprovedBy: null, pendingBankAlertSentAt: null, pendingBankRequestedBy: null,
   pendingIbanEncrypted: null, pendingBankEffectiveAt: null,
 };
 
@@ -29,10 +30,11 @@ export async function alertSupplierRequest(societyId: string, id: string, reques
 
 export async function processSupplierRequests(now = new Date()) {
   let failed = 0, applied = 0, realerted = 0;
+  const dual = dualApprovalEnabled();
   const rows = await prisma.supplierInvoice.findMany({
     where: { status: editable, pendingBankRequestId: { not: null }, OR: [
       { pendingBankAlertSentAt: null, pendingBankEffectiveAt: { lte: new Date(+now + BANK_CHANGE_DELAY_MS - 600000) } },
-      { pendingBankAlertSentAt: { not: null }, pendingBankEffectiveAt: { lte: now } },
+      { ...(dual && { pendingBankApprovedBy: { not: null } }), pendingBankAlertSentAt: { not: null }, pendingBankEffectiveAt: { lte: now } },
     ] }, select: { ...select, pendingBankAlertSentAt: true }, orderBy: { pendingBankEffectiveAt: "asc" }, take: 200,
   });
   for (const row of rows) {
@@ -42,8 +44,16 @@ export async function processSupplierRequests(now = new Date()) {
         else failed++;
         continue;
       }
+      if (dual && (!row.pendingBankApprovedBy || !row.pendingBankRequestedBy ||
+          row.pendingBankApprovedBy === row.pendingBankRequestedBy ||
+          !await eligibleBankApprover(row.pendingBankApprovedBy, row.societyId))) {
+        failed++;
+        continue;
+      }
       const updated = await prisma.supplierInvoice.updateMany({
         where: { id: row.id, societyId: row.societyId, status: editable, pendingBankRequestId: row.pendingBankRequestId,
+          pendingBankApprovedBy: row.pendingBankApprovedBy, pendingBankRequestedBy: row.pendingBankRequestedBy,
+          pendingIbanEncrypted: row.pendingIbanEncrypted,
           pendingBankEffectiveAt: row.pendingBankEffectiveAt, pendingBankAlertSentAt: row.pendingBankAlertSentAt },
         data: { ...clearSupplierRequest, supplierIbanEncrypted: row.pendingIbanEncrypted, supplierIbanSetBy: row.pendingBankRequestedBy },
       });

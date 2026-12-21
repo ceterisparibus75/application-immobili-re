@@ -37,6 +37,13 @@ describe("GET /api/documents/search — dernière version analysée", () => {
     searchDocumentContent.mockResolvedValue([]);
   });
 
+  it("masque la lecture IA sans autorisation de contenu même sur correspondance du nom", async () => {
+    requireSocietyAccess.mockRejectedValue(new ForbiddenError());
+    prismaMock.document.findMany.mockResolvedValue([doc({ versions: [v2()] })] as never);
+    expect(await search("Bail")).toMatchObject([{ aiSummary: null, aiTags: [], analyzedVersionNumber: null }]);
+    expect(searchDocumentContent).not.toHaveBeenCalled();
+  });
+
   it("ne cherche que les documents de la liste et inclut les lectures des versions", async () => {
     prismaMock.document.findMany.mockResolvedValue([] as never);
     await search("loyer");
