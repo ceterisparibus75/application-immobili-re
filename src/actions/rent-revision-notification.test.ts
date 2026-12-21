@@ -57,6 +57,7 @@ import {
   previewRevisionDatedDemand,
   resumeRevisionNotificationRecord,
   sendRevisionNotification,
+  validateAndNotifyRevision,
 } from "./rent-revision"
 import { getSocietyRevisions } from "./rent-revision-list"
 import { computeValidatedEffectiveDate } from "@/lib/rent-revision-proposal"
@@ -123,6 +124,7 @@ vi.stubGlobal("fetch", async (input: unknown) => {
 process.env.RESEND_BASE_URL = "http://resend.invalid"
 
 beforeEach(() => {
+  prismaMock.lease.findFirst.mockResolvedValue({ currentRentHT: 1000, rentRevisions: [], amendments: [], rentSteps: [] } as never)
   storage.files.clear()
   storage.upserts.length = 0
   storage.removeError = null
@@ -1404,5 +1406,47 @@ describe("R16 — reprises simultanées, « Marquer notifiée », preuve fournie
       where: { id: "clh3x2z4k0009qh8g7z1y2v3t", societyId: SOCIETY_ID, entityType: "RentRevision", entityId: REVISION_ID },
     })
     expect(prismaMock.rentRevision.update).not.toHaveBeenCalled()
+  })
+})
+
+describe("validation et notification", () => {
+  function prepare() {
+    const row = revisionRow({}, { status: "EN_COURS", currentRentHT: 1000 })
+    prismaMock.rentRevision.findFirst.mockResolvedValueOnce(row as never)
+      .mockResolvedValue({ ...row, status: "VALIDEE" } as never)
+    prismaMock.rentRevision.updateMany.mockResolvedValue({ count: 1 })
+    prismaMock.lease.updateMany.mockResolvedValue({ count: 1 })
+  }
+  it("valide une seule fois puis adresse le courrier, même après double clic", async () => {
+    prepare()
+    expect(await validateAndNotifyRevision(SOCIETY_ID, REVISION_ID)).toMatchObject({ validated: true, notification: { success: true } })
+    expect((await validateAndNotifyRevision(SOCIETY_ID, REVISION_ID)).validated).toBe(false)
+    expect(send).toHaveBeenCalledTimes(1)
+    expect(prismaMock.lease.updateMany).toHaveBeenCalledTimes(1)
+  })
+  it("bloque une rupture entre révision et avenant avant validation et envoi isolé", async () => {
+    prepare()
+    prismaMock.lease.findFirst.mockResolvedValue({
+      currentRentHT: 1000, rentSteps: [],
+      rentRevisions: [{ status: "VALIDEE", effectiveDate: d(2026, 4, 9), previousRentHT: 1000, newRentHT: 990 }],
+      amendments: [{ amendmentNumber: 1, effectiveDate: d(2026, 4, 22), previousRentHT: 800, newRentHT: 1000 }],
+    } as never)
+    expect(await validateAndNotifyRevision(SOCIETY_ID, REVISION_ID)).toMatchObject({ validated: false, error: expect.stringContaining("incohérent") })
+    expect((await run()).error).toContain("incohérent")
+    expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
+    expect(prismaMock.emailDeliveryProof.create).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
+  })
+  it("distingue un refus de messagerie après validation", async () => {
+    prepare()
+    send.mockReset().mockResolvedValue({ success: false, error: "refus" })
+    expect(await validateAndNotifyRevision(SOCIETY_ID, REVISION_ID)).toMatchObject({ validated: true, notification: { success: false } })
+    expect(send).toHaveBeenCalledTimes(1)
+  })
+  it("refuse avant écriture sans destinataire", async () => {
+    prismaMock.rentRevision.findFirst.mockResolvedValue(revisionRow({}, { tenant: { email: null, billingEmail: null } }) as never)
+    expect((await validateAndNotifyRevision(SOCIETY_ID, REVISION_ID)).error).toContain("courriel")
+    expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
+    expect(send).not.toHaveBeenCalled()
   })
 })

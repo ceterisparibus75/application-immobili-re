@@ -39,6 +39,7 @@ import {
   resumeRevisionNotificationRecord,
   sendRevisionNotification,
   validateRevision,
+  validateAndNotifyRevision,
 } from "@/actions/rent-revision";
 import type { AcceptedRevisionSend, DatedDemandPreview } from "@/actions/rent-revision-mutations";
 import { getRevisionInvoiceImpact, type RevisionInvoiceImpact } from "@/actions/revision-invoice-impact";
@@ -128,7 +129,7 @@ export type RevisionActionTarget = {
   regime: string | null;
 };
 
-type DialogKind = "reject" | "renounce" | "notify" | "mark" | null;
+type DialogKind = "reject" | "renounce" | "notify" | "both" | "mark" | null;
 
 function todayInputValue(): string {
   const d = new Date();
@@ -284,9 +285,27 @@ export function RevisionActions({
   }
 
   async function handleNotify() {
+    try {
+      await submitNotification();
+    } catch {
+      setDialog(null);
+      toast.error("Résultat incertain. Vérifiez le statut et la preuve d’envoi avant de réessayer.");
+      router.refresh();
+    } finally {
+      setBusy(null);
+    }
+  }
+
+  async function submitNotification() {
     setBusy("notify");
-    const result = await sendRevisionNotification(societyId, revision.id, { resend: alreadySent });
-    setBusy(null);
+    const combined = dialog === "both" ? await validateAndNotifyRevision(societyId, revision.id) : null;
+    if (combined && !combined.validated) {
+      setDialog(null);
+      toast.error(combined.error ?? "Validation impossible", { duration: 15000 });
+      return;
+    }
+    const result = combined ? combined.notification :
+      await sendRevisionNotification(societyId, revision.id, { resend: alreadySent });
     if (result.success) {
       if (result.data?.recordPending || result.data?.warning) {
         // Envoi accepté : on ne propose JAMAIS de renvoyer, seulement de reprendre l'enregistrement.
@@ -305,10 +324,16 @@ export function RevisionActions({
         );
       }
       setDialog(null);
-      router.refresh();
+    } else if (combined) {
+      setDialog(null);
+      toast.warning("Révision validée. " + (result.error ?? "Notification à vérifier."), { duration: 15000 });
     } else {
+      setDialog(null);
       toast.error(result.error ?? "Envoi impossible");
+      return;
     }
+    if (combined && await showImpact(true)) setRefreshOnClose(true);
+    else router.refresh();
   }
 
   async function handleResumeRecord() {
@@ -408,6 +433,12 @@ export function RevisionActions({
         </p>
       )}
       <div className="flex flex-wrap items-center gap-2">
+        {isPending && canEdit && !revision.isStale && !alreadySent && !showResume && (
+          <Button size="sm" className={btn} onClick={() => openDialog("both")} disabled={busy !== null}>
+            <Mail className="mr-1 h-3.5 w-3.5" />
+            Valider et notifier
+          </Button>
+        )}
         {isPending && canEdit && !revision.isStale && (
           <Button size="sm" className={btn} onClick={handleValidate} disabled={busy !== null}>
             {busy === "validate" ? spinner : <CheckCircle2 className="mr-1 h-3.5 w-3.5" />}
@@ -565,15 +596,16 @@ export function RevisionActions({
               </DialogFooter>
             </>
           )}
-          {dialog === "notify" && (
+          {(dialog === "notify" || dialog === "both") && (
             <>
               <DialogHeader>
                 <DialogTitle>
-                  {alreadySent ? "Renvoyer la notification" : isDatedDemand ? "Nouvelle demande datée" : "Notifier le locataire"}
+                  {dialog === "both" ? "Valider et notifier" : alreadySent ? "Renvoyer la notification" : isDatedDemand ? "Nouvelle demande datée" : "Notifier le locataire"}
                 </DialogTitle>
                 <DialogDescription>
+                  {dialog === "both" && <strong>Le loyer sera contrôlé puis validé avant l’envoi. En cas d’échec de la messagerie, la validation restera acquise. </strong>}
                   Un email est envoyé au locataire avec le courrier de révision en PDF, et une preuve d&apos;envoi est
-                  conservée. Si la messagerie refuse le courriel, rien n&apos;est envoyé ni enregistré et le message
+                  conservée. Si la messagerie refuse le courriel, le locataire ne reçoit pas de notification et le message
                   « Courriel refusé par la messagerie » l&apos;indique : vous pouvez renvoyer après correction. Si elle
                   ne répond pas à temps, l&apos;issue est incertaine : vérifiez la preuve d&apos;envoi, puis utilisez
                   « Renvoyer » — dans les 23 heures, le renvoi reprend le même envoi (même contenu) et la messagerie
@@ -642,7 +674,7 @@ export function RevisionActions({
                   disabled={busy !== null || (isDatedDemand && !(datedPreview && !datedPreview.loading && datedPreview.data))}
                 >
                   {busy === "notify" ? spinner : <Mail className="mr-1 h-4 w-4" />}
-                  Envoyer
+                  {dialog === "both" ? "Confirmer la validation et l’envoi" : "Envoyer"}
                 </Button>
               </DialogFooter>
             </>

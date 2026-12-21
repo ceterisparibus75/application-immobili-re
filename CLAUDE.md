@@ -1651,3 +1651,6 @@ L’aperçu de facture masque le PDF précédent pendant le chargement d’une a
 ## Contrôles administratifs et supervision
 
 Préserver la révocation des sessions par le déclencheur PostgreSQL lors de toute modification de mot de passe. Vérifier la réauthentification des nominations, la quarantaine des expéditeurs inconnus, les alertes et la reprise Stripe. Laisser la double approbation désactivée. Le contrôle indépendant est installé séparément des migrations applicatives.
+
+## Indexations — validation et notification
+Conserver les actions séparées et le bouton « Valider et notifier » sur les propositions à jour sans notification préalable. Vérifier la chronologie réelle en transaction avant toute validation de proposition et avant la réservation de chaque envoi, y compris les renvois. Utiliser checkRentChain et revisionRentRefusal. Ne jamais ignorer une rupture entre avenant et révision au motif que le dernier loyer correspond. Réutiliser la réservation et les preuves existantes. Une erreur de messagerie ne doit pas annuler la validation ni provoquer un second envoi automatique. Tester hors production avec des destinataires fictifs et une messagerie simulée.

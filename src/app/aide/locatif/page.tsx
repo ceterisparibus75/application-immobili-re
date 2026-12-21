@@ -185,6 +185,8 @@ export default function LocatifPage() {
           <p>Allez dans <strong>Révisions</strong>. L'onglet <strong>Suivi des révisions</strong> liste les révisions dues avec le loyer actuel, le nouveau loyer calculé et le pourcentage d'augmentation ; l'onglet <strong>Historique</strong> reprend les révisions validées, rejetées ou renoncées, et l'onglet <strong>Indices INSEE</strong> les valeurs et historiques des indices utilisés par vos baux.</p>
         </HelpStep>
         <HelpStep number={2} title="Validez ou rejetez">
+          <p><strong>Valider et notifier</strong> vérifie les loyers du bail, les révisions et les avenants, puis valide la proposition et envoie le courrier PDF après confirmation. Toute incohérence de loyer bloque la validation et la notification. Faites vérifier les dates et les montants des pièces signées.</p>
+          <p>En cas de refus du courriel après validation, la révision reste validée. Consultez la preuve d’envoi avant de reprendre avec <strong>Notifier</strong>. Le bouton <strong>Valider</strong> seul n’envoie rien.</p>
           <p>Pour chaque révision, vous pouvez <strong>Valider</strong> (le loyer est mis à jour automatiquement) ou <strong>Rejeter</strong> (le loyer reste inchangé). Un historique complet est conservé.</p>
         </HelpStep>
         <div className="rounded-lg border p-4">

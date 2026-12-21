@@ -1,5 +1,6 @@
 "use server";
 
+import { revisionRentRefusal } from "@/lib/revision-rent-guard";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -117,9 +118,21 @@ function resolveNewBaseIndexQuarter(revision: {
 
 // ── Validation ────────────────────────────────────────────────────────────
 
-export async function validateRevision(
+export async function validateRevision(societyId: string, revisionId: string) {
+  return validatePendingRevision(societyId, revisionId, false);
+}
+
+export async function validateAndNotifyRevision(societyId: string, revisionId: string) {
+  const validation = await validatePendingRevision(societyId, revisionId, true);
+  if (!validation.success) return { validated: false as const, error: validation.error };
+  const notification = await sendRevisionNotification(societyId, revisionId);
+  return { validated: true as const, notification };
+}
+
+async function validatePendingRevision(
   societyId: string,
-  revisionId: string
+  revisionId: string,
+  withNotification: boolean,
 ): Promise<ActionResult<{ newRentHT: number; effectiveDate: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -133,6 +146,7 @@ export async function validateRevision(
       include: {
         lease: {
           include: {
+            tenant: { select: { billingEmail: true, email: true } },
             // Classe DPE (gel F/G, A440) : même lecture que le moteur (lot, sinon diagnostic).
             // Renouvellements et code postal : date du contrat en cours (gel DPE).
             amendments: {
@@ -163,6 +177,11 @@ export async function validateRevision(
     });
     if (!revision) return { success: false, error: "Révision introuvable" };
     if (revision.status === "VALIDEE") return { success: false, error: "Cette révision est déjà validée" };
+
+    if (withNotification && revision.notifiedAt)
+      return { success: false, error: "Révision déjà notifiée. Utilisez Valider." };
+    if (withNotification && !(revision.lease.tenant.billingEmail || revision.lease.tenant.email)?.trim())
+      return { success: false, error: "Renseignez le courriel du locataire avant de valider et notifier." };
 
     // I2 : statut, bail en cours, loyer inchangé depuis la proposition.
     const blocked = checkRevisionValidation(revision, revision.lease);
@@ -206,9 +225,13 @@ export async function validateRevision(
     const revisionLabel = `Révision du ${effectiveDate.toLocaleDateString("fr-FR")}`;
 
     await prisma.$transaction(async (tx) => {
+      const refusal = await revisionRentRefusal(tx, societyId, revision.leaseId, revision.previousRentHT, {
+        ...revision, status: "VALIDEE", effectiveDate, validatedAt: now,
+      });
+      if (refusal) throw new RevisionConflictError(refusal);
       // Validation atomique : une seule transition PROPOSEE → VALIDEE.
       const claimed = await tx.rentRevision.updateMany({
-        where: { id: revisionId, status: "PROPOSEE" },
+        where: { id: revisionId, status: "PROPOSEE", ...(withNotification && { notifiedAt: null, updatedAt: revision.updatedAt }) },
         data: {
           status: "VALIDEE",
           isValidated: true,
@@ -845,6 +868,9 @@ async function reserveRevisionSend(input: {
   return prisma.$transaction(
     async (tx) => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(${REVISION_SEND_LOCK_NAMESPACE}::int, hashtext(${revision.id}))`;
+      const refusal = await revisionRentRefusal(tx, societyId, revision.leaseId,
+        revision.status === "PROPOSEE" ? revision.previousRentHT : undefined);
+      if (refusal) return { ok: false as const, error: refusal };
       const proofs = await tx.emailDeliveryProof.findMany({
         where: {
           societyId,

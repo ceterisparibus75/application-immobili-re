@@ -167,29 +167,7 @@ export function checkLeaseRevisionIntegrity(input: LeaseIntegrityInput): LeaseIn
 
   // ── Chaîne des loyers (révisions + avenants) ──
   const timeline = buildRentTimeline(input);
-  const last = timeline[timeline.length - 1];
-  if (last && Math.abs(last.newRentHT - input.currentRentHT) > EPS_RENT) {
-    // Un palier de loyer postérieur au dernier événement explique l'écart.
-    const explainedByStep = (input.rentSteps ?? []).some(
-      (s) => s.startDate.getTime() >= last.date.getTime() && Math.abs(s.rentHT - input.currentRentHT) <= EPS_RENT,
-    );
-    if (!explainedByStep) {
-      issues.push({
-        code: "RENT_MISMATCH",
-        message: `Loyer actuel ${fmtRent(input.currentRentHT)} ≠ ${last.kind === "AVENANT" ? "dernier avenant" : "dernière révision"} (${last.label} : ${fmtRent(last.newRentHT)})`,
-      });
-    }
-  }
-  for (let i = 1; i < timeline.length; i++) {
-    const prev = timeline[i - 1];
-    const cur = timeline[i];
-    if (cur.previousRentHT != null && Math.abs(cur.previousRentHT - prev.newRentHT) > EPS_RENT) {
-      issues.push({
-        code: "CHAIN_BROKEN",
-        message: `${cur.label} part de ${fmtRent(cur.previousRentHT)} au lieu de ${fmtRent(prev.newRentHT)} (${prev.label})`,
-      });
-    }
-  }
+  issues.push(...checkRentChain(input, timeline));
 
   // ── Indice de la dernière révision ──
   const lastRevisionIdx = timeline.map((e) => e.kind).lastIndexOf("REVISION");
@@ -293,4 +271,36 @@ export function mergeIntegrityIntoCheckError(
     lines.push(`${INTEGRITY_PREFIX} ${issues.map((i) => i.message.replace(/\s*\n\s*/g, " ").replace(/ ; /g, ", ")).join(" ; ")}`);
   }
   return lines.length > 0 ? lines.join("\n") : null;
+}
+
+export function checkRentChain(
+  input: Pick<LeaseIntegrityInput, "currentRentHT" | "rentSteps" | "revisions" | "amendments">,
+  timeline = buildRentTimeline(input),
+): LeaseIntegrityIssue[] {
+  const issues: LeaseIntegrityIssue[] = [];
+  const last = timeline[timeline.length - 1];
+  if (last && Math.abs(last.newRentHT - input.currentRentHT) > EPS_RENT) {
+    // Un palier de loyer postérieur au dernier événement explique l'écart.
+    const explainedByStep = (input.rentSteps ?? []).some(
+      (s) => s.startDate.getTime() >= last.date.getTime() && Math.abs(s.rentHT - input.currentRentHT) <= EPS_RENT,
+    );
+    if (!explainedByStep) {
+      issues.push({
+        code: "RENT_MISMATCH",
+        message: `Loyer actuel ${fmtRent(input.currentRentHT)} ≠ ${last.kind === "AVENANT" ? "dernier avenant" : "dernière révision"} (${last.label} : ${fmtRent(last.newRentHT)})`,
+      });
+    }
+  }
+  for (let i = 1; i < timeline.length; i++) {
+    const prev = timeline[i - 1];
+    const cur = timeline[i];
+    if (cur.previousRentHT != null && Math.abs(cur.previousRentHT - prev.newRentHT) > EPS_RENT) {
+      issues.push({
+        code: "CHAIN_BROKEN",
+        message: `${cur.label} part de ${fmtRent(cur.previousRentHT)} au lieu de ${fmtRent(prev.newRentHT)} (${prev.label})`,
+      });
+    }
+  }
+
+  return issues;
 }

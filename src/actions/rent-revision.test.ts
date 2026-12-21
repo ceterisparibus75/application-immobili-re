@@ -94,6 +94,7 @@ const ILC = [
 ]
 
 beforeEach(() => {
+  prismaMock.lease.findFirst.mockResolvedValue({ currentRentHT: 1000, rentRevisions: [], amendments: [], rentSteps: [] } as never)
   vi.mocked(createAuditLog).mockClear()
   prismaMock.inseeIndex.findMany.mockResolvedValue(ILC as never)
 })

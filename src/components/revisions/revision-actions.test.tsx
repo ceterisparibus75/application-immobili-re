@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import React from "react";
-import { render, screen } from "@testing-library/react";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
 vi.mock("@/actions/rent-revision", () => ({
@@ -13,6 +13,7 @@ vi.mock("@/actions/rent-revision", () => ({
   resumeRevisionNotificationRecord: vi.fn(),
   sendRevisionNotification: vi.fn(),
   validateRevision: vi.fn(),
+  validateAndNotifyRevision: vi.fn(),
 }));
 vi.mock("@/actions/revision-invoice-impact", () => ({ getRevisionInvoiceImpact: vi.fn(), recalculateDraftsForRevision: vi.fn() }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
@@ -44,3 +45,13 @@ describe("« Classer le courrier » selon le droit de modification", () => {
     expect(screen.queryByText(/Utilisez « Classer le courrier »/)).toBeNull();
   });
 });
+
+it("demande confirmation pour une proposition et masque le bouton pour une révision validée", () => {
+  const pending = { ...revision, status: "PROPOSEE" as const, notifiedAt: null, letterToFile: false, notificationFileUrl: null }
+  const view = render(<RevisionActions societyId="soc-1" revision={pending} canEdit canWrite />)
+  fireEvent.click(screen.getByRole("button", { name: "Valider et notifier" }))
+  expect(screen.getByRole("button", { name: "Confirmer la validation et l’envoi" })).toBeTruthy()
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }))
+  view.rerender(<RevisionActions societyId="soc-1" revision={revision} canEdit canWrite />)
+  expect(screen.queryByRole("button", { name: "Valider et notifier" })).toBeNull()
+})

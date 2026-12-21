@@ -284,3 +284,6 @@ L’aperçu de facture masque le PDF précédent pendant le chargement d’une a
 ## Contrôles administratifs et supervision
 
 Appliquer la migration 20261222100000_security avant de publier le serveur. Elle ajoute notamment le compteur de sessions, le suivi Stripe et les attestations RGPD. Les procédures de surveillance et de reprise figurent dans docs/controle-bancaire.md.
+
+### Validation et notification des révisions
+Dans Révisions, ouvrir la proposition et choisir « Valider et notifier ». La confirmation contrôle les loyers et les avenants, valide puis envoie le PDF. « Valider » reste disponible sans envoi. Si le courriel échoue, vérifier la preuve avant de reprendre depuis la révision validée. Une anomalie dans l’historique bloque aussi les notifications séparées.

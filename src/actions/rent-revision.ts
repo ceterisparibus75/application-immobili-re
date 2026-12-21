@@ -16,6 +16,7 @@ export {
 
 export {
   validateRevision,
+  validateAndNotifyRevision,
   rejectRevision,
   renounceRevision,
   recalculateRevision,
