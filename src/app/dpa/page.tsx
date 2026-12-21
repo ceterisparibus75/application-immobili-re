@@ -21,7 +21,7 @@ export default function DPAPage() {
       <main className="max-w-4xl mx-auto px-4 sm:px-6 lg:px-8 py-16">
         <h1 className="text-3xl font-bold mb-2">Accord de Traitement des Données (DPA)</h1>
         <p className="text-muted-foreground mb-2">Data Processing Agreement — Article 28 du RGPD</p>
-        <p className="text-muted-foreground mb-8">Dernière mise à jour : 20 décembre 2026</p>
+        <p className="text-muted-foreground mb-8">Dernière mise à jour : 21 décembre 2026</p>
 
         <div className="space-y-8 text-sm leading-relaxed">
           <section>
@@ -194,13 +194,13 @@ export default function DPAPage() {
                   </tr>
                   <tr>
                     <td className="py-2 pr-4">Sentry</td>
-                    <td className="py-2 pr-4">Monitoring et suivi d&apos;erreurs</td>
-                    <td className="py-2">US (clauses contractuelles types)</td>
+                    <td className="py-2 pr-4">Suivi des erreurs de l’application</td>
+                    <td className="py-2">Union européenne (région de stockage des événements)</td>
                   </tr>
                   <tr>
                     <td className="py-2 pr-4">Upstash</td>
-                    <td className="py-2 pr-4">Cache et rate limiting (Redis)</td>
-                    <td className="py-2">UE (Frankfurt)</td>
+                    <td className="py-2 pr-4">Cache et limitation des requêtes (Redis)</td>
+                    <td className="py-2">Londres, Royaume-Uni (région principale AWS eu-west-2)</td>
                   </tr>
                   <tr>
                     <td className="py-2 pr-4">Anthropic</td>
@@ -223,7 +223,10 @@ export default function DPAPage() {
           <section>
             <h2 className="text-xl font-semibold mb-4">8. Transferts internationaux</h2>
             <p className="text-muted-foreground">
-              Les données sont principalement hébergées dans l&apos;Union Européenne. Lorsque des transferts vers des pays tiers sont nécessaires (sous-traitants localisés aux États-Unis), ils sont encadrés par des clauses contractuelles types (CCT) approuvées par la Commission Européenne, conformément à l&apos;article 46 du RGPD.
+              La région de stockage des événements Sentry est située dans l’Union européenne. Upstash Redis utilise une région principale à Londres, au Royaume-Uni, hors de l’Union européenne. Ces régions décrivent le stockage configuré. Les traitements annexes, notamment l’assistance technique, peuvent avoir lieu dans d’autres pays.
+            </p>
+            <p className="mt-2 text-muted-foreground">
+              Lorsque des transferts vers des pays tiers sont nécessaires (sous-traitants localisés aux États-Unis), ils sont encadrés par des clauses contractuelles types (CCT) approuvées par la Commission Européenne, conformément à l&apos;article 46 du RGPD.
             </p>
           </section>
 

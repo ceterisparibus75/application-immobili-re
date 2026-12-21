@@ -302,3 +302,7 @@ La fiche complète reste côté serveur. Les choix de bail sont limités à la s
 Les compteurs de courriel du portail et des codes de salle de données utilisent un HMAC avec AUTH_SECRET. Sa rotation renouvelle les compteurs. Le traitement du mot de passe oublié est différé et les refus de connexion utilisent aussi bcrypt. Les messages et valeurs des exceptions Sentry côté serveur sont masqués. Le chargement de Zendesk est limité aux pages vitrine sélectionnées après consentement.
 
 En production hors Vercel, configurer TRUSTED_IP_HEADER uniquement derrière un proxy qui réécrit cet en-tête et empêche tout accès direct. Les requêtes soumises à une limite par IP sans adresse fiable reçoivent une erreur 503. Le serveur local Playwright simule ce proxy. La révocation des sessions reste assurée par le déclencheur SQL, sans double incrément applicatif. Garder les préférences locales Claude hors du dépôt.
+
+### Régions de stockage vérifiées le 21 décembre 2026
+
+Upstash Redis utilise Londres (Royaume-Uni, AWS eu-west-2) comme région principale. Sentry utilise la région Union européenne pour le stockage des événements. À chaque changement, comparer la configuration de production aux consoles des prestataires puis actualiser /dpa, /aide/securite et docs/dpa-registry.md. Distinguer stockage principal, réplication et traitements annexes. Ne jamais publier les identifiants de connexion.

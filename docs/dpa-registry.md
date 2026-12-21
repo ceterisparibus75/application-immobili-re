@@ -1,6 +1,6 @@
 # Registre des DPA / Accords de sous-traitance
 
-**Revue documentaire du 20 décembre 2026** · Pilote DPO, appui DSI. Vérifier avant activation, à chaque changement et au moins annuellement.
+**Revue documentaire du 21 décembre 2026** · Pilote DPO, appui DSI. Vérifier avant activation, à chaque changement et au moins annuellement.
 
 Qualifier le rôle de MyGestia par flux. Pour les données que les clients lui confient en sous-traitance, contrôler l'autorisation, les garanties et les obligations en chaîne. Voir [article 28 du RGPD](https://www.cnil.fr/fr/reglement-europeen-protection-donnees/chapitre4). Les mentions historiques ci-dessous restent à corroborer par les preuves contractuelles et techniques.
 
@@ -14,7 +14,7 @@ Pour chaque ligne, conserver dans le dossier privé du DPO la date, le responsab
 
 ## Écarts à arbitrer sous sept jours
 
-- **Resend et Sentry** — /dpa indique les États-Unis, le registre mentionne l’UE. Distinguer stockage, traitement et transferts. Obtenir les réglages et contrats applicables avant de corriger les deux supports.
+- **Resend** — /dpa indique les États-Unis, le registre mentionne l’UE. Distinguer stockage, traitement et transferts. Obtenir les réglages et contrats applicables avant de corriger les deux supports.
 - **Vercel** — contrôler séparément fonctions, journaux, cache et support. Le choix de Dublin pour les fonctions ne suffit pas à valider tous les flux.
 - **Anthropic** — aucune occurrence littérale de `user_id` dans les 18 fichiers applicatifs instanciant le client à la révision 2e0b6c5a. Contrôler aussi les requêtes construites dynamiquement et le contenu des documents sur des données fictives. Vérifier la rétention contractuelle.
 - **Couverture publique** — rapprocher les sept entrées de /dpa de la liste complète, notamment assistance, banque, signature, facturation et IA optionnelle. Qualifier les rôles avant publication.
@@ -35,13 +35,13 @@ Pour chaque ligne, conserver dans le dossier privé du DPO la date, le responsab
 | **Supabase** | Hébergement PostgreSQL + Storage | UE (Irlande, eu-west-1) | https://supabase.com/legal/dpa | 🟠 DPA standard | Vérifier que le DPA standard couvre Pro plan + Storage |
 | **Vercel** | Hébergement Next.js + CDN | Fonctions en UE (Dublin, `dub1`, depuis le 15/12/2026) ; CDN mondial pour les fichiers statiques | https://vercel.com/legal/dpa | 🟠 DPA standard | Vérifier couverture et résidence par flux. |
 | **Stripe** | Paiements + Billing | UE + US (transferts CCT) | https://stripe.com/legal/dpa | 🟠 DPA standard | Auto-accepté lors de l'activation du compte Stripe |
-| **Resend** | Envoi d'emails transactionnels | À confirmer (UE interne, US public) | https://resend.com/legal/dpa | ❌ À demander | Contacter support@resend.com pour DPA bilatéral signé |
-| **Sentry** | Monitoring d'erreurs | À confirmer (UE interne, US public) | https://sentry.io/legal/dpa/ | 🟠 DPA standard | Vérifier le projet est bien sur la région UE (DSN `de.sentry.io`) |
+| **Resend** | Envoi d'emails transactionnels | UE (stockage des événements) | https://resend.com/legal/dpa | ❌ À demander | Contacter support@resend.com pour DPA bilatéral signé |
+| **Sentry** | Monitoring d'erreurs | UE (stockage des événements) | https://sentry.io/legal/dpa/ | 🟠 DPA standard | Vérifier les traitements annexes et la rétention |
 | **Anthropic** | IA (Claude API) | US uniquement | https://www.anthropic.com/legal/commercial-terms | 🟠 DPA standard | API Terms inclut DPA. Vérifier l'opt-out training est actif (par défaut OUI pour API commerciale). Activer "Zero Data Retention" si éligible (Enterprise tier). |
 | **GoCardless** (optionnel) | SEPA + Open Banking | UE | https://gocardless.com/legal/dpa/ | ❌ À signer si activé | Uniquement si le client active GoCardless |
 | **Powens** (optionnel) | Open Banking | UE | https://www.powens.com/legal/ | ❌ À signer si activé | Uniquement si le client active Powens |
 | **Qonto** (optionnel) | Connexion bancaire directe (src/lib/qonto.ts) | À vérifier | À obtenir | À qualifier | Contrôler la relation contractuelle et les flux |
-| **Upstash** | Cache et limitation de débit | Francfort selon /dpa | À obtenir | À vérifier | Confirmer région et rétention |
+| **Upstash** | Cache et limitation de débit | Londres, Royaume-Uni (AWS eu-west-2, région principale) | À obtenir | À vérifier | Vérifier la rétention et les traitements annexes |
 | **Zendesk** | Assistance, widget | À vérifier | À obtenir | À qualifier | Vérifier activation, données et information publique |
 | **Braintrust** | Paramètres déclarés dans src/lib/env.ts | À vérifier | À obtenir si actif | À qualifier | Confirmer usage réel avant qualification |
 | **DocuSign** (ENTERPRISE) | Signature électronique | US (transferts CCT) | https://www.docusign.com/trust/agreements | ❌ À signer | Uniquement plan ENTERPRISE — DPA bilatéral nécessaire |
@@ -63,7 +63,8 @@ Pour chaque ligne, conserver dans le dossier privé du DPO la date, le responsab
 
 ### Haut (P1) — à faire dans le mois post-launch
 
-- [ ] **Sentry** : confirmer projet sur région EU (DSN `de.sentry.io` ✅ déjà OK)
+- [x] **Sentry** – région UE confirmée le 21/12/2026 dans Data Storage Region et organisation rapprochée du DSN de production.
+- [x] **Upstash Redis** – région principale Londres confirmée le 21/12/2026 dans Manage Regions et hôte rapproché de la production. Aucune autre région de lecture affichée lors du contrôle.
 - [ ] **Stripe** : confirmer compte Stripe en mode test/live propre, DPA standard accepté
 - [ ] Archiver les DPA dans `dpa-archive/` (dossier privé) avec date de signature
 

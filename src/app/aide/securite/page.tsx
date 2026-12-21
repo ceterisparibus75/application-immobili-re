@@ -179,17 +179,16 @@ export default function SecuritePage() {
 
       <HelpSection id="hebergement" title="Hébergement et infrastructure">
         <p>
-          L'application est hébergée sur une infrastructure européenne conforme au RGPD :
+          Les lieux de stockage varient selon le service utilisé.
         </p>
         <ul className="list-disc pl-5 space-y-1">
-          <li><strong>Base de données</strong> : Supabase PostgreSQL (Frankfurt, Allemagne)</li>
-          <li><strong>Fichiers</strong> : Supabase Storage (Frankfurt, Allemagne)</li>
-          <li><strong>Application</strong> : Vercel (Edge Network Europe)</li>
-          <li><strong>Cache</strong> : Upstash Redis (Frankfurt, Allemagne)</li>
-          <li><strong>Supervision des erreurs</strong> : Sentry (serveurs européens)</li>
+          <li>Supabase héberge la base de données et les fichiers.</li>
+          <li>Vercel héberge l’application.</li>
+          <li>Upstash Redis utilise Londres, au Royaume-Uni, comme région principale pour le cache et la limitation des requêtes.</li>
+          <li>Sentry stocke les événements de suivi des erreurs dans l’Union européenne.</li>
         </ul>
         <InfoBox type="info">
-          Toutes les données restent en Europe. Aucun transfert de données hors UE n'est effectué.
+          Le Royaume-Uni est hors de l’Union européenne. Consultez l’accord de traitement des données pour connaître les prestataires et les transferts internationaux.
         </InfoBox>
       </HelpSection>
 
@@ -209,7 +208,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Mes données sont-elles stockées en France ?</p>
-            <p>Les données sont stockées en Europe (Frankfurt, Allemagne) sur une infrastructure conforme RGPD. Aucun transfert de données hors Union Européenne n'est effectué.</p>
+            <p>Le stockage ne se limite pas à la France. La région principale d’Upstash Redis est Londres, au Royaume-Uni. La région de stockage sélectionnée pour Sentry est l’Union européenne.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Un locataire peut-il voir les données d'un autre locataire ?</p>
@@ -225,7 +224,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">L'application est-elle conforme RGPD ?</p>
-            <p>Oui, 100% conforme : consentement explicite, droits des personnes, registre des traitements, durées de conservation respectées et hébergement exclusivement européen.</p>
+            <p>MyGestia propose des outils pour gérer les consentements, les demandes d’exercice des droits et les durées de conservation. Consultez l’accord de traitement des données pour vérifier les lieux de stockage et les transferts applicables à votre utilisation.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment fonctionne le timeout d'inactivité ?</p>
