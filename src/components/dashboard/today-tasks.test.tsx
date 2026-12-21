@@ -4,6 +4,8 @@ import { fireEvent, render, screen } from "@testing-library/react";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 import { prismaMock } from "@/test/mocks/prisma";
+const balances = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/tenant-balances", () => ({ computeTenantBalances: balances }));
 import { TodayTasks } from "./today-tasks";
 
 function msFromNow(days: number) {
@@ -86,6 +88,17 @@ describe("TodayTasks", () => {
   it("retourne null si toutes les listes sont vides (totalTasks = 0)", async () => {
     const { container } = await renderTasks({ societyId: "soc-1" });
     expect(container).toBeEmptyDOMElement();
+  });
+
+  it("sépare les comptes soldés et conserve les centimes par société", async () => {
+    balances.mockImplementation(async (id: string) => new Map([["t", id === "s1" ? 0 : 4.66]]));
+    prismaMock.invoice.findMany.mockResolvedValue(["s1", "s2"].map(id =>
+      makeOverdueInvoice({ id, invoiceNumber: id, tenantId: "t", society: { id, name: id }, totalTTC: 4.66 })) as never);
+    await renderTasks({ societyIds: ["s1", "s2"] });
+    expect(screen.getByText("Factures à rapprocher")).toBeInTheDocument();
+    expect(screen.getByText("Impayés anciens")).toBeInTheDocument();
+    expect(screen.getByText(/s1 · 4,66/).closest("a")).toHaveTextContent("Aucun solde dû");
+    expect(screen.getByText(/s2 · 4,66/).closest("a")).toHaveTextContent("J+");
   });
 
   it("affiche la section Impayés anciens", async () => {

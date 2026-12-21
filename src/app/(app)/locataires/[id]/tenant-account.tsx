@@ -60,6 +60,7 @@ import {
   type ParsedLedgerLine,
 } from "@/lib/tenant-ledger-import";
 import { applyRunningBalance, countBalanceGaps } from "@/lib/tenant-statement-movements";
+import { creditedUnassigned } from "@/lib/tenant-unassigned";
 import { signedBalance } from "@/lib/money-cents";
 import { BALANCE_EXCLUSION_LABELS, isInvoiceInBalance, type BalanceExclusionReason } from "@/lib/balance-invoice-scope";
 import type { TenantLedgerImportAnalysis } from "@/lib/tenant-ledger-import-server";
@@ -434,6 +435,7 @@ export function TenantAccount({
   balance,
   tenantName,
 }: TenantAccountProps) {
+  const unassigned = creditedUnassigned(bankFlows, bankOverpayments);
   const movements = buildMovements(
     invoices,
     adjustments,
@@ -1242,13 +1244,13 @@ export function TenantAccount({
           <div className="rounded-lg border p-3 text-center">
             <p className="text-xs text-muted-foreground">Total avoirs</p>
             <p className="text-lg font-bold tabular-nums text-success">
-              -{formatCurrency(totalAvoir)} €
+              {formatCurrency(totalAvoir ? -totalAvoir : 0)} €
             </p>
           </div>
           <div className="rounded-lg border p-3 text-center">
             <p className="text-xs text-muted-foreground">Total paiements</p>
             <p className="text-lg font-bold tabular-nums text-success">
-              -{formatCurrency(totalPaiements)} €
+              {formatCurrency(totalPaiements ? -totalPaiements : 0)} €
             </p>
           </div>
           <div className={`rounded-lg border p-3 text-center ${balance > 0 ? "border-destructive/30 bg-destructive/5" : balance < 0 ? "border-success/30 bg-success/5" : ""}`}>
@@ -1259,6 +1261,12 @@ export function TenantAccount({
           </div>
         </div>
 
+        {unassigned > 0 && (
+          <p className="rounded-md bg-warning-soft p-3 text-sm">
+            <strong>Crédit locataire à affecter · {formatCurrency(unassigned)} €</strong> — Ce trop-versé est déjà inclus dans les paiements et le solde du compte.
+            Vérifiez le rapprochement des factures avant toute relance.
+          </p>
+        )}
         {/* Tableau des mouvements */}
         {movements.length === 0 ? (
           <div className="flex flex-col items-center justify-center py-12">

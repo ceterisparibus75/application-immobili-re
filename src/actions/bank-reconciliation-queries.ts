@@ -1,4 +1,7 @@
 "use server";
+import { loadBankTransactionShares } from "@/lib/tenant-bank-share";
+import { tenantResidual } from "@/lib/tenant-residual";
+
 
 import { BANK_PAYMENT_WHERE } from "@/lib/agency-payment";
 import { prisma } from "@/lib/prisma";
@@ -122,7 +125,7 @@ export async function getUnreconciledPayments(societyId: string) {
 export async function getReconciledItems(societyId: string, bankAccountId: string) {
   if (!(await getOptionalSocietyActionContext(societyId))) return [];
 
-  return prisma.bankReconciliation.findMany({
+  const rows = await prisma.bankReconciliation.findMany({
     where: {
       transaction: {
         bankAccountId,
@@ -134,6 +137,7 @@ export async function getReconciledItems(societyId: string, bankAccountId: strin
       transaction: {
         select: {
           id: true,
+          isReconciled: true,
           label: true,
           transactionDate: true,
           amount: true,
@@ -151,6 +155,14 @@ export async function getReconciledItems(societyId: string, bankAccountId: strin
       },
     },
     orderBy: { createdAt: "desc" },
+  });
+  const candidates = new Map(rows.filter(r => r.transaction.isReconciled && r.transaction.amount > 0)
+    .map(r => [r.transaction.id, r.transaction]));
+  const shares = await loadBankTransactionShares([...candidates.values()], societyId);
+  return rows.map(row => {
+    const id = row.transaction.id;
+    const residual = candidates.delete(id) ? tenantResidual(shares.get(id)) : null;
+    return { ...row, residual: residual?.amount ?? 0 };
   });
 }
 
@@ -516,6 +528,7 @@ export interface AllocationTenantGroup {
 }
 
 export interface AllocationContext {
+  closedCredit?: boolean;
   transactionId: string;
   transactionAmount: number;
   transactionLabel: string;
@@ -538,13 +551,14 @@ export async function getAllocationContextForTransaction(
   societyId: string,
   transactionId: string,
 ): Promise<AllocationContext | null> {
-  if (!(await getOptionalSocietyActionContext(societyId))) return null;
+  if (!(await getOptionalSocietyActionContext(societyId, "COMPTABLE"))) return null;
 
   const transaction = await prisma.bankTransaction.findFirst({
     where: { id: transactionId, bankAccount: { societyId } },
     select: {
       id: true,
       amount: true,
+      isReconciled: true,
       label: true,
       transactionDate: true,
       reconciliations: { select: { amount: true } },
@@ -553,12 +567,15 @@ export async function getAllocationContextForTransaction(
   if (!transaction) return null;
   if (transaction.amount <= 0) return null;
 
-  const alreadyAllocated = round2(
+  const residual = transaction.isReconciled
+    ? tenantResidual((await loadBankTransactionShares([transaction], societyId)).get(transaction.id)) : null;
+  if (transaction.isReconciled && !residual) return null;
+  const alreadyAllocated = residual ? round2(transaction.amount - residual.amount) : round2(
     transaction.reconciliations.reduce((s, r) => s + r.amount, 0),
   );
   const remaining = round2(transaction.amount - alreadyAllocated);
 
-  if (remaining <= 0.01) {
+  if (remaining <= 0) {
     return {
       transactionId: transaction.id,
       transactionAmount: transaction.amount,
@@ -571,7 +588,7 @@ export async function getAllocationContextForTransaction(
   }
 
   const pendingInvoices = await prisma.invoice.findMany({
-    where: unpaidInvoiceWhere({ societyId, deposits: "include" }),
+    where: { ...unpaidInvoiceWhere({ societyId, deposits: "include" }), ...(residual && { tenantId: residual.tenantId, isThirdPartyManaged: false }) },
     select: {
       ...INVOICE_REMAINING_DUE_SELECT,
       id: true,
@@ -661,6 +678,7 @@ export async function getAllocationContextForTransaction(
     transactionDate: transaction.transactionDate,
     alreadyAllocated,
     remaining,
+    closedCredit: transaction.isReconciled,
     groups,
   };
 }

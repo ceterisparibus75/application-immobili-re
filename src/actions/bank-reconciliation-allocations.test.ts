@@ -63,6 +63,7 @@ function mockTxScope() {
     // Verrou de ligne et relectures sous verrou (A03/A05) : délégués au mock Prisma.
     $queryRaw: vi.fn().mockResolvedValue([]),
     bankReconciliation: {
+      findMany: vi.fn().mockResolvedValue([]),
       create: vi.fn().mockResolvedValue({ id: "crec1" }),
       aggregate: vi.fn().mockImplementation(async () => ({ _sum: { amount: existingOnTx } })),
     },
@@ -74,7 +75,7 @@ function mockTxScope() {
       findFirst: vi.fn().mockResolvedValue(null),
       upsert: vi.fn().mockImplementation(async (args) => ({ id: `acc-${args.create.code}` })),
     },
-    journalEntry: { create: vi.fn().mockResolvedValue({ id: "cjournal01" }) },
+    journalEntry: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ id: "cjournal01" }) },
     fiscalYear: {
       findFirst: vi.fn().mockResolvedValue({ id: "fy-default", isClosed: false }),
       count: vi.fn().mockResolvedValue(1),
@@ -101,6 +102,25 @@ function mockTxScope() {
 
 describe("reconcileTransactionWithAllocations", () => {
   beforeEach(() => vi.clearAllMocks());
+
+  it.each([[TENANT_ID, 4.66, true], ["autre", 4.66, false], [TENANT_ID, 4.67, false]] as const)(
+    "reliquat déjà crédité, destinataire %s montant %s", async (tenantId, amount, success) => {
+      mockAuthSession(UserRole.COMPTABLE);
+      mockTransaction(8300, [8295.34]);
+      prismaMock.bankTransaction.findFirst.mockResolvedValue({
+        id: TX_ID, amount: 8300, isReconciled: true, journalEntryId: "entry", transactionDate: new Date(),
+        reconciliations: [{ amount: 8295.34 }],
+      } as never);
+      mockInvoices([{ id: INVOICE_B, tenantId, totalTTC: 8 }]);
+      const { txMock, created } = mockTxScope();
+      txMock.bankReconciliation.findMany.mockResolvedValue([{ transactionId: TX_ID, amount: 8295.34,
+        payment: { invoice: { id: INVOICE_A, tenantId: TENANT_ID, status: "PAYE", invoiceType: "APPEL_LOYER" } } }]);
+      const result = await reconcileTransactionWithAllocations(SOCIETY_ID, TX_ID, [{ invoiceId: INVOICE_B, amount }]);
+      expect(result.success).toBe(success);
+      expect(created.paymentIds).toHaveLength(success ? 1 : 0);
+      expect(txMock.journalEntry.create).not.toHaveBeenCalled();
+      expect(txMock.tenantBalanceAdjustment.create).not.toHaveBeenCalled();
+    });
 
   it("rejette si non authentifié", async () => {
     mockUnauthenticated();

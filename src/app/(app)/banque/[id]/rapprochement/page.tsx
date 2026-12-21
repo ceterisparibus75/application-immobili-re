@@ -187,6 +187,7 @@ async function ReconciledItemsSection({
                 )}
                 <ReconciledItemActions
                   societyId={societyId}
+                  residual={r.residual}
                   reconciliationId={r.id}
                   transactionId={r.transaction.id}
                   hasJournalEntry={Boolean(r.transaction.journalEntryId)}

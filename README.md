@@ -287,3 +287,7 @@ Appliquer la migration 20261222100000_security avant de publier le serveur. Elle
 
 ### Validation et notification des révisions
 Dans Révisions, ouvrir la proposition et choisir « Valider et notifier ». La confirmation contrôle les loyers et les avenants, valide puis envoie le PDF. « Valider » reste disponible sans envoi. Si le courriel échoue, vérifier la preuve avant de reprendre depuis la révision validée. Une anomalie dans l’historique bloque aussi les notifications séparées.
+
+## Tableau de bord locataire
+Les factures échues avec solde locataire nul ou créditeur sont classées dans « Factures à rapprocher ». Le détail du compte précise le montant bancaire déjà crédité qui reste à affecter. Ce classement visuel ne modifie ni les écritures ni les relances automatisées.
+Dans Banque, la section Rapprochements effectués permet aux comptables de ventiler un reliquat déjà crédité au même locataire. Le serveur vérifie de nouveau le disponible en centimes.

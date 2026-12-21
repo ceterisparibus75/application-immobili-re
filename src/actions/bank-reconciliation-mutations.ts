@@ -1,4 +1,7 @@
 "use server";
+import { loadBankTransactionShares } from "@/lib/tenant-bank-share";
+import { tenantResidual } from "@/lib/tenant-residual";
+
 
 import { assertEntriesNotLettered, LetteredLineError, lockEntryLines } from "@/lib/lettering-guards";
 import { prisma } from "@/lib/prisma";
@@ -1888,6 +1891,15 @@ export async function reconcileTransactionWithAllocations(
       await lockInvoices(tx, allocations.map((a) => a.invoiceId));
       const consumed = await bankTransactionConsumed(tx, transactionId);
       const available = round2(locked.amount - consumed);
+      if (locked.isReconciled) {
+        const share = (await loadBankTransactionShares([locked], societyId, tx)).get(transactionId);
+        const residual = tenantResidual(share);
+        if (!residual || residual.tenantId !== tenantId || toCents(available) !== toCents(residual.amount)
+            || toCents(totalAllocated) > toCents(available) || allocations.some(a => toCents(a.amount) / 100 !== a.amount)
+            || invoices.some(i => i.isThirdPartyManaged)) {
+          throw new PaymentConflictError("Crédit indisponible ou incompatible avec ce locataire. Rechargez la page.");
+        }
+      }
       if (totalAllocated > available + 0.01) {
         throw new PaymentConflictError(
           `Ventilation (${round2(totalAllocated).toFixed(2)} €) supérieure au reste disponible du virement (${Math.max(0, available).toFixed(2)} €) : il a été affecté entre-temps. Rechargez la page.`,
@@ -1899,12 +1911,15 @@ export async function reconcileTransactionWithAllocations(
           id: true,
           invoiceType: true,
           status: true,
+          tenantId: true,
           ...INVOICE_REMAINING_DUE_SELECT,
         },
       });
       for (const allocation of allocations) {
         const fresh = (freshInvoices ?? []).find((i) => i.id === allocation.invoiceId);
         if (!fresh) throw new PaymentConflictError("Une ou plusieurs factures sont introuvables pour cette société");
+        if (locked.isReconciled && (fresh.tenantId !== tenantId || fresh.isThirdPartyManaged))
+          throw new PaymentConflictError("La facture a changé de locataire ou de mode de gestion.");
         const freshError = nonReconcilableInvoiceError(fresh);
         if (freshError) throw new PaymentConflictError(freshError);
         const remaining = invoiceRemainingDue(fresh);
@@ -1953,7 +1968,7 @@ export async function reconcileTransactionWithAllocations(
         const target = (invoice.isThirdPartyManaged && invoice.expectedNetAmount
           ? invoice.expectedNetAmount
           : invoice.totalTTC) - invoiceCreditedAmount(invoice);
-        const newStatus = paidSoFar >= target - 0.01 ? "PAYE" : "PARTIELLEMENT_PAYE";
+        const newStatus = toCents(paidSoFar) >= toCents(target) ? "PAYE" : "PARTIELLEMENT_PAYE";
         await tx.invoice.update({
           where: { id: allocation.invoiceId },
           data: { status: newStatus },

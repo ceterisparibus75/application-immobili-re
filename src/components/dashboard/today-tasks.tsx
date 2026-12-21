@@ -1,4 +1,5 @@
 import { TaskLink } from "./task-link";
+import { computeTenantBalances } from "@/lib/tenant-balances";
 import { prisma } from "@/lib/prisma";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -51,6 +52,7 @@ async function getTodayTasks(societyId: string | string[]) {
       where: unpaidInvoiceWhere({ societyId, overdueAt: ago30days }),
       select: {
         ...INVOICE_REMAINING_DUE_SELECT,
+        tenantId: true,
         ...companySelect,
         tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
         id: true,
@@ -153,6 +155,20 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
   if (!idParam || (Array.isArray(idParam) && idParam.length === 0)) return null;
   const { expiringDiagnostics, expiringLeases, overdueInvoices, pendingRevisions } = await getTodayTasks(idParam);
 
+  // Le reste d'une facture et le solde de son compte sont deux mesures distinctes.
+  const scopes = new Map<string, Set<string>>();
+  for (const inv of overdueInvoices) {
+    if (!inv.society?.id || !inv.tenantId) continue;
+    const ids = scopes.get(inv.society.id) ?? new Set<string>();
+    ids.add(inv.tenantId);
+    scopes.set(inv.society.id, ids);
+  }
+  const balances = new Map(await Promise.all([...scopes].map(async ([id, ids]) =>
+    [id, await computeTenantBalances(id, [...ids])] as const)));
+  const reconcile = overdueInvoices.filter(inv =>
+    (balances.get(inv.society?.id)?.get(inv.tenantId) ?? Infinity) <= 0);
+  const overdue = overdueInvoices.filter(inv => !reconcile.includes(inv));
+
   const totalTasks = expiringDiagnostics.length + expiringLeases.length + overdueInvoices.length + pendingRevisions.length;
 
   if (totalTasks === 0) return null;
@@ -173,34 +189,37 @@ export async function TodayTasks({ societyId, societyIds }: { societyId?: string
       <CardContent className="space-y-0.5">
 
         {/* ── Impayés > 30j ── */}
-        {overdueInvoices.length > 0 && (
-          <>
-            <SectionLabel label="Impayés anciens" href="/relances" companies={overdueInvoices.map(inv => inv.society)} />
-            {overdueInvoices.map((inv) => (
+        {[
+          { rows: overdue, label: "Impayés anciens", href: "/relances", settled: false },
+          { rows: reconcile, label: "Factures à rapprocher", href: "/facturation", settled: true },
+        ].map(({ rows, label, href, settled }) => rows.length > 0 && (
+          <div key={label} className="contents">
+            <SectionLabel label={label} href={href} companies={rows.map(inv => inv.society)} />
+            {rows.map((inv) => (
               <TaskLink societyId={inv.society?.id ?? societyId}
                 key={inv.id}
                 href={`/facturation/${inv.id}`}
                 className="flex items-center gap-3 text-sm hover:bg-accent/30 rounded-lg p-2.5 -mx-1 transition-colors group"
               >
-                <div className="flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-danger-soft">
-                  <AlertTriangle className="h-3.5 w-3.5 text-danger" />
+                <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${settled ? "bg-warning-soft text-warning" : "bg-danger-soft text-danger"}`}>
+                  <AlertTriangle className="h-3.5 w-3.5" />
                 </div>
                 <div className="flex-1 min-w-0">
                   <p className="font-medium truncate text-foreground">{tenantName(inv.tenant ?? inv.lease?.tenant ?? null)}</p>
                   <p className="text-xs text-muted-foreground">
-                    {inv.invoiceNumber} · {fmt(inv.remaining)}
+                    {inv.invoiceNumber} · {inv.remaining.toLocaleString("fr-FR", { style: "currency", currency: "EUR" })}
                   </p>
                 </div>
                 <div className="flex items-center gap-1.5 shrink-0">
-                  <span className="inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-danger-soft text-danger">
-                    J+{daysOver(inv.dueDate)}
+                  <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full ${settled ? "bg-success-soft text-success" : "bg-danger-soft text-danger"}`}>
+                    {settled ? "Aucun solde dû" : `J+${daysOver(inv.dueDate)}`}
                   </span>
                   <ArrowRight className="h-3.5 w-3.5 text-muted-foreground opacity-0 group-hover:opacity-100 transition-opacity" />
                 </div>
               </TaskLink>
             ))}
-          </>
-        )}
+          </div>
+        ))}
 
         {/* ── Révisions à valider ── */}
         {pendingRevisions.length > 0 && (

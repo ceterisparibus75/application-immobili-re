@@ -125,9 +125,9 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
   );
   const txAmount = ctx?.remaining ?? 0;
   const delta = round2(txAmount - totalAllocated);
-  const isExact = Math.abs(delta) <= EPSILON;
-  const isOver = delta < -EPSILON;
-  const isUnder = delta > EPSILON;
+  const isExact = ctx?.closedCredit ? delta === 0 : Math.abs(delta) <= EPSILON;
+  const isOver = ctx?.closedCredit ? delta < 0 : delta < -EPSILON;
+  const isUnder = ctx?.closedCredit ? delta > 0 : delta > EPSILON;
   const overAmount = isOver ? -delta : 0;
 
   function handleSubmit() {
@@ -173,7 +173,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
         { creditExcessToTenant: creditExcess },
       );
       if (result.success) {
-        const msg = isUnder && creditExcess
+        const msg = ctx?.closedCredit ? "Crédit affecté au locataire" : isUnder && creditExcess
           ? `Ventilation OK — avoir de ${delta.toFixed(2)} € crédité sur le locataire`
           : "Virement ventilé avec succès";
         toast.success(msg);
@@ -189,10 +189,10 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
     <Sheet open={transactionId !== null} onOpenChange={(open) => !open && onClose()}>
       <SheetContent className="w-full sm:max-w-2xl overflow-y-auto">
         <SheetHeader>
-          <SheetTitle>Ventiler ce virement</SheetTitle>
+          <SheetTitle>{ctx?.closedCredit ? "Affecter le reliquat" : "Ventiler ce virement"}</SheetTitle>
           <SheetDescription>
             Répartissez le virement sur une ou plusieurs factures impayées d&apos;un même locataire.
-            Un excédent éventuel est porté en avoir sur le locataire.
+            {ctx?.closedCredit ? "Le crédit est déjà inclus au compte. Aucun nouvel encaissement." : "Un excédent éventuel est porté en avoir sur le locataire."}
           </SheetDescription>
         </SheetHeader>
 
@@ -351,14 +351,14 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                         ) : (
                           <>
                             <span className="text-warning">
-                              {creditExcess ? "Trop-perçu (→ avoir locataire)" : "Reste à ventiler"}
+                              {!ctx.closedCredit && creditExcess ? "Trop-perçu (→ avoir locataire)" : "Reste à ventiler"}
                             </span>
                             <span>{formatCurrency(delta)}</span>
                           </>
                         )}
                       </div>
 
-                      {isUnder && (
+                      {isUnder && !ctx.closedCredit && (
                         <label className="flex items-center gap-2 text-xs pt-2 cursor-pointer">
                           <input
                             type="checkbox"

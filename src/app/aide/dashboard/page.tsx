@@ -15,6 +15,7 @@ export default function DashboardPage() {
       description="Visualisez vos indicateurs clés en temps réel, analysez les tendances et générez des rapports détaillés."
     >
       <HelpSection id="a-traiter" title="Ouvrir les éléments à traiter">
+        <p>Les factures échues avec un compte soldé ou créditeur apparaissent dans « Factures à rapprocher ». Le montant indiqué reste à rapprocher sur la facture. Un crédit locataire à affecter est un trop-versé déjà inclus dans le solde. Vérifiez le compte locataire avant de relancer. Aucune écriture n’est modifiée.</p>
         <p>Cliquez sur une ligne pour consulter la facture, le bail ou l’immeuble dans la bonne société. Une révision ouvre directement l’onglet Loyer.</p>
         <p>Cliquez sur le titre de la rubrique pour accéder à sa liste. Si plusieurs sociétés sont concernées, choisissez celle à consulter.</p>
       </HelpSection>

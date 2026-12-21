@@ -1654,3 +1654,7 @@ Préserver la révocation des sessions par le déclencheur PostgreSQL lors de to
 
 ## Indexations — validation et notification
 Conserver les actions séparées et le bouton « Valider et notifier » sur les propositions à jour sans notification préalable. Vérifier la chronologie réelle en transaction avant toute validation de proposition et avant la réservation de chaque envoi, y compris les renvois. Utiliser checkRentChain et revisionRentRefusal. Ne jamais ignorer une rupture entre avenant et révision au motif que le dernier loyer correspond. Réutiliser la réservation et les preuves existantes. Une erreur de messagerie ne doit pas annuler la validation ni provoquer un second envoi automatique. Tester hors production avec des destinataires fictifs et une messagerie simulée.
+
+## Suivi locataire
+Distinguer le solde global et le reste par facture. Conserver les centimes, isoler les soldes par société et utiliser creditedUnassigned pour les reliquats déjà crédités. Ne jamais comptabiliser ces reliquats une seconde fois.
+Pour réaffecter un crédit de virement clôturé, relire la part unique du locataire sous verrou et refuser les dépassements, les partages ambigus et les pièces ignorées. Réutiliser la ventilation et l’écriture bancaire existante. Ne pas créer de seconde reprise.

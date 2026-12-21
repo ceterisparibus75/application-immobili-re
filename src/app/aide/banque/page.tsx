@@ -82,6 +82,7 @@ export default function BanquePage() {
           <p>Sélectionnez une transaction et la facture correspondante, puis cliquez sur <strong>Rapprocher</strong>. L'application suggère automatiquement les correspondances possibles (basées sur le montant et la date).</p>
         </HelpStep>
         <HelpStep number={3} title="Vérifiez les écarts">
+          <p>Pour un virement déjà rapproché, ouvrez « Rapprochements effectués » puis « Affecter le reliquat ». Vérifiez la facture du même locataire et le montant, puis validez la ventilation. Le crédit est déjà dans le solde. Ne créez aucun autre encaissement. Cette opération demande les droits comptables.</p>
           <p>Chaque montant ventilé est limité au solde de la facture après paiements et avoirs. Le surplus peut être porté au crédit du locataire.</p>
           <p>Si un écart existe entre le montant de la transaction et celui de la facture, un avertissement s'affiche. Vous pouvez créer une écriture d'ajustement.</p>
           <p>Un virement réparti entre plusieurs locataires n'est compté, dans le compte de chacun, que pour la part qui lui a été affectée. Le surplus d'un virement ne revient d'office qu'à son seul locataire ; s'ils sont plusieurs, désignez celui à qui créditer le reste : le crédit apparaît alors dans son compte.</p>

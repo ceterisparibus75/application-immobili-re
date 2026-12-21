@@ -1,5 +1,7 @@
 "use client";
 
+import { AllocationSheet } from "./allocation-sheet";
+import { formatCurrency } from "@/lib/utils";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Loader2 } from "lucide-react";
@@ -18,13 +20,16 @@ export function ReconciledItemActions({
   reconciliationId,
   transactionId,
   hasJournalEntry,
+  residual = 0,
 }: {
   societyId: string;
   reconciliationId: string;
   transactionId: string;
   hasJournalEntry: boolean;
+  residual?: number;
 }) {
   const router = useRouter();
+  const [open, setOpen] = useState(false);
   const confirm = useConfirm();
   const [pending, startTransition] = useTransition();
   const [action, setAction] = useState<"generate" | "unreconcile" | null>(null);
@@ -73,6 +78,12 @@ export function ReconciledItemActions({
   return (
     <div className="flex flex-col items-end gap-1">
       <div className="flex flex-wrap items-center gap-2">
+        {residual > 0 && <>
+          <Button type="button" size="sm" onClick={() => setOpen(true)} disabled={pending}>
+            Affecter le reliquat · {formatCurrency(residual)}
+          </Button>
+          {open && <AllocationSheet societyId={societyId} transactionId={transactionId} onClose={() => setOpen(false)} />}
+        </>}
         {!hasJournalEntry && (
           <Button type="button" variant="outline" size="sm" className="h-9" onClick={handleGenerate} disabled={pending}>
             {pending && action === "generate" && <Loader2 className="h-3.5 w-3.5 animate-spin" />}
