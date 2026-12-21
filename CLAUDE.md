@@ -249,6 +249,8 @@ NEXT_PUBLIC_ZENDESK_ENABLED                       # true seulement après vérif
 
 ## Protection des factures et veille externe (21/12/2026)
 
+La détection des BIC isolés utilise des limites de mots Unicode. Une lettre accentuée au milieu de « Démonstration » ne doit pas faire reconnaître la fin du mot comme un BIC. Le parcours de validation des factures utilise cette adresse fictive.
+
 - Les logos proviennent uniquement de `logos/<societyId>/<fichier image>`. Vérifier le chemin brut avec `resolveLogoStoragePath` avant chaque signature ou téléchargement. Un ancien logo non attribuable reste masqué. Demander son remplacement dans la fiche société. Le script `npx tsx scripts/review-society-logos.ts` compte les références incompatibles. Son option `--clear-invalid-references` efface les références après validation explicite, sans supprimer les objets.
 - Le changement des mentions légales, du signataire et du nom affiché du locataire requiert le mot de passe actuel. Refuser les coordonnées bancaires dans les textes libres à la saisie et à l’émission. Le préfixe accepte dix lettres ASCII, chiffres, tirets ou tirets bas au maximum. Sur Vercel, conserver la source IP de la plateforme dans `trustedIp`.
 - La veille privée `mygestia-supervision` signale son premier lancement automatique à Healthchecks via le secret Actions `HEALTHCHECKS_ID`. Période et grâce durent chacune une heure. Un lancement manuel ou une relance ne réarme pas le contrôle. Le plafond de dépassement Actions reste à zéro.

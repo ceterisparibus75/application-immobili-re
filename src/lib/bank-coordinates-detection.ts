@@ -15,7 +15,7 @@ export function containsBankCoordinates(value: unknown): boolean {
     const token = compact.slice(match.index, match.index + length);
     if (token.length === length && /^[A-Z0-9]+$/.test(token) && /\d{6}/.test(token)) return true;
   }
-  for (const match of text.matchAll(/\b[A-Z]{4}([A-Z]{2})[A-Z0-9]{2}(?:[A-Z0-9]{3})?\b/gi)) {
+  for (const match of text.matchAll(/(?<![\p{L}\p{M}\p{N}_])[A-Z]{4}([A-Z]{2})[A-Z0-9]{2}(?:[A-Z0-9]{3})?(?![\p{L}\p{M}\p{N}_])/giu)) {
     const code = match[0].toUpperCase();
     // « PAIEMENT » contient le code pays ME. Un mot ordinaire de huit lettres
     // ne suffit pas à lui seul à identifier une banque.
