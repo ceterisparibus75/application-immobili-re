@@ -118,6 +118,7 @@ export default function ModifierLocatairePage() {
       notes: data.notes || null,
       defaultInvoiceNote: data.defaultInvoiceNote || null,
       displayName: data.displayName || null,
+      currentPassword: data.currentPassword || undefined,
       // Morale
       companyName: data.companyName || null,
       companyLegalForm: data.companyLegalForm || null,
@@ -327,6 +328,8 @@ export default function ModifierLocatairePage() {
             </div>
             <Separator />
             <div className="space-y-2">
+              <Label htmlFor="currentPassword">Mot de passe actuel si vous changez le nom affiché</Label>
+              <Input type="password" id="currentPassword" name="currentPassword" autoComplete="current-password" />
               <Label htmlFor="displayName">Nom affiché sur les factures (optionnel)</Label>
               <Input
                 id="displayName"

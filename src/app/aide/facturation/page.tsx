@@ -18,6 +18,11 @@ export default function FacturationPage() {
       title="Facturation et paiements"
       description="Factures automatiques, enregistrement des paiements, relances, prélèvement SEPA et quittances de loyer."
     >
+      <HelpSection id="protection-factures" title="Protéger les informations imprimées">
+        <p>Saisissez les coordonnées bancaires uniquement dans les paramètres bancaires. Confirmez avec votre mot de passe tout changement des mentions légales, du signataire ou du nom affiché du locataire.</p>
+        <p>Si un ancien logo est masqué, ouvrez la fiche de la société et choisissez à nouveau le fichier image. Le préfixe des factures accepte jusqu’à dix lettres sans accent, chiffres, tirets ou tirets bas.</p>
+      </HelpSection>
+
       <HelpSection id="vue-ensemble" title="Vue d'ensemble de la facturation">
         <p>
           La page <strong>Facturation</strong> sert au pilotage de masse des factures : contrôler les brouillons, envoyer les factures prêtes, consulter le registre, suivre les retards et retrouver les quittances.

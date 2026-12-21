@@ -1,3 +1,4 @@
+import { resolveLogoStoragePath } from "@/lib/logo-path";
 ﻿// Helpers privés et types partagés — pas de "use server" (importé par les sous-modules)
 
 import { prisma } from "@/lib/prisma";
@@ -642,7 +643,7 @@ export async function computeInvoicePreview(
   } catch (e) { logNonBlocking("invoice-shared.decryptBank", e); }
 
   let logoResolvedUrl: string | null = null;
-  if (society?.logoUrl) {
+  if (society?.logoUrl && resolveLogoStoragePath(society.logoUrl, societyId)) {
     try {
       if (env.NEXT_PUBLIC_SUPABASE_URL && env.SUPABASE_SERVICE_ROLE_KEY) {
         const supabase = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY);

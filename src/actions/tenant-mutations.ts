@@ -1,4 +1,5 @@
 "use server";
+import { verifyUserPassword } from "@/lib/bank-change";
 
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -200,7 +201,7 @@ export async function updateTenant(
       };
     }
 
-    const { id, birthDate, ...data } = parsed.data;
+    const { id, birthDate, currentPassword, ...data } = parsed.data;
 
     const existing = await prisma.tenant.findFirst({
       where: { id, societyId, deletedAt: null },
@@ -209,6 +210,13 @@ export async function updateTenant(
       return { success: false, error: "Locataire introuvable" };
     }
 
+    if (data.displayName !== undefined) {
+      if ((data.displayName || null) === (existing.displayName || null)) delete data.displayName;
+      else {
+        const error = await verifyUserPassword(context.userId, currentPassword);
+        if (error) return { success: false, error };
+      }
+    }
     const updateData: Record<string, unknown> = {};
     for (const [key, value] of Object.entries(data)) {
       updateData[key] = value === "" ? null : value;

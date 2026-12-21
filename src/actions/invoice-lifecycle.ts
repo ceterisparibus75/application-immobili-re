@@ -336,8 +336,8 @@ export async function sendInvoiceToTenant(
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
       include: {
-        tenant: { select: { email: true, billingEmail: true, firstName: true, lastName: true, entityType: true, companyName: true } },
-        society: { select: { name: true } },
+        tenant: { select: { displayName: true, email: true, billingEmail: true, firstName: true, lastName: true, entityType: true, companyName: true } },
+        society: { select: { name: true, signatoryName: true, legalMentions: true } },
         lines: { select: { label: true, totalTTC: true } },
       },
     });
@@ -552,7 +552,7 @@ export async function validateInvoice(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId, status: "BROUILLON" },
-      select: { note: true, lines: { select: { label: true } }, id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
+      select: { society: { select: { name: true, signatoryName: true, legalMentions: true } }, tenant: { select: { displayName: true, companyName: true, firstName: true, lastName: true } }, note: true, lines: { select: { label: true } }, id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable ou déjà validée" };
 
@@ -694,7 +694,7 @@ export async function validateBatchInvoices(
 
     const drafts = await prisma.invoice.findMany({
       where: { id: { in: invoiceIds }, societyId, status: "BROUILLON" },
-      select: { note: true, lines: { select: { label: true } }, id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
+      select: { society: { select: { name: true, signatoryName: true, legalMentions: true } }, tenant: { select: { displayName: true, companyName: true, firstName: true, lastName: true } }, note: true, lines: { select: { label: true } }, id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
       // Numéros attribués dans l'ordre de création des brouillons (ordre stable et lisible).
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });

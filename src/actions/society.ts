@@ -314,7 +314,15 @@ export async function updateSociety(
       updateData.bankName = newName;
       if (oldName !== newName) bankNameChange = { oldName, newName };
     }
-    if (iban !== undefined || bic !== undefined || bankNameChange) {
+    const fields = ["legalMentions", "signatoryName"] as const;
+    if (fields.some(field => data[field] !== undefined)) {
+      const current = await prisma.society.findUnique({ where: { id }, select: { legalMentions: true, signatoryName: true } });
+      if (!current) return { success: false, error: "Société introuvable" };
+      for (const field of fields) {
+        if ((data[field] || null) === (current[field] || null)) delete updateData[field];
+      }
+    }
+    if (iban !== undefined || bic !== undefined || bankNameChange || fields.some(field => updateData[field] !== undefined)) {
       const passwordError = await verifyUserPassword(context.userId, currentPassword);
       if (passwordError) return { success: false, error: passwordError };
       // Administrateur ajouté depuis moins de 48 h : refus (le propriétaire n'est pas concerné).

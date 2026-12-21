@@ -1,3 +1,4 @@
+import { resolveLogoStoragePath } from "@/lib/logo-path";
 // Génération et envoi des quittances — module serveur interne.
 // Volontairement hors "use server" : ces fonctions n'ont pas de contrôle
 // d'accès propre et ne doivent pas être exposées comme Server Actions.
@@ -183,7 +184,7 @@ async function generateQuittancePdfAndSend(
   const supabase = url && key ? createClient(url, key) : null;
   const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
 
-  if (soc?.logoUrl && supabase) {
+  if (soc?.logoUrl && resolveLogoStoragePath(soc.logoUrl, societyId) && supabase) {
     try {
       const cleanPath = soc.logoUrl.replace(/\.\.\//g, "").replace(/^\//, "");
       let storagePath = cleanPath;

@@ -1,3 +1,4 @@
+import { resolveLogoStoragePath } from "@/lib/logo-path";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { NextRequest, NextResponse } from "next/server";
 import { loadReceiptPayments } from "@/lib/receipt-payments";
@@ -78,7 +79,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     let logoSignedUrl: string | null = null;
     const supabase = getSupabaseClient();
     const bucket = env.SUPABASE_STORAGE_BUCKET ?? STORAGE_BUCKET;
-    if (soc?.logoUrl) {
+    if (soc?.logoUrl && resolveLogoStoragePath(soc.logoUrl, context.societyId)) {
       // Sanitize path: decode URL-encoded chars, normalize with posix to collapse all traversals
       let decoded = soc.logoUrl;
       try { decoded = decodeURIComponent(decoded); decoded = decodeURIComponent(decoded); } catch { /* ignore */ }

@@ -26,6 +26,12 @@ export function containsBankCoordinates(value: unknown): boolean {
   return false;
 }
 
-export function unsafeInvoiceText(data: { note?: unknown; lines?: readonly { label?: unknown }[] | null }) {
-  return containsBankCoordinates(data.note) || (Array.isArray(data.lines) && data.lines.some(line => containsBankCoordinates(line?.label)));
+export function unsafeInvoiceText(data: {
+  society?: { name?: unknown; signatoryName?: unknown; legalMentions?: unknown } | null;
+  tenant?: { name?: unknown; displayName?: unknown; companyName?: unknown; firstName?: unknown; lastName?: unknown } | null;
+  note?: unknown; lines?: readonly { label?: unknown }[] | null }) {
+  const { society, tenant } = data;
+  return [data.note, society?.name, society?.legalMentions, society?.signatoryName,
+    tenant?.displayName, tenant?.name, tenant?.firstName, tenant?.lastName, tenant?.companyName]
+    .some(containsBankCoordinates) || (Array.isArray(data.lines) && data.lines.some(line => containsBankCoordinates(line?.label)));
 }

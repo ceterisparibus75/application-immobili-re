@@ -1,3 +1,4 @@
+import { resolveLogoStoragePath } from "@/lib/logo-path";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
@@ -99,7 +100,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     let logoSignedUrl: string | null = null;
     const supabase = getSupabaseClient();
     const bucket = env.SUPABASE_STORAGE_BUCKET ?? STORAGE_BUCKET;
-    if (tenant.society?.logoUrl && supabase) {
+    if (tenant.society?.logoUrl && resolveLogoStoragePath(tenant.society.logoUrl, context.societyId) && supabase) {
       let decoded = tenant.society.logoUrl;
       try { decoded = decodeURIComponent(decoded); decoded = decodeURIComponent(decoded); } catch { /* noop */ }
       const normalized = nodePath.posix.normalize(decoded.replace(/\0/g, "")).replace(/^\/+/, "");

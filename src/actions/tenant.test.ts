@@ -165,6 +165,13 @@ describe("updateTenant", () => {
     expect(result.error).toContain("introuvable");
   });
 
+  it("exige un mot de passe si le nom affiché change", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_ID, displayName: "Ancien" } as never);
+    const result = await updateTenant(SOCIETY_ID, { ...validInput, displayName: "Nouveau" });
+    expect(result.success).toBe(false);
+    expect(prismaMock.tenant.update).not.toHaveBeenCalled();
+  });
+
   it("met à jour le locataire avec succès", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_ID } as never);
     prismaMock.tenant.update.mockResolvedValue({ id: TENANT_ID } as never);

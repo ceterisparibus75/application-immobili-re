@@ -525,7 +525,7 @@ describe("computeInvoicePreview", () => {
       mockCreateSignedUrl.mockResolvedValueOnce({ data: { signedUrl: "https://cdn.example.com/logo.png" } });
       prismaMock.lease.findFirst.mockResolvedValue(makeLease() as never);
       prismaMock.society.findUnique.mockResolvedValue(
-        makeSociety({ logoUrl: "https://supabase.example.com/storage/v1/object/public/logos/society.png" }) as never,
+        makeSociety({ logoUrl: `logos/${SOCIETY_ID}/society.png` }) as never,
       );
       prismaMock.invoice.findMany.mockResolvedValue([] as never);
       prismaMock.rentRevision.findFirst.mockResolvedValue(null);

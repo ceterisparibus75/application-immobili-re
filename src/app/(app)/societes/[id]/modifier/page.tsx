@@ -21,6 +21,8 @@ import { ArrowLeft, Loader2, Save, Upload, AlertCircle } from "lucide-react";
 import Link from "next/link";
 import { BankApprovalPanel } from "@/components/security/bank-approval-panel";
 import { toast } from "sonner";
+import { resolveLogoStoragePath } from "@/lib/logo-path";
+
 import { getLogoProxyUrl } from "@/lib/utils";
 import { LEGAL_FORMS } from "@/lib/constants";
 import { checkNumberField, normalizeNumberInput } from "@/lib/number-input";
@@ -55,6 +57,7 @@ export default function ModifierSocietePage() {
   const [bicInput, setBicInput] = useState("");
   const [currentPassword, setCurrentPassword] = useState("");
   const [cancellingBank, setCancellingBank] = useState(false);
+  const [initialText, setInitialText] = useState({ legalMentions: "", signatoryName: "" });
   const [initialBankName, setInitialBankName] = useState("");
   const confirm = useConfirm();
 
@@ -62,6 +65,7 @@ export default function ModifierSocietePage() {
     getSocietyById(id).then((s) => {
       if (!s) return router.push("/societes");
       setNaturalPersonLessor(s.naturalPersonLessor);
+      setInitialText({ legalMentions: s.legalMentions ?? "", signatoryName: s.signatoryName ?? "" });
       setInitialBankName(s.bankName ?? "");
       setBank({
         ibanMasked: s.bankSummary.ibanMasked,
@@ -155,9 +159,9 @@ export default function ModifierSocietePage() {
     }
 
     const bankChanging =
-      ibanInput.trim() !== "" || bicInput.trim() !== "" || form.bankName.trim() !== initialBankName.trim();
+      ibanInput.trim() !== "" || bicInput.trim() !== "" || form.bankName.trim() !== initialBankName.trim() || form.legalMentions !== initialText.legalMentions || form.signatoryName !== initialText.signatoryName;
     if (bankChanging && !currentPassword) {
-      setError("Saisissez votre mot de passe pour modifier les coordonnées bancaires.");
+      setError("Saisissez votre mot de passe pour modifier les champs protégés.");
       setErrorField("currentPassword");
       return;
     }
@@ -167,6 +171,8 @@ export default function ModifierSocietePage() {
       ...form,
       shareCapital: capital.trim() === "" ? capital : normalizeNumberInput(capital),
     };
+    // Le téléversement enregistre déjà le logo dans une action distincte.
+    delete payload.logoUrl;
     const result = await updateSociety({
       id,
       ...payload,
@@ -360,7 +366,7 @@ export default function ModifierSocietePage() {
                 <Input id="bic" name="bic" value={bicInput} onChange={(e) => setBicInput(e.target.value)} placeholder="XXXXXXXX" autoComplete="off" />
               </div>
             </div>
-            {(ibanInput.trim() !== "" || bicInput.trim() !== "" || form.bankName.trim() !== initialBankName.trim()) && (
+            {(ibanInput.trim() !== "" || bicInput.trim() !== "" || form.bankName.trim() !== initialBankName.trim() || form.legalMentions !== initialText.legalMentions || form.signatoryName !== initialText.signatoryName) && (
               <div className="space-y-2">
                 <Label htmlFor="currentPassword">Votre mot de passe *</Label>
                 <Input
@@ -371,7 +377,7 @@ export default function ModifierSocietePage() {
                   autoComplete="current-password"
                   aria-invalid={errorField === "currentPassword" || undefined}
                 />
-                <p className="text-xs text-muted-foreground">Exigé pour modifier les coordonnées bancaires.</p>
+                <p className="text-xs text-muted-foreground">Exigé pour modifier les champs protégés.</p>
               </div>
             )}
             {bank?.pendingEffectiveAt && (
@@ -451,7 +457,10 @@ export default function ModifierSocietePage() {
             {/* Logo */}
             <div className="space-y-2">
               <Label>Logo (affiché sur les factures)</Label>
-              {form.logoUrl && (
+              {form.logoUrl && !resolveLogoStoragePath(form.logoUrl, id) && (
+                <p role="status">Ancien logo masqué. Choisissez à nouveau le fichier pour l’associer à cette société.</p>
+              )}
+              {form.logoUrl && resolveLogoStoragePath(form.logoUrl, id) && (
                 <Image
                   src={getLogoProxyUrl(form.logoUrl) ?? ""}
                   alt="Logo société"

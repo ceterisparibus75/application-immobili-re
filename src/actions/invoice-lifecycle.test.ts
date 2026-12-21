@@ -1179,7 +1179,7 @@ describe("generateAndSendQuittance", () => {
     }
   });
 
-  it("parse le storagePath depuis une URL http complète (lignes 247-249)", async () => {
+  it("ignore un ancien logo sans société et génère la quittance", async () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.example.com";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "service-key";
     try {
@@ -1210,7 +1210,8 @@ describe("generateAndSendQuittance", () => {
 
       const result = await generateAndSendQuittance(SOCIETY_ID, INVOICE_ID, new Date());
       expect(result.success).toBe(true);
-      await vi.waitFor(() => expect(supabaseStorageMock.download).toHaveBeenCalledWith("logos/logo.jpeg"), { timeout: 5000 });
+      await vi.waitFor(() => expect(renderToBufferMock).toHaveBeenCalled(), { timeout: 5000 });
+      expect(supabaseStorageMock.download).not.toHaveBeenCalled();
     } finally {
       delete process.env.NEXT_PUBLIC_SUPABASE_URL;
       delete process.env.SUPABASE_SERVICE_ROLE_KEY;

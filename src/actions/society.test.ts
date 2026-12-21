@@ -308,6 +308,14 @@ describe("updateSociety", () => {
       expect(prismaMock.society.update).not.toHaveBeenCalled();
     });
 
+    it.each(["legalMentions", "signatoryName"])("protège la modification de %s", async field => {
+      mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+      prismaMock.society.findUnique.mockResolvedValue({ legalMentions: null, signatoryName: null } as never);
+      bankMocks.verifyUserPassword.mockResolvedValueOnce("Mot de passe requis");
+      expect(await updateSociety({ id: SOCIETY_ID, [field]: "Texte modifié" })).toEqual({ success: false, error: "Mot de passe requis" });
+      expect(prismaMock.society.update).not.toHaveBeenCalled();
+    });
+
     it("nom de banque identique aux espaces près : ni mot de passe ni alerte, valeur écrite nettoyée", async () => {
       mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
       prismaMock.society.findUnique.mockResolvedValue({ bankName: "Crédit Agricole  " } as never);

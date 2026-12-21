@@ -199,7 +199,7 @@ export async function buildRevisionLetterDataWithLogo(
   version: RevisionLetterVersion = "information",
 ): Promise<RevisionLetterData> {
   const letter = buildRevisionLetterData(revision, letterDate, version);
-  const logoDataUrl = await loadSocietyLogoDataUrl(revision.lease.society?.logoUrl);
+  const logoDataUrl = await loadSocietyLogoDataUrl(revision.lease.society?.logoUrl, revision.lease.societyId);
   return logoDataUrl ? { ...letter, society: { ...letter.society, logoDataUrl } } : letter;
 }
 

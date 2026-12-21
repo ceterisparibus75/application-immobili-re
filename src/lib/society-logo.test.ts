@@ -12,22 +12,11 @@ import { env } from "@/lib/env";
 import { loadSocietyLogoDataUrl, resolveLogoStoragePath } from "./society-logo";
 
 describe("resolveLogoStoragePath", () => {
-  it("chemin relatif conservé, slash initial retiré", () => {
-    expect(resolveLogoStoragePath("logos/soc-1/logo.png")).toBe("logos/soc-1/logo.png");
-    expect(resolveLogoStoragePath("/logos/soc-1/logo.png")).toBe("logos/soc-1/logo.png");
-  });
-
-  it("URL Supabase signée ou publique → chemin dans le bucket", () => {
-    expect(
-      resolveLogoStoragePath("https://x.supabase.co/storage/v1/object/sign/documents/logos/soc-1/logo.png?token=abc"),
-    ).toBe("logos/soc-1/logo.png");
-    expect(resolveLogoStoragePath("https://x.supabase.co/storage/v1/object/public/documents/logos/a.jpg")).toBe("logos/a.jpg");
-    expect(resolveLogoStoragePath("https://example.com/logo.png")).toBeNull();
-  });
-
-  it("refuse la traversée de répertoire (y compris encodée)", () => {
-    expect(resolveLogoStoragePath("../secret.png")).toBeNull();
-    expect(resolveLogoStoragePath("%2E%2E%2Fsecret.png")).toBeNull();
+  it("limite le chemin au logo de la société", () => {
+    expect(resolveLogoStoragePath("logos/soc-1/logo.png", "soc-1")).toBe("logos/soc-1/logo.png");
+    for (const path of ["logos/soc-2/logo.png", "logos/soc-1/../logo.png", "logos/soc-1/%20.png", "/logos/soc-1/logo.png", "https://example.org/logo.png"]) {
+      expect(resolveLogoStoragePath(path, "soc-1")).toBeNull();
+    }
   });
 });
 
@@ -39,18 +28,18 @@ describe("loadSocietyLogoDataUrl", () => {
   });
 
   it("sans logo : null sans appel Storage", async () => {
-    expect(await loadSocietyLogoDataUrl(null)).toBeNull();
+    expect(await loadSocietyLogoDataUrl(null, "soc-1")).toBeNull();
     expect(storageMocks.from).not.toHaveBeenCalled();
   });
 
   it("renvoie une data URL PNG", async () => {
     storageMocks.download.mockResolvedValue({ data: new Blob([new Uint8Array([1, 2, 3])]), error: null });
-    expect(await loadSocietyLogoDataUrl("logos/soc-1/logo.png")).toBe("data:image/png;base64,AQID");
+    expect(await loadSocietyLogoDataUrl("logos/soc-1/logo.png", "soc-1")).toBe("data:image/png;base64,AQID");
   });
 
   it("erreur Storage : null (non bloquant)", async () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     storageMocks.download.mockResolvedValue({ data: null, error: { message: "not found" } });
-    expect(await loadSocietyLogoDataUrl("logos/soc-1/logo.jpg")).toBeNull();
+    expect(await loadSocietyLogoDataUrl("logos/soc-1/logo.jpg", "soc-1")).toBeNull();
   });
 });

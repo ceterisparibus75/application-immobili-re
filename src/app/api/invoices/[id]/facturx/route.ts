@@ -1,3 +1,4 @@
+import { resolveLogoStoragePath } from "@/lib/logo-path";
 /**
  * GET /api/invoices/[id]/facturx
  *
@@ -102,7 +103,7 @@ export async function GET(
     let logoSignedUrl: string | null = null;
     const supabase = getSupabaseClient();
     const bucket = env.SUPABASE_STORAGE_BUCKET ?? STORAGE_BUCKET;
-    if (soc?.logoUrl) {
+    if (soc?.logoUrl && resolveLogoStoragePath(soc.logoUrl, context.societyId)) {
       let decoded = soc.logoUrl;
       try {
         decoded = decodeURIComponent(decoded);
@@ -239,7 +240,7 @@ export async function GET(
         .replace(/\s+/g, "_")
         .slice(0, 60);
     const lotAddr = lot?.building?.addressLine1 ?? "";
-    const fileNameBase = [invoice.invoiceNumber, sanitize(lotAddr), sanitize(tenantName)]
+    const fileNameBase = [sanitize(invoice.invoiceNumber), sanitize(lotAddr), sanitize(tenantName)]
       .filter(Boolean)
       .join("_");
     const year = new Date(invoice.issueDate).getFullYear();

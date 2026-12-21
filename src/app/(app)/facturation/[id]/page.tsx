@@ -24,6 +24,8 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { InvoiceType, TenantEntityType } from "@/generated/prisma/client";
 import { INVOICE_STATUS_LABELS, INVOICE_STATUS_VARIANTS } from "@/lib/labels/invoice-status";
+import { resolveLogoStoragePath } from "@/lib/logo-path";
+
 import { getLogoProxyUrl } from "@/lib/utils";
 import { LogoImage } from "./_components/logo-image";
 import PaymentForm from "./_components/payment-form";
@@ -170,7 +172,7 @@ export default async function FactureDetailPage({
           </Button>
           <div>
             <div className="flex items-center gap-3">
-              {invoice.society?.logoUrl && getLogoProxyUrl(invoice.society.logoUrl) && (
+              {invoice.society?.logoUrl && resolveLogoStoragePath(invoice.society.logoUrl, societyId) && (
                 <LogoImage src={getLogoProxyUrl(invoice.society.logoUrl)!} className="h-10 object-contain" />
               )}
               <h1 className="text-2xl font-bold tracking-tight">

@@ -1,10 +1,12 @@
+import { resolveLogoStoragePath } from "@/lib/logo-path";
+import { BANK_TEXT_ERROR, containsBankCoordinates } from "@/lib/bank-coordinates-detection";
 import { z } from "zod";
 
 export const createSocietySchema = z.object({
   name: z
     .string()
     .min(2, "La raison sociale doit contenir au moins 2 caractères")
-    .max(200),
+    .max(200).refine(value => !containsBankCoordinates(value), BANK_TEXT_ERROR),
   legalForm: z.enum(["PERSONNE_PHYSIQUE", "EI", "EURL", "SASU", "SARL", "SAS", "SA", "SNC", "SCS", "SCA", "SCI", "SCM", "SCP", "SCPI", "SCCV", "SELARL", "SELAS", "SPFPL", "GIE", "GFA", "ASSOCIATION", "FONDATION", "FONDS_DOTATION", "MUTUELLE", "SYNDICAT", "SCOP", "SCIC", "GIP", "EPIC", "EPA", "SEM", "SPL", "COLLECTIVITE", "CHAMBRE_CONSULAIRE", "AUTRE"]),
   siret: z
     .string()
@@ -38,14 +40,15 @@ export const createSocietySchema = z.object({
   logoUrl: z.string().optional().or(z.literal("")),
   invoicePrefix: z
     .string()
+    .regex(/^[A-Za-z0-9_-]*$/, "Préfixe limité aux lettres, chiffres, tirets et tirets bas")
     .max(10, "Le préfixe ne peut pas dépasser 10 caractères")
     .optional()
     .or(z.literal("")),
-  legalMentions: z.string().optional().or(z.literal("")),
+  legalMentions: z.string().refine(value => !containsBankCoordinates(value), BANK_TEXT_ERROR).optional().or(z.literal("")),
   phone: z.string().max(30).optional().or(z.literal("")),
   email: z.string().email("Email invalide").optional().or(z.literal("")),
   shareCapital: z.coerce.number().min(0).optional().nullable(),
-  signatoryName: z.string().max(100).optional().or(z.literal("")),
+  signatoryName: z.string().max(100).refine(value => !containsBankCoordinates(value), BANK_TEXT_ERROR).optional().or(z.literal("")),
   proprietaireId: z.string().cuid().optional(),
   // Bailleur personne physique ou défini à l'article 13 (décision du 16/12/2026) ;
   // absent à la création → déduit de la forme juridique (`defaultNaturalPersonLessor`).
@@ -56,7 +59,7 @@ export const updateSocietySchema = createSocietySchema.partial().extend({
   id: z.string().cuid(),
   /** Mot de passe de l'utilisateur, exigé pour modifier l'IBAN ou le BIC (revue du 20/12/2026). */
   currentPassword: z.string().max(200).optional(),
-});
+}).refine(data => !data.logoUrl || !!resolveLogoStoragePath(data.logoUrl, data.id), { path: ["logoUrl"], message: "Logo hors société ou chemin invalide" });
 
 export type CreateSocietyInput = z.infer<typeof createSocietySchema>;
 export type UpdateSocietyInput = z.infer<typeof updateSocietySchema>;
