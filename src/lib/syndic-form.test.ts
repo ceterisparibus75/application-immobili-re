@@ -20,7 +20,7 @@ it("ignore les liens permanents de récupération",()=>{
 it("ignore les alertes permanentes et les réponses des requêtes antérieures",async()=>{
   const {EventEmitter}=await import("node:events");
   const notices=["Votre compte est bloqué"];
-  const events=Object.assign(new EventEmitter(),{locator:()=>({allInnerTexts:async()=>[...notices],count:async()=>0})});
+  const events=Object.assign(new EventEmitter(),{locator:()=>({allInnerTexts:async()=>[...notices],innerText:async()=>"",count:async()=>0})});
   const watch=observeSubmission(events as unknown as import("playwright-core").Page,"https://myfoncia.com/");
   const req={url:()=>"https://myfoncia.com/",resourceType:()=>"fetch"};
   events.emit("request",req);

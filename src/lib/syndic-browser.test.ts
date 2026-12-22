@@ -39,11 +39,11 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("teste sans tél�
   }finally{vi.restoreAllMocks();await browser.close()}
 },45000);
 
-it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["option","invalide","foncia","lens","vide","ambigu","role","sansBilan","reprise"])("parcours du syndic %s sans réseau",async(scenario)=>{
+it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["interne","option","invalide","foncia","lens","vide","ambigu","role","sansBilan","reprise"])("parcours du syndic %s sans réseau",async(scenario)=>{
   const browser=await chromium.launch({executablePath:chromium.executablePath(),headless:true});
   const context=await browser.newContext();
   const page=await context.newPage();
-  const foncia=["option","invalide","foncia","sansBilan","reprise"].includes(scenario);
+  const foncia=["interne","option","invalide","foncia","sansBilan","reprise"].includes(scenario);
   const portalUrl=foncia?"https://myfoncia.com/":"https://sqhndf.monespaceclient.immo/";
   const login=foncia?"https://my-foncia.fonciamillenium.net":"https://auth.monespaceclient.immo";
   const cards='<a href="/menu">Copropriétaire 13 bis route de Béthune</a>';
@@ -57,8 +57,8 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["option","invalide","foncia","
     "/accounts":'<div hidden>Sélectionner un compte</div><main><h1>Bienvenue sur votre espace client, merci de sélectionner un compte</h1>'+
       (scenario==="vide"?"":scenario==="role"?cards.replace("Copropriétaire","Autre"):cards+(scenario==="ambigu"?cards:'<a href="/wrong">Copropriétaire 53 boulevard Artois</a>'))+'</main>',
     "/menu":'<a href="/docs">Mes documents</a>',
-    "/docs":foncia?'<a href="/annual">Lien vers les documents bilan annuel des charges</a><a href="/expenses">Relevé général des dépenses</a>':'<a href="/file.pdf">Décompte 2025</a>',
-    "/annual":scenario==="sansBilan"?"Aucun document":'<a href="/file.pdf">Bilan de charges 2025</a>',
+    "/docs":scenario==="interne"?`<a href="/annual">Lien vers les documents bilan annuel des charges</a><span role="link" onclick="location.href='/expenses'">Relevé général des dépenses</span>`:foncia?'<a href="/annual">Lien vers les documents bilan annuel des charges</a><a href="/expenses">Relevé général des dépenses</a>':'<a href="/file.pdf">Décompte 2025</a>',
+    "/annual":scenario==="interne"?'<a href="/docs">Retour à mes documents</a><a href="/file.pdf">Bilan de charges 2025</a>':scenario==="sansBilan"?"Aucun document":'<a href="/file.pdf">Bilan de charges 2025</a>',
     "/expenses":'<a href="/other.pdf">RGDD N 2025</a>',
     "/file.pdf":"%PDF-1.7 13 bis route de Béthune",
     "/other.pdf":"%PDF-1.7 Dépenses 13 bis route de Béthune"
@@ -78,7 +78,7 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["option","invalide","foncia","
       expect(store).not.toHaveBeenCalled();
     }else{
       expect((await run).skipped).toBe(0);
-      expect(store).toHaveBeenCalledTimes(scenario==="foncia"||scenario==="option"?2:1);
+      expect(store).toHaveBeenCalledTimes(scenario==="foncia"||scenario==="interne"||scenario==="option"?2:1);
     }
   }finally{vi.restoreAllMocks();await browser.close()}
 },45000);

@@ -192,7 +192,7 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   const submit=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion|valider|accéder à mon espace|s['’]identifier)$/i});
   if(await submit.count()===1)await submit.click();
   else await page.locator('input[type=submit]:visible,button[type=submit]:visible').click();
-  const menu=page.getByText(access.portalUrl===administra?/^documents$/i:section,{exact:true}).filter({visible:true}).first();
+  const menu=page.getByText(access.portalUrl===administra?/^appels de fonds$/i:section,{exact:true}).filter({visible:true}).first();
   if(access.portalUrl===powimo){
     const prompt=page.getByText(accounts).filter({visible:true}).first();
     await menu.or(prompt).first().waitFor({timeout:20000}).catch(()=>{});
@@ -204,6 +204,11 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
     if(await password.count())throw new Pause((access.portalUrl===powimo?"Powimo · ":"")+await submission.reason());
     if(access.portalUrl===powimo&&await page.getByText(/aucun compte|aucun espace|sélectionnez (?:un|votre) compte/i).filter({visible:true}).count())
       throw new Pause("Powimo ne propose pas de compte exploitable. Vérifiez le rattachement auprès de Citya Nord de France.");
+    if(access.portalUrl===administra){
+      if(await page.getByText(/espace copropri[eé]taire/i).filter({visible:true}).count())
+        throw new Pause("Administra · Compte ouvert, dossier Appels de Fonds indisponible.");
+      throw new Pause("Administra · "+await submission.reason());
+    }
     throw new Pause("Connexion ou espace documents non confirmé. Vérifiez le portail et les éventuels codes demandés.")});
   await check();
   if(await password.count())throw new Pause("Connexion non confirmée.");
@@ -335,21 +340,40 @@ export async function browse(access:Access,start:number,position:number,beforeLo
     });
     if(testOnly)return {more:false,skipped:0,seen:0};
     if(access.portalUrl===administra)await openAdministra(page).catch(()=>{throw new Pause("Administra · Dossier des appels et apurements inaccessible.")});
-    let expenseList:string|undefined;
+    let expenseList:(()=>Promise<void>)|undefined;
     if(access.portalUrl===foncia){
       const annual=page.getByRole("link",{name:"Lien vers les documents bilan annuel des charges"});
       const expenses=page.getByRole("link",{name:/relevé général des dépenses/i});
-      await annual.or(expenses).first().waitFor({timeout:5000}).catch(()=>{});
+      await Promise.all([annual,expenses].map(link=>link.waitFor({timeout:5000}).catch(()=>{})));
       if(await annual.isVisible()||await expenses.isVisible()){
         if(await expenses.isVisible()){
           const href=await expenses.getAttribute("href");
-          if(!href)throw new Pause("Lien du relevé général Foncia indisponible.");
-          expenseList=new URL(href,page.url()).href;
-          if(!acceptsUrl(expenseList,origins))throw new Pause("Adresse de relevé Foncia non reconnue.");
+          const target=href&&!href.startsWith("#")?new URL(href,page.url()).href:null;
+          if(target&&!acceptsUrl(target,origins))throw new Pause("Adresse de relevé Foncia non reconnue.");
+          expenseList=async()=>{
+            if(target){
+              await page.goto(target,{waitUntil:"domcontentloaded"});
+            }else{
+              if(!await expenses.isVisible()){
+                const back=page.getByRole("link",{name:/^Retour à mes documents$/i});
+                if(await back.isVisible())await back.click();
+                else await page.getByRole("link",{name:"Mes documents",exact:true}).click();
+              }
+              await expenses.waitFor();
+              if(!acceptsUrl(page.url(),origins))throw new Pause("Sommaire Foncia non reconnu.");
+              await expenses.click();
+              await Promise.any([
+                expenses.waitFor({state:"hidden"}),
+                page.getByRole("button",{name:/^Télécharger en PDF - RGDD/i}).first().waitFor(),
+                page.getByRole("heading",{level:2,name:/relevé général des dépenses/i}).first().waitFor()
+              ]);
+            }
+            if(!acceptsUrl(page.url(),origins))throw new Pause("Relevé Foncia non reconnu.");
+          };
         }
         if(start<=100&&await annual.isVisible())await annual.click();
         else if(expenseList){
-          await page.goto(expenseList,{waitUntil:"domcontentloaded"});
+          await expenseList();
           expenseList=undefined;
           if(start<=100){start=101;position=0}
         }else throw new Pause("Rubrique des dépenses indisponible. Vérifiez les documents Foncia.");
@@ -367,7 +391,7 @@ export async function browse(access:Access,start:number,position:number,beforeLo
         items=await documents(page);
       }
       if(!items.length&&expenseList&&await page.getByText(/aucun (?:document|bilan)|pas de document/i).first().isVisible()){
-        await page.goto(expenseList,{waitUntil:"domcontentloaded"});
+        await expenseList();
         expenseList=undefined;
         await advance(101,0);
         n=100;
@@ -402,7 +426,7 @@ export async function browse(access:Access,start:number,position:number,beforeLo
       const next=page.getByRole("button",{name:/^(?:page )?suivante?$/i}).or(page.getByRole("link",{name:/^(?:page )?suivante?$/i})).first();
       if(!await next.isVisible()||!await next.isEnabled()){
         if(expenseList){
-          await page.goto(expenseList,{waitUntil:"domcontentloaded"});
+          await expenseList();
           expenseList=undefined;
           await advance(101,0);
           n=100;

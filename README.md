@@ -373,3 +373,5 @@ Administra ouvre les années de publication du dossier Appels de Fonds. Les apur
 La collecte vérifie la saisie avant soumission et suspend le passage si les champs sont incomplets. Une adresse électronique peut être normalisée en minuscules par le formulaire.
 
 Si la fenêtre de collecte ne reçoit pas les frappes, MyGestia complète uniquement un champ visible, vide et modifiable du portail autorisé avant sa validation normale.
+
+Le parcours MyFoncia revient au sommaire pour ouvrir les relevés sans adresse directe. Administra confirme la présence du dossier Appels de Fonds.

@@ -19,8 +19,11 @@ export function formNotice(text:string){
 export function observeSubmission(page:Page,portal:string){
   const origins=allowedOrigins(portal);
   let status=0,failed=false,external=false,sent=false,active=false;
+  let verification=false;
   let pending=new WeakSet<Request>();
   let baseline:string[]=[];
+  const lines=async()=>(await page.locator("body").innerText({timeout:1500}).catch(()=>"")).split("\n").map(formNotice).filter((value):value is NonNullable<typeof value>=>!!value);
+  let before=new Set<string>();
   const notices=()=>page.locator('[role=alert]:visible,[aria-live]:visible,.alert-error:visible,.error:visible,.mat-mdc-form-field-error:visible,mat-error:visible,.Mui-error:visible,h1:visible,h2:visible,form p:visible').allInnerTexts();
   const eligible=(req:Request)=>active&&["document","fetch","xhr"].includes(req.resourceType())&&
     (acceptsUrl(req.url(),origins)||allowsPortalApi(portal,req.url(),req.resourceType()));
@@ -30,6 +33,7 @@ export function observeSubmission(page:Page,portal:string){
   });
   page.on("requestfailed",req=>{
     if(!pending.has(req))return;
+    if(active&&/captcha|challenges\.cloudflare\.com/i.test(new URL(req.url()).hostname))verification=true;
     if(eligible(req))failed=true;
     else if(active&&["document","fetch","xhr"].includes(req.resourceType()))external=true;
   });
@@ -37,12 +41,15 @@ export function observeSubmission(page:Page,portal:string){
     if(pending.has(response.request())&&eligible(response.request())&&response.status()>=400)status=response.status();
   });
   return {
-    async begin(){baseline=await notices();pending=new WeakSet<Request>();active=true;sent=false;failed=false;external=false;status=0},
+    async begin(){before=new Set(await lines());baseline=await notices();pending=new WeakSet<Request>();verification=false;active=true;sent=false;failed=false;external=false;status=0},
     async reason(){
       const notice=(await notices()).filter(t=>!baseline.includes(t)).map(formNotice).find(Boolean);
       if(notice)return notice;
+      const changed=(await lines()).find(line=>!before.has(line));
+      if(changed)return changed;
       if(await page.locator("input:visible:invalid,input:visible[aria-invalid=true]").count())
         return "Le formulaire signale un champ invalide.";
+      if(verification)return "Vérification de sécurité externe indisponible. Ouvrez le portail officiel.";
       if(status)return "Une requête au portail a reçu le statut HTTP "+status+".";
       if(failed)return "La requête au service du syndic a échoué.";
       if(external)return "Un service externe au portail n’a pas pu être chargé.";
