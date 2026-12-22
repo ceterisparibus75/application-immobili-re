@@ -1,5 +1,6 @@
 "use client";
 
+import { classify, kinds, suggestAsset, type Kind } from "@/lib/charge-control";
 import { useRouter } from "next/navigation";
 import { collectDrop, relativeName, selectLocalFiles, type FolderSelection } from "@/lib/folder-import";
 import { FolderOpen } from "lucide-react";
@@ -13,7 +14,7 @@ import { cents, invoiceSchema, suggestCategory, type CategoryChoice, type Charge
 import { importChargeInvoice } from "@/actions/charge-import";
 
 type Review = {
-  documentId?: string; file: File; doc: ChargeImport; checked?: boolean; saved?: boolean;
+  location?:string; lotHints?:string[]; documentId?: string; file: File; doc: ChargeImport; checked?: boolean; saved?: boolean;
   error?: string; similar?: import("@/lib/charge-duplicate").Duplicate; allowSimilar?: boolean;
 };
 const methods: Record<string, string> = {
@@ -26,7 +27,7 @@ const fields = [
 ] as const;
 
 export function ImportInvoices({ societyId, buildings, categories, initialBuilding }: {
-  societyId: string; buildings: { id: string; name: string }[]; categories: CategoryChoice[]; initialBuilding: string;
+  societyId: string; buildings: { id: string; name: string; addressLine1?:string; lots?:{number:string}[] }[]; categories: CategoryChoice[]; initialBuilding: string;
 }) {
   const router = useRouter();
   const picker = useRef<HTMLInputElement | null>(null);
@@ -51,17 +52,24 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
         const data = await analyzeChargePdf(file);
         if (!data || data.error) throw Error(data?.error || "Lecture impossible.");
         const lines = Array.isArray(data.lines) && data.lines.length ? data.lines : [data];
+        const location=String(data.buildingAddress??"").slice(0,200);
+        const lotHints=Array.isArray(data.lotNumbers)?data.lotNumbers.slice(0,100).map(String):[];
+        const suggested=suggestAsset(location,buildings);
+        const target=suggested && building && suggested!==building ? "" : suggested||building;
         const doc: ChargeImport = {
           fingerprint, supplier: String(data.supplierName ?? ""), reference: String(data.invoiceNumber ?? ""),
           total: String(data.amount ?? ""), paid: false, date: String(data.date ?? ""),
           periodStart: String(data.periodStart ?? ""), periodEnd: String(data.periodEnd ?? ""),
           lines: lines.map(l => ({
-            description: String(l.description ?? ""), amount: String(l.amount ?? ""), buildingId: building,
-            categoryId: suggestCategory(categories, building, String(l.categoryHint ?? l.description ?? "")),
+            kind: classify(String(l.description ?? ""), "kind" in l ? l.kind : undefined),
+            ...(classify(String(l.description ?? ""), "kind" in l ? l.kind : undefined)==="previous" ? {} :
+              { periodStart: l.periodStart || undefined, periodEnd: l.periodEnd || undefined }),
+            description: String(l.description ?? ""), amount: String(l.amount ?? ""), buildingId: target,
+            categoryId: suggestCategory(categories, target, String(l.categoryHint ?? l.description ?? "")),
           })),
         };
         seen.add(fingerprint);
-        setRows(prev => [...prev, { file, doc }]);
+        setRows(prev => [...prev, { file, doc,location,lotHints }]);
       } catch (e) {
         setErrors(prev => [...prev, relativeName(file) + " · " + (e instanceof Error ? e.message : "Lecture impossible")]);
       }
@@ -128,6 +136,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
       {errors.map((e, i) => <p role="alert" key={i} className="text-sm text-destructive">{e}</p>)}
       {rows.map(row => {
         const { doc } = row;
+        const carried = doc.lines.filter(l=>l.kind==="previous").reduce((s,l)=>s+cents(l.amount),0);
         const delta = cents(doc.total) - doc.lines.reduce((s, l) => s + cents(l.amount), 0);
         const validation = invoiceSchema.safeParse(doc);
         const edit = (patch: Partial<ChargeImport>) => update(row, {
@@ -144,7 +153,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
                 window.open(url, "_blank", "noopener,noreferrer");
                 setTimeout(() => URL.revokeObjectURL(url), 60000);
               }}>Lire le PDF</Button>
-              {row.saved ? <Link target="_blank" href={`/documents?documentId=${row.documentId}`} className="text-success underline">Importée · {doc.lines.length} poste(s) · Voir dans la GED</Link> :
+              {row.saved ? <Link target="_blank" href={`/documents?documentId=${row.documentId}`} className="text-success underline">Importée · {doc.lines.filter(l=>l.kind !== "previous").length} dépense(s) · Voir dans la GED</Link> :
                 <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => setRows(prev => prev.filter(r => r !== row))}>Retirer</Button>}
             </div>
             {!row.saved && <fieldset className="space-y-4" disabled={busy.startsWith("Enregistrement")}>
@@ -153,6 +162,11 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
                   <Input type={i >= 3 ? "date" : "text"} value={doc[key]} onChange={e => edit({ [key]: e.target.value })} />
                 </label>)}
               </div>
+              {(row.location || !!row.lotHints?.length) && <p className="rounded-lg bg-info-soft p-3">
+                Bien lu sur la pièce · {row.location || "Adresse à confirmer"} · Lots cités · {row.lotHints?.join(", ") || "Non précisés"}.
+                {" "}Lots retrouvés dans les immeubles choisis · {row.lotHints?.filter(n=>buildings.some(b=>doc.lines.some(l=>l.buildingId===b.id)&&b.lots?.some(l=>l.number===n))).join(", ") || "Aucun"}.
+                Les clés de la catégorie restent applicables. Vérifiez-les avant validation.
+              </p>}
               <label className="flex items-center gap-2"><input type="checkbox" checked={doc.paid} onChange={e => edit({ paid: e.target.checked })} />Fournisseur déjà réglé</label>
               <div className="flex flex-wrap items-center justify-between gap-2 border-t pt-4">
                 <h3 className="font-semibold">Ventilation par poste</h3>
@@ -166,17 +180,31 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
                   <option value="">Appliquer un immeuble à tous les postes</option>{options}
                 </select>}
               </div>
+              <div className="rounded-lg border p-3">
+                <strong>Nouvelles dépenses · {formatCurrency((cents(doc.total)-carried-delta)/100)}</strong>
+                <span className="ml-3">Solde reporté exclu · {formatCurrency(carried/100)}</span>
+                <p className="mt-1 text-muted-foreground">Le report reste visible sur le justificatif et ne crée pas de charge. Vérifiez la période et la catégorie de chaque poste selon les baux.</p>
+              </div>
               {doc.lines.map((line, i) => {
                 const choices = categories.filter(c => c.buildingId === line.buildingId);
                 const cat = choices.find(c => c.id === line.categoryId);
                 return (
                   <div key={i} className="grid items-start gap-2 rounded-lg bg-muted/30 p-3 sm:grid-cols-2 lg:grid-cols-[2fr_1fr_2fr_2fr_auto]">
+                    <div className="grid gap-2 sm:col-span-full sm:grid-cols-3">
+                      <label>Nature du poste<select className={selectStyle} value={line.kind ?? "other"} onChange={e => changeLine(i,{kind:e.target.value as Kind,categoryId:"",periodStart:undefined,periodEnd:undefined})}>
+                        {Object.entries(kinds).map(([k,v])=><option key={k} value={k}>{v}</option>)}
+                      </select></label>
+                      {line.kind==="previous" ? <p className="self-center text-warning">Exclu des charges et de la refacturation</p> : <>
+                        <label>Du<Input type="date" value={line.periodStart ?? doc.periodStart} onChange={e=>changeLine(i,{periodStart:e.target.value || undefined})}/></label>
+                        <label>Au<Input type="date" value={line.periodEnd ?? doc.periodEnd} onChange={e=>changeLine(i,{periodEnd:e.target.value || undefined})}/></label>
+                      </>}
+                    </div>
                     <label>Libellé<Input value={line.description} onChange={e => changeLine(i, { description: e.target.value })} /></label>
                     <label>TTC (€)<Input inputMode="decimal" value={line.amount} onChange={e => changeLine(i, { amount: e.target.value })} /></label>
                     <label>Immeuble<select className={selectStyle} value={line.buildingId} onChange={e => changeLine(i, {
                       buildingId: e.target.value, categoryId: suggestCategory(categories, e.target.value, line.description),
                     })}><option value="">Choisir</option>{options}</select></label>
-                    <div><label>Catégorie<select className={selectStyle} value={line.categoryId} onChange={e => changeLine(i, { categoryId: e.target.value })}>
+                    {line.kind==="previous" ? <div/> : <div><label>Catégorie<select className={selectStyle} value={line.categoryId} onChange={e => changeLine(i, { categoryId: e.target.value })}>
                       <option value="">Choisir</option>{choices.map(c => <option key={c.id} value={c.id}>{c.name}</option>)}
                     </select></label>
                       {cat && <p className="mt-1 text-xs text-muted-foreground">{cat.rate === 0 ? "Propriétaire" : `${methods[cat.method]} · ${formatCurrency(cents(line.amount) * cat.rate / 100)} récupérables avant prorata`}</p>}
@@ -184,7 +212,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
                         <Link target="_blank" href={`/charges/categories/nouvelle?buildingId=${line.buildingId}`}>Créer une catégorie</Link>
                         <button className="ml-2 underline" onClick={() => router.refresh()}>Actualiser</button>
                       </div>}
-                    </div>
+                    </div>}
                     <Button className="mt-5" variant="ghost" size="sm" disabled={doc.lines.length === 1}
                       onClick={() => edit({ lines: doc.lines.filter((_, n) => n !== i) })}>Supprimer</Button>
                   </div>
@@ -210,7 +238,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
       })}
       {!!rows.length && <div className="sticky bottom-2 flex flex-wrap items-center justify-between gap-3 rounded-xl border bg-background p-4 shadow">
         <Link href="/charges" className="text-sm text-primary">Voir les charges · {rows.filter(r => r.saved).length} facture(s) importée(s)</Link>
-        <Button onClick={save} disabled={!ready.length || !!busy}>Importer la sélection ({ready.length}) · {formatCurrency(ready.reduce((s, r) => s + cents(r.doc.total), 0) / 100)}</Button>
+        <Button onClick={save} disabled={!ready.length || !!busy}>Importer la sélection ({ready.length}) · {formatCurrency(ready.reduce((s, r) => s + r.doc.lines.reduce((a,l)=>a+(l.kind==="previous"?0:cents(l.amount)),0), 0) / 100)}</Button>
       </div>}
     </div>
   );

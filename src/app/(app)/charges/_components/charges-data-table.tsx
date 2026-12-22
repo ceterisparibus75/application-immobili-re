@@ -12,6 +12,7 @@ interface ChargeRow {
   date: Date;
   supplierName: string | null;
   isPaid: boolean;
+  matched?:boolean;
   categoryName: string;
   nature: string;
   recoverable: number;
@@ -102,9 +103,10 @@ const columns: DataTableColumn<ChargeRow>[] = [
     align: "center",
     className: "w-[100px]",
     render: (row) => (
-      <Badge variant={row.isPaid ? "success" : "destructive"}>
+      <div><Badge variant={row.isPaid ? "success" : "destructive"}>
         {row.isPaid ? "Réglée" : "Non réglée"}
       </Badge>
+      <Link href={"/charges/"+row.id+"#banque"} className="block text-xs mt-1 text-primary underline" onClick={e=>e.stopPropagation()}>{row.matched?"Rapprochée":"À rapprocher"}</Link></div>
     ),
   },
 ];

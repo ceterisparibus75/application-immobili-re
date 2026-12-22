@@ -7,8 +7,10 @@ export type ParsedCharge = {
   periodEnd?: string | null;
   supplierName?: string | null;
   categoryHint?: string | null;
+  buildingAddress?:string|null;
+  lotNumbers?:string[];
   invoiceNumber?: string | null;
-  lines?: { description?: string; amount?: number; categoryHint?: string }[];
+  lines?: { description?: string; amount?: number; categoryHint?: string; kind?: string; periodStart?: string | null; periodEnd?: string | null }[];
   error?: string;
 };
 

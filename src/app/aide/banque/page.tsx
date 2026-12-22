@@ -71,6 +71,13 @@ export default function BanquePage() {
         </p>
       </HelpSection>
 
+      <HelpSection id="controle-charges" title="Contrôler les charges et les règlements">
+        <p>Dans Charges, ouvrez « Contrôle mensuel ». Choisissez la période des dépenses et un immeuble. Revenez à tous les immeubles pour voir les débits sans affectation. Comparez les justificatifs avant de traiter une alerte. Un même appel de fonds peut détailler un montant et reprendre ce montant dans son total.</p>
+        <p>À l’import, vérifiez l’adresse, les lots, la période et la catégorie par ligne. Un solde antérieur participe au total du PDF mais ne recrée aucune dépense. Les numéros de lots lus servent à vérifier les clés de répartition.</p>
+        <p>Depuis la charge, choisissez « Retrouver le règlement en banque ». Ouvrez le justificatif et vérifiez le bénéficiaire, le compte, la date et les montants. Vous pouvez sélectionner un relevé de syndic de la GED pour demander une comparaison IA. Cette lecture consomme une opération IA. Les propositions tiennent compte de rapprochements précédents pour le même fournisseur et le même immeuble.</p>
+        <p>Seul un comptable ou un rôle supérieur peut confirmer. Les postes importés ensemble avec le même PDF sont présentés ensemble. Le montant doit être exact. Un débit partiel ou groupé se vérifie dans Banque. La confirmation enregistre un rapprochement et ne verse jamais d’argent.</p>
+        <p>Dans « Immeubles et lots », ouvrez un immeuble puis un lot pour comparer son coût annuel, les dépenses réglées, la part locataire et les provisions. Les baux communs gardent une seule ligne de provisions par titulaire. Vérifiez les décomptes existants avant toute facturation.</p>
+      </HelpSection>
       <HelpSection id="rapprochement" title="Rapprochement bancaire">
         <p>
           Le rapprochement bancaire consiste à associer chaque transaction bancaire à la facture ou l'écriture comptable correspondante. Cela garantit la cohérence entre votre banque et votre comptabilité.

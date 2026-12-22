@@ -17,10 +17,16 @@ export const invoiceSchema = z.object({
   lines: z.array(z.object({
     description: z.string().trim().min(1, "Libellé requis.").max(500),
     amount: money,
-    categoryId: z.string().cuid("Choisissez une catégorie."),
+    kind: z.enum(["ordinary","works","fund","adjustment","previous","fee","other"]).optional(),
+    periodStart: z.string().optional(), periodEnd: z.string().optional(),
+    categoryId: z.string().max(128),
     buildingId: z.string().cuid("Choisissez un immeuble."),
   })).min(1).max(100),
-}).refine(v => v.periodStart <= v.periodEnd, "Période inversée.")
+}).refine(v => v.lines.some(l => l.kind !== "previous"), "Un report seul ne crée aucune dépense.")
+  .refine(v => v.lines.every(l => l.kind === "previous" || z.string().cuid().safeParse(l.categoryId).success), "Choisissez une catégorie par dépense.")
+  .refine(v => v.lines.every(l => l.kind==="previous" || (date.safeParse(l.periodStart ?? v.periodStart).success &&
+    date.safeParse(l.periodEnd ?? v.periodEnd).success && (l.periodStart ?? v.periodStart) <= (l.periodEnd ?? v.periodEnd))), "Période de poste invalide.")
+  .refine(v => v.periodStart <= v.periodEnd, "Période inversée.")
   .refine(v => v.lines.reduce((sum, line) => sum + cents(line.amount), 0) === cents(v.total),
     "La ventilation doit correspondre au total TTC.");
 export type ChargeImport = z.infer<typeof invoiceSchema>;

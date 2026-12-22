@@ -6,6 +6,7 @@ import { deleteDocument, getDocuments } from "./document";
 
 const holder = vi.hoisted(() => ({ prisma: null as unknown }));
 vi.mock("@/lib/prisma", () => ({ get prisma() { return holder.prisma; } }));
+vi.mock("@/lib/revalidate-analytics",()=>({revalidateSocietyAnalytics:vi.fn()}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/action-society", () => ({
   requireSocietyActionContext: async () => ({ userId: "u" }),
@@ -46,6 +47,21 @@ it("PostgreSQL · un seul original pour deux immeubles, liens réciproques et re
       expect.objectContaining({ description: "FA1 · A" }), expect.objectContaining({ description: "FA1 · B" }),
     ]) });
     expect(await pg.prisma.charge.count({ where: { invoiceUrl: "/documents?documentId=" + docs[0].id } })).toBe(2);
+    const {searchChargeBank,confirmChargeBank}=await import("./charge-bank");
+    const account=await pg.prisma.bankAccount.create({data:{societyId:"s1",accountName:"Courant",bankName:"Banque",ibanEncrypted:"test"}});
+    await pg.prisma.fiscalYear.create({data:{societyId:"s1",year:2026,startDate:new Date("2026-01-01"),endDate:new Date("2026-12-31")}});
+    const tx=await pg.prisma.bankTransaction.create({data:{bankAccountId:account.id,label:"VIR Service",amount:-40,transactionDate:new Date("2026-02-02")}});
+    const id=(await pg.prisma.charge.findFirstOrThrow({where:{societyId:"s1"}})).id;
+    const found=await searchChargeBank("s1",id);
+    expect(found.amount).toBe(40);
+    expect(found.items).toHaveLength(2);
+    const input={id,transactionId:tx.id,token:found.candidates[0].token!,confirmed:true as const};
+    expect((await confirmChargeBank("s1",{...input,token:"a".repeat(64)})).error).toBeTruthy();
+    expect((await confirmChargeBank("s1",input)).error).toBeNull();
+    expect((await confirmChargeBank("s1",input)).error).toBeTruthy();
+    expect(await pg.prisma.charge.count({where:{bankTransactionId:tx.id,isPaid:true}})).toBe(2);
+    expect(await pg.prisma.journalEntry.count({where:{journalType:"BQUE"}})).toBe(1);
+    expect((await searchChargeBank("s1",id)).linked?.id).toBe(tx.id);
     expect((await deleteDocument("s1", docs[0].id)).success).toBe(false);
   } finally { await pg.close(); }
 }, 240000);

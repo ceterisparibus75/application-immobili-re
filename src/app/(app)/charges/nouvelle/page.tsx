@@ -16,6 +16,7 @@ import {
 } from "@/components/ui/card";
 import { ArrowLeft, Loader2, FileUp, Sparkles, CheckCircle2, X } from "lucide-react";
 import Link from "next/link";
+import { classify } from "@/lib/charge-control";
 import { useSociety } from "@/providers/society-provider";
 import { checkNumberField, numberOr } from "@/lib/number-input";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
@@ -109,6 +110,11 @@ export default function NouvelleChargePage() {
   function applyParsedData(data: ParsedCharge) {
     if (data.error) {
       setPdfError(data.error);
+      return;
+    }
+    if (classify(data.description??"")==="previous" || data.lines?.some(l => classify(l.description??"",l.kind)==="previous") || (data.lines?.length ?? 0) > 1) {
+      setPdfError("Plusieurs postes ou un report détectés. Utilisez l’import ventilé pour séparer les périodes et exclure les reports.");
+      setAmount("");
       return;
     }
     if (data.description) setDescription(data.description);
@@ -292,7 +298,7 @@ export default function NouvelleChargePage() {
           )}
 
           {pdfError && (
-            <p className="mt-2 text-sm text-destructive">{pdfError}</p>
+            <p className="mt-2 text-sm text-destructive">{pdfError} <Link className="underline" href="/charges/import">Importer et ventiler</Link></p>
           )}
         </CardContent>
       </Card>

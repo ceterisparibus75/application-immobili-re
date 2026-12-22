@@ -13,7 +13,7 @@ export default async function ImportPage({ searchParams }: { searchParams: Promi
   if (!societyId) redirect("/societes");
   const { buildingId } = await searchParams;
   const [buildings, categories] = await Promise.all([
-    prisma.building.findMany({ where: { societyId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+    prisma.building.findMany({ where: { societyId }, select: { id: true, name: true, addressLine1:true, lots:{select:{number:true}} }, orderBy: { name: "asc" } }),
     prisma.chargeCategory.findMany({ where: { societyId }, orderBy: { name: "asc" } }),
   ]);
   return (

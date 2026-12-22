@@ -27,11 +27,13 @@ import { Suspense } from "react";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 export default async function RapprochementPage({
-  params,
+  params, searchParams,
 }: {
+  searchParams: Promise<{transaction?:string}>;
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
+  const focus = (await searchParams)?.transaction;
   const headersList = await headers();
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
 
@@ -70,7 +72,8 @@ export default async function RapprochementPage({
             <p className="text-muted-foreground">{account.accountName} — {account.bankName}</p>
           </div>
         </div>
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          <Button variant="outline" size="sm" asChild><Link href="/charges/controle">Contrôle des charges</Link></Button>
           <Badge variant="secondary">{transactions.length} transaction{transactions.length !== 1 ? "s" : ""} à rapprocher</Badge>
           <Badge variant="secondary">{totalRight} élément{totalRight !== 1 ? "s" : ""} attendus</Badge>
         </div>
@@ -87,7 +90,7 @@ export default async function RapprochementPage({
         </CardContent></Card>)}
       </div>
 
-      <ReconciliationClient
+      <ReconciliationClient initialId={transactions.find(t=>t.id===focus)?.id}
         societyId={societyId}
         bankAccountId={id}
         transactions={transactions}
@@ -186,14 +189,19 @@ async function SupplierHistory({ societyId, bankAccountId }: { societyId: string
     SELECT t.id, t.label, t.amount, t."transactionDate", t."journalEntryId"
     FROM "BankTransaction" t JOIN "BankAccount" a ON a.id=t."bankAccountId"
     WHERE a."societyId"=${societyId} AND a.id=${bankAccountId} AND t."isReconciled" AND t.amount<0
-      AND EXISTS (SELECT 1 FROM "SupplierInvoice" i WHERE i."societyId"=a."societyId"
+      AND (EXISTS (SELECT 1 FROM "SupplierInvoice" i WHERE i."societyId"=a."societyId"
         AND i."bankJournalEntryId"=t."journalEntryId" AND i.status='PAID')
+        OR EXISTS (SELECT 1 FROM "Charge" c WHERE c."bankTransactionId"=t.id AND c."societyId"=a."societyId"))
     ORDER BY t."transactionDate" DESC, t.id LIMIT 50`;
   if (!rows.length) return null;
   const invoices = await prisma.supplierInvoice.findMany({
-    where: { societyId, bankJournalEntryId: { in: rows.map(r => r.journalEntryId) }, status: "PAID" },
+    where: { societyId, bankJournalEntryId: { in: rows.map(r => r.journalEntryId).filter(Boolean) }, status: "PAID" },
     select: { id: true, invoiceNumber: true, supplierName: true, paymentReference: true, amountTTC: true,
       chargeId: true, bankJournalEntryId: true },
+  });
+  const charges = await prisma.charge.findMany({
+    where:{societyId,bankTransactionId:{in:rows.map(r=>r.id)}},
+    select:{id:true,bankTransactionId:true,supplierName:true,description:true,amount:true},
   });
   const groups = new Map<string, typeof invoices>();
   for (const invoice of invoices) {
@@ -202,14 +210,16 @@ async function SupplierHistory({ societyId, bankAccountId }: { societyId: string
   }
   return <Card><CardHeader><CardTitle>Derniers débits fournisseurs rapprochés</CardTitle></CardHeader>
     <CardContent className="divide-y text-sm">{rows.map(t => {
-      const bills = groups.get(t.journalEntryId);
-      if (!bills?.length) return null;
-      const remainder = -toCents(t.amount) - bills.reduce((n, b) => n + toCents(b.amountTTC ?? 0), 0);
+      const bills = groups.get(t.journalEntryId) ?? [];
+      const direct = charges.filter(c=>c.bankTransactionId===t.id&&!bills.some(b=>b.chargeId===c.id));
+      if (!bills.length && !direct.length) return null;
+      const remainder = -toCents(t.amount) - direct.reduce((n,c)=>n+toCents(c.amount),0) - bills.reduce((n, b) => n + toCents(b.amountTTC ?? 0), 0);
       return <details key={t.id} className="py-3">
-        <summary className="cursor-pointer"><strong>{formatCurrency(t.amount)}</strong> · {formatDate(t.transactionDate)} · {bills[0].supplierName}
+        <summary className="cursor-pointer"><strong>{formatCurrency(t.amount)}</strong> · {formatDate(t.transactionDate)} · {bills[0]?.supplierName ?? direct[0]?.supplierName}
           {remainder !== 0 && <span className="ml-2 text-muted-foreground">Écart avec les factures · {formatCurrency(remainder / 100)}</span>}
         </summary>
         <p className="my-2 text-muted-foreground">{t.label}</p>
+        {direct.map(c=><Link className="block underline py-1" key={c.id} href={"/charges/"+c.id}>{c.description} · {formatCurrency(c.amount)}</Link>)}
         {bills.map(b => <div key={b.id} className="py-1">
           <Link className="underline" href={"/banque/factures-fournisseurs/" + b.id}>{b.invoiceNumber || "Facture"} · {formatCurrency(b.amountTTC ?? 0)}</Link>
           {b.chargeId && <Link className="ml-3 underline" href={"/charges/" + b.chargeId}>Voir la charge</Link>}

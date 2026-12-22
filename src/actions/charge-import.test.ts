@@ -42,6 +42,15 @@ describe("Import de factures de charges", () => {
     expect(prismaMock.charge.createMany.mock.calls[1][0]?.data).toEqual(data);
   });
 
+  it("conserve le report sur le PDF sans recréer la dépense et contrôle le total brut", async () => {
+    const input={...doc,lines:[doc.lines[0],{...doc.lines[1],categoryId:"",kind:"previous" as const,periodStart:"invalide"}]};
+    prismaMock.charge.findMany.mockResolvedValueOnce([{id:"a",amount:110.10,buildingId,description:"Ancien appel",extraInvoiceUrls:[]}] as never);
+    expect((await importChargeInvoice("society-1",input,original)).error).toMatch(/Doublon/);
+    expect(await importChargeInvoice("society-1",input,original)).toMatchObject({created:1});
+    expect(prismaMock.charge.createMany.mock.calls[0][0]?.data).toMatchObject([{amount:100.01}]);
+    expect(invoiceSchema.safeParse({...input,lines:[{...input.lines[1],amount:doc.total}]}).success).toBe(false);
+  });
+
   it.each([{ total: "110.11" }, { total: "110.101" }, { date: "2026-02-29" }, { periodEnd: "2026-01-01" }])("refuse %o", patch => {
     expect(invoiceSchema.safeParse({ ...doc, ...patch }).success).toBe(false);
   });

@@ -2010,6 +2010,10 @@ model ChargeCategory {
 
 /// Charge réelle (dépense)
 model Charge {
+  bankTransactionId String?
+  bankTransaction BankTransaction? @relation(fields: [bankTransactionId], references: [id], onDelete: Restrict)
+  @@index([bankTransactionId])
+
   id         String   @id @default(cuid())
   createdAt  DateTime @default(now())
   updatedAt  DateTime @updatedAt
@@ -2638,6 +2642,7 @@ model BankAccount {
 
 /// Transaction bancaire (importée depuis relevé)
 model BankTransaction {
+  matchedCharges Charge[]
   id            String   @id @default(cuid())
   createdAt     DateTime @default(now())
   bankAccountId String

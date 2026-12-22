@@ -1,3 +1,5 @@
+import { ChargeBank } from "./charge-bank";
+import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { chargeEvidenceHref } from "@/lib/charge-evidence";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
@@ -42,9 +44,10 @@ export default async function ChargeDetailPage({
   }
   const mainUrl = charge.invoiceUrl && chargeEvidenceHref(charge.invoiceUrl, societyId);
   const absorbed = charge.mergedChargeIds?.length ?? 0;
-  const bill = absorbed ? await prisma.supplierInvoice.findFirst({
+  const canMatch = await getOptionalSocietyActionContext(societyId,"COMPTABLE");
+  const bill = await prisma.supplierInvoice.findFirst({
     where: { societyId, chargeId: charge.id }, select: { id: true, invoiceNumber: true, status: true },
-  }) : null;
+  });
 
   const documentId = charge.invoiceUrl?.match(/^\/documents\?documentId=([a-z0-9]+)$/i)?.[1];
   const original = documentId ? await prisma.document.findFirst({
@@ -92,6 +95,7 @@ export default async function ChargeDetailPage({
           Voir la répartition annuelle par lot
         </Link>
       </Button>
+      {canMatch && <ChargeBank key={id} id={id} societyId={societyId}/>}
       <Card>
         <CardHeader>
           <CardTitle>Détails</CardTitle>

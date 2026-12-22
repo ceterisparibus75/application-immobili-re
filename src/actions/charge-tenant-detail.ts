@@ -111,6 +111,7 @@ export async function getTenantChargeDetail(
             select: { tenantId: true, startDate: true, endDate: true, tenant: holderTenantSelect },
           },
           lot: { select: { number: true, buildingId: true } },
+          leaseLots:{select:{lot:{select:{buildingId:true}}}},
           chargeProvisions: { select: { label: true } },
         },
         orderBy: { lot: { number: "asc" } },
@@ -245,7 +246,7 @@ export async function getTenantChargeDetail(
       const mainBuildingId = lease.lot.buildingId ?? buildingId;
       const secondaryBuilding = mainBuildingId !== buildingId;
       const buildingShare = reg ? regularizationChargesForBuilding(reg, buildingId, mainBuildingId) : 0;
-      const multiBuilding = !!reg && !secondaryBuilding && buildingShare !== roundMoney(reg.totalCharges);
+      const multiBuilding = !secondaryBuilding && (!!reg && buildingShare !== roundMoney(reg.totalCharges) || !!lease.leaseLots?.some(l=>l.lot.buildingId!==mainBuildingId));
       if (secondaryBuilding || multiBuilding) {
         const shares = split(buildingShare);
         parts = parts.map((part, i) => ({

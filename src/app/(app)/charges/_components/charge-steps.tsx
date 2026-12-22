@@ -10,9 +10,10 @@ export function ChargeSteps({ active, buildingId, year }: {
     ["Dépenses", buildingId ? "/charges?filter_buildingId=" + encodeURIComponent(buildingId) : "/charges"],
     ["Immeubles et lots", "/charges/budget?" + scope],
     ["Décomptes et facturation", "/charges/comptes-rendus?" + scope],
+    ["Contrôle mensuel", "/charges/controle?" + scope],
   ];
   return (
-    <nav aria-label="Refacturation des charges" className="grid gap-1 rounded-xl border bg-muted/40 p-1 sm:grid-cols-3">
+    <nav aria-label="Refacturation des charges" className="grid gap-1 rounded-xl border bg-muted/40 p-1 sm:grid-cols-2 lg:grid-cols-4">
       {links.map(([label, href], i) => (
         <Link key={label} href={href} aria-current={i === active ? "page" : undefined}
           className={`flex items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium ${i === active ? "bg-primary text-primary-foreground" : "hover:bg-background"}`}>

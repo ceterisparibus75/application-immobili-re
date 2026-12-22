@@ -235,6 +235,9 @@ export async function updateCharge(
       if (!category) return { success: false, error: "Catégorie introuvable" };
     }
 
+    if (existing.bankTransactionId && (rest.isPaid === false || (rest.amount !== undefined && rest.amount !== existing.amount) || (rest.buildingId && rest.buildingId !== existing.buildingId))) {
+      return { success: false, error: "Montant, immeuble et règlement protégés par le rapprochement bancaire." };
+    }
     const updateData: Record<string, unknown> = { ...rest };
     if (existing.mergedChargeIds?.length) {
       if (existing.isPaid && rest.isPaid === false) return { success: false, error: "Le règlement conservé par la fusion est protégé." };
@@ -278,6 +281,7 @@ export async function deleteCharge(
     });
     if (!existing) return { success: false, error: "Charge introuvable" };
 
+    if (existing.bankTransactionId) return { success:false, error:"Une charge rapprochée ne peut pas être supprimée." };
     if (existing.mergedChargeIds?.length) return { success: false, error: "Une charge fusionnée conserve les justificatifs et ne peut pas être supprimée." };
     await prisma.charge.delete({ where: { id: chargeId, societyId, updatedAt: existing.updatedAt, mergedChargeIds: { isEmpty: true } } });
 

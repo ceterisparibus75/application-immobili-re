@@ -78,7 +78,7 @@ export async function getChargesPaginated(
     prisma.charge.findMany({
       where,
       include: {
-        supplierInvoice: { where: { societyId }, select: { id: true } },
+        supplierInvoice: { where: { societyId }, select: { id: true, bankJournalEntryId:true } },
         category: { select: { id: true, name: true, nature: true, recoverableRate: true } },
         building: { select: { id: true, name: true, city: true } },
       },

@@ -146,6 +146,7 @@ function LoanComponentStatus({
 }
 
 interface ReconciliationClientProps {
+  initialId?:string;
   societyId: string;
   bankAccountId: string;
   transactions: Transaction[];
@@ -158,6 +159,7 @@ interface ReconciliationClientProps {
 }
 
 export default function ReconciliationClient({
+  initialId,
   societyId,
   bankAccountId,
   transactions,
@@ -175,7 +177,7 @@ export default function ReconciliationClient({
     null
   );
   const [journalTargetId, setJournalTargetId] = useState<string | null>(null);
-  const [selectedTxId, setSelectedTxId] = useState<string | null>(null);
+  const [selectedTxId, setSelectedTxId] = useState<string | null>(initialId ?? null);
   const [allocationTxId, setAllocationTxId] = useState<string | null>(null);
   const [operationNotice, setOperationNotice] = useState<{
     type: "info" | "success" | "error";

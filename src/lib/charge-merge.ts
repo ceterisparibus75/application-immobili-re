@@ -6,7 +6,7 @@ import { toParisDayKey } from "./paris-date";
 export const mergeFields = {
   id: true, updatedAt: true, buildingId: true, categoryId: true, description: true, supplierName: true,
   amount: true, date: true, periodStart: true, periodEnd: true, isPaid: true, statementId: true,
-  invoiceUrl: true, extraInvoiceUrls: true, mergedChargeIds: true,
+  bankTransactionId: true, invoiceUrl: true, extraInvoiceUrls: true, mergedChargeIds: true,
   building: { select: { name: true, societyId: true } },
   category: { select: { name: true, nature: true, recoverableRate: true, societyId: true, buildingId: true } },
   supplierInvoice: { select: {
@@ -48,7 +48,8 @@ export async function reviewMerge(db: Prisma.TransactionClient, societyId: strin
     orderBy: { id: "asc" },
   });
   let blocked = "";
-  if (a.statementId || b.statementId) blocked = "Une ligne provient d’un relevé de tiers. Corrigez le relevé source.";
+  if (a.bankTransactionId || b.bankTransactionId) blocked = "Une charge est directement rapprochée en banque. Vérifiez le lien avant toute fusion.";
+  else if (a.statementId || b.statementId) blocked = "Une ligne provient d’un relevé de tiers. Corrigez le relevé source.";
   else if (a.supplierInvoice && b.supplierInvoice) blocked = "Deux factures fournisseurs sont liées. Vérifiez les deux écritures avec la comptabilité.";
   else if (bill && (bill.paymentStatus === "PENDING" || bill.paymentStatus === "SUBMITTED") && bill.status !== "PAID")
     blocked = "Un règlement est en cours. Attendez son rapprochement bancaire.";

@@ -11,7 +11,7 @@ export class DuplicateCharge extends Error {
 // Relire les candidats après l'attente, dans la même transaction.
 export async function checkChargeDuplicate(tx: Prisma.TransactionClient, input: {
   societyId: string; buildings: string[]; date: Date; amount: number;
-  supplier?: string; reference?: string;
+  supplier?: string; reference?: string; alternatives?: number[];
 }, confirmed?: string) {
   const { societyId, buildings, date, amount, reference, supplier } = input;
   const day = toParisDayKey(date);
@@ -23,6 +23,7 @@ export async function checkChargeDuplicate(tx: Prisma.TransactionClient, input: 
     orderBy: { id: "asc" },
   });
   const cents = (n: number) => Math.round(n * 100);
+  const amounts = new Set([amount,...(input.alternatives??[])].map(cents));
   const totals = new Map<string, number>();
   const gedLinks = (r: typeof rows[number]) => [r.invoiceUrl, ...(r.extraInvoiceUrls ?? [])]
     .filter((u): u is string => !!u?.startsWith("/documents?documentId="));
@@ -31,13 +32,13 @@ export async function checkChargeDuplicate(tx: Prisma.TransactionClient, input: 
       totals.set(url, (totals.get(url) ?? 0) + cents(row.amount));
     }
   }
-  const matches = rows.filter(r => buildings.includes(r.buildingId) && (cents(r.amount) === cents(amount) ||
-    gedLinks(r).some(url => totals.get(url) === cents(amount)) ||
+  const matches = rows.filter(r => buildings.includes(r.buildingId) && (amounts.has(cents(r.amount)) ||
+    gedLinks(r).some(url => amounts.has(totals.get(url) ?? -1)) ||
     (reference && supplier === r.supplierName && (r.description.startsWith(reference + " · ") ||
       r.description === `Facture ${supplier} n°${reference}`))));
   const first = matches[0];
   if (!first) return;
-  const token = JSON.stringify([societyId, buildings, day, cents(amount), matches.map(m => [m.id, m.updatedAt])]);
+  const token = JSON.stringify([societyId, buildings, day, cents(amount), [...amounts], matches.map(m => [m.id, m.updatedAt])]);
   if (confirmed === token) return;
   const details = matches.slice(0, 3).map(r =>
     `${r.description} (${r.amount.toLocaleString("fr-FR", { style: "currency", currency: "EUR" })}, ${r.isPaid ? "réglée" : "non réglée"})`).join(" · ");

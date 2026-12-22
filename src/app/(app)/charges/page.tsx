@@ -1,3 +1,4 @@
+import { linkedExpenses } from "@/lib/charge-bank-links";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { ChargeSteps } from "./_components/charge-steps";
 import { recoverableRateFor, roundMoney } from "@/actions/charge-shared";
@@ -53,6 +54,7 @@ export default async function ChargesPage({ searchParams }: PageProps) {
     }),
   ]);
 
+  const linked = await linkedExpenses(societyId,charges);
   const unpaidCount = await prisma.charge.count({ where: { societyId, isPaid: false } });
   const totalAmount = kpis._sum.amount ?? 0;
 
@@ -149,6 +151,7 @@ export default async function ChargesPage({ searchParams }: PageProps) {
             categoryName: c.category.name,
             nature: c.category.nature,
             recoverable: roundMoney(c.amount * recoverableRateFor(c.category.nature, c.category.recoverableRate)),
+            matched: linked.has(c.id),
             source: c.supplierInvoice ? "Facture fournisseur" : c.statementId ? "Relevé de tiers"
               : c.invoiceUrl?.startsWith("/documents?documentId=") ? "PDF lié à la GED" : "Autre saisie",
             canMerge,

@@ -1,4 +1,5 @@
-﻿import { ChargeSteps } from "../_components/charge-steps";
+﻿import { AssetCosts } from "./asset-costs";
+import { ChargeSteps } from "../_components/charge-steps";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -111,6 +112,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
         )}
       </div>
 
+      {selected && <AssetCosts building={selected} societyId={societyId} year={year} lotId={lotId} tenants={tenants ?? null}/>}
       {!result.success && (
         <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{result.error}</div>
       )}
@@ -270,7 +272,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                 {tenantDetail && !tenantDetail.success && <p role="alert">{tenantDetail.error}</p>}
                 <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
                   {selected.lots.map(lot => (
-                    <Link href={buildUrl(year, buildingId) + (lot.id === lotId ? "" : "&lot=" + lot.id) + "#occupants"}
+                    <Link href={buildUrl(year, buildingId) + (lot.id === lotId ? "" : "&lot=" + lot.id) + "#cout"}
                       className={`rounded-lg border p-4 hover:border-primary ${lot.id === lotId ? "border-primary bg-primary/5" : ""}`} key={lot.id}>
                       <div className="flex justify-between gap-2 font-semibold">
                         <span>Lot {lot.number}</span>
