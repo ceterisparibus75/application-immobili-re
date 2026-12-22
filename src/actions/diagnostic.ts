@@ -1,5 +1,7 @@
 "use server";
 
+import { documentLink } from "@/lib/society-storage";
+
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -62,7 +64,7 @@ export async function createDiagnostic(
         performedAt: new Date(data.performedAt),
         expiresAt: data.expiresAt ? new Date(data.expiresAt) : null,
         result: data.result ?? null,
-        fileUrl: data.fileUrl ?? null,
+        fileUrl: data.fileStoragePath ? documentLink(societyId, data.fileStoragePath) : data.fileUrl ?? null,
         fileStoragePath: data.fileStoragePath ?? null,
         aiAnalysis: data.aiAnalysis ?? null,
         aiAnalyzedAt: data.aiAnalysis ? new Date() : null,
@@ -133,6 +135,7 @@ export async function updateDiagnostic(
       where: { id: existing.id },
       data: {
         ...data,
+        ...(data.fileStoragePath ? { fileUrl: documentLink(societyId, data.fileStoragePath) } : {}),
         performedAt: data.performedAt ? new Date(data.performedAt) : undefined,
         // Absent = inchangé ; null explicite = date d'expiration retirée.
         expiresAt: partialDate(data.expiresAt),

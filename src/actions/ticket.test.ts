@@ -166,25 +166,34 @@ describe("createTicketFromPortal", () => {
 
 describe("addTicketMessageFromPortal", () => {
   beforeEach(() => {
+    vi.mocked(createInternalNotification).mockClear();
     prismaMock.ticketMessage.create.mockResolvedValue({ id: MESSAGE_ID } as never);
   });
 
   it("retourne une erreur si le ticket est fermé", async () => {
     prismaMock.ticket.findFirst.mockResolvedValue(buildTicket({ status: "FERME" }) as never);
 
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
 
     expect(r.success).toBe(false);
     expect(r.error).toBe("Ce ticket est ferme");
   });
 
+  it("ne notifie pas un ancien membre", async () => {
+    prismaMock.userSociety.findUnique.mockResolvedValue(null);
+    prismaMock.ticket.findFirst.mockResolvedValue(buildTicket({ assignedToId: MANAGER_ID }) as never);
+    expect((await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput)).success).toBe(true);
+    expect(createInternalNotification).not.toHaveBeenCalled();
+  });
+
   it("réouvre un ticket en attente et notifie le gestionnaire assigné", async () => {
+    prismaMock.userSociety.findUnique.mockResolvedValue({ id: "membership" } as never);
     prismaMock.ticket.findFirst.mockResolvedValue(
       buildTicket({ status: "EN_ATTENTE", assignedToId: MANAGER_ID }) as never
     );
     prismaMock.ticket.update.mockResolvedValue({ id: TICKET_ID } as never);
 
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
 
     expect(r.success).toBe(true);
     expect(r.data).toEqual({ id: MESSAGE_ID });
@@ -253,6 +262,15 @@ describe("updateTicket", () => {
 
     expect(r.success).toBe(false);
     expect(r.error).toBe("Non authentifié");
+  });
+
+  it("refuse un destinataire extérieur à la société", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.ticket.findFirst.mockResolvedValue(buildTicket() as never);
+    prismaMock.userSociety.findUnique.mockImplementation((async ({ where }: { where: { userId_societyId: { userId: string } } }) =>
+      where.userId_societyId.userId === validUpdateInput.assignedToId ? null : { role: "GESTIONNAIRE" }) as never);
+    expect((await updateTicket(SOCIETY_ID, validUpdateInput)).error).toBe("Destinataire introuvable");
+    expect(prismaMock.ticket.update).not.toHaveBeenCalled();
   });
 
   it("met à jour un ticket, ajoute resolvedAt/resolvedBy et écrit l'audit", async () => {
@@ -424,20 +442,20 @@ describe("addTicketMessageFromPortal — branches manquantes", () => {
   });
 
   it("retourne une erreur Zod si input invalide (ligne 126)", async () => {
-    const r = await addTicketMessageFromPortal(TENANT_ID, { ticketId: "", content: "" });
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, { ticketId: "", content: "" });
     expect(r.success).toBe(false);
   });
 
   it("retourne une erreur si le ticket est introuvable (ligne 133)", async () => {
     prismaMock.ticket.findFirst.mockResolvedValue(null);
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
     expect(r.success).toBe(false);
     expect(r.error).toContain("introuvable");
   });
 
   it("retourne une erreur generique si la BDD echoue (lignes 173-174)", async () => {
     prismaMock.ticket.findFirst.mockRejectedValue(new Error("DB error"));
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
     expect(r.success).toBe(false);
     expect(r.error).toContain("Erreur");
   });
@@ -446,7 +464,7 @@ describe("addTicketMessageFromPortal — branches manquantes", () => {
     prismaMock.ticket.findFirst.mockResolvedValue(
       buildTicket({ status: "EN_COURS", tenant: buildTenant({ entityType: "PERSONNE_MORALE", companyName: "SCI Lyon" }), assignedToId: null }) as never
     );
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
     expect(r.success).toBe(true);
     expect(prismaMock.ticketMessage.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ authorName: "SCI Lyon" }) })
@@ -457,7 +475,7 @@ describe("addTicketMessageFromPortal — branches manquantes", () => {
     prismaMock.ticket.findFirst.mockResolvedValue(
       buildTicket({ status: "EN_COURS", tenant: buildTenant({ entityType: "PERSONNE_MORALE", companyName: null }), assignedToId: null }) as never
     );
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
     expect(r.success).toBe(true);
     expect(prismaMock.ticketMessage.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ authorName: "Locataire" }) })
@@ -468,7 +486,7 @@ describe("addTicketMessageFromPortal — branches manquantes", () => {
     prismaMock.ticket.findFirst.mockResolvedValue(
       buildTicket({ status: "EN_COURS", tenant: buildTenant({ firstName: null, lastName: null }), assignedToId: null }) as never
     );
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
     expect(r.success).toBe(true);
     expect(prismaMock.ticketMessage.create).toHaveBeenCalledWith(
       expect.objectContaining({ data: expect.objectContaining({ authorName: "Locataire" }) })
@@ -479,7 +497,7 @@ describe("addTicketMessageFromPortal — branches manquantes", () => {
     prismaMock.ticket.findFirst.mockResolvedValue(
       buildTicket({ status: "RESOLU", assignedToId: MANAGER_ID }) as never
     );
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
     expect(r.success).toBe(true);
     expect(prismaMock.ticket.update).toHaveBeenCalledWith({
       where: { id: TICKET_ID },
@@ -491,7 +509,7 @@ describe("addTicketMessageFromPortal — branches manquantes", () => {
     prismaMock.ticket.findFirst.mockResolvedValue(
       buildTicket({ status: "OUVERT", assignedToId: null }) as never
     );
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
     expect(r.success).toBe(true);
     expect(prismaMock.ticket.update).not.toHaveBeenCalled();
   });
@@ -780,7 +798,7 @@ describe("tickets — justificatifs A144 à A146", () => {
     prismaMock.ticket.findFirst.mockResolvedValue(
       buildTicket({ status: "RESOLU", resolvedAt: new Date("2026-03-01"), resolvedBy: MANAGER_ID }) as never,
     );
-    const r = await addTicketMessageFromPortal(TENANT_ID, validMessageInput);
+    const r = await addTicketMessageFromPortal(TENANT_ID, SOCIETY_ID, validMessageInput);
 
     expect(r.success).toBe(true);
     expect(prismaMock.ticket.update).toHaveBeenCalledWith({

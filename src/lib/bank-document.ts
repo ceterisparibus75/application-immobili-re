@@ -9,6 +9,13 @@ function sensitive(meta?: Metadata | null) {
   return /(?:relevé d.identité bancaire|coordonnées bancaires|relevé de compte bancaire)/i.test(meta.aiSummary ?? "") || /(?:^| )(?:sepa|pain 001|rib|iban|banque|releves? (?:de compte|bancaires?)|coordonnees bancaires|justificatif bancaire|releve d identite bancaire|bank statement)(?: |$|[0-9])/.test(text);
 }
 
-export function isBankDocument(doc: Metadata & { parentDocument?: Metadata | null; versions?: Metadata[] }) {
-  return sensitive(doc) || sensitive(doc.parentDocument) || !!doc.versions?.some(sensitive);
+export function isBankDocument(doc: Metadata & { parentDocument?: (Metadata & { versions?: Metadata[] }) | null; versions?: Metadata[] }) {
+  return sensitive(doc) || sensitive(doc.parentDocument) || !!doc.parentDocument?.versions?.some(sensitive) || !!doc.versions?.some(sensitive);
 }
+
+export const bankRelations = {
+  parentDocument: { select: { ...bankMetadata, versions: { select: bankMetadata } } },
+  versions: { select: bankMetadata },
+} as const;
+
+export const bankSelection = { ...bankMetadata, ...bankRelations } as const;

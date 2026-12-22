@@ -1,5 +1,5 @@
 import { isDangerousFileContent, verifyDocumentMagicBytes, isAllowedDocumentMimeType } from "@/lib/document-upload-security";
-import { isBankDocument, bankMetadata } from "@/lib/bank-document";
+import { isBankDocument, bankSelection } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
 import { createHash } from "node:crypto";
 import { createAuditLog } from "@/lib/audit";
@@ -32,11 +32,11 @@ async function hasAccessToStoragePath(userId: string, cleanPath: string): Promis
 
   if (Object.hasOwn(minimum, rootFolder)) {
     const member = await requireSocietyAccess(userId, secondSegment, minimum[rootFolder as keyof typeof minimum]);
-    if (rootFolder === "documents" && !["ADMIN_SOCIETE", "SUPER_ADMIN"].includes(member.role)) {
+    if (!["ADMIN_SOCIETE", "SUPER_ADMIN"].includes(member.role)) {
       if (isBankDocument({ storagePath: cleanPath })) return false;
       const matches = await prisma.document.findMany({
         where: { societyId: secondSegment, OR: [{ storagePath: cleanPath }, { storagePath: null, fileUrl: { contains: cleanPath } }] },
-        select: { ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata } },
+        select: bankSelection,
       });
       if (matches.some(isBankDocument)) return false;
     }
@@ -48,7 +48,7 @@ async function hasAccessToStoragePath(userId: string, cleanPath: string): Promis
     if (secondSegment === userId) {
       return true;
     }
-    await requireSocietyAccess(userId, secondSegment, "LECTURE");
+    await requireSocietyAccess(userId, secondSegment, "GESTIONNAIRE");
     return true;
   }
 

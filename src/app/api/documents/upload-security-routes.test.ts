@@ -178,7 +178,7 @@ describe("document upload route security", () => {
     expect(prismaMock.lease.update).toHaveBeenCalledWith({
       where: { id: "lease-1" },
       data: {
-        leaseFileUrl: "https://signed.example/document.pdf",
+        leaseFileUrl: "documents/society-1/tenants/tenant-1/1_bail.pdf",
         leaseFileStoragePath: "documents/society-1/tenants/tenant-1/1_bail.pdf",
       },
     });
@@ -220,7 +220,7 @@ describe("document upload route security", () => {
     expect(prismaMock.lease.update).toHaveBeenCalledWith({
       where: { id: "lease-1" },
       data: {
-        leaseFileUrl: "https://signed.example/document.pdf",
+        leaseFileUrl: "documents/society-1/leases/lease-1/2_bail-remplacement.pdf",
         leaseFileStoragePath: "documents/society-1/leases/lease-1/2_bail-remplacement.pdf",
       },
     });

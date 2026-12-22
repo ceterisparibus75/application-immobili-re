@@ -78,12 +78,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Erreur lors de l'upload du fichier" }, { status: 500 });
     }
 
-    // URL publique signée (1 an)
-    const { data: urlData } = await supabase.storage
-      .from(env.SUPABASE_STORAGE_BUCKET ?? "documents")
-      .createSignedUrl(storagePath, 24 * 3600); // 24h
-
-    const fileUrl = urlData?.signedUrl ?? null;
+    const fileUrl = `/api/storage/view?path=${encodeURIComponent(storagePath)}`;
 
     // Analyse Claude
     const pdfBase64 = fileBuffer.toString("base64");

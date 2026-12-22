@@ -111,13 +111,12 @@ async function archiveLetterPdf(
   if (uploadError) return { ok: false, error: uploadError.message };
 
   try {
-    const { data: signedData } = await supabase.storage.from(bucket).createSignedUrl(storagePath, 24 * 3600);
     const document = await prisma.document.create({
       data: {
         societyId,
         tenantId,
         fileName: filename,
-        fileUrl: signedData?.signedUrl ?? storagePath,
+        fileUrl: storagePath,
         storagePath,
         fileSize: buffer.length,
         mimeType: "application/pdf",

@@ -12,7 +12,7 @@ vi.mock("@/lib/document-ai-reading", () => ({
   DOCUMENT_AI_READING_FAILED: "Erreur lors de l analyse",
 }));
 
-import { updateDocument, deleteDocument, getDocuments, reloadDocuments, relaunchDocumentAiReading, getExpiringDocuments } from "./document";
+import { bulkUpdateCategory, updateDocument, deleteDocument, getDocuments, reloadDocuments, relaunchDocumentAiReading, getExpiringDocuments } from "./document";
 import { createAuditLog } from "@/lib/audit";
 
 const SOCIETY_ID = "society-1";
@@ -461,7 +461,32 @@ describe("revue R15 — updateDocument partiel sous valeurs attendues", () => {
     await getExpiringDocuments(SOCIETY_ID);
     expect(prismaMock.document.findMany.mock.calls.length).toBeGreaterThan(0);
     for (const call of prismaMock.document.findMany.mock.calls) {
-      expect((call[0] as { omit: Record<string, boolean> }).omit).toEqual({ fullText: true, aiMetadata: true });
+      expect((call[0] as { omit: Record<string, boolean> }).omit).toEqual({ fileUrl: true, fullText: true, aiMetadata: true });
     }
+  });
+});
+
+describe("Confidentialité des pièces bancaires", () => {
+  it("réserve le classement rib et le déclassement groupé aux administrateurs", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.document.findFirst.mockResolvedValue(buildDocument() as never);
+    expect((await updateDocument(SOCIETY_ID, DOC_ID, { category: "rib" })).success).toBe(false);
+    prismaMock.document.findMany.mockResolvedValue([buildDocument({ versions: [{ category: "rib" }] })] as never);
+    expect((await bulkUpdateCategory(SOCIETY_ID, [DOC_ID], "autre")).success).toBe(false);
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("masque les échéances bancaires et remplace les liens de la GED", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    prismaMock.document.findMany.mockResolvedValue([
+      buildDocument({ versions: [{ category: "rib" }] }),
+      buildDocument({ storagePath: "documents/society-1/bail.pdf" }),
+    ] as never);
+    const docs = await getDocuments(SOCIETY_ID);
+    expect(docs).toHaveLength(1);
+    expect(docs[0].fileUrl).toMatch(/^\/api\/storage\/view/);
+    const result = await getExpiringDocuments(SOCIETY_ID);
+    expect(result.expired).toHaveLength(1);
+    expect(result.expiringSoon).toHaveLength(1);
   });
 });

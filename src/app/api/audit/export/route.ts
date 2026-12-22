@@ -1,3 +1,4 @@
+import { neutralizeCsvFormula } from "@/lib/export-csv";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { getAuditLogsForExport, createAuditLog } from "@/lib/audit";
 import { prisma } from "@/lib/prisma";
@@ -6,7 +7,8 @@ import { createHash } from "crypto";
 import type { AuditAction } from "@/generated/prisma/client";
 
 function escapeCsv(value: string): string {
-  if (value.includes(",") || value.includes('"') || value.includes("\n")) {
+  value = neutralizeCsvFormula(value);
+  if (value.includes("\r") || value.includes(",") || value.includes('"') || value.includes("\n")) {
     return `"${value.replace(/"/g, '""')}"`;
   }
   return value;

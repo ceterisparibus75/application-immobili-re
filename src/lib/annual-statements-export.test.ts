@@ -37,6 +37,12 @@ const statements: AnnualStatements = {
 };
 
 describe("annualStatementsToCsv", () => {
+  it("neutralise les formules en préservant les montants négatifs", () => {
+    const data = structuredClone(statements);
+    data.incomeStatement.charges[0] = { accountId: "c", code: "606", label: "=1+2", amount: -12.5 };
+    expect(annualStatementsToCsv(data)).toContain(";606;'=1+2;-12,50");
+  });
+
   it("exporte les états annuels au format CSV français", () => {
     const csv = annualStatementsToCsv(statements);
 

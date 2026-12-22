@@ -1,5 +1,8 @@
 "use server";
 
+import { documentLink } from "@/lib/society-storage";
+
+import { bankSelection, isBankDocument } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import {
@@ -22,17 +25,22 @@ import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { SIGNATURE_STATUS_CHECK_MAX_FAILURES } from "@/lib/signature-transitions";
 
 
+function withLeaseLink<T extends { leaseFileUrl: string | null; leaseFileStoragePath: string | null }>(lease: T, societyId: string) {
+  return { ...lease, leaseFileUrl: documentLink(societyId, lease.leaseFileStoragePath, lease.leaseFileUrl) || null };
+}
+
 export async function getLeases(societyId: string) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return [];
 
-  return prisma.lease.findMany({
+  const leases = await prisma.lease.findMany({
     where: { societyId, deletedAt: null },
     include: LEASE_INCLUDE,
     orderBy: [{ status: "asc" }, { startDate: "desc" }],
     // Plafond défensif : au-delà de 500 baux, utiliser getLeasesPaginated
     take: 500,
   });
+  return leases.map(lease => withLeaseLink(lease, societyId));
 }
 
 /**
@@ -69,7 +77,7 @@ export async function getLeaseList(societyId: string, query: LeaseListQuery) {
     0,
   );
 
-  return { ...list, activeCount: activeLeases.length, totalMensuel, futureRevisions };
+  return { ...list, data: list.data.map(lease => withLeaseLink(lease, societyId)), activeCount: activeLeases.length, totalMensuel, futureRevisions };
 }
 
 /** Lignes CSV de la liste filtrée (mêmes paramètres d'URL que la liste affichée). */
@@ -146,7 +154,7 @@ export async function getLeasesPaginated(
     prisma.lease.count({ where }),
   ]);
 
-  return { data, total, page, pageSize };
+  return { data: data.map(lease => withLeaseLink(lease, societyId)), total, page, pageSize };
 }
 
 /**
@@ -197,7 +205,7 @@ export async function getLeaseById(societyId: string, leaseId: string) {
             },
           },
           transferDocument: {
-            select: { id: true, fileName: true, storagePath: true, fileUrl: true },
+            select: { id: true, fileUrl: true, ...bankSelection },
           },
         },
       },
@@ -244,7 +252,7 @@ export async function getLeaseById(societyId: string, leaseId: string) {
           createdAt: true,
           documentId: true,
           document: {
-            select: { id: true, fileName: true, fileUrl: true, storagePath: true },
+            select: { id: true, fileUrl: true, ...bankSelection },
           },
           otherChanges: true,
         },
@@ -254,9 +262,7 @@ export async function getLeaseById(societyId: string, leaseId: string) {
         orderBy: { createdAt: "desc" },
         select: {
           id: true,
-          fileName: true,
-          fileUrl: true,
-          storagePath: true,
+          fileUrl: true, ...bankSelection,
           description: true,
           createdAt: true,
         },
@@ -332,11 +338,22 @@ export async function getLeaseById(societyId: string, leaseId: string) {
     },
   });
   if (!lease) return null;
+  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const project = (doc: (typeof lease.amendments)[number]["document"]) =>
+    doc && (admin?.userId === context.userId || !isBankDocument(doc))
+      ? { id: doc.id, fileName: doc.fileName, storagePath: doc.storagePath, fileUrl: documentLink(societyId, doc.storagePath, doc.fileUrl) }
+      : null;
   // Action serveur appelable depuis le navigateur : l'identifiant d'enveloppe
   // DocuSign n'est jamais renvoyé (relecture R13), seulement sa présence
   // (A557, « envoi incertain ») et l'arrêt de la vérification automatique (A558).
   return {
-    ...lease,
+    ...withLeaseLink(lease, societyId),
+    tenantHistories: lease.tenantHistories?.map(h => ({ ...h, transferDocument: project(h.transferDocument) })),
+    amendments: lease.amendments?.map(a => ({ ...a, document: project(a.document) })),
+    documents: lease.documents?.flatMap(doc => {
+      const visible = project(doc);
+      return visible ? [{ ...visible, description: doc.description, createdAt: doc.createdAt }] : [];
+    }),
     signatureRequests: (lease.signatureRequests ?? []).map(({ envelopeId, statusCheckFailures, ...request }) => ({
       ...request,
       envelopeAttached: Boolean(envelopeId),
@@ -422,7 +439,7 @@ export async function getLeaseDocuments(societyId: string, leaseId: string) {
   });
   if (!lease) return [];
 
-  return prisma.document.findMany({
+  const docs = await prisma.document.findMany({
     where: {
       societyId,
       deletedAt: null,
@@ -444,15 +461,17 @@ export async function getLeaseDocuments(societyId: string, leaseId: string) {
     take: 20,
     select: {
       id: true,
-      fileName: true,
-      fileUrl: true,
-      storagePath: true,
+      fileUrl: true, ...bankSelection,
       description: true,
-      category: true,
       createdAt: true,
       fileSize: true,
     },
   });
+  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  return docs.filter(doc => admin?.userId === context.userId || !isBankDocument(doc))
+    .map(({ id, fileName, storagePath, description, category, createdAt, fileSize, fileUrl }) => ({
+      id, fileName, storagePath, description, category, createdAt, fileSize, fileUrl: documentLink(societyId, storagePath, fileUrl),
+    }));
 }
 
 export async function getRentSteps(societyId: string, leaseId: string) {

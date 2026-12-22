@@ -1,3 +1,4 @@
+import { isBankDocument } from "@/lib/bank-document";
 import { importFingerprint } from "@/lib/import-fingerprint";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -37,6 +38,10 @@ export async function POST(req: NextRequest) {
 
     const { fileName, fileSize, mimeType, storagePath, category, description, expiresAt,
       buildingId, lotId, leaseId, tenantId, syncLeasePdf } = body;
+    if (isBankDocument({ category })) {
+      const admin = await requireActiveSocietyRouteContext({ societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
+      if (admin instanceof NextResponse) return admin;
+    }
 
     if (!fileName || !storagePath) {
       return NextResponse.json({ error: "Données manquantes" }, { status: 400 });
@@ -63,8 +68,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: `Rattachement refusé : ${foreignEntity} introuvable` }, { status: 404 });
     }
 
-    // Générer une URL signée longue durée pour la consultation
-    let fileUrl = storagePath;
+    const fileUrl = storagePath;
     const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
     if (!supabaseUrl || !supabaseKey) return NextResponse.json({ error: "Stockage indisponible" }, { status: 503 });
@@ -77,10 +81,6 @@ export async function POST(req: NextRequest) {
       if (blob.error || !blob.data || blob.data.size !== fileSize)
         return NextResponse.json({ error: "Dépôt incomplet" }, { status: 409 });
       fingerprint = await importFingerprint(context.societyId, Buffer.from(await blob.data.arrayBuffer()));
-      const { data } = await supabase.storage
-        .from(bucket)
-        .createSignedUrl(storagePath, 24 * 3600); // 24h
-      if (data?.signedUrl) fileUrl = data.signedUrl;
     }
 
     const association = await resolveDocumentLeaseAssociation({

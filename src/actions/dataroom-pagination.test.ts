@@ -89,6 +89,15 @@ describe("A273 — pagination par curseur du sélecteur de documents", () => {
     prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID } as never);
   });
 
+  it("masque les métadonnées des pièces bancaires dans le sélecteur", async () => {
+    prismaMock.document.findMany.mockResolvedValueOnce([
+      { id: "bank", versions: [{ category: "rib" }] },
+      { id: "visible", fileName: "DPE.pdf", category: "diagnostic" },
+    ] as never);
+    const result = await searchDocumentsForDataroom(SOCIETY_ID, DATAROOM_ID, {});
+    expect(result.items).toEqual([{ id: "visible", fileName: "DPE.pdf", category: "diagnostic" }]);
+  });
+
   it("10 021 pièces : toutes atteintes une seule fois, la dernière comprise, puis fin annoncée", async () => {
     // Imports en masse : des centaines de pièces partagent la même date de création.
     const base = Date.UTC(2026, 0, 1);

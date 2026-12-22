@@ -1,4 +1,4 @@
-import { isBankDocument, bankMetadata } from "@/lib/bank-document";
+import { isBankDocument, bankSelection } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
@@ -29,7 +29,7 @@ export async function POST(
 
     const doc = await prisma.document.findFirst({
       where: { id, societyId: context.societyId, deletedAt: null },
-      select: { ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata }, mimeType: true },
+      select: { ...bankSelection, mimeType: true },
     });
     if (!doc || !doc.storagePath)
       return NextResponse.json({ error: "Document introuvable" }, { status: 404 });

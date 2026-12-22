@@ -114,8 +114,14 @@ export async function createUser(
     const label = displayName(data.name, data.firstName, email);
     const existing = await prisma.user.findUnique({
       where: { email },
-      select: { id: true, lastLoginAt: true },
+      select: { id: true, lastLoginAt: true, resetToken: true },
     });
+    if (existing) {
+      const visibles = await utilisateursVisiblesPourAdmin(context.userId);
+      if (visibles !== "tous" && !visibles.has(existing.id)) {
+        return { success: false, error: "Utilisateur introuvable" };
+      }
+    }
     if (existing?.lastLoginAt) {
       // Compte déjà actif : l'appelant l'assigne à la société (cloisonnement de assignUserToSociety)
       return { success: true, data: { id: existing.id, alreadyActive: true } };
@@ -151,7 +157,7 @@ export async function createUser(
 
         const user = existing
           ? await tx.user.update({
-              where: { id: existing.id },
+              where: { id: existing.id, email, lastLoginAt: null, AND: { resetToken: existing.resetToken } },
               data: { resetToken: hashResetToken(resetToken, RESET_LINK_SCOPE), resetTokenExpiresAt },
               select: { id: true },
             })
@@ -589,7 +595,7 @@ export async function changePassword(
     const newHash = await hash(parsed.data.newPassword, 12);
     await prisma.user.update({
       where: { id: context.userId, passwordHash: user.passwordHash },
-      data: { passwordHash: newHash, resetToken:null, resetTokenExpiresAt:null },
+      data: { passwordHash: newHash, sessionVersion: { increment: 1 }, resetToken: null, resetTokenExpiresAt: null },
     });
 
     return { success: true };

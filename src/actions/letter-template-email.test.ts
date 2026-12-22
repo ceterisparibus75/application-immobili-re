@@ -142,7 +142,7 @@ describe("sendLetterByEmail", () => {
 
     expect(result).toEqual({ success: true, data: { archived: true } });
     expect(prismaMock.document.create).toHaveBeenCalledWith(
-      expect.objectContaining({ data: expect.objectContaining({ fileUrl: "https://cdn.example.com/doc.pdf", category: "courrier" }) })
+      expect.objectContaining({ data: expect.objectContaining({ fileUrl: expect.stringContaining(`documents/${SOCIETY_ID}/courriers/`), category: "courrier" }) })
     );
     expect(prismaMock.emailDeliveryProof.updateMany).toHaveBeenCalledWith({
       where: { id: "proof-1", societyId: SOCIETY_ID },

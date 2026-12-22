@@ -1,4 +1,4 @@
-import { isBankDocument, bankMetadata } from "@/lib/bank-document";
+import { isBankDocument, bankSelection } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -79,7 +79,7 @@ export async function GET(req: NextRequest) {
     let ids = contentIds;
     if (ids.length && !await requireSocietyAccess(context.userId, societyId, "ADMIN_SOCIETE").then(() => true).catch(() => false)) {
       const rows = await prisma.document.findMany({ where: { societyId, id: { in: ids }, deletedAt: null },
-        select: { id: true, ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata } } });
+        select: { id: true, ...bankSelection } });
       const visible = new Set(rows.filter(row => !isBankDocument(row)).map(row => row.id));
       ids = ids.filter(id => visible.has(id));
     }

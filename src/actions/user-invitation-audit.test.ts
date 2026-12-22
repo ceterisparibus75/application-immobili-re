@@ -110,18 +110,12 @@ describe("createUser — compte rattaché à la société de l'administrateur (A
     expect(sendNewUserInviteEmail).toHaveBeenCalledWith(expect.objectContaining({ to: "alice@example.com" }));
   });
 
-  it("reprise : un compte jamais connecté resté sans société est rattaché puis invité", async () => {
+  it("réserve la reprise des comptes sans société au super-administrateur", async () => {
     const store = setupStore({ users: [{ id: NEW_USER_ID, email: "alice@example.com", lastLoginAt: null }] });
-    const r = await createUser(input);
-    expect(r.success).toBe(true);
-    expect(store.memberships.filter((x) => x.userId === NEW_USER_ID)).toHaveLength(1);
-    expect(prismaMock.user.create).not.toHaveBeenCalled();
-    expect(sendNewUserInviteEmail).toHaveBeenCalledTimes(1);
-
-    // Deuxième essai : même état, aucun second rattachement.
-    const again = await createUser(input);
-    expect(again.success).toBe(true);
-    expect(store.memberships.filter((x) => x.userId === NEW_USER_ID)).toHaveLength(1);
+    expect(await createUser(input)).toEqual({ success: false, error: "Utilisateur introuvable" });
+    expect(store.memberships.filter((x) => x.userId === NEW_USER_ID)).toHaveLength(0);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(sendNewUserInviteEmail).not.toHaveBeenCalled();
   });
 
   it("le contrôle de visibilité reste strict pour rattacher un compte d'une autre société (anti-IDOR)", async () => {

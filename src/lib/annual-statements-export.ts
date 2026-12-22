@@ -1,8 +1,9 @@
+import { neutralizeCsvFormula } from "@/lib/export-csv";
 import type { AnnualStatementLine, AnnualStatements } from "@/actions/annual-statements";
 import { toAccountingDateKey } from "@/lib/accounting-dates";
 
 function escapeCsvValue(value: string | number): string {
-  const text = String(value);
+  const text = neutralizeCsvFormula(String(value));
   if (!/[;"\r\n]/.test(text)) return text;
   return `"${text.replaceAll("\"", "\"\"")}"`;
 }

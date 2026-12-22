@@ -481,7 +481,7 @@ export default async function ImmeubleDetailPage({
                         )}
                       </div>
                       <div className="flex items-center gap-3 text-sm">
-                        {diag.fileUrl && /^https:\/\//i.test(diag.fileUrl) && (
+                        {diag.fileUrl && (diag.fileUrl.startsWith("/api/storage/view?path=") || /^https:\/\//i.test(diag.fileUrl)) && (
                           <a
                             href={diag.fileUrl ?? ""}
                             target="_blank"

@@ -193,11 +193,13 @@ async function createTenant(page: Page, suffix: string) {
 
   await page.goto("/locataires/nouveau")
   await expect(page.getByRole("heading", { name: "Nouveau locataire" })).toBeVisible()
-  await page.locator("#companyName").fill(companyName)
-  await page.locator("#companyLegalForm").selectOption("SAS")
-  await page.locator("#companyAddress").fill("10 avenue Scenario, 75002 Paris")
-  await page.locator("#email").fill(tenantEmail)
-  await page.getByRole("button", { name: /créer le locataire/i }).click()
+  const form = page.locator("form").filter({ has: page.getByRole("button", { name: /créer le locataire/i }), visible: true })
+  await expect(form).toHaveCount(1)
+  await form.locator("#companyName").fill(companyName)
+  await form.locator("#companyLegalForm").selectOption("SAS")
+  await form.locator("#companyAddress").fill("10 avenue Scenario, 75002 Paris")
+  await form.locator("#email").fill(tenantEmail)
+  await form.getByRole("button", { name: /créer le locataire/i }).click()
 
   await expect(page).toHaveURL(/\/locataires\/(?!nouveau$)[^/]+$/, { timeout: 20_000 })
   await expect(page.getByRole("heading", { level: 1, name: companyName })).toBeVisible()

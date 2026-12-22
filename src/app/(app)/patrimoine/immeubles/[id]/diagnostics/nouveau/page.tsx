@@ -31,7 +31,6 @@ export default function NouveauDiagnosticPage() {
   const [isAnalyzing, setIsAnalyzing] = useState(false);
   const [error, setError] = useState("");
   const [selectedFile, setSelectedFile] = useState<File | null>(null);
-  const [fileUrl, setFileUrl] = useState("");
   const [fileStoragePath, setFileStoragePath] = useState("");
   const [aiAnalysis, setAiAnalysis] = useState("");
   const [confirmOpen, setConfirmOpen] = useState(false);
@@ -42,7 +41,6 @@ export default function NouveauDiagnosticPage() {
     setSelectedFile(file);
     // Reset analysis if file changes
     setAiAnalysis("");
-    setFileUrl("");
     setFileStoragePath("");
   }
 
@@ -60,7 +58,6 @@ export default function NouveauDiagnosticPage() {
     if (!res.ok) {
       setError(data.error ?? "Erreur lors de l'analyse");
     } else {
-      setFileUrl(data.fileUrl ?? "");
       setFileStoragePath(data.fileStoragePath ?? "");
       setAiAnalysis(data.aiAnalysis ?? "");
     }
@@ -93,7 +90,6 @@ export default function NouveauDiagnosticPage() {
       performedAt: data.performedAt,
       expiresAt: data.expiresAt || null,
       result: data.result,
-      fileUrl: fileUrl || null,
       aiAnalysis: aiAnalysis || null,
       fileStoragePath: fileStoragePath || null,
     } as Parameters<typeof createDiagnostic>[1];
@@ -197,7 +193,7 @@ export default function NouveauDiagnosticPage() {
                   <span className="text-sm font-medium">{selectedFile.name}</span>
                   <button
                     type="button"
-                    onClick={(e) => { e.stopPropagation(); setSelectedFile(null); setAiAnalysis(""); setFileUrl(""); }}
+                    onClick={(e) => { e.stopPropagation(); setSelectedFile(null); setAiAnalysis(""); setFileStoragePath(""); }}
                     className="text-muted-foreground hover:text-destructive"
                   >
                     <X className="h-4 w-4" />

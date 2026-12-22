@@ -1,3 +1,4 @@
+import { neutralizeCsvFormula } from "@/lib/export-csv";
 import { NextRequest, NextResponse } from "next/server";
 import { createAuditLog } from "@/lib/audit";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -9,8 +10,8 @@ import {
 } from "@/lib/email-delivery-proof-filters";
 
 function escapeCsv(value: string | number | null | undefined): string {
-  const stringValue = value == null ? "" : String(value);
-  if (stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n")) {
+  const stringValue = value == null ? "" : neutralizeCsvFormula(String(value));
+  if (stringValue.includes("\r") || stringValue.includes(",") || stringValue.includes('"') || stringValue.includes("\n")) {
     return `"${stringValue.replace(/"/g, '""')}"`;
   }
   return stringValue;

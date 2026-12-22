@@ -57,6 +57,7 @@ export async function POST(request: NextRequest) {
       where: { id: user.id, resetToken: user.resetToken },
       data: {
         passwordHash,
+        sessionVersion: { increment: 1 },
         resetToken: null,
         resetTokenExpiresAt: null,
         failedLoginAttempts: 0,

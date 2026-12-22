@@ -18,9 +18,18 @@ import {
   extractSocietyStoragePath,
   isSocietyStoragePath,
   storageViewUrl,
+  documentLink,
 } from "./society-storage"
 
 const SID = "soc-1"
+
+it("conserve les pièces historiques sans transmettre le jeton", () => {
+  const legacy = "https://proj.supabase.co/storage/v1/object/sign/documents/leases/soc-1/a.pdf?token=test"
+  expect(documentLink(SID, null, legacy)).toBe(storageViewUrl("leases/soc-1/a.pdf"))
+  expect(documentLink("soc-2", null, legacy)).toBe("")
+  expect(documentLink(SID, null, "/demo/documents/Mon%20bail.pdf")).toBe("/demo/documents/Mon%20bail.pdf")
+  expect(documentLink(SID, null, "/demo/documents/..")).toBe("")
+})
 
 describe("extractSocietyStoragePath", () => {
   it.each([

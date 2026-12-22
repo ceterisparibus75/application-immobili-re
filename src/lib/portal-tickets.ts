@@ -137,6 +137,7 @@ export async function createTicketFromPortal(
 
 export async function addTicketMessageFromPortal(
   tenantId: string,
+  societyId: string,
   input: CreateTicketMessageInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
@@ -146,7 +147,7 @@ export async function addTicketMessageFromPortal(
     }
 
     const ticket = await prisma.ticket.findFirst({
-      where: { id: parsed.data.ticketId, tenantId },
+      where: { id: parsed.data.ticketId, tenantId, societyId },
       include: { tenant: true },
     });
     if (!ticket) return { success: false, error: "Ticket introuvable" };
@@ -175,7 +176,10 @@ export async function addTicketMessageFromPortal(
     }
 
     // Notifier le gestionnaire assigne
-    if (ticket.assignedToId) {
+    if (ticket.assignedToId && await prisma.userSociety.findUnique({
+      where: { userId_societyId: { userId: ticket.assignedToId, societyId } },
+      select: { id: true },
+    })) {
       await createNotification({
         societyId: ticket.societyId,
         userId: ticket.assignedToId,

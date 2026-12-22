@@ -63,6 +63,7 @@ describe("diagnostic actions", () => {
       type: "DPE",
       performedAt: "2026-04-20",
       expiresAt: "2036-04-20",
+      fileStoragePath: "diagnostics/society-1/dpe.pdf",
       aiAnalysis: "Classe énergétique C",
     });
 
@@ -74,6 +75,7 @@ describe("diagnostic actions", () => {
         performedAt: new Date("2026-04-20"),
         expiresAt: new Date("2036-04-20"),
         aiAnalysis: "Classe énergétique C",
+        fileUrl: "/api/storage/view?path=diagnostics%2Fsociety-1%2Fdpe.pdf",
         aiAnalyzedAt: expect.any(Date),
       }),
     });

@@ -21,7 +21,7 @@ export async function POST(
     }
 
     // Locataire de la session (tenantId du JWT) — le ticket doit lui appartenir.
-    const result = await addTicketMessageFromPortal(portal.tenantId, { ticketId, content });
+    const result = await addTicketMessageFromPortal(portal.tenantId, portal.societyId, { ticketId, content });
     if (!result.success) {
       return NextResponse.json({ error: result.error }, { status: 400 });
     }

@@ -22,7 +22,7 @@ export default function DocumentsPage() {
         <p>Dans Factures fournisseurs, les pièces des expéditeurs inconnus attendent une décision administrative. Vérifiez l’origine par un autre canal avant d’autoriser une adresse. En cas de doute, refusez la pièce. Une autorisation permanente peut être retirée.</p>
         <p>Pour les téléchargements internes, le rôle Comptable suffit pour les factures et quittances. Les dossiers documentaires, baux, diagnostics et pièces du portail exigent le rôle Gestionnaire. Les pièces bancaires identifiées dans la GED restent réservées aux administrateurs. Les locataires utilisent leur portail dédié.</p>
         <p>
-          {APP_NAME} offre un espace de stockage sécurisé pour tous vos documents immobiliers. Les fichiers sont hébergés sur Supabase Storage (infrastructure européenne) et accessibles via des URLs signées à durée limitée.
+          {APP_NAME} offre un espace de stockage sécurisé pour tous vos documents immobiliers. Les fichiers sont hébergés sur Supabase Storage (infrastructure européenne) et leur ouverture depuis la GED passe par un contrôle de vos droits. Seuls les administrateurs peuvent attribuer ou retirer la catégorie RIB. Cette restriction couvre aussi les versions du document.
         </p>
         <p>
           Les documents peuvent être rattachés à différentes entités : immeuble, lot, bail, locataire ou société. Ils sont automatiquement classés par catégorie.
@@ -156,7 +156,7 @@ export default function DocumentsPage() {
         </p>
         <ul className="list-disc pl-5 space-y-2">
           <li><strong>Stockage chiffré</strong> : les fichiers sont stockés sur une infrastructure européenne sécurisée (Supabase Frankfurt)</li>
-          <li><strong>URLs signées</strong> : les liens de téléchargement expirent après 5 minutes pour empêcher le partage non autorisé</li>
+          <li>Un lien interne de la GED exige une session valide et les droits nécessaires à chaque ouverture.</li>
           <li><strong>Contrôle d'accès</strong> : seuls les utilisateurs ayant accès à la société peuvent voir les documents</li>
           <li><strong>Traçabilité</strong> : chaque consultation, téléchargement et preuve d'envoi est enregistré dans le journal d'activité</li>
           <li><strong>Empreintes cryptographiques</strong> : les preuves d'envoi conservent les empreintes SHA-256 des contenus envoyés et des notifications reçues (webhooks)</li>

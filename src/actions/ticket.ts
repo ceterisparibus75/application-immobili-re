@@ -132,6 +132,10 @@ export async function updateTicket(
       }
     }
     if (data.priority !== undefined) updateData.priority = data.priority;
+    if (data.assignedToId && !(await prisma.userSociety.findUnique({
+      where: { userId_societyId: { userId: data.assignedToId, societyId } },
+      select: { id: true },
+    }))) return { success: false, error: "Destinataire introuvable" };
     if (data.assignedToId !== undefined) updateData.assignedToId = data.assignedToId;
 
     await prisma.ticket.update({ where: { id }, data: updateData });

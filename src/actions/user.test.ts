@@ -345,7 +345,7 @@ describe("changePassword", () => {
     const result = await changePassword(validInput);
     expect(result.success).toBe(true);
     expect(prismaMock.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ data: { passwordHash: "new-hashed-password", resetToken:null, resetTokenExpiresAt:null } })
+      expect.objectContaining({ data: { passwordHash: "new-hashed-password", sessionVersion: { increment: 1 }, resetToken:null, resetTokenExpiresAt:null } })
     );
   });
 
@@ -712,6 +712,7 @@ describe("createUser", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    prismaMock.userSociety.findMany.mockResolvedValue([{ societyId: SOCIETY_ID, userId: USER_ID, role: "ADMIN_SOCIETE" }] as never);
     checkSubscriptionActive.mockResolvedValue({ active: true });
     checkUserLimit.mockResolvedValue({ allowed: true });
     getUserSeatLimit.mockResolvedValue({ limited: false });
@@ -753,6 +754,15 @@ describe("createUser", () => {
     expect(prismaMock.user.create).not.toHaveBeenCalled();
   });
 
+  it("protège une invitation en attente hors du périmètre administré", async () => {
+    prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, lastLoginAt: null } as never);
+    prismaMock.userSociety.findMany.mockResolvedValue([]);
+    expect((await createUser(base)).success).toBe(false);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.userSociety.upsert).not.toHaveBeenCalled();
+    expect(sendNewUserInviteEmail).not.toHaveBeenCalled();
+  });
+
   it("renvoie l'invitation (nouveau lien) si l'email existe mais sans lastLoginAt", async () => {
     prismaMock.user.findUnique.mockResolvedValue({ id: USER_ID, lastLoginAt: null } as never);
     prismaMock.user.update.mockResolvedValue({ id: USER_ID } as never);
@@ -761,7 +771,7 @@ describe("createUser", () => {
 
     expect(r).toEqual({ success: true, data: { id: USER_ID } });
     expect(prismaMock.user.update).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: USER_ID }, data: expect.objectContaining({ resetToken: hashResetToken("random-token", RESET_LINK_SCOPE) }) })
+      expect.objectContaining({ where: expect.objectContaining({ id: USER_ID, lastLoginAt: null }), data: expect.objectContaining({ resetToken: hashResetToken("random-token", RESET_LINK_SCOPE) }) })
     );
     expect(vi.mocked(sendNewUserInviteEmail)).toHaveBeenCalledWith(
       expect.objectContaining({ to: "alice@example.com", name: "Alice Marie", resetUrl: "https://app.test/reset-password?token=random-token" })

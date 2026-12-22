@@ -152,3 +152,18 @@ export async function uploadSocietyStorageFile(
     .upload(path, buffer, { contentType, upsert: true });
   if (error) throw new Error(`Dépôt refusé par le stockage : ${error.message}`);
 }
+
+/** Ne jamais transmettre un lien Supabase historique au navigateur. */
+export function documentLink(societyId: string, path?: string | null, legacy?: string | null): string {
+  const clean = extractSocietyStoragePath(path || legacy || "", societyId);
+  if (clean) return storageViewUrl(clean);
+  if (!path && legacy?.startsWith("/demo/documents/")) {
+    try {
+      const name = decodeURIComponent(legacy.slice("/demo/documents/".length));
+      if (isSafeStoragePath(name) && !name.includes("/")) return "/demo/documents/" + encodeURIComponent(name);
+    } catch {
+      return "";
+    }
+  }
+  return "";
+}

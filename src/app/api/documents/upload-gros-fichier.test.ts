@@ -431,7 +431,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
       const body = await res.json() as { success: boolean; document: { id: string; fileUrl: string } }
       expect(body.success).toBe(true)
       expect(body.document.id).toBe(DOC_ID)
-      expect(body.document.fileUrl).toBe(SIGNED_URL)
+      expect(body.document.fileUrl).toBe(STORAGE_PATH)
 
       // Vérifie que le document est créé avec le bon fileSize
       expect(prismaMock.document.create).toHaveBeenCalledWith(
@@ -467,7 +467,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
       fetchSpy.mockRestore()
     })
 
-    it("génère une URL signée via Supabase Storage pour la consultation pendant 24 heures", async () => {
+    it("ne génère aucune URL de consultation persistante", async () => {
       mockAuthSession()
       mockActiveCookies()
       mockSupabaseClient()
@@ -488,7 +488,6 @@ describe("Upload fichier 12 Mo dans la GED", () => {
         })
       )
 
-      // createSignedUrl appelé avec une validité de 24 heures
       const supabaseInstance = vi.mocked(createClient).mock.results[0].value as {
         storage: { from: ReturnType<typeof vi.fn> }
       }
@@ -496,10 +495,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
       const storageFrom = (supabaseInstance.storage.from as (...args: unknown[]) => unknown)("documents") as {
         createSignedUrl: ReturnType<typeof vi.fn>
       }
-      expect(storageFrom.createSignedUrl).toHaveBeenCalledWith(
-        STORAGE_PATH,
-        24 * 3600
-      )
+      expect(storageFrom.createSignedUrl).not.toHaveBeenCalled()
     })
   })
 

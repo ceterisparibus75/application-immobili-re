@@ -1,3 +1,4 @@
+import { isBankDocument, bankRelations } from "@/lib/bank-document";
 import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -39,9 +40,14 @@ export async function POST(req: NextRequest) {
 
     const parent = await prisma.document.findFirst({
       where: { id: parentDocumentId, societyId: context.societyId, deletedAt: null, versionOf: null },
+      include: bankRelations,
     });
     if (!parent) return NextResponse.json({ error: "Document parent introuvable" }, { status: 404 });
 
+    if (isBankDocument(parent)) {
+      const admin = await requireActiveSocietyRouteContext({ societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
+      if (admin instanceof NextResponse) return admin;
+    }
     const meta = validateDocumentUploadMetadata({
       fileName: file.name,
       fileSize: file.size,
@@ -67,8 +73,7 @@ export async function POST(req: NextRequest) {
     const { error: uploadError } = await supabase.storage.from(bucket).upload(storagePath, bytes, { contentType: file.type });
     if (uploadError) return NextResponse.json({ error: "Erreur upload" }, { status: 500 });
 
-    const { data: signedData } = await supabase.storage.from(bucket).createSignedUrl(storagePath, 24 * 3600);
-    const fileUrl = signedData?.signedUrl ?? storagePath;
+    const fileUrl = storagePath;
 
     const aiReading = isAiSupportedDocumentMimeType(meta.mimeType);
     let version: { id: string; versionNumber: number };

@@ -96,6 +96,7 @@ describe("Portail — page Documents (cloisonnement)", () => {
     ] as never);
     prismaMock.document.findMany.mockResolvedValue([
       { id: "doc-bail", fileName: "dpe.pdf", fileUrl: signed, category: "diagnostic", description: null, createdAt: new Date("2026-01-01"), leaseId: "lease-1" },
+      { id: "doc-confidentiel", fileName: "secret.pdf", versions: [{ category: "rib" }], createdAt: new Date(), leaseId: null },
       { id: "doc-libre", fileName: "courrier.pdf", fileUrl: signed, category: "courrier", description: null, createdAt: new Date("2026-01-02"), leaseId: null },
     ] as never);
     prismaMock.invoice.findMany.mockResolvedValue([] as never);
@@ -110,6 +111,8 @@ describe("Portail — page Documents (cloisonnement)", () => {
     first.unmount();
     container = render(await PortalDocumentsPage({ searchParams: Promise.resolve({ onglet: "documents" }) })).container;
     expect(hrefs()).toContain("/api/portal/documents/doc-libre/file");
+    expect(container.textContent).not.toContain("secret.pdf");
+    expect(hrefs()).not.toContain("/api/portal/documents/doc-confidentiel/file");
     expect(hrefs().some((h) => h?.includes("token="))).toBe(false);
     // La liste ne charge que les documents originaux (la route sert la dernière version).
     expect(prismaMock.document.findMany.mock.calls[0][0]?.where).toMatchObject({ versionOf: null });

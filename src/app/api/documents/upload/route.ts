@@ -1,3 +1,4 @@
+import { isBankDocument } from "@/lib/bank-document";
 import { importFingerprint } from "@/lib/import-fingerprint";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -30,6 +31,10 @@ export async function POST(req: NextRequest) {
     const formData = await req.formData();
     const file = formData.get("file") as File | null;
     const category = formData.get("category") as string | null;
+    if (isBankDocument({ category })) {
+      const admin = await requireActiveSocietyRouteContext({ societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
+      if (admin instanceof NextResponse) return admin;
+    }
     const description = formData.get("description") as string | null;
     const expiresAt = formData.get("expiresAt") as string | null;
     const buildingId = formData.get("buildingId") as string | null;
@@ -99,11 +104,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Erreur lors de l upload" }, { status: 500 });
     }
 
-    const { data: urlData } = await supabase.storage
-      .from(env.SUPABASE_STORAGE_BUCKET ?? "documents")
-      .createSignedUrl(resolvedStoragePath, 24 * 3600); // 24h — re-generated on each access via /api/storage/view
-
-    const fileUrl = urlData?.signedUrl ?? resolvedStoragePath;
+    const fileUrl = resolvedStoragePath;
 
     const association = await resolveDocumentLeaseAssociation({
       societyId: context.societyId,

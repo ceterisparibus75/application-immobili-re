@@ -6,7 +6,7 @@
  * succès → 0. Aucun échec ne laisse le document « pending » (audit A66) : quota
  * IA atteint ou stockage indisponible → « error » daté, sans essai compté.
  */
-import { isBankDocument, bankMetadata } from "@/lib/bank-document";
+import { isBankDocument, bankSelection } from "@/lib/bank-document";
 import { maskIbansInJson, maskIbansInText } from "@/lib/iban-text-mask";
 import { createClient } from "@supabase/supabase-js";
 import { prisma } from "@/lib/prisma";
@@ -67,7 +67,7 @@ export async function runDocumentAiReading(
     // Jamais de lecture payée pour un document supprimé, ni pour une version dont
     // le document d'origine est supprimé (revue R15).
     where: { id: documentId, ...(societyId ? { societyId } : {}), ...DOCUMENT_AI_READABLE_WHERE },
-    select: { id: true, societyId: true, ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata }, mimeType: true, aiStatus: true, versionOf: true, versionNumber: true },
+    select: { id: true, societyId: true, ...bankSelection, mimeType: true, aiStatus: true, versionOf: true, versionNumber: true },
   });
   if (!doc) return { ok: false, status: 404, error: "Document introuvable" };
   if (isBankDocument(doc)) {

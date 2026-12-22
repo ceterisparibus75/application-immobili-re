@@ -1,3 +1,4 @@
+import { isBankDocument } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { ForbiddenError } from "@/lib/permissions";
@@ -35,6 +36,10 @@ export async function POST(req: NextRequest) {
     const fileSize  = parseInt(req.headers.get("x-filesize") ?? "0", 10);
     const mimeType  = req.headers.get("content-type") ?? "application/octet-stream";
     const category  = req.headers.get("x-category") || "autre";
+    if (isBankDocument({ category })) {
+      const admin = await requireActiveSocietyRouteContext({ societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
+      if (admin instanceof NextResponse) return admin;
+    }
     const entityType = req.headers.get("x-entity-type") || "";
     const buildingId = req.headers.get("x-building-id") || null;
     const lotId      = req.headers.get("x-lot-id") || null;
@@ -113,10 +118,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Erreur Supabase: " + uploadError.message }, { status: 500 });
     }
 
-    // URL signée 365 jours pour la consultation
-    let fileUrl = storagePath;
-    const { data: urlData } = await supabase.storage.from(bucket).createSignedUrl(storagePath, 24 * 3600); // 24h
-    if (urlData?.signedUrl) fileUrl = urlData.signedUrl;
+    const fileUrl = storagePath;
 
     const doc = await prisma.document.create({
       data: {

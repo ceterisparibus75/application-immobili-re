@@ -457,9 +457,11 @@ describe("getLeases", () => {
 
   it("retourne la liste des baux", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
-    prismaMock.lease.findMany.mockResolvedValue([{ id: LEASE_ID }] as never);
+    prismaMock.lease.findMany.mockResolvedValue([{
+      id: LEASE_ID, leaseFileUrl: "https://example.test/a?token=test", leaseFileStoragePath: "leases/society-1/bail.pdf",
+    }] as never);
     const result = await getLeases(SOCIETY_ID);
-    expect(result).toHaveLength(1);
+    expect(result[0].leaseFileUrl).toBe("/api/storage/view?path=leases%2Fsociety-1%2Fbail.pdf");
   });
 });
 
@@ -560,6 +562,14 @@ describe("getLeaseFinancialSummary", () => {
 // ── getLeaseDocuments ─────────────────────────────────────────────
 
 describe("getLeaseDocuments", () => {
+  it("exclut les documents dont le parent ou une version est bancaire", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    prismaMock.lease.findFirst.mockResolvedValue({ tenantId: "tenant-1", lotId: "lot-1" } as never);
+    prismaMock.document.findMany.mockResolvedValue([
+      { parentDocument: { category: "rib" } }, { versions: [{ fileName: "iban.pdf" }] },
+    ] as never);
+    expect(await getLeaseDocuments(SOCIETY_ID, LEASE_ID)).toEqual([]);
+  });
   it("retourne [] si non authentifié", async () => {
     mockUnauthenticated();
     const result = await getLeaseDocuments(SOCIETY_ID, LEASE_ID);

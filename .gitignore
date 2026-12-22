@@ -71,3 +71,7 @@ src/app/api/debug/
 /coverage-interfaces/
 
 /.claude/settings.local.json
+
+# Documents locaux confidentiels
+/api anthropic.docx
+/api ionos.docx

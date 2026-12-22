@@ -1,6 +1,8 @@
 "use server";
 
-import { isBankDocument, bankMetadata } from "@/lib/bank-document";
+import { documentLink } from "@/lib/society-storage";
+
+import { isBankDocument, bankSelection, bankRelations } from "@/lib/bank-document";
 import { randomUUID } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -73,14 +75,13 @@ export async function getDataroom(societyId: string, dataroomId: string) {
             select: {
               id: true,
               fileName: true,
-              fileUrl: true,
               aiSummary: true, aiTags: true, userTags: true,
-              parentDocument: { select: bankMetadata }, versions: { select: bankMetadata },
+              ...bankRelations,
               fileSize: true,
               mimeType: true,
               category: true,
               description: true,
-              storagePath: true,
+              storagePath: true, fileUrl: true,
               aiStatus: true,
               createdAt: true,
             },
@@ -105,7 +106,7 @@ export async function getDataroom(societyId: string, dataroomId: string) {
   return {
     ...room,
     documents: room.documents?.filter(d => !isBankDocument(d.document)).map(d => ({
-      ...d, document: { ...d.document, versions: undefined, parentDocument: undefined, aiSummary: undefined, aiTags: undefined, userTags: undefined },
+      ...d, document: { ...d.document, fileUrl: documentLink(societyId, d.document.storagePath, d.document.fileUrl), versions: undefined, parentDocument: undefined, aiSummary: undefined, aiTags: undefined, userTags: undefined },
     })),
     hasPassword: password !== null,
     accessStats: {
@@ -153,7 +154,7 @@ export async function searchDocumentsForDataroom(
       ...(query ? { fileName: { contains: query, mode: "insensitive" as const } } : {}),
       ...(cursor ? documentsAfterCursor(cursor) : {}),
     },
-    select: { id: true, fileName: true, category: true, createdAt: true },
+    select: { id: true, ...bankSelection, createdAt: true },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
     take: pageSize + 1,
   });
@@ -161,7 +162,7 @@ export async function searchDocumentsForDataroom(
   const hasMore = rows.length > pageSize;
   const last = page[page.length - 1];
   return {
-    items: page.map(({ id, fileName, category }) => ({ id, fileName, category })),
+    items: page.filter(doc => !isBankDocument(doc)).map(({ id, fileName, category }) => ({ id, fileName, category })),
     hasMore,
     nextCursor: hasMore && last ? encodeDocumentPickerCursor(last) : null,
   };
@@ -485,7 +486,7 @@ export async function addDocumentsToDataroom(
       }
       const docs = await tx.document.findMany({
         where: { id: { in: ids }, societyId, deletedAt: null },
-        select: { id: true, ...bankMetadata, parentDocument: { select: bankMetadata }, versions: { select: bankMetadata } },
+        select: { id: true, ...bankSelection },
       });
       if (docs.some(isBankDocument)) return { error: "Pièce bancaire non partageable" };
       if (docs.length !== ids.length) return { error: "Document introuvable" };

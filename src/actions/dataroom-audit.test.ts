@@ -1,3 +1,4 @@
+import { bankSelection } from "@/lib/bank-document";
 import type { Mock } from "vitest";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockAuthSession } from "@/test/helpers";
@@ -100,7 +101,7 @@ describe("A270 — documents supprimés de la GED exclus de l'administration", (
 });
 
 describe("A273 — sélecteur de documents paginé", () => {
-  it("ne lit que l'identifiant, le nom et la catégorie, dans la société, sans supprimés ni pièces déjà présentes", async () => {
+  it("ne renvoie que l'identifiant, le nom et la catégorie, dans la société, sans supprimés ni pièces déjà présentes", async () => {
     prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID } as never);
     prismaMock.document.findMany.mockResolvedValue(
       Array.from({ length: 21 }, (_, i) => ({ id: `d${i}`, fileName: `Doc ${i}.pdf`, category: null, createdAt: new Date(0) })) as never,
@@ -111,6 +112,7 @@ describe("A273 — sélecteur de documents paginé", () => {
     });
 
     expect(result.items).toHaveLength(20);
+    expect(result.items[0]).toEqual({ id: "d0", fileName: "Doc 0.pdf", category: null });
     expect(result.hasMore).toBe(true);
     expect(prismaMock.document.findMany).toHaveBeenCalledWith({
       where: {
@@ -124,7 +126,7 @@ describe("A273 — sélecteur de documents paginé", () => {
           { createdAt: new Date(1767225600000), id: { lt: "d0" } },
         ],
       },
-      select: { id: true, fileName: true, category: true, createdAt: true },
+      select: { id: true, ...bankSelection, createdAt: true },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 21,
     });

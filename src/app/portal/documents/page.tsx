@@ -1,3 +1,4 @@
+import { isBankDocument, bankSelection } from "@/lib/bank-document";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
@@ -60,7 +61,7 @@ export default async function PortalDocumentsPage({
   const ownLeaseIds = leases.map((l) => l.id);
 
   // Documents GED : société du locataire uniquement, hors corbeille (deletedAt).
-  const gedDocuments = await prisma.document.findMany({
+  const candidates = await prisma.document.findMany({
     where: {
       societyId: portal.societyId,
       deletedAt: null,
@@ -73,11 +74,13 @@ export default async function PortalDocumentsPage({
       ],
     },
     select: {
-      id: true, fileName: true, category: true,
+      id: true, ...bankSelection,
       description: true, createdAt: true, leaseId: true,
     },
     orderBy: { createdAt: "desc" },
   });
+
+  const gedDocuments = candidates.filter(doc => !isBankDocument(doc));
 
   // Factures et avoirs (A219) : toutes les factures dues (même règle que le « Montant dû »
   // du tableau de bord) + l'historique récent des autres documents, quittances à part.

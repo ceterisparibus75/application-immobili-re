@@ -40,7 +40,7 @@ describe("POST /api/auth/reset-password — jeton stocké en empreinte", () => {
       where: { resetToken: { in: [stored] } },
     });
     expect(prismaMock.user.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "u1", resetToken: stored } }),
+      expect.objectContaining({ where: { id: "u1", resetToken: stored }, data: expect.objectContaining({ sessionVersion: { increment: 1 } }) }),
     );
   });
 

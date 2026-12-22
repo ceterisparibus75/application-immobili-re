@@ -1,6 +1,8 @@
 "use server";
 
-import { isBankDocument, bankMetadata } from "@/lib/bank-document";
+import { documentLink } from "@/lib/society-storage";
+
+import { isBankDocument, bankRelations, bankSelection } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
 import { hasUnconfirmedSignatureSend, TRASH_BLOCKED_BY_SIGNATURE_MESSAGE } from "@/lib/signature-transitions";
 import type { Prisma } from "@/generated/prisma/client";
@@ -164,7 +166,10 @@ async function findSocietyDocuments(societyId: string, userId: string, filters?:
     orderBy: { createdAt: "desc" },
   });
   const admin = docs.some(isBankDocument) ? await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE") : null;
-  const visible = admin?.userId === userId ? docs : docs.filter(doc => !isBankDocument(doc));
+  const visible = (admin?.userId === userId ? docs : docs.filter(doc => !isBankDocument(doc))).map(doc => ({
+    ...doc, fileUrl: documentLink(societyId, doc.storagePath, doc.fileUrl),
+    versions: doc.versions?.map(v => ({ ...v, fileUrl: documentLink(societyId, v.storagePath, v.fileUrl) })),
+  }));
   const manager = await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE");
   if (manager?.userId === userId) {
     if (!visible.some(d => d.storagePath?.startsWith(`documents/${societyId}/charges/`))) return visible;
@@ -204,10 +209,10 @@ export async function updateDocument(
     const data = documentEditData(fields);
     if (Object.keys(data).length === 0) return { success: false, error: "Aucune modification à enregistrer" };
 
-    const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null }, include: { parentDocument: { select: bankMetadata }, versions: { select: bankMetadata } } });
+    const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null }, include: bankRelations });
     if (!doc) return { success: false, error: "Document introuvable" };
 
-    if (isBankDocument(doc)) await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    if (isBankDocument(doc) || isBankDocument(data)) await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
     // Écriture conditionnée à la société, à l'absence de suppression (revue R13)
     // et, si fournies, aux valeurs attendues (revue R15) : un seul ordre SQL.
     const written = await prisma.document.updateMany({
@@ -251,7 +256,8 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
-    const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null } });
+    const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null }, include: bankRelations });
+    if (doc && isBankDocument(doc)) await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
     if (!doc) return { success: false, error: "Document introuvable" };
 
     // Relecture R13 : refus si un envoi en signature attend la confirmation de
@@ -308,9 +314,10 @@ export async function relaunchDocumentAiReading(
 
     const doc = await prisma.document.findFirst({
       where: { id: documentId, societyId, deletedAt: null },
-      select: { id: true, fileName: true, aiStatus: true, aiRetryCount: true },
+      select: { id: true, ...bankSelection, aiStatus: true, aiRetryCount: true },
     });
     if (!doc) return { success: false, error: "Document introuvable" };
+    if (isBankDocument(doc)) await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
     if (doc.aiStatus !== "error") {
       return { success: false, error: "Seule une lecture en erreur peut être relancée" };
     }
@@ -356,8 +363,13 @@ export async function bulkUpdateCategory(
     if (!documentIds.length) return { success: false, error: "Aucun document sélectionné" };
     if (!category) return { success: false, error: "Catégorie requise" };
 
+    const where = { id: { in: documentIds }, societyId, deletedAt: null };
+    const documents = await prisma.document.findMany({ where, select: bankSelection });
+    if (isBankDocument({ category }) || documents.some(isBankDocument)) {
+      await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    }
     const result = await prisma.document.updateMany({
-      where: { id: { in: documentIds }, societyId, deletedAt: null },
+      where,
       data: { category },
     });
 
@@ -390,17 +402,21 @@ export async function getExpiringDocuments(societyId: string, days = 30) {
   const [expired, expiringSoon] = await Promise.all([
     prisma.document.findMany({
       where: { societyId, deletedAt: null, versionOf: null, expiresAt: { lt: now } },
-      omit: { fullText: true, aiMetadata: true },
-      include: { building: { select: { name: true } } },
+      omit: { fileUrl: true, fullText: true, aiMetadata: true },
+      include: { ...bankRelations, building: { select: { name: true } } },
       orderBy: { expiresAt: "asc" },
     }),
     prisma.document.findMany({
       where: { societyId, deletedAt: null, versionOf: null, expiresAt: { gte: now, lte: future } },
-      omit: { fullText: true, aiMetadata: true },
-      include: { building: { select: { name: true } } },
+      omit: { fileUrl: true, fullText: true, aiMetadata: true },
+      include: { ...bankRelations, building: { select: { name: true } } },
       orderBy: { expiresAt: "asc" },
     }),
   ]);
 
-  return { expired, expiringSoon };
+  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const visible = (rows: typeof expired) => rows
+    .filter(doc => admin?.userId === context.userId || !isBankDocument(doc))
+    .map(({ parentDocument: _parent, versions: _versions, ...doc }) => doc);
+  return { expired: visible(expired), expiringSoon: visible(expiringSoon) };
 }

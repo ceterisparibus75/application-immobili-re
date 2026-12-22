@@ -65,7 +65,7 @@ describe("API tickets du portail — cloisonnement", () => {
 
     expect(res.status).toBe(400);
     expect(prismaMock.ticket.findFirst).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "clh3x2z4k0001qh8g7z1y2v3u", tenantId: "tenant-1" } })
+      expect.objectContaining({ where: { id: "clh3x2z4k0001qh8g7z1y2v3u", tenantId: "tenant-1", societyId: "society-1" } })
     );
     expect(prismaMock.ticketMessage.create).not.toHaveBeenCalled();
   });

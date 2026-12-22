@@ -71,11 +71,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Erreur lors de l'upload" }, { status: 500 });
     }
 
-    const { data: urlData } = await supabase.storage
-      .from(env.SUPABASE_STORAGE_BUCKET ?? "documents")
-      .createSignedUrl(storagePath, 24 * 3600); // 24h
-
-    const fileUrl = urlData?.signedUrl ?? null;
+    const fileUrl = `/api/storage/view?path=${encodeURIComponent(storagePath)}`;
 
     await prisma.lease.update({
       where: { id: leaseId },
@@ -86,7 +82,7 @@ export async function POST(req: NextRequest) {
       data: {
         societyId: context.societyId,
         fileName: file.name,
-        fileUrl: fileUrl ?? storagePath,
+        fileUrl,
         fileSize: file.size,
         mimeType: metadataValidation.mimeType,
         category: "bail",

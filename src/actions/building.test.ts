@@ -378,6 +378,17 @@ describe("getBuildings", () => {
 })
 
 describe("getBuildingById", () => {
+  it("affiche les liens internes et exclut une pièce bancaire versionnée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.building.findFirst.mockResolvedValue(buildBuilding({
+      diagnostics: [{ fileStoragePath: "diagnostics/society-1/dpe.pdf" }],
+      documents: [{ id: "bank", versions: [{ category: "rib" }] }, { id: "doc", fileUrl: "documents/society-1/a.pdf" }],
+    }) as never)
+    const result = await getBuildingById("society-1", VALID_CUID)
+    expect(result?.diagnostics[0].fileUrl).toBe("/api/storage/view?path=diagnostics%2Fsociety-1%2Fdpe.pdf")
+    expect(result?.documents).toMatchObject([{ id: "doc", fileUrl: "/api/storage/view?path=documents%2Fsociety-1%2Fa.pdf" }])
+  })
+
   it("retourne null si non authentifié", async () => {
     mockUnauthenticated()
     const result = await getBuildingById("society-1", VALID_CUID)

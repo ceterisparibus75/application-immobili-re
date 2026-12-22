@@ -283,13 +283,6 @@ export async function renewOpenBankingConsent(
         : undefined,
     });
 
-    // Log serveur du résultat exact — permet de retrouver l'URL dans les
-    // logs Vercel pour comparaison avec le whitelist Powens quand l'utilisateur
-    // tombe sur "Le lien utilisé est incorrect".
-    console.info(
-      `[renewOpenBankingConsent] bank=${connection.id} redirectUri=${redirectUrl} mode=${powensConnectionIdForUrl ? "reconnect" : "connect"} url=${webviewUrl}`,
-    );
-
     // Repasser en "pending" pendant que l'utilisateur autorise
     await prisma.bankConnection.update({
       where: { id: connection.id },

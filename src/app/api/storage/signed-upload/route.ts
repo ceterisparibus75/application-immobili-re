@@ -3,27 +3,9 @@ import { requireAuthenticatedRouteContext } from "@/lib/api-auth";
 import { cookies } from "next/headers";
 import { requireSocietyAccess } from "@/lib/permissions";
 import { createClient } from "@supabase/supabase-js";
-import * as nodePath from "path";
+import { isSafeStoragePath, isSocietyDocumentPath } from "@/lib/storage-paths";
 import { env } from "@/lib/env";
 import { validateDocumentUploadMetadata, validateLogoUploadMetadata } from "@/lib/document-upload-security";
-
-function sanitizeFolderPath(raw: string): string | null {
-  let decoded = raw;
-  try {
-    decoded = decodeURIComponent(decoded);
-    decoded = decodeURIComponent(decoded);
-  } catch {
-    // Keep raw value if decoding fails
-  }
-
-  decoded = decoded.replace(/\0/g, "");
-  const normalized = nodePath.posix.normalize(decoded).replace(/^\/+/, "").replace(/\/+$/, "");
-  if (!normalized || normalized === "." || normalized.startsWith("..") || normalized.includes("/../")) {
-    return null;
-  }
-
-  return normalized;
-}
 
 export async function POST(req: NextRequest) {
   try {
@@ -58,8 +40,7 @@ export async function POST(req: NextRequest) {
     let normalizedContentType = contentType ?? mimeType ?? null;
 
     if (societyId && entityFolder !== undefined) {
-      const cleanEntityFolder = sanitizeFolderPath(entityFolder);
-      if (!cleanEntityFolder) {
+      if (!isSafeStoragePath(entityFolder)) {
         return NextResponse.json({ error: "Dossier cible invalide" }, { status: 400 });
       }
 
@@ -79,7 +60,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Société non autorisée" }, { status: 403 });
       }
       await requireSocietyAccess(context.userId, societyId, "GESTIONNAIRE");
-      storagePath = `documents/${societyId}/${cleanEntityFolder}/${timestamp}_${safeName}`;
+      storagePath = `documents/${societyId}/${entityFolder}/${timestamp}_${safeName}`;
     } else if (societyId) {
       const logoValidation = validateLogoUploadMetadata({
         fileName: filename,
@@ -97,6 +78,11 @@ export async function POST(req: NextRequest) {
       if (!check.ok) return NextResponse.json({ error: check.error }, { status: 400 });
       normalizedContentType = check.mimeType;
       storagePath = `temp/${context.userId}/${timestamp}_${safeName}`;
+    }
+
+    if (!isSafeStoragePath(storagePath) ||
+        (societyId && entityFolder !== undefined && !isSocietyDocumentPath(storagePath, societyId, entityFolder))) {
+      return NextResponse.json({ error: "Chemin invalide" }, { status: 400 });
     }
 
     const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";

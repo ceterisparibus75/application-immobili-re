@@ -1,5 +1,8 @@
 "use server";
 
+import { bankSelection, isBankDocument } from "@/lib/bank-document";
+import { documentLink } from "@/lib/society-storage";
+
 import { prisma } from "@/lib/prisma";
 import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
 import { getOccupyingLeaseWhere, isLeaseOccupyingAt, lotOccupancyPredicate, lotOccupancyRelationsSelect, occupancyLeaseSelect } from "@/lib/reports/lease-scope";
@@ -420,7 +423,7 @@ export async function getBuildingById(societyId: string, buildingId: string) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return null;
 
-  return prisma.building.findFirst({
+  const building = await prisma.building.findFirst({
     where: { id: buildingId, societyId },
     include: {
       society: { select: { id: true, name: true, legalForm: true } },
@@ -447,8 +450,9 @@ export async function getBuildingById(societyId: string, buildingId: string) {
       diagnostics: { orderBy: { expiresAt: "asc" } },
       maintenances: { orderBy: { scheduledAt: "desc" }, take: 10 },
       documents: {
+        where: { societyId, deletedAt: null },
         orderBy: { createdAt: "desc" },
-        select: { id: true, fileName: true, fileUrl: true, category: true, description: true, createdAt: true, expiresAt: true },
+        select: { id: true, ...bankSelection, fileUrl: true, description: true, createdAt: true, expiresAt: true },
       },
       _count: { select: { lots: true, diagnostics: true, maintenances: true, documents: true } },
       additionalAcquisitions: {
@@ -482,6 +486,22 @@ export async function getBuildingById(societyId: string, buildingId: string) {
       },
     },
   });
+  if (!building) return null;
+  const admin = building.documents?.some(isBankDocument)
+    ? await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE") : null;
+  return {
+    ...building,
+    diagnostics: building.diagnostics?.map(diag => {
+      const href = documentLink(societyId, diag.fileStoragePath, diag.fileUrl);
+      const external = !diag.fileStoragePath && diag.fileUrl?.startsWith("https://") &&
+        !diag.fileUrl.includes("/storage/v1/object/") ? diag.fileUrl : null;
+      return { ...diag, fileUrl: href || external };
+    }),
+    documents: building.documents?.filter(doc => admin?.userId === context.userId || !isBankDocument(doc))
+      .map(({ id, fileName, fileUrl, storagePath, category, description, createdAt, expiresAt }) => ({
+        id, fileName, category, description, createdAt, expiresAt, fileUrl: documentLink(societyId, storagePath, fileUrl),
+      })),
+  };
 }
 
 // ── Acquisitions complémentaires ──────────────────────────────────────────

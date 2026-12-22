@@ -35,7 +35,7 @@ La migration `20261220180000_tenant_retention_rotation` ajoute une date facultat
 
 `npm run test:coverage` mesure les bibliothèques, actions et validations. `npm run test:interfaces -- src/app src/components` produit le rapport complémentaire dans `coverage-interfaces/`. Exécuter Vitest sans option globale de taille du tas V8 pour tester la limite mémoire du lecteur PDF.
 
-Pour les parcours métier locaux avec MFA, consulter la procédure de `CLAUDE.md` et utiliser uniquement le secret temporaire du compte de test local (`E2E_LOCAL_TOTP_SECRET`).
+Le test de création d’un locataire exige un seul formulaire visible avec le bouton de création. Pour les parcours métier locaux avec MFA, consulter la procédure de `CLAUDE.md` et utiliser uniquement le secret temporaire du compte de test local (`E2E_LOCAL_TOTP_SECRET`).
 
 ## Démarrage développeur
 
@@ -349,3 +349,9 @@ Le contrôle documentaire quotidien distingue les objets examinés des nouveaux 
 Dans Charges → Extranets des syndics, l’administrateur active chaque immeuble avec un compte autorisé et une référence unique imprimée sur les pièces. Le serveur tente une première lecture, puis un passage quotidien sur les portails compatibles. Vérifier le résultat sur chaque espace privé. Si une vérification interactive est demandée, la collecte est suspendue. La révocation supprime les identifiants conservés dans MyGestia et conserve les originaux. Le dépôt manuel reste disponible.
 
 Dans chaque fiche activée, **Tester la connexion** vérifie l’accès sans import. **Synchroniser maintenant** lance immédiatement un passage en arrière-plan. Les administrateurs déclenchent les opérations. Les gestionnaires consultent l’historique par immeuble et les liens GED, y compris les ajouts effectués avant une interruption. Un échec de connexion suspend la collecte. Après vérification du portail, relancer la synchronisation pour reprendre.
+
+### Accès aux documents et nettoyage des liens
+
+Les nouveaux dépôts GED, baux, diagnostics et courriers utilisent un chemin stable ou un lien interne. Après mise à jour des instances, sauvegarder la base puis exécuter [le nettoyage des liens Supabase](scripts/20261222_purge_liens_signes.sql). Vérifier les trois compteurs restants et rapprocher les pièces sans chemin fiable avant toute correction manuelle. Cette opération ne révoque pas les liens déjà diffusés.
+
+En cas de secret versionné, révoquer les accès concernés chez le fournisseur, remplacer les valeurs dans les environnements utilisés, contrôler les journaux d’utilisation et coordonner le nettoyage des copies et de l’historique partagé. Ne jamais joindre les valeurs aux tickets. Les anciens journaux Powens peuvent contenir des codes de connexion.

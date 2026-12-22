@@ -117,9 +117,9 @@ describe("storage routes", () => {
       expect(downloadMock).not.toHaveBeenCalled();
     });
 
-    it("réserve les RIB identifiés aux administrateurs", async () => {
+    it.each(["documents", "portal", "leases"])("réserve les RIB de %s aux administrateurs", async (folder) => {
       requireSocietyAccess.mockResolvedValueOnce({ role: "GESTIONNAIRE" });
-      const res = await viewFile(new NextRequest("http://localhost/api/storage/view?path=documents/society-1/RIB.pdf"));
+      const res = await viewFile(new NextRequest("http://localhost/api/storage/view?path=" + folder + "/society-1/RIB.pdf"));
       expect(res.status).toBe(403);
       expect(downloadMock).not.toHaveBeenCalled();
     });
@@ -174,7 +174,7 @@ describe("storage routes", () => {
       );
 
       expect(res.status).toBe(200);
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "LECTURE");
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "GESTIONNAIRE");
     });
 
     it("contrôle l'accès société pour les quittances générées", async () => {
@@ -273,14 +273,14 @@ describe("storage routes", () => {
       expect(body).toEqual({ error: "Nom de fichier requis" });
     });
 
-    it("retourne 400 si entityFolder contient une traversée", async () => {
+    it.each(["../../secret", "a\\b", "a%5Cb", "%252e%252e", "a%2Fb", "a#b"])("refuse le dossier invalide %s", async (entityFolder) => {
       const res = await signedUpload(
         new NextRequest("http://localhost/api/storage/signed-upload", {
           method: "POST",
           body: JSON.stringify({
             filename: "piece.pdf",
             societyId: "society-1",
-            entityFolder: "../../secret",
+            entityFolder,
           }),
           headers: { "Content-Type": "application/json" },
         })
@@ -289,6 +289,7 @@ describe("storage routes", () => {
 
       expect(res.status).toBe(400);
       expect(body).toEqual({ error: "Dossier cible invalide" });
+      expect(createSignedUploadUrlMock).not.toHaveBeenCalled();
     });
 
     it("retourne 403 si la société active ne correspond pas pour un upload document", async () => {
