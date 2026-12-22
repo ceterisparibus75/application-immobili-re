@@ -1,5 +1,7 @@
 "use server";
 
+import { checkChargeDuplicate, DuplicateCharge, type Duplicate } from "@/lib/charge-duplicate";
+
 import { randomUUID } from "node:crypto";
 import { BANK_CHANGE_DELAY_MS, verifyUserPassword, sendBankChangeAlerts } from "@/lib/bank-change";
 import { recentAdminRefusal } from "@/lib/security-alerts";
@@ -487,8 +489,9 @@ export async function updateSupplierInvoiceData(
 
 export async function validateSupplierInvoice(
   societyId: string,
-  invoiceId: string
-): Promise<ActionResult<{ chargeId: string | null; journalEntryId: string | null }>> {
+  invoiceId: string,
+  confirmed?: string
+): Promise<ActionResult<{ chargeId: string | null; journalEntryId: string | null }> & { duplicate?: Duplicate }> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -505,6 +508,10 @@ export async function validateSupplierInvoice(
       include: { category: { select: { name: true, nature: true } } },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
+    const version = invoiceId + "/" + invoice.updatedAt?.getTime() + "/";
+    if (confirmed && (typeof confirmed !== "string" || !confirmed.startsWith(version))) {
+      return { success: false, error: "Facture modifiée. Rechargez la page et vérifiez les données." };
+    }
     if (invoice.pendingBankRequestId) return { success: false, error: "Changement bancaire en attente. Attendez son application ou annulez-le." };
     if (invoice.status !== "PENDING_REVIEW") {
       return { success: false, error: "Seules les factures en attente de révision peuvent être validées" };
@@ -545,11 +552,11 @@ export async function validateSupplierInvoice(
       // seule obtient count = 1, l'autre ne crée rien (A42).
       const validatedAt = new Date();
       const claimed = await tx.supplierInvoice.updateMany({
-        where: { id: invoiceId, societyId, status: "PENDING_REVIEW", pendingBankRequestId: null },
+        where: { id: invoiceId, societyId, updatedAt: invoice.updatedAt, status: "PENDING_REVIEW", pendingBankRequestId: null },
         data: { status: "VALIDATED", validatedAt, validatedBy: context.userId },
       });
       if (claimed.count !== 1) {
-        throw new SupplierInvoiceTransitionError("Cette facture a déjà été validée");
+        throw new SupplierInvoiceTransitionError("Cette facture a déjà été validée ou modifiée. Rechargez la page.");
       }
 
       // 1. Résoudre le compte débité : compte sélectionné en priorité,
@@ -581,6 +588,13 @@ export async function validateSupplierInvoice(
       // 2. Créer la Charge uniquement pour une dépense de classe 6.
       let charge: { id: string } | null = null;
       if (invoice.categoryId && !isFixedAsset) {
+        await checkChargeDuplicate(tx, {
+          societyId, buildings: [invoice.buildingId!], date: new Date(invoice.invoiceDate!), amount: invoice.amountTTC!,
+          supplier: invoice.supplierName ?? undefined, reference: invoice.invoiceNumber ?? undefined,
+        }, confirmed?.slice(version.length)).catch(error => {
+          if (error instanceof DuplicateCharge) error.duplicate.token = version + error.duplicate.token;
+          throw error;
+        });
         charge = await tx.charge.create({
           data: {
             societyId,
@@ -655,14 +669,17 @@ export async function validateSupplierInvoice(
       entityId: invoiceId,
       details: {
         action: "validated",
+        duplicateReviewed: !!confirmed,
         chargeId: result.chargeId,
         journalEntryId: result.journalEntryId,
       },
     });
 
+    revalidatePath("/charges");
     revalidatePath(REVALIDATE_PATH);
     return { success: true, data: result };
   } catch (error) {
+    if (error instanceof DuplicateCharge) return { success: false, error: error.message, duplicate: error.duplicate };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };

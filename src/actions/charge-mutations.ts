@@ -1,5 +1,7 @@
 "use server";
 
+import { checkChargeDuplicate, DuplicateCharge, type Duplicate } from "@/lib/charge-duplicate";
+
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -125,8 +127,9 @@ export async function updateChargeCategory(
 
 export async function createCharge(
   societyId: string,
-  input: CreateChargeInput
-): Promise<ActionResult<{ id: string }>> {
+  input: CreateChargeInput,
+  confirmed?: string
+): Promise<ActionResult<{ id: string }> & { duplicate?: Duplicate }> {
   try {
     const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
 
@@ -148,20 +151,25 @@ export async function createCharge(
     if (!building) return { success: false, error: "Immeuble introuvable" };
     if (!category) return { success: false, error: "Catégorie introuvable" };
 
-    const charge = await prisma.charge.create({
-      data: {
-        societyId,
-        buildingId: parsed.data.buildingId,
-        categoryId: parsed.data.categoryId,
-        description: parsed.data.description,
-        amount: parsed.data.amount,
-        date: new Date(parsed.data.date),
-        periodStart: new Date(parsed.data.periodStart),
-        periodEnd: new Date(parsed.data.periodEnd),
-        supplierName: parsed.data.supplierName ?? null,
-        isPaid: parsed.data.isPaid,
-        invoiceUrl: parsed.data.invoiceUrl ?? null,
-      },
+    const charge = await prisma.$transaction(async tx => {
+      await checkChargeDuplicate(tx, {
+        societyId, buildings: [parsed.data.buildingId], amount: parsed.data.amount, date: new Date(parsed.data.date),
+      }, confirmed);
+      return tx.charge.create({
+        data: {
+          societyId,
+          buildingId: parsed.data.buildingId,
+          categoryId: parsed.data.categoryId,
+          description: parsed.data.description,
+          amount: parsed.data.amount,
+          date: new Date(parsed.data.date),
+          periodStart: new Date(parsed.data.periodStart),
+          periodEnd: new Date(parsed.data.periodEnd),
+          supplierName: parsed.data.supplierName ?? null,
+          isPaid: parsed.data.isPaid,
+          invoiceUrl: parsed.data.invoiceUrl ?? null,
+        },
+      });
     });
 
     await createAuditLog({
@@ -171,6 +179,7 @@ export async function createCharge(
       entity: "Charge",
       entityId: charge.id,
       details: {
+        duplicateReviewed: !!confirmed,
         buildingId: parsed.data.buildingId,
         amount: parsed.data.amount,
         description: parsed.data.description,
@@ -182,6 +191,7 @@ export async function createCharge(
 
     return { success: true, data: { id: charge.id } };
   } catch (error) {
+    if (error instanceof DuplicateCharge) return { success: false, error: error.message, duplicate: error.duplicate };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[createCharge]", error);

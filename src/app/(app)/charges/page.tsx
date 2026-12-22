@@ -61,11 +61,15 @@ export default async function ChargesPage({ searchParams }: PageProps) {
       const { year, month, day } = getParisDateParts(date);
       return { buildingId, amount, date: { gte: parisMidnight(year, month, day), lt: parisMidnight(year, month, day + 1) } };
     }) },
-    select: { id: true, buildingId: true, date: true, amount: true },
+    select: { id: true, buildingId: true, date: true, amount: true, invoiceUrl: true },
   }) : [];
   const key = (c: typeof matches[number]) => [c.buildingId, toParisDayKey(c.date), c.amount].join("/");
-  const counts = new Map<string, number>();
-  for (const match of matches) counts.set(key(match), (counts.get(key(match)) ?? 0) + 1);
+  const counts = new Map<string, Set<string>>();
+  for (const match of matches) {
+    const group = counts.get(key(match)) ?? new Set<string>();
+    group.add(match.invoiceUrl?.startsWith("/documents?documentId=") ? match.invoiceUrl : match.id);
+    counts.set(key(match), group);
+  }
 
   return (
     <div className="space-y-6">
@@ -125,8 +129,8 @@ export default async function ChargesPage({ searchParams }: PageProps) {
 
       <p className="text-sm text-muted-foreground">
         La part récupérable applique le taux de la catégorie. Consultez « Immeubles et lots » pour voir les montants après répartition et prorata.
-        {charges.some(c => (counts.get(key(c)) ?? 0) > 1) && (
-          <strong className="mt-1 block text-warning">Doublons possibles · Même immeuble, même date et même montant. Vérifiez les justificatifs avant de calculer les décomptes. Toutes les lignes sont conservées.</strong>
+        {charges.some(c => (counts.get(key(c))?.size ?? 0) > 1) && (
+          <strong className="mt-1 block text-warning">Doublons possibles · Même immeuble, même date et même montant. La validation fournisseur peut avoir ajouté une charge déjà saisie. Comparez les justificatifs avant les décomptes. Toutes les lignes restent comptées.</strong>
         )}
       </p>
       {total === 0 && !pagination.search && Object.keys(pagination.filters ?? {}).length === 0 ? (
@@ -143,7 +147,9 @@ export default async function ChargesPage({ searchParams }: PageProps) {
             categoryName: c.category.name,
             nature: c.category.nature,
             recoverable: roundMoney(c.amount * recoverableRateFor(c.category.nature, c.category.recoverableRate)),
-            possibleDuplicate: (counts.get(key(c)) ?? 0) > 1,
+            source: c.supplierInvoice ? "Facture fournisseur" : c.statementId ? "Relevé de tiers"
+              : c.invoiceUrl?.startsWith("/documents?documentId=") ? "PDF lié à la GED" : "Autre saisie",
+            possibleDuplicate: (counts.get(key(c))?.size ?? 0) > 1,
             buildingName: c.building.name,
           }))}
           total={total}

@@ -464,7 +464,8 @@ describe("validateSupplierInvoice", () => {
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
         fiscalYear: prismaMock.fiscalYear,
-        charge: { create: vi.fn().mockResolvedValue({ id: "charge-1" }) },
+        $executeRaw: vi.fn(),
+        charge: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ id: "charge-1" }) },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
           findFirst: vi.fn()
@@ -509,7 +510,8 @@ describe("validateSupplierInvoice", () => {
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
         fiscalYear: prismaMock.fiscalYear,
-        charge: { create: vi.fn().mockResolvedValue({ id: "charge-1" }) },
+        $executeRaw: vi.fn(),
+        charge: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ id: "charge-1" }) },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
           findFirst,
@@ -558,7 +560,8 @@ describe("validateSupplierInvoice", () => {
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
         fiscalYear: prismaMock.fiscalYear,
-        charge: { create: chargeCreate },
+        $executeRaw: vi.fn(),
+        charge: { findMany: vi.fn().mockResolvedValue([]), create: chargeCreate },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue({ id: "acc-213", type: "2" }),
           findFirst,
@@ -1008,7 +1011,8 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
         fiscalYear: prismaMock.fiscalYear,
-        charge: { create: vi.fn().mockResolvedValue({ id: "chg-1" }) },
+        $executeRaw: vi.fn(),
+        charge: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ id: "chg-1" }) },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
           findFirst: vi.fn()
@@ -1070,7 +1074,8 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
         fiscalYear: prismaMock.fiscalYear,
-        charge: { create: vi.fn().mockResolvedValue({ id: "chg-vat" }) },
+        $executeRaw: vi.fn(),
+        charge: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ id: "chg-vat" }) },
         accountingAccount: {
           findUnique: vi.fn().mockResolvedValue(null),
           findFirst: vi.fn()

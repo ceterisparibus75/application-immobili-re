@@ -267,6 +267,7 @@ describe("createCharge", () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.building.findFirst.mockResolvedValue({ id: VALID_CUID } as never)
     prismaMock.chargeCategory.findFirst.mockResolvedValue({ id: VALID_CUID_2 } as never)
+    prismaMock.charge.findMany.mockResolvedValue([])
     prismaMock.charge.create.mockResolvedValue({ id: "charge-str" } as never)
 
     await createCharge("society-1", {
@@ -280,6 +281,23 @@ describe("createCharge", () => {
     )
   })
 
+  it("n’ajoute une dépense identique qu’après confirmation des lignes inchangées", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.building.findFirst.mockResolvedValue({ id: VALID_CUID } as never)
+    prismaMock.chargeCategory.findFirst.mockResolvedValue({ id: VALID_CUID_2 } as never)
+    const row = { id: "existante", buildingId: validChargeInput.buildingId, amount: 250, description: "Syndic" }
+    prismaMock.charge.findMany.mockResolvedValue([row] as never)
+    prismaMock.charge.create.mockResolvedValue({ id: "nouvelle" } as never)
+    const first = await createCharge("society-1", validChargeInput)
+    expect(first.duplicate?.id).toBe("existante")
+    expect(prismaMock.charge.create).not.toHaveBeenCalled()
+    prismaMock.charge.findMany.mockResolvedValue([{ ...row, updatedAt: new Date() }] as never)
+    const changed = await createCharge("society-1", validChargeInput, first.duplicate!.token)
+    expect(changed.success).toBe(false)
+    expect((await createCharge("society-1", validChargeInput, changed.duplicate!.token)).success).toBe(true)
+    expect(prismaMock.charge.create).toHaveBeenCalledOnce()
+  })
+
   it("succes avec creation et audit log", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.building.findFirst.mockResolvedValue({
@@ -290,6 +308,7 @@ describe("createCharge", () => {
       id: VALID_CUID_2,
       societyId: "society-1",
     } as never)
+    prismaMock.charge.findMany.mockResolvedValue([])
     prismaMock.charge.create.mockResolvedValue({ id: "charge-1" } as never)
 
     const r = await createCharge("society-1", validChargeInput)
@@ -1505,6 +1524,7 @@ describe("createCharge — erreur générique DB", () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.building.findFirst.mockResolvedValue({ id: VALID_CUID } as never)
     prismaMock.chargeCategory.findFirst.mockResolvedValue({ id: VALID_CUID_2 } as never)
+    prismaMock.charge.findMany.mockResolvedValue([])
     prismaMock.charge.create.mockRejectedValue(new Error("DB error"))
     const r = await createCharge("society-1", validChargeInput)
     expect(r.success).toBe(false)

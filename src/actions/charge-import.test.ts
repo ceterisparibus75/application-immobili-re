@@ -26,6 +26,7 @@ describe("Import de factures de charges", () => {
   beforeEach(() => {
     mockAuthSession();
     discard.mockClear();
+    prismaMock.charge.findMany.mockResolvedValue([]);
     prismaMock.document.create.mockResolvedValue({ id: "ged1" } as never);
     prismaMock.chargeCategory.findMany.mockResolvedValue([{ id: categoryId, buildingId }] as never);
   });
@@ -59,12 +60,21 @@ describe("Import de factures de charges", () => {
 
   it("ne réimporte pas le fichier même après confirmation de similarité", async () => {
     prismaMock.charge.findFirst.mockResolvedValue({ id: "existante" } as never);
-    expect((await importChargeInvoice("society-1", doc, original, true)).error).toMatch(/déjà/);
+    expect((await importChargeInvoice("society-1", doc, original, "confirmé")).error).toMatch(/déjà/);
     expect(prismaMock.charge.createMany).not.toHaveBeenCalled();
   });
 
+  it("reconnaît la référence fournisseur même si le montant a changé et ignore un autre immeuble", async () => {
+    const row = { id: "c", amount: 140, supplierName: "Syndic", description: "Facture Syndic n°FA1" };
+    prismaMock.charge.findMany.mockResolvedValueOnce([{ ...row, buildingId }] as never);
+    expect(await importChargeInvoice("society-1", doc, original)).toMatchObject({ similar: true });
+    expect(prismaMock.document.create).not.toHaveBeenCalled();
+    prismaMock.charge.findMany.mockResolvedValueOnce([{ ...row, buildingId: "autre" }] as never);
+    expect(await importChargeInvoice("society-1", doc, original)).toMatchObject({ created: 2 });
+  });
+
   it("signale un montant similaire avant écriture", async () => {
-    prismaMock.charge.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ description: "FA1" } as never);
+    prismaMock.charge.findMany.mockResolvedValueOnce([{ id: "1", buildingId, amount: 110.1, description: "FA1" }] as never);
     expect(await importChargeInvoice("society-1", doc, original)).toMatchObject({ similar: true });
     expect(prismaMock.charge.createMany).not.toHaveBeenCalled();
   });

@@ -274,6 +274,10 @@ Les événements disponibles sont la création d’un ticket du portail et le pa
 
 Les tickets utilisent une séquence annuelle globale. Le premier message est enregistré avec le ticket. Les modifications partielles des interventions préservent les dates absentes et la synthèse Excel sépare les immeubles homonymes.
 
+## Prévention des doublons de charges
+
+La validation d’une facture fournisseur peut créer une charge même si la dépense a déjà été saisie dans Charges. Avant la création, les trois parcours (validation fournisseur, saisie manuelle et import PDF) recherchent le même immeuble, le même jour et le même montant, y compris le total ventilé d’un PDF lié à la GED. En cas d’alerte, ouvrez la charge existante et comparez la facture. Annulez si elle correspond. Confirmez uniquement pour deux dépenses distinctes. Les anciennes lignes restent comptées jusqu’à vérification.
+
 ## Dataroom
 
 Dans Documents, utilisez l’arborescence par immeuble, le fil d’Ariane et les boutons Précédent, Suivant et Dossier parent. Une recherche ou une catégorie inclut les sous-dossiers. « Tous les fichiers » donne accès aux filtres transversaux. Déposez un dossier, vérifiez les fichiers retenus et choisissez le rattachement avant de confirmer. Les sous-dossiers contenant des fichiers importés sont conservés. Les dossiers vides et les fichiers cachés sont ignorés. Vous pouvez aussi déposer des dossiers entiers dans Charges, retirer certains PDF puis lancer la lecture IA. Les sous-dossiers sont conservés sous « Factures de charges » dans la GED après validation.

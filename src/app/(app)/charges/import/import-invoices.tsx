@@ -14,7 +14,7 @@ import { importChargeInvoice } from "@/actions/charge-import";
 
 type Review = {
   documentId?: string; file: File; doc: ChargeImport; checked?: boolean; saved?: boolean;
-  error?: string; similar?: boolean; allowSimilar?: boolean;
+  error?: string; similar?: import("@/lib/charge-duplicate").Duplicate; allowSimilar?: boolean;
 };
 const methods: Record<string, string> = {
   TANTIEME: "Tantièmes", SURFACE: "Surface", NB_LOTS: "Parts égales", COMPTEUR: "Compteur", PERSONNALISE: "Clé personnalisée",
@@ -73,8 +73,8 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
     for (const row of ready) {
       setBusy("Enregistrement · " + row.file.name);
       try {
-        const result = await importChargeInvoice(societyId, row.doc, await stageChargeOriginal(row.file), row.allowSimilar);
-        if (result.error) update(row, { error: result.error, similar: "similar" in result && result.similar, checked: false });
+        const result = await importChargeInvoice(societyId, row.doc, await stageChargeOriginal(row.file), row.allowSimilar ? row.similar?.token : undefined);
+        if (result.error) update(row, { error: result.error, similar: result.duplicate, allowSimilar: false, checked: false });
         else if ("documentId" in result) update(row, { documentId: result.documentId, saved: true, checked: false, error: undefined });
       } catch {
         update(row, { error: "Connexion interrompue. Vérifiez les charges avant de réessayer.", checked: false });
@@ -131,7 +131,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
         const delta = cents(doc.total) - doc.lines.reduce((s, l) => s + cents(l.amount), 0);
         const validation = invoiceSchema.safeParse(doc);
         const edit = (patch: Partial<ChargeImport>) => update(row, {
-          doc: { ...doc, ...patch }, checked: false, similar: false, allowSimilar: false, error: undefined,
+          doc: { ...doc, ...patch }, checked: false, similar: undefined, allowSimilar: false, error: undefined,
         });
         const changeLine = (index: number, patch: Partial<ChargeImport["lines"][number]>) =>
           edit({ lines: doc.lines.map((l, i) => i === index ? { ...l, ...patch } : l) });
@@ -198,6 +198,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
               </div>
               {!validation.success && <p className="text-muted-foreground">{validation.error.issues[0].message}</p>}
               {row.error && <p role="alert" className="text-destructive">{row.error}</p>}
+              {row.similar && <a className="text-primary underline" target="_blank" rel="noopener noreferrer" href={`/charges/${row.similar.id}`}>Ouvrir la charge existante</a>}
               {row.similar && <label className="flex gap-2"><input type="checkbox" checked={!!row.allowSimilar}
                 onChange={e => update(row, { allowSimilar: e.target.checked, checked: false })} />J’ai vérifié que cette facture est distincte.</label>}
               <label className="flex gap-2 font-medium"><input type="checkbox" checked={!!row.checked}

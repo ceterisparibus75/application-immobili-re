@@ -1,4 +1,5 @@
 "use client";
+import { duplicateDialog } from "@/components/charge-duplicate-dialog";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { cancelSupplierRequest } from "@/actions/supplier-invoice";
 
@@ -251,7 +252,11 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
       confirmLabel: "Valider sans IBAN",
     })) return;
     startValidate(async () => {
-      const result = await validateSupplierInvoice(societyId, invoice.id);
+      let result = await validateSupplierInvoice(societyId, invoice.id);
+      if (result.duplicate) {
+        if (!await confirm(duplicateDialog(result.duplicate))) return;
+        result = await validateSupplierInvoice(societyId, invoice.id, result.duplicate.token);
+      }
       if (result.success) {
         toast.success(isFixedAssetAccount ? "Facture validée en immobilisation" : "Facture validée — une charge a été créée");
         router.refresh();

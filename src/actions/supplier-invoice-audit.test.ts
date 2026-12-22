@@ -52,7 +52,8 @@ function makeTx(options: { claimed?: number; vatAccount?: { id: string } | null 
       updateMany: vi.fn().mockResolvedValue({ count: options.claimed ?? 1 }),
       update: vi.fn().mockResolvedValue({}),
     },
-    charge: { create: vi.fn().mockResolvedValue({ id: "charge-1" }), update: vi.fn().mockResolvedValue({}) },
+    $executeRaw: vi.fn(),
+    charge: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ id: "charge-1" }), update: vi.fn().mockResolvedValue({}) },
     accountingAccount: {
       findUnique: vi.fn().mockResolvedValue({ id: "acc-615", type: "6" }),
       findFirst: vi
@@ -167,6 +168,26 @@ describe("Rattrapage du 17/12/2026 — jamais de facture validée sans écriture
 });
 
 describe("A42 — validation concurrente", () => {
+  it("interrompt la validation fournisseur avant toute écriture si la facture existe dans la GED", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    const invoice = invoice120({ categoryId: "cat-1", updatedAt: new Date(1) });
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(invoice as never);
+    const tx = makeTx();
+    tx.charge.findMany.mockResolvedValue([
+      { id: "c1", description: "Syndic", buildingId: invoice.buildingId, invoiceUrl: "/documents?documentId=d", amount: 80, isPaid: true },
+      { id: "c2", description: "Travaux", buildingId: "autre", invoiceUrl: "/documents?documentId=d", amount: 40, isPaid: true },
+    ]);
+    const result = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID);
+    expect(result.duplicate?.id).toBe("c1");
+    expect(result.error).toContain("réglée");
+    expect(tx.charge.create).not.toHaveBeenCalled();
+    expect(tx.journalEntry.create).not.toHaveBeenCalled();
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue({ ...invoice, updatedAt: new Date(2) } as never);
+    const changed = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID, result.duplicate!.token);
+    expect(changed.error).toContain("modifiée");
+    expect(tx.supplierInvoice.updateMany).toHaveBeenCalledOnce();
+  });
+
   it("passe le statut par mise à jour conditionnelle avant la charge et l'écriture", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(invoice120({ categoryId: "cat-1" }) as never);
@@ -184,7 +205,7 @@ describe("A42 — validation concurrente", () => {
     expect(claimOrder).toBeLessThan(tx.journalEntry.create.mock.invocationCallOrder[0]);
   });
 
-  it("le perdant (count = 0) reçoit « Cette facture a déjà été validée » et ne crée ni charge ni écriture", async () => {
+  it("le perdant (count = 0) reçoit « Cette facture a déjà été validée ou modifiée. Rechargez la page. » et ne crée ni charge ni écriture", async () => {
     mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
     // Les deux requêtes ont lu la facture en attente avant que l'une ne la valide.
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(invoice120({ categoryId: "cat-1" }) as never);
@@ -192,7 +213,7 @@ describe("A42 — validation concurrente", () => {
 
     const result = await validateSupplierInvoice(SOCIETY_ID, INVOICE_ID);
 
-    expect(result).toEqual({ success: false, error: "Cette facture a déjà été validée" });
+    expect(result).toEqual({ success: false, error: "Cette facture a déjà été validée ou modifiée. Rechargez la page." });
     expect(tx.charge.create).not.toHaveBeenCalled();
     expect(tx.journalEntry.create).not.toHaveBeenCalled();
     expect(tx.supplierInvoice.update).not.toHaveBeenCalled();
@@ -310,7 +331,8 @@ describe("Relecture A294 (A2) — exercice verrouillé dans la transaction qui c
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({}),
       },
-      charge: { create: vi.fn().mockResolvedValue({ id: "charge-1" }), update: vi.fn().mockResolvedValue({}) },
+      $executeRaw: vi.fn(),
+      charge: { findMany: vi.fn().mockResolvedValue([]), create: vi.fn().mockResolvedValue({ id: "charge-1" }), update: vi.fn().mockResolvedValue({}) },
       journalEntry: { create: vi.fn().mockResolvedValue({ id: "entry-1" }) },
       ...extra,
     };

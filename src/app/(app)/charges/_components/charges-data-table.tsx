@@ -14,6 +14,7 @@ interface ChargeRow {
   categoryName: string;
   nature: string;
   recoverable: number;
+  source: string;
   possibleDuplicate: boolean;
   buildingName: string;
 }
@@ -46,7 +47,7 @@ const columns: DataTableColumn<ChargeRow>[] = [
     sortable: true,
     render: (row) => (
       <div className="min-w-0 overflow-hidden">
-        {row.possibleDuplicate && <Badge variant="warning">Doublon possible</Badge>}
+        {row.possibleDuplicate && <Badge variant="warning">Doublon possible · {row.source}</Badge>}
         <p title={row.description} className="text-sm font-medium line-clamp-2 break-words">{row.description}</p>
         <p className="text-xs text-muted-foreground truncate">
           {row.categoryName}

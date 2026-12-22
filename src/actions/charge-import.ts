@@ -1,5 +1,7 @@
 "use server";
 
+import { checkChargeDuplicate, DuplicateCharge } from "@/lib/charge-duplicate";
+
 import { archiveChargeOriginal, type StagedOriginal } from "@/lib/charge-original";
 import { runAfterResponse } from "@/lib/after-response";
 import { extractAndStoreFullText } from "@/lib/document-fulltext";
@@ -8,9 +10,8 @@ import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext } from "@/lib/action-society";
 import { invoiceSchema, cents, type ChargeImport } from "@/lib/charge-import";
-import { parisMidnight } from "@/lib/accounting-dates";
 
-export async function importChargeInvoice(societyId: string, input: ChargeImport, original: StagedOriginal, allowSimilar = false) {
+export async function importChargeInvoice(societyId: string, input: ChargeImport, original: StagedOriginal, confirmed?: string) {
   const parsed = invoiceSchema.safeParse(input);
   if (!parsed.success) return { error: parsed.error.issues[0].message };
   const doc = parsed.data;
@@ -19,7 +20,6 @@ export async function importChargeInvoice(societyId: string, input: ChargeImport
     const { userId } = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     // Même préfixe pour toute la pièce, même après correction du découpage.
     const prefix = "c" + createHash("sha256").update(societyId + "/" + doc.fingerprint).digest("hex").slice(0, 24);
-    const [year, month, day] = doc.date.split("-").map(Number);
     archive = await archiveChargeOriginal(societyId, userId, original, doc.fingerprint);
     const fields = archive.fields;
     const result = await prisma.$transaction(async tx => {
@@ -32,21 +32,11 @@ export async function importChargeInvoice(societyId: string, input: ChargeImport
       }
       const existing = await tx.charge.findFirst({ where: { societyId, id: { startsWith: prefix } }, select: { id: true } });
       if (existing) return { error: "Ce PDF a déjà été importé. Vérifiez les charges existantes." };
-      if (!allowSimilar) {
-        const similar = await tx.charge.findFirst({
-          where: {
-            societyId, buildingId: { in: doc.lines.map(l => l.buildingId) },
-            date: { gte: parisMidnight(year, month, day), lt: parisMidnight(year, month, day + 1) },
-            OR: [
-              { amount: cents(doc.total) / 100 },
-              ...(doc.reference ? [{ supplierName: doc.supplier, description: { startsWith: doc.reference + " · " } }] : []),
-            ],
-          },
-          select: { description: true },
-        });
-        if (similar) return { error: "Doublon possible · " + similar.description, similar: true };
-      }
       const buildings = [...new Set(doc.lines.map(l => l.buildingId))];
+      await checkChargeDuplicate(tx, {
+        societyId, buildings, amount: cents(doc.total) / 100, date: new Date(doc.date),
+        reference: doc.reference, supplier: doc.supplier,
+      }, confirmed);
       const document = await tx.document.create({
         data: {
           ...fields, societyId, category: "facture", buildingId: buildings.length === 1 ? buildings[0] : null,
@@ -57,7 +47,7 @@ export async function importChargeInvoice(societyId: string, input: ChargeImport
       });
       await tx.auditLog.create({ data: {
         societyId, userId, action: "CREATE", entity: "Document", entityId: document.id,
-        details: { source: "import-pdf", fingerprint: doc.fingerprint, buildings },
+        details: { source: "import-pdf", fingerprint: doc.fingerprint, buildings, duplicateReviewed: !!confirmed },
       } });
       // La clé primaire de la première ligne empêche deux imports concurrents.
       const rows = doc.lines.map((l, i) => ({
@@ -82,7 +72,8 @@ export async function importChargeInvoice(societyId: string, input: ChargeImport
       revalidatePath("/charges", "layout");
     }
     return result;
-  } catch {
+  } catch (error) {
+    if (error instanceof DuplicateCharge) return { error: error.message, similar: true, duplicate: error.duplicate };
     return { error: "Import non confirmé. Vérifiez les charges et vos droits avant de réessayer." };
   } finally {
     if (archive) await archive.discardIfUnlinked().catch(() => console.error("[charge-original] Vérification du dépôt à reprendre", archive?.fields.storagePath));

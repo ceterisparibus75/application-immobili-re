@@ -2,6 +2,8 @@
 
 import { useState, useEffect, useRef } from "react";
 import { useRouter } from "next/navigation";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { duplicateDialog } from "@/components/charge-duplicate-dialog";
 import { createCharge } from "@/actions/charge";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -28,6 +30,7 @@ import { chargeFingerprint, stageChargeOriginal, analyzeChargePdf, type ParsedCh
 
 export default function NouvelleChargePage() {
   const router = useRouter();
+  const confirm = useConfirm();
   const { activeSociety } = useSociety();
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -148,8 +151,12 @@ export default function NouvelleChargePage() {
           setError(checked.error.issues[0].message);
           return;
         }
-        const result = await importChargeInvoice(activeSociety.id, input, await stageChargeOriginal(original));
-        if (result.error) setError(result.error + ("similar" in result ? " Utilisez l’import de factures pour confirmer une pièce distincte." : ""));
+        let result = await importChargeInvoice(activeSociety.id, input, await stageChargeOriginal(original));
+        if ("duplicate" in result && result.duplicate) {
+          if (!await confirm(duplicateDialog(result.duplicate))) return;
+          result = await importChargeInvoice(activeSociety.id, input, await stageChargeOriginal(original), result.duplicate.token);
+        }
+        if (result.error) setError(result.error);
         else router.push("/charges");
       } catch {
         setError("Dépôt GED non confirmé. Vérifiez les charges avant de réessayer.");
@@ -158,7 +165,7 @@ export default function NouvelleChargePage() {
       }
       return;
     }
-    const result = await createCharge(activeSociety.id, {
+    const input = {
       buildingId: selectedBuildingId,
       categoryId,
       description,
@@ -168,7 +175,12 @@ export default function NouvelleChargePage() {
       periodEnd,
       supplierName: supplierName || null,
       isPaid,
-    });
+    };
+    let result = await createCharge(activeSociety.id, input);
+    if (result.duplicate) {
+      if (!await confirm(duplicateDialog(result.duplicate))) { setIsLoading(false); return; }
+      result = await createCharge(activeSociety.id, input, result.duplicate.token);
+    }
 
     setIsLoading(false);
 
