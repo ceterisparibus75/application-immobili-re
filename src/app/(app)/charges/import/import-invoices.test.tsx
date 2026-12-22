@@ -21,7 +21,8 @@ it("continue après un échec de lecture et ne crée que les factures vérifiée
   render(<ImportInvoices societyId="soc" initialBuilding={buildingId} buildings={[{ id: buildingId, name: "Paris" }]}
     categories={[{ id: categoryId, name: "Eau", buildingId, rate: 1, method: "SURFACE" }]} />);
   const files = [1, 2, 3, 1].map(n => Object.assign(new File([], n + ".pdf", { type: "application/pdf" }), {
-    arrayBuffer: async () => new Uint8Array([n]).buffer,
+    // WebCrypto Node 20 attend un ArrayBuffer de son propre contexte, hors jsdom.
+    arrayBuffer: async () => Buffer.alloc(1, n).buffer,
   }));
   fireEvent.change(screen.getByLabelText(/Choisir une ou plusieurs/), { target: { files } });
   await screen.findByText(/PDF déjà sélectionné/);
