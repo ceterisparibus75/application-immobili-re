@@ -331,6 +331,10 @@ En production hors Vercel, configurer TRUSTED_IP_HEADER uniquement derrière un 
 
 Upstash Redis utilise Londres (Royaume-Uni, AWS eu-west-2) comme région principale. Sentry utilise la région Union européenne pour le stockage des événements. À chaque changement, comparer la configuration de production aux consoles des prestataires puis actualiser /dpa, /aide/securite et docs/dpa-registry.md. Distinguer stockage principal, réplication et traitements annexes. Ne jamais publier les identifiants de connexion.
 
+### Extranets des syndics
+
+Dans Charges → Extranets des syndics, configurer par immeuble une source disponible chez GetMyInvoices et une étiquette dédiée si le compte couvre plusieurs immeubles. Une source fournisseur sans portail ne lit que les pièces déjà disponibles chez cet intermédiaire. Les PDF et images compatibles sont archivés dans la GED. La lecture quotidienne est reprise par `/api/cron/sync-syndics` toutes les quinze minutes. Installer `scripts/20261222_syndic_sync.sql` avant livraison. La connexion utilise ENCRYPTION_KEY, le stockage GED et CRON_SECRET. L’activation dépend du compte et des portails pris en charge.
+
 ### Suivi annuel des charges
 
 Dans Charges → Suivi annuel, vérifier chaque bail avant calcul et consigner les références des régularisations déjà adressées. Le suivi repère des clauses dans le texte GED, les décomptes de syndic et les paiements associés aux appels. Le rapprochement exige une confirmation distincte. Les rappels internes se règlent par bail. Après contrôle, préparer les brouillons autorisés et ouvrir le décompte pour validation. Appliquer également `scripts/20261222_charge_target.sql` après la création du suivi annuel. Appliquer `scripts/20261222_charge_year_review.sql` avant la première livraison.

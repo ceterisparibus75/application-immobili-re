@@ -20,7 +20,7 @@ export async function annualEvidence(societyId:string,year:number,scope:Scope[],
     const batch=await prisma.document.findMany({
       where:{societyId,deletedAt:null,...(cursor?{id:{gt:cursor}}:{}),OR:[
         {leaseId:{in:scope.map(s=>s.id)},category:{in:["bail","avenant"]}},
-        {buildingId:{in:buildingIds},leaseId:null,thirdPartyStatement:null,OR:[{fileName:{contains:String(year)}},{fullText:{contains:String(year)}},{description:{contains:String(year)}}]}
+        {buildingId:{in:buildingIds},leaseId:null,thirdPartyStatement:null,syndicEvidence:null,OR:[{fileName:{contains:String(year)}},{fullText:{contains:String(year)}},{description:{contains:String(year)}}]}
       ]},orderBy:{id:"asc"},take:40,
       select:{id:true,buildingId:true,leaseId:true,description:true,fullText:true,...bankMetadata,
         versions:{select:bankMetadata},parentDocument:{select:bankMetadata}}

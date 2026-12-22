@@ -1,4 +1,5 @@
 ﻿import { isManualReview, reviewBlocked } from "@/lib/charge-year";
+import {reportBuildings,syndicFiles} from "@/lib/syndic-links";
 import { canShareFullStatement } from "@/lib/regularization-holders";
 import { regularizationAmounts } from "@/actions/charge-shared";
 import { prisma } from "@/lib/prisma";
@@ -62,6 +63,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
     return [name, tenant.companyName, tenant.firstName, tenant.lastName, lot.number, ...leaseLots.map(l => l.lot.number)]
       .join(" ").toLocaleLowerCase("fr").includes(q.toLocaleLowerCase("fr"));
   });
+  const files=reports.length?await syndicFiles(societyId,[...new Set(reports.map(r=>r.fiscalYear))]):[];
   const checks = reports.length ? await prisma.chargeYearReview.findMany({
     where: {lease: {societyId}, leaseId:{in:[...new Set(reports.map(r=>r.leaseId))]}, fiscalYear: yearFilter},
     select:{leaseId:true, fiscalYear:true, status:true,version:true}
@@ -145,6 +147,8 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                   <div className="divide-y">
                     {yearReports.map((report) => {
                       const details = report.details && typeof report.details === "object" && !Array.isArray(report.details) ? report.details : {};
+                      const scope=reportBuildings(details,report.lease.lot.building.id);
+                      const evidence=files.filter(f=>f.fiscalYear===year&&scope.has(f.buildingId));
                       const canShare = canShareFullStatement(report, report.lease.tenantId);
                       const amounts = regularizationAmounts(report.balance, report.lease);
                       const documents = report.lease.invoices.filter(i => i.periodStart?.getTime() === report.periodStart.getTime() && i.periodEnd?.getTime() === report.periodEnd.getTime());
@@ -161,6 +165,11 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                       const latestDelivery = report.deliveries[0] ?? null;
                       return (
                         <div id={"rapport-"+report.id} key={report.id} className="scroll-mt-32 py-4">
+                          {!!evidence.length&&<details className="my-2 rounded-lg bg-muted/40 p-3 text-sm">
+                            <summary className="cursor-pointer">Pièces du syndic · {evidence.length} · Contrôle interne de l’immeuble</summary>
+                            {evidence.slice(0,5).map(f=><Link className="block text-primary underline" href={"/documents?documentId="+f.documentId} key={f.documentId}>{f.document.fileName}</Link>)}
+                            {evidence.length>5&&<Link className="font-medium text-primary underline" href={"/charges/suivi-annuel?year="+year}>Toutes les pièces par immeuble</Link>}
+                          </details>}
                           <div className="flex flex-col gap-3 lg:flex-row lg:justify-between">
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">

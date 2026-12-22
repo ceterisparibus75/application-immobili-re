@@ -111,6 +111,12 @@ export async function createStatement(
     // Transaction : créer le relevé + lignes + liaisons baux + éventuellement des charges
     const result = await prisma.$transaction(async (tx) => {
       if(data.sourceDocumentId)await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${data.sourceDocumentId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if(data.sourceDocumentId){
+        const assigned=await tx.syndicEvidence.findUnique({where:{documentId:data.sourceDocumentId}});
+        if(assigned && (assigned.societyId!==societyId || assigned.buildingId!==data.buildingId || assigned.kind!=="STATEMENT" ||
+            !assigned.fiscalYear || !data.periodStart.startsWith(assigned.fiscalYear+"-") || !data.periodEnd.startsWith(assigned.fiscalYear+"-")))
+          throw new Error("Classement du décompte à vérifier dans les extranets syndics.");
+      }
       if(data.sourceDocumentId && !await tx.document.findFirst({
         where:{id:data.sourceDocumentId,buildingId:data.buildingId,societyId,deletedAt:null,thirdPartyStatement:null},select:{id:true}
       }))throw new Error("Pièce indisponible");

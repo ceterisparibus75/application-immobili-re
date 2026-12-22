@@ -1243,6 +1243,10 @@ MyGestia est une **Solution Compatible (SC)** — elle détient UN contrat PA co
 
 ## Charges et régularisations
 
+### Collecte syndic
+
+Migration additive `scripts/20261222_syndic_sync.sql` avec migration Prisma correspondante avant livraison. L’administrateur de société autorise la lecture GetMyInvoices Accounts v3 par immeuble. Ne jamais exposer le secret chiffré de SyndicSource dans les lectures ou journaux. La tâche sync-syndics traite les sources dues hors démo, par pages de cinq, avec reprise sur annexe et verrou de version. Les appels de fonds sont isolés et les pièces sans exercice restent à qualifier. Les décomptes internes lisent les justificatifs via SyndicEvidence, par immeuble et exercice, sans modification de montant ni diffusion au portail. Les originaux liés restent protégés.
+
 ### Suivi annuel des refacturations
 
 Migration additive `scripts/20261222_charge_target.sql` pour targetDay après la création du suivi annuel. La tâche lease-alerts produit les rappels internes par immeuble, exercice, date et palier, selon les préférences des alertes de bail. Le 30 septembre N+1 est un repère modifiable. La lecture des clauses utilise le texte GED, sans appel externe. L’import IA du relevé tiers exige une action explicite et peut lier une pièce GED de l’immeuble, unique par relevé.

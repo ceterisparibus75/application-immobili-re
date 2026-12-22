@@ -33,6 +33,7 @@ export const BREADCRUMB_LABELS: Record<string, string> = {
   "api-docs": "Documentation de l'API", api: "Clés API et webhooks", automatisation: "Automatisation",
   balance: "Balance", bibliotheque: "Bibliothèque", budget: "Budget",
   categories: "Catégories", cles: "Clés de répartition",
+  syndics: "Extranets des syndics",
   "comptes-rendus": "Comptes rendus", connexion: "Connexion bancaire",
   controle: "Contrôle mensuel",
   "controle-comptable": "Contrôle comptable", "courriers-relances": "Courriers de relance",

@@ -1,3 +1,4 @@
+import {syndicFiles} from "@/lib/syndic-links";
 import {annualEvidence} from "@/lib/charge-annual-evidence";
 import {annualTarget,reminderStage} from "@/lib/charge-assistant";
 import {formatDateFr} from "@/lib/paris-date";
@@ -43,6 +44,7 @@ export default async function Annual({searchParams}:{searchParams:Promise<{year?
     });
     return {l,report,review,state,names,occ};
   });
+  const imported=await syndicFiles(societyId,[year]);
   const evidence=await annualEvidence(societyId,year,rows.map(({l,occ})=>({id:l.id,labels:l.chargeProvisions.map(p=>p.label),...occ})),buildings.filter(b=>!buildingId||buildingId===b.id).map(b=>b.id));
   const labels:Record<string,string>={...reviewStates,OPEN:"Non renseigné · calcul possible",DONE:"Finalisé",DRAFT:"Brouillon"};
   const pending=rows.filter(r=>!["DONE","EXTERNAL"].includes(r.state)).length;
@@ -68,7 +70,8 @@ export default async function Annual({searchParams}:{searchParams:Promise<{year?
       if(!list.length)return null;
       const base="/patrimoine/immeubles/"+b.id+"/releves-tiers";
       const statements=evidence.statements.filter(s=>s.buildingId===b.id);
-      const files=evidence.buildings.get(b.id)?.files??[];
+      const linked=imported.filter(f=>f.buildingId===b.id);
+      const files=[...(evidence.buildings.get(b.id)?.files??[]),...linked.filter(f=>f.kind==="STATEMENT"&&!f.document.thirdPartyStatement).map(f=>({name:f.document.fileName,id:f.documentId}))];
       return <section key={b.id} className="overflow-hidden rounded-xl border bg-card">
         <div className="flex flex-wrap items-center justify-between gap-2 bg-muted/50 p-4"><h2 className="font-semibold">{b.name}</h2>
           <Link className="text-sm text-primary underline" href={`/charges/comptes-rendus?buildingId=${b.id}&year=${year}`}>Décomptes de l’immeuble</Link></div>
@@ -77,6 +80,8 @@ export default async function Annual({searchParams}:{searchParams:Promise<{year?
             {!statements.length&&<p>Aucun décompte enregistré pour cette période.</p>}
             {statements.map(s=><Link className="block text-primary underline" key={s.id} href={base+"/"+s.id}>{s.thirdPartyName} · {s.reference} · {formatDateFr(s.periodStart)} au {formatDateFr(s.periodEnd)} · {s.status}</Link>)}
             {files.map(f=><div key={f.id}><Link className="text-primary underline" href={"/documents?documentId="+f.id}>Pièce GED à vérifier · {f.name}</Link>{" · "}<Link className="text-primary underline" href={base+"/nouveau?type=DECOMPTE_CHARGES&source="+encodeURIComponent(f.id)}>Reprendre depuis la GED</Link></div>)}
+            {linked.filter(f=>f.kind==="PROOF"||f.document.thirdPartyStatement).map(f=><Link className="block text-primary underline" key={f.documentId} href={"/documents?documentId="+f.documentId}>Pièce du syndic · {f.document.fileName}</Link>)}
+            <Link className="block text-primary underline" href={"/charges/syndics?year="+year+"#immeuble-"+b.id}>Connexion et classement des pièces</Link>
             <Link className="text-primary underline" href={base+"/nouveau?type=DECOMPTE_CHARGES"}>Importer et lire le PDF du syndic</Link>
           </div>
           <div><Prepare societyId={societyId} year={year} buildingId={b.id}/>

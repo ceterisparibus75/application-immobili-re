@@ -1054,6 +1054,7 @@ model AuditLog {
 
 /// Immeuble
 model Building {
+  syndicSource SyndicSource?
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt
@@ -3175,6 +3176,7 @@ model AnnouncementPublication {
 
 /// Document générique (GED)
 model Document {
+  syndicEvidence SyndicEvidence?
   id             String    @id @default(cuid())
   createdAt      DateTime  @default(now())
   societyId      String
@@ -5338,4 +5340,38 @@ model ChargeYearReview {
   lease           Lease    @relation(fields: [leaseId], references: [id], onDelete: Cascade)
 
   @@id([leaseId, fiscalYear])
+}
+
+model SyndicSource {
+  buildingId String @id
+  building Building @relation(fields:[buildingId],references:[id],onDelete:Cascade)
+  societyId String
+  account String
+  company Int
+  label String
+  tag String
+  secret String
+  revision String
+  resume String @default("")
+  page Int @default(1)
+  position Int @default(0)
+  nextAt DateTime @default(now())
+  checkedAt DateTime?
+  message String @default("")
+  @@unique([account,company,tag])
+  @@index([nextAt])
+}
+
+model SyndicEvidence {
+  documentId String @id
+  document Document @relation(fields:[documentId],references:[id],onDelete:Cascade)
+  societyId String
+  buildingId String
+  digest String
+  remote String
+  fiscalYear Int?
+  kind String
+  version Int @default(1)
+  @@unique([buildingId,digest])
+  @@index([societyId,buildingId,fiscalYear])
 }

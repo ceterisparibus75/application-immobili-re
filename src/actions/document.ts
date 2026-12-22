@@ -260,6 +260,7 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
     // réécrit et la suppression est annoncée introuvable.
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${documentId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if(await tx.syndicEvidence.findFirst({where:{societyId,documentId},select:{documentId:true}})) return "statement" as const;
       if (await tx.thirdPartyStatement.findFirst({where:{societyId,documentId},select:{id:true}}))return "statement" as const;
       if (await tx.charge.findFirst({ where: { societyId, OR: [{ invoiceUrl: "/documents?documentId=" + documentId }, { extraInvoiceUrls: { has: "/documents?documentId=" + documentId } }] }, select: { id: true } })) return "linked" as const;
       if (await hasUnconfirmedSignatureSend(tx, { documentId })) return "blocked" as const;
