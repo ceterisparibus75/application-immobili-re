@@ -33,6 +33,7 @@ export const BREADCRUMB_LABELS: Record<string, string> = {
   balance: "Balance", bibliotheque: "Bibliothèque", budget: "Budget",
   categories: "Catégories", cles: "Clés de répartition",
   "comptes-rendus": "Comptes rendus", connexion: "Connexion bancaire",
+  controle: "Contrôle mensuel",
   "controle-comptable": "Contrôle comptable", "courriers-relances": "Courriers de relance",
   demarrage: "Démarrage", depannage: "Dépannage", diagnostic: "Diagnostic",
   "coherence-facturation": "Cohérence de la facturation", "diagnostic-facturation": "Diagnostic de la facturation", ecritures: "Écritures",

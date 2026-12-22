@@ -139,6 +139,7 @@ describe("getLabel", () => {
   it("donne un libellé français accentué aux segments courants", () => {
     expect(getLabel("factures-fournisseurs")).toBe("Factures fournisseurs");
     expect(getLabel("dashboard")).toBe("Tableau de bord");
+    expect(getLabel("controle")).toBe("Contrôle mensuel");
     expect(getLabel("controle-comptable")).toBe("Contrôle comptable");
     expect(getLabel("ecritures")).toBe("Écritures");
     expect(getLabel("securite")).toBe("Sécurité");
