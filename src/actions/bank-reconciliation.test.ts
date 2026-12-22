@@ -1374,7 +1374,7 @@ describe("reconcileWithLoanLine", () => {
       })
     );
     expect(prismaMock.bankTransaction.update).toHaveBeenCalledWith({
-      where: { id: TX_ID },
+      where: { id: TX_ID, isReconciled: false, AND: { journalEntryId: null } },
       data: { isReconciled: true, journalEntryId: JOURNAL_ID },
     });
   });
@@ -1616,6 +1616,15 @@ describe("reconcileWithSupplierInvoice", () => {
         }),
       })
     );
+  });
+
+  it("ne consomme pas le débit pendant une réservation Qonto", async () => {
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue({
+      id: SUPPLIER_INVOICE_ID, status: "VALIDATED", amountTTC: 450, paymentStatus: "PENDING",
+    } as never);
+    const result = await reconcileWithSupplierInvoice(SOCIETY_ID, TX_ID, SUPPLIER_INVOICE_ID);
+    expect(result.error).toMatch(/en cours/);
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
   it("refuse une facture fournisseur si le montant ne correspond pas au débit bancaire", async () => {

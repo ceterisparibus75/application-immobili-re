@@ -1049,6 +1049,9 @@ export async function reconcileWithSupplierInvoice(
     if (invoice.amountTTC == null || -moneyCents(transaction.amount) !== moneyCents(invoice.amountTTC)) {
       return { success: false, error: "Le montant de la transaction ne correspond pas à la facture fournisseur sélectionnée" };
     }
+    if (invoice.paymentStatus === "PENDING") {
+      return { success: false, error: "Paiement en cours. Vérifiez son exécution avant le rapprochement." };
+    }
     if (!["VALIDATED", "PAID"].includes(invoice.status) || (invoice.bankAccountId && invoice.bankAccountId !== transaction.bankAccountId)) {
       return { success: false, error: "Statut ou compte de la facture incompatible" };
     }
@@ -1725,7 +1728,7 @@ export async function reconcileWithLoanLine(
       }
 
       await tx.bankTransaction.update({
-        where: { id: transactionId },
+        where: { id: transactionId, isReconciled: false, AND: { journalEntryId: transaction.journalEntryId } },
         data: {
           isReconciled: true,
           ...(journalEntry ? { journalEntryId: journalEntry.id } : {}),

@@ -243,6 +243,7 @@ export async function getSupplierInvoicesToReconcile(societyId: string) {
     where: {
       societyId,
       status: { in: ["VALIDATED", "PAID"] },
+      OR: [{ paymentStatus: null }, { paymentStatus: { not: "PENDING" } }],
       bankJournalEntryId: null,
       amountTTC: { not: null },
     },
@@ -354,6 +355,7 @@ export async function getBankReconciliationSuggestions(
       where: {
         societyId,
         status: { in: ["VALIDATED", "PAID"] },
+        OR: [{ paymentStatus: null }, { paymentStatus: { not: "PENDING" } }],
         bankJournalEntryId: null,
         amountTTC: { not: null },
       },

@@ -1,5 +1,6 @@
 "use server";
 
+import { startOfAccountingDay, startOfNextAccountingDay } from "@/lib/accounting-dates";
 import { z } from "zod";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
@@ -23,8 +24,9 @@ const entrySelect = {
   lines: { select: { debit: true, credit: true, account: { select: { code: true, label: true } } } },
 } as const;
 
-function available(societyId: string) {
-  return { societyId, journalType: "BQUE", status: "BROUILLON", isValidated: false,
+function available(societyId: string, day: Date) {
+  const entryDate = { gte: startOfAccountingDay(day), lt: startOfNextAccountingDay(day) };
+  return { societyId, entryDate, journalType: "BQUE", status: "BROUILLON", isValidated: false,
     bankTransaction: null, fiscalYear: { societyId, isClosed: false } } as const;
 }
 
@@ -37,11 +39,18 @@ export async function supplierEntries(societyId: string, transactionId: string) 
   });
   if (!bank) return [];
   const entries = await prisma.journalEntry.findMany({
-    where: { ...available(societyId), entryDate: bank.transactionDate,
+    where: { ...available(societyId, bank.transactionDate),
       lines: { some: { credit: -bank.amount, account: { code: { startsWith: "512" } } } } },
     select: entrySelect,
   });
+  if (!entries.length) return [];
+  const linked = await prisma.supplierInvoice.findMany({
+    where: { societyId, bankJournalEntryId: { in: entries.map(e => e.id) } },
+    select: { bankJournalEntryId: true },
+  });
+  const used = new Set(linked.map(i => i.bankJournalEntryId));
   return entries.flatMap(e => {
+    if (used.has(e.id)) return [];
     const info = supplierEntry(e.lines);
     return info ? [{ id: e.id, label: e.label, version: e.updatedAt.toISOString(), ...info }] : [];
   });
@@ -65,7 +74,7 @@ export async function reconcileSupplierSplit(societyId: string, input: z.input<t
       if (!bank || bank.transactionDate.toISOString() !== date) throw new Conflict("Débit modifié ou déjà affecté.");
       await lockDraftJournalEntries(tx, societyId, [entryId], "modifier");
       const entry = await tx.journalEntry.findFirst({
-        where: { id: entryId, ...available(societyId), entryDate: bank.transactionDate }, select: entrySelect,
+        where: { id: entryId, ...available(societyId, bank.transactionDate) }, select: entrySelect,
       });
       if (!entry || entry.updatedAt.toISOString() !== entryVersion ||
           supplierEntry(entry.lines)?.cents !== -toCents(amount) ||
@@ -112,7 +121,7 @@ export async function reconcileSupplierSplit(societyId: string, input: z.input<t
         details: { action: "reconcile_supplier_split", transactionId, journalEntryId: entryId, amount,
           proof, extras, invoices: bills.map(b => ({ id: b.id, amount: b.amountTTC })) },
       })) });
-    }, { isolationLevel: "Serializable" });
+    }, { isolationLevel: "Serializable", maxWait: 10000, timeout: 30000 });
   } catch (error) {
     if (error instanceof Conflict) return { error: error.message };
     console.error("[reconcileSupplierSplit]", error);

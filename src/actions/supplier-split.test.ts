@@ -1,9 +1,9 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock as db } from "@/test/mocks/prisma";
-import { reconcileSupplierSplit } from "./supplier-split";
+import { reconcileSupplierSplit, supplierEntries } from "./supplier-split";
 import { requireSocietyActionContext } from "@/lib/action-society";
 
-vi.mock("@/lib/action-society", () => ({ requireSocietyActionContext: vi.fn(async () => ({ userId: "user" })) }));
+vi.mock("@/lib/action-society", () => ({ requireSocietyActionContext: vi.fn(async () => ({ userId: "user" })), getOptionalSocietyActionContext: vi.fn(async () => ({userId:"user"})) }));
 vi.mock("@/lib/accounting-period", () => ({ lockDraftJournalEntries: vi.fn() }));
 vi.mock("@/lib/revalidate-analytics", () => ({ revalidateSocietyAnalytics: vi.fn() }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
@@ -26,6 +26,16 @@ describe("Rapprochement groupé", () => {
     db.bankTransaction.updateMany.mockResolvedValue({count:1});
     db.supplierInvoice.updateMany.mockResolvedValue({count:1});
     db.charge.updateMany.mockResolvedValue({count:1});
+  });
+  it("filtre les écritures utilisées et couvre le jour comptable du changement d’heure", async () => {
+    db.bankTransaction.findFirst.mockResolvedValue({transactionDate:new Date("2026-03-29T14:00:00Z"), amount:-150} as never);
+    const lines = [{account:{code:"512100"},debit:0,credit:150},{account:{code:"401000"},debit:150,credit:0}];
+    db.journalEntry.findMany.mockResolvedValue(["libre","liée"].map(id => ({id, lines,updatedAt:now})) as never);
+    db.supplierInvoice.findMany.mockResolvedValue([{bankJournalEntryId:"liée"}] as never);
+    expect((await supplierEntries("soc","tx")).map(e => e.id)).toEqual(["libre"]);
+    expect(db.journalEntry.findMany.mock.calls[0][0]?.where?.entryDate).toEqual({
+      gte:new Date("2026-03-28T23:00:00Z"), lt:new Date("2026-03-29T22:00:00Z")
+    });
   });
   it("réutilise une écriture et audite chaque lien dans la même transaction",async () => {
     expect(await reconcileSupplierSplit("soc",input)).toEqual({error:null});
