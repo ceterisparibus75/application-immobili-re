@@ -1,7 +1,11 @@
+import { ChargeSteps } from "./_components/charge-steps";
+import { recoverableRateFor, roundMoney } from "@/actions/charge-shared";
+import { getParisDateParts, toParisDayKey } from "@/lib/paris-date";
+import { parisMidnight } from "@/lib/accounting-dates";
 import { getChargesPaginated } from "@/actions/charge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
-import { Euro, Plus, Receipt, BookOpen, FileBarChart2, BarChart3, LayoutDashboard } from "lucide-react";
+import { Euro, Plus, FileUp, Receipt, BookOpen, LayoutDashboard } from "lucide-react";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -51,11 +55,23 @@ export default async function ChargesPage({ searchParams }: PageProps) {
   const unpaidCount = await prisma.charge.count({ where: { societyId, isPaid: false } });
   const totalAmount = kpis._sum.amount ?? 0;
 
+  // Chercher aussi les correspondances hors page et hors filtre fournisseur.
+  const matches = charges.length ? await prisma.charge.findMany({
+    where: { societyId, OR: charges.map(({ buildingId, amount, date }) => {
+      const { year, month, day } = getParisDateParts(date);
+      return { buildingId, amount, date: { gte: parisMidnight(year, month, day), lt: parisMidnight(year, month, day + 1) } };
+    }) },
+    select: { id: true, buildingId: true, date: true, amount: true },
+  }) : [];
+  const key = (c: typeof matches[number]) => [c.buildingId, toParisDayKey(c.date), c.amount].join("/");
+  const counts = new Map<string, number>();
+  for (const match of matches) counts.set(key(match), (counts.get(key(match)) ?? 0) + 1);
+
   return (
     <div className="space-y-6">
-      <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
+      <div className="flex flex-col gap-4 lg:flex-row lg:items-center sm:justify-between">
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Charges</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Charges et refacturation</h1>
           <p className="text-muted-foreground">{total} charge{total !== 1 ? "s" : ""}</p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -74,25 +90,22 @@ export default async function ChargesPage({ searchParams }: PageProps) {
           <Button asChild variant="outline" size="sm">
             <Link href="/charges/tableau-de-bord"><LayoutDashboard className="h-4 w-4" />Tableau de bord</Link>
           </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link href="/charges/budget"><BarChart3 className="h-4 w-4" />Budget</Link>
-          </Button>
-          <Button asChild variant="outline" size="sm">
-            <Link href="/charges/comptes-rendus"><FileBarChart2 className="h-4 w-4" />Comptes rendus</Link>
-          </Button>
           <Button asChild>
+            <Link href={{ pathname: "/charges/import", query: { buildingId: pagination.filters?.buildingId } }}><FileUp className="h-4 w-4" />Importer des factures</Link>
+          </Button>
+          <Button asChild variant="outline">
             <Link href="/charges/nouvelle"><Plus className="h-4 w-4" />Nouvelle charge</Link>
           </Button>
         </div>
       </div>
 
-      {/* KPIs */}
+      <ChargeSteps active={0} buildingId={pagination.filters?.buildingId} />
       <div className="grid gap-4 sm:grid-cols-2">
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 mb-1">
               <Euro className="h-4 w-4 text-muted-foreground" />
-              <p className="text-xs text-muted-foreground">Total charges</p>
+              <p className="text-xs text-muted-foreground">Dépenses · tous exercices</p>
             </div>
             <p className="text-xl font-bold">{formatCurrency(totalAmount)}</p>
             <p className="text-xs text-muted-foreground">{kpis._count} entrée{kpis._count > 1 ? "s" : ""}</p>
@@ -102,7 +115,7 @@ export default async function ChargesPage({ searchParams }: PageProps) {
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 mb-1">
               <Receipt className="h-4 w-4 text-danger" />
-              <p className="text-xs text-muted-foreground">Non réglées</p>
+              <p className="text-xs text-muted-foreground">Fournisseurs à régler</p>
             </div>
             <p className="text-xl font-bold text-danger">{unpaidCount}</p>
             <p className="text-xs text-muted-foreground">sur {kpis._count} charge{kpis._count > 1 ? "s" : ""}</p>
@@ -110,6 +123,12 @@ export default async function ChargesPage({ searchParams }: PageProps) {
         </Card>
       </div>
 
+      <p className="text-sm text-muted-foreground">
+        La part récupérable applique le taux de la catégorie. Consultez « Immeubles et lots » pour voir les montants après répartition et prorata.
+        {charges.some(c => (counts.get(key(c)) ?? 0) > 1) && (
+          <strong className="mt-1 block text-warning">Doublons possibles · Même immeuble, même date et même montant. Vérifiez les justificatifs avant de calculer les décomptes. Toutes les lignes sont conservées.</strong>
+        )}
+      </p>
       {total === 0 && !pagination.search && Object.keys(pagination.filters ?? {}).length === 0 ? (
         <ChargesEmptyState hasBuildings={buildings.length > 0} />
       ) : (
@@ -123,6 +142,8 @@ export default async function ChargesPage({ searchParams }: PageProps) {
             isPaid: c.isPaid,
             categoryName: c.category.name,
             nature: c.category.nature,
+            recoverable: roundMoney(c.amount * recoverableRateFor(c.category.nature, c.category.recoverableRate)),
+            possibleDuplicate: (counts.get(key(c)) ?? 0) > 1,
             buildingName: c.building.name,
           }))}
           total={total}

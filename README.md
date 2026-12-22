@@ -175,6 +175,7 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 - La recherche des quittances distingue les baux du même locataire. Le calendrier des révisions personnalisées retrouve le 29 février en année bissextile.
 
 - Les paiements, avoirs émis et ventilations bancaires utilisent le solde net de la facture. La génération d’un lien Stripe vérifie la session sur le compte connecté et remplace les liens ouverts au mauvais montant.
+- Dans Charges, « Importer des factures » lit plusieurs PDF avec l’IA et enregistre les postes vérifiés par immeuble et catégorie. Les fichiers ne sont pas archivés. La vue « Immeubles et lots » détaille les parts avant provisions. « Décomptes et facturation » sépare calcul, finalisation, facture ou avoir et envoi.
 - Le recalcul annuel conserve les décomptes de charges finalisés et les signale dans les avertissements.
 - La transmission automatique du statut « Encaissée » sans détail exige des paiements enregistrés couvrant le TTC. Contrôler séparément les règlements mixtes (avoir et versement) et les encaissements nets des mandataires.
 

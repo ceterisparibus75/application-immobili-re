@@ -1,5 +1,6 @@
 ﻿"use server";
 
+import { savedLotCharges } from "@/lib/charge-lots";
 import { prisma } from "@/lib/prisma";
 import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
@@ -20,6 +21,8 @@ import {
 import { lotAmendmentsSelect, lotSegmentsForPeriod } from "@/lib/lease-state-at";
 
 export type BuildingBudgetRow = {
+  lots: { id: string; number: string; amount: number; leaseIds: string[] }[];
+  unallocated: number;
   buildingId: string;
   buildingName: string;
   buildingCity: string;
@@ -221,7 +224,24 @@ export async function getChargeBudgetSummary(
           .reduce((sum, { lease }) => sum + provisionsOf(lease.id), 0) * 100
       ) / 100;
 
+      const byLot = new Map(buildingLots.map(lot => [lot.id, {
+        id: lot.id, number: lot.number, amount: 0, leaseIds: [] as string[],
+      }]));
+      const live = new Map(results.map(r => [r.leaseId, r.lotCharges]));
+      for (const { lease } of inBuilding) {
+        const parts = live.get(lease.id) ?? savedLotCharges(finalizedByLease.get(lease.id)?.details);
+        for (const part of parts) {
+          const row = byLot.get(part.lotId);
+          if (!row) continue;
+          row.amount = roundMoney(row.amount + part.amount);
+          row.leaseIds.push(lease.id);
+        }
+      }
+      const lotsForDisplay = [...byLot.values()].sort((a, b) =>
+        String(a.number).localeCompare(String(b.number), "fr", { numeric: true }));
       return {
+        lots: lotsForDisplay,
+        unallocated: roundMoney(actualCharges - lotsForDisplay.reduce((s, l) => s + l.amount, 0)),
         buildingId: b.id,
         buildingName: b.name,
         buildingCity: b.city ?? "",

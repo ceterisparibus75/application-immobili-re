@@ -22,17 +22,7 @@ import { cn } from "@/lib/utils";
 type BuildingOption = { id: string; name: string; city: string };
 type CategoryOption = { id: string; name: string; nature: string };
 
-type ParsedCharge = {
-  description?: string | null;
-  amount?: number | null;
-  date?: string | null;
-  periodStart?: string | null;
-  periodEnd?: string | null;
-  supplierName?: string | null;
-  categoryHint?: string | null;
-  invoiceNumber?: string | null;
-  error?: string;
-};
+import { analyzeChargePdf, type ParsedCharge } from "@/lib/analyze-charge-pdf";
 
 export default function NouvelleChargePage() {
   const router = useRouter();
@@ -101,48 +91,7 @@ export default function NouvelleChargePage() {
     setPdfFileName(file.name);
 
     try {
-      let storagePath: string;
-
-      if (file.size > 4 * 1024 * 1024) {
-        // Grands fichiers : upload direct vers Supabase
-        const uploadUrlRes = await fetch("/api/storage/signed-upload", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ filename: file.name, fileSize: file.size, mimeType: file.type }),
-        });
-        if (!uploadUrlRes.ok) {
-          const { error: e } = await uploadUrlRes.json() as { error?: string };
-          throw new Error(e ?? "Impossible de créer l'URL d'upload");
-        }
-        const { signedUrl, storagePath: sp } = await uploadUrlRes.json() as { signedUrl: string; storagePath: string };
-        storagePath = sp;
-
-        await fetch(signedUrl, {
-          method: "PUT",
-          headers: { "Content-Type": "application/pdf" },
-          body: file,
-        });
-
-        const analyzeRes = await fetch("/api/charges/analyze-pdf", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ storagePath }),
-        });
-        const json = await analyzeRes.json() as { data?: ParsedCharge; error?: string };
-        if (!analyzeRes.ok || json.error) throw new Error(json.error ?? "Erreur d'analyse");
-        applyParsedData(json.data!);
-      } else {
-        // Petits fichiers : envoi direct
-        const formData = new FormData();
-        formData.append("file", file);
-        const analyzeRes = await fetch("/api/charges/analyze-pdf", {
-          method: "POST",
-          body: formData,
-        });
-        const json = await analyzeRes.json() as { data?: ParsedCharge; error?: string };
-        if (!analyzeRes.ok || json.error) throw new Error(json.error ?? "Erreur d'analyse");
-        applyParsedData(json.data!);
-      }
+      applyParsedData(await analyzeChargePdf(file));
     } catch (err) {
       setPdfError(err instanceof Error ? err.message : "Erreur lors de l'analyse");
     } finally {

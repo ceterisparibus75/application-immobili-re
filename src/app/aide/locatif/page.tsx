@@ -246,7 +246,7 @@ export default function LocatifPage() {
           Le module <strong>Charges</strong> vous permet de suivre toutes les dépenses liées à vos immeubles : charges de copropriété, taxes foncières, assurances, entretien, etc.
         </p>
         <p>
-          Chaque charge est classée par catégorie et par nature : <strong>exploitant</strong> (à la charge du propriétaire) ou <strong>récupérable</strong> (refacturable au locataire).
+          La catégorie fixe la part récupérable de chaque dépense. Une charge peut rester au propriétaire, être récupérable en totalité ou être mixte. Le statut du paiement concerne le fournisseur. Deux lignes de même montant, à la même date et sur le même immeuble sont signalées pour vérification. Aucune ligne n’est exclue automatiquement.
         </p>
         <div className="space-y-3">
           <div className="rounded-lg border p-4">
@@ -254,8 +254,17 @@ export default function LocatifPage() {
             <p>Créez des modèles de charges récurrentes pour gagner du temps. Définissez la catégorie, la nature, le fournisseur par défaut et le montant habituel.</p>
           </div>
           <div className="rounded-lg border p-4">
-            <p className="font-semibold text-foreground mb-1">Comptes rendus</p>
-            <p>Générez des décomptes annuels par locataire, immeuble ou catégorie, utiles pour la régularisation annuelle des charges. Les périodes d'occupation partielles sont prises en compte quand un locataire entre ou sort en cours d'année.</p>
+            <p className="font-semibold text-foreground mb-1">Importer des factures</p>
+            <p>Choisissez un immeuble par défaut puis sélectionnez plusieurs PDF, une facture par fichier de 20 Mo maximum. La lecture IA propose les postes de chaque facture. Vérifiez le fournisseur, les dates de prestation et chaque montant TTC. Pour une facture de 500 € dont 80 € de travaux à votre charge, affectez 420 € à la catégorie concernée et 80 € à une catégorie propriétaire.</p>
+            <p className="mt-2">Le reste à ventiler doit être nul. Cochez les factures vérifiées puis importez la sélection. Un échec sur un fichier laisse les autres disponibles. Les PDF servent à la lecture et ne sont pas archivés par cet import. Conservez les originaux. Les charges ne créent pas d’écriture comptable ni de paiement.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Immeubles et lots</p>
+            <p>Choisissez l’exercice et l’immeuble, puis un lot pour afficher les baux associés. Les montants des lots tiennent compte de la période d’occupation. Les provisions restent rattachées au bail. La part sans ventilation historique est signalée séparément.</p>
+          </div>
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-1">Décomptes et facturation</p>
+            <p>Calculez les décomptes de l’immeuble. Vérifiez le détail par catégorie et les provisions appelées. Le calcul met à jour les brouillons. Finaliser fige le décompte et le rend visible sur le portail du titulaire actuel. Créez ensuite un brouillon de facture pour un complément ou un avoir pour un trop-perçu. Un solde nul ne nécessite aucun document de facturation. L’envoi par courriel est séparé.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Clés de répartition</p>
@@ -364,7 +373,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment gérer les charges récupérables ?</p>
-            <p>Dans le module <strong>Charges</strong>, créez des charges avec la nature « Récupérable ». Ces charges seront automatiquement prises en compte lors de la régularisation annuelle et refacturées au locataire concerné.</p>
+            <p>Dans le module <strong>Charges</strong>, créez des charges avec la nature « Récupérable ». Consultez ensuite « Immeubles et lots » pour contrôler la répartition avant de calculer les décomptes annuels.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment créer une provision sur charges ?</p>
@@ -372,7 +381,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment faire la régularisation annuelle des charges ?</p>
-            <p>Comparez le total des provisions appelées auprès du locataire (appels de loyer émis, dernière échéance de sortie comprise, avoirs déduits) au total réel des charges récupérables de l'année. Si le locataire n'a occupé le lot qu'une partie de l'exercice, le calcul et le compte rendu annuel tiennent compte de sa période d'occupation. Créez ensuite une facture de régularisation ou un avoir selon le solde : un seul document est créé par régularisation, même en cas de double clic ou de demande simultanée, et la seconde demande ouvre le document existant.</p>
+            <p>Comparez le total des provisions appelées auprès du locataire (appels de loyer émis, dernière échéance de sortie comprise, avoirs déduits) au total réel des charges récupérables de l'année. Si le locataire n'a occupé le lot qu'une partie de l'exercice, le calcul et le compte rendu annuel tiennent compte de sa période d'occupation. Créez ensuite une facture de régularisation ou un avoir selon le solde : le solde est réparti entre les titulaires de la période. Une seconde demande ouvre le document existant.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment prouver l'envoi du décompte annuel ?</p>

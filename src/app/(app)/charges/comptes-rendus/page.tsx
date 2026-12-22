@@ -1,4 +1,7 @@
-﻿import { getChargeRegularizations } from "@/actions/charge";
+﻿import { prisma } from "@/lib/prisma";
+import { ChargeSteps } from "../_components/charge-steps";
+import { FinalizeButton } from "./_components/finalize-button";
+import { getChargeRegularizations } from "@/actions/charge";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { Badge } from "@/components/ui/badge";
@@ -18,7 +21,7 @@ import { DeliveryProofBadge } from "./_components/delivery-proof-badge";
 import { DeliveryProofPdfButton } from "./_components/delivery-proof-pdf-button";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
-export const metadata = { title: "Comptes rendus de charges" };
+export const metadata = { title: "Décomptes et facturation" };
 
 const NATURE_LABELS: Record<string, string> = {
   RECUPERABLE: "Récupérable",
@@ -35,12 +38,28 @@ const ALLOCATION_LABELS: Record<string, string> = {
   PERSONNALISE: "Personnalisée",
 };
 
-export default async function ComptesRendusPage() {
+export default async function ComptesRendusPage({ searchParams }: { searchParams: Promise<{ buildingId?: string; year?: string; q?: string }> }) {
   const h = await headers();
   const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
-  const reports = await getChargeRegularizations(societyId);
+  const params = await searchParams;
+  const buildingId = typeof params.buildingId === "string" && params.buildingId || undefined;
+  const yearFilter = /^20\d{2}$/.test(params.year ?? "") ? Number(params.year) : undefined;
+  const q = typeof params.q === "string" ? params.q.trim() : "";
+  const [allReports, buildings] = await Promise.all([
+    getChargeRegularizations(societyId, buildingId, yearFilter),
+    prisma.building.findMany({ where: { societyId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
+  ]);
+  const reports = allReports.filter(r => {
+    if (!q) return true;
+    const d = r.details;
+    const name = d && typeof d === "object" && !Array.isArray(d) ? d.tenantName : "";
+    const { tenant, lot, leaseLots } = r.lease;
+    return [name, tenant.companyName, tenant.firstName, tenant.lastName, lot.number, ...leaseLots.map(l => l.lot.number)]
+      .join(" ").toLocaleLowerCase("fr").includes(q.toLocaleLowerCase("fr"));
+  });
+  const generate = <GenerateReportButton key={`${buildingId}-${yearFilter}`} societyId={societyId} initialBuilding={buildingId} initialYear={yearFilter} />;
 
   // Grouper par année
   const byYear = reports.reduce(
@@ -58,30 +77,43 @@ export default async function ComptesRendusPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div className="flex min-w-0 flex-1 items-center gap-4">
           <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
             <Link href="/charges"><ArrowLeft className="h-4 w-4" /></Link>
           </Button>
           <div>
-            <h1 className="text-2xl font-bold tracking-tight">Comptes rendus de charges</h1>
-            <p className="text-muted-foreground">Régularisation annuelle par locataire</p>
+            <h1 className="text-2xl font-bold tracking-tight">Décomptes et facturation</h1>
+            <p className="text-muted-foreground">Vérifiez les charges et les provisions, puis finalisez chaque décompte avant de créer une facture ou un avoir.</p>
           </div>
         </div>
-        <GenerateReportButton societyId={societyId} />
+        {generate}
       </div>
 
-      {reports.length === 0 ? (
-        <ChargeReportsEmptyState generateAction={<GenerateReportButton societyId={societyId} />} />
+      <ChargeSteps active={2} year={yearFilter} buildingId={buildingId} />
+      <form className="flex flex-wrap items-center gap-2 text-sm">
+        <select name="buildingId" aria-label="Immeuble" defaultValue={buildingId} className="h-9 max-w-full rounded-md border bg-background px-2">
+          <option value="">Tous les immeubles</option>
+          {buildings.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+        </select>
+        <input aria-label="Exercice" type="number" min="2000" max="2099" name="year" defaultValue={yearFilter} placeholder="Exercice" className="h-9 w-28 rounded-md border bg-background px-3" />
+        <input aria-label="Lot ou locataire" name="q" defaultValue={q} placeholder="Lot ou locataire" className="h-9 rounded-md border bg-background px-3" />
+        <Button size="sm" type="submit">Filtrer</Button>
+        <Link className="text-primary underline" href="/charges/comptes-rendus">Tout afficher</Link>
+      </form>
+      {buildingId && <p className="text-xs text-muted-foreground">Chaque décompte inclut tous les lots du bail, y compris ceux des autres immeubles.</p>}
+      {q && reports.length === 0 ? <p>Aucun décompte pour cette recherche.</p> : reports.length === 0 ? (
+        <ChargeReportsEmptyState generateAction={null} />
       ) : (
         <div className="space-y-6">
           {years.map((year) => {
             const yearReports = byYear[year]!;
-            const totalBalance = yearReports.reduce((s, r) => s + r.balance, 0);
+            const supplements = yearReports.reduce((s, r) => s + Math.max(0, r.balance), 0);
+            const credits = yearReports.reduce((s, r) => s + Math.max(0, -r.balance), 0);
             return (
               <Card key={year}>
                 <CardHeader>
-                  <div className="flex items-center justify-between">
+                  <div className="flex flex-wrap items-center justify-between gap-3">
                     <CardTitle className="text-base">
                       Exercice {year}
                       {year === currentYear && (
@@ -91,17 +123,17 @@ export default async function ComptesRendusPage() {
                       )}
                     </CardTitle>
                     <div className="text-right text-sm">
-                      <p className="font-semibold">{formatCurrency(Math.abs(totalBalance))}</p>
-                      <p className="text-xs text-muted-foreground">
-                        {totalBalance >= 0 ? "à encaisser" : "à rembourser"}
-                      </p>
+                      <p>Compléments <strong>{formatCurrency(supplements)}</strong> · Trop-perçus <strong>{formatCurrency(credits)}</strong></p>
+                      <p className="text-xs text-muted-foreground">Tous décomptes, dont {yearReports.filter(r => !r.isFinalized).length} en brouillon</p>
                     </div>
                   </div>
                 </CardHeader>
                 <CardContent>
                   <div className="divide-y">
                     {yearReports.map((report) => {
-                      const tenantName =
+                      const details = report.details && typeof report.details === "object" && !Array.isArray(report.details) ? report.details : {};
+                      const documents = report.lease.invoices.filter(i => i.periodStart?.getTime() === report.periodStart.getTime() && i.periodEnd?.getTime() === report.periodEnd.getTime());
+                      const tenantName = typeof details.tenantName === "string" ? details.tenantName :
                         report.lease.tenant.entityType === "PERSONNE_MORALE"
                           ? (report.lease.tenant.companyName ?? "—")
                           : `${report.lease.tenant.firstName ?? ""} ${report.lease.tenant.lastName ?? ""}`.trim();
@@ -114,7 +146,7 @@ export default async function ComptesRendusPage() {
                       const latestDelivery = report.deliveries[0] ?? null;
                       return (
                         <div key={report.id} className="py-4">
-                          <div className="flex items-start justify-between gap-4">
+                          <div className="flex flex-col gap-3 lg:flex-row lg:justify-between">
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
                                 <p className="text-sm font-medium">{tenantName}</p>
@@ -126,7 +158,8 @@ export default async function ComptesRendusPage() {
                                 )}
                               </div>
                               <p className="mt-1 text-xs text-muted-foreground">
-                                {buildingName} · Lot {report.lease.lot.number}
+                                {buildingName} · Lot principal {report.lease.lot.number}
+                                {report.lease.leaseLots.filter(l => l.lot.number !== report.lease.lot.number).map(l => " · Lot " + l.lot.number).join("")}
                                 {" · "}Exercice {formatDate(report.periodStart)} – {formatDate(report.periodEnd)}
                               </p>
                               {occupancyLabel && (
@@ -135,26 +168,26 @@ export default async function ComptesRendusPage() {
                                 </p>
                               )}
                             </div>
-                            <div className="flex items-center gap-3">
+                            <div className="flex flex-wrap items-center gap-3">
                               <div className="text-right text-sm">
                                 <p className="font-medium tabular-nums">
                                   <span
                                     className={
-                                      report.balance >= 0
+                                      report.balance === 0 ? "text-muted-foreground" : report.balance > 0
                                         ? "text-destructive"
                                         : "text-success"
                                     }
                                   >
-                                    {report.balance >= 0 ? "+" : ""}
+                                    {report.balance > 0 ? "+" : ""}
                                     {formatCurrency(report.balance)}
                                   </span>
                                 </p>
                                 <p className="text-xs text-muted-foreground">
-                                  {report.balance >= 0 ? "Complément à encaisser" : "Avoir à rembourser"}
+                                  {report.balance === 0 ? "Soldé · aucun document à créer" : report.balance > 0 ? "Complément" : "Trop-perçu"}
                                 </p>
                                 <p className="mt-1 text-xs text-muted-foreground">
                                   Charges : {formatCurrency(displayedCharges)}
-                                  {" · "}Provisions : {formatCurrency(report.totalProvisions)}
+                                  {" · "}Provisions appelées : {formatCurrency(report.totalProvisions)}
                                 </p>
                               </div>
                               <Badge variant={report.isFinalized ? "success" : "secondary"}>
@@ -175,12 +208,21 @@ export default async function ComptesRendusPage() {
                                 />
                               )}
                               {report.isFinalized && !report.lease.tenant.email && <MissingTenantEmailBadge />}
-                              {report.isFinalized && Math.abs(report.balance) >= 0.01 && (
+                              {!report.isFinalized && <FinalizeButton societyId={societyId} id={report.id}
+                                label={`${tenantName} · ${buildingName} · Lot ${report.lease.lot.number} · ${year}`}
+                                reviewed={{ totalCharges: report.totalCharges, totalProvisions: report.totalProvisions, balance: report.balance, periodStart: report.periodStart, periodEnd: report.periodEnd }} />}
+                              {documents.map((doc, index) => (
+                                <Button key={doc.id} asChild size="sm" variant="outline">
+                                  <Link href={`/facturation/${doc.id}`}>{doc.invoiceType === "AVOIR" ? "Avoir" : "Facture"}{documents.length > 1 ? " " + (index + 1) : ""}{doc.status === "BROUILLON" ? " · Brouillon" : " · Ouvrir"}</Link>
+                                </Button>
+                              ))}
+                              {report.isFinalized && !documents.length && Math.abs(report.balance) >= 0.01 && (
                                 <GenerateInvoiceButton regularizationId={report.id} balance={report.balance} />
                               )}
                             </div>
                           </div>
 
+                          {Array.isArray(details.warnings) && details.warnings.map((w, i) => typeof w === "string" && <p key={i} className="mt-2 text-sm text-warning">{w}</p>)}
                           {presentation.categories.length > 0 && (
                             <details className="group mt-3 rounded-md border bg-muted/20">
                               <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-3 py-2 text-xs font-medium text-muted-foreground">
@@ -196,7 +238,7 @@ export default async function ComptesRendusPage() {
                                       <th className="px-3 py-2 text-right font-medium">Total</th>
                                       <th className="px-3 py-2 text-right font-medium">Récupérable</th>
                                       <th className="px-3 py-2 text-right font-medium">Clé</th>
-                                      <th className="px-3 py-2 text-right font-medium">Votre part</th>
+                                      <th className="px-3 py-2 text-right font-medium">Part du bail</th>
                                     </tr>
                                   </thead>
                                   <tbody className="divide-y">

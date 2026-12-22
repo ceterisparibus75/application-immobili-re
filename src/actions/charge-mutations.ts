@@ -347,14 +347,24 @@ export async function deleteSocietyChargeCategory(societyId: string, id: string)
 // ============ COMPTES RENDUS ANNUELS (CRAC) ============
 
 
-export async function finalizeChargeReport(societyId: string, regularizationId: string): Promise<ActionResult> {
+export async function finalizeChargeReport(societyId: string, regularizationId: string,
+  reviewed?: { totalCharges: number; totalProvisions: number; balance: number; periodStart: Date; periodEnd: Date }
+): Promise<ActionResult> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
     const { count } = await prisma.chargeRegularization.updateMany({
-      where: { id: regularizationId, societyId },
+      where: {
+        id: regularizationId, societyId, isFinalized: false,
+        ...(reviewed && {
+          totalCharges: reviewed.totalCharges, totalProvisions: reviewed.totalProvisions, balance: reviewed.balance,
+          periodStart: reviewed.periodStart, periodEnd: reviewed.periodEnd,
+        }),
+      },
       data: { isFinalized: true, finalizedAt: new Date() },
     });
-    if (count === 0) return { success: false, error: "Régularisation introuvable" };
+    if (count === 0) return { success: false, error: reviewed
+      ? "Décompte modifié, déjà finalisé ou indisponible. Actualisez la page avant de continuer."
+      : "Régularisation introuvable" };
     revalidatePath("/charges/comptes-rendus");
     return { success: true };
   } catch (error) {

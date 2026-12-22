@@ -27,7 +27,7 @@ describe("GenerateReportButton", () => {
   it("rafraîchit la page après génération réussie", async () => {
     render(<GenerateReportButton societyId="society-1" />);
 
-    fireEvent.click(screen.getByRole("button", { name: /Générer un compte rendu/i }));
+    fireEvent.click(screen.getByRole("button", { name: /Calculer les décomptes/i }));
 
     await screen.findByText("Immeuble A — Paris");
     fireEvent.click(screen.getByRole("button", { name: "Générer" }));
@@ -35,7 +35,7 @@ describe("GenerateReportButton", () => {
     await waitFor(() => {
       expect(generateAnnualChargeReport).toHaveBeenCalledWith("society-1", "building-1", expect.any(Number));
       expect(refresh).toHaveBeenCalled();
-      expect(screen.getByText("2 compte(s) rendu(s) généré(s) avec succès.")).toBeInTheDocument();
+      expect(screen.getByText("2 décompte(s) préparé(s).")).toBeInTheDocument();
     });
   });
 });

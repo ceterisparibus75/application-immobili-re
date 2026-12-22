@@ -64,7 +64,8 @@ export async function getChargesPaginated(
   if (params.filters?.buildingId) where.buildingId = params.filters.buildingId;
   if (params.filters?.isPaid === "true") where.isPaid = true;
   else if (params.filters?.isPaid === "false") where.isPaid = false;
-  if (params.filters?.nature) where.category = { nature: params.filters.nature };
+  const nature = params.filters?.nature;
+  if (nature && ["PROPRIETAIRE", "RECUPERABLE", "MIXTE"].includes(nature)) where.category = { nature };
 
   type OrderBy = Record<string, "asc" | "desc">;
   let orderBy: OrderBy[] = [{ date: "desc" }];
@@ -137,14 +138,27 @@ export async function getSocietyChargeCategories(societyId: string) {
 }
 
 
-export async function getChargeRegularizations(societyId: string) {
+export async function getChargeRegularizations(societyId: string, buildingId?: string, fiscalYear?: number) {
   const context = await getOptionalSocietyActionContext(societyId);
   if (!context) return [];
   return prisma.chargeRegularization.findMany({
-    where: { societyId },
+    where: {
+      societyId, fiscalYear,
+      ...(buildingId && { lease: { OR: [
+        { lot: { buildingId } }, { leaseLots: { some: { lot: { buildingId } } } },
+      ] } }),
+    },
     include: {
       lease: {
         include: {
+          leaseLots: { select: { lot: { select: { number: true } } } },
+          invoices: {
+            where: { societyId, status: { not: "ANNULEE" }, OR: [
+              { invoiceType: "REGULARISATION_CHARGES" },
+              { invoiceType: "AVOIR", creditNoteForId: null, note: { startsWith: "Régularisation des charges" } },
+            ] },
+            select: { id: true, invoiceType: true, status: true, periodStart: true, periodEnd: true },
+          },
           tenant: { select: { id: true, firstName: true, lastName: true, companyName: true, entityType: true, email: true } },
           lot: { include: { building: { select: { id: true, name: true, city: true } } } },
         },

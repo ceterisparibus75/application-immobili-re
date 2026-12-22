@@ -1,5 +1,6 @@
 // Helpers de calcul + types — pas de "use server".
 
+import { lotChargesAtCents, type LotCharge } from "@/lib/charge-lots";
 import { prisma } from "@/lib/prisma";
 import { holdersForPeriod, lotAmendmentsSelect, lotSegmentsForPeriod } from "@/lib/lease-state-at";
 import { addParisDays, toParisDay } from "@/lib/paris-date";
@@ -237,6 +238,7 @@ export type RegularizationCategoryDetail = {
 };
 
 export type LeaseRegularizationResult = {
+  lotCharges?: LotCharge[];
   leaseId: string;
   occupancyStart: Date;
   occupancyEnd: Date;
@@ -393,6 +395,8 @@ export function computeBuildingRegularization(input: {
     const tenantLabel = lease.tenantLabel ?? "ce locataire";
     const leaseWarnings: string[] = [];
 
+    const rawLots = new Map<string, number>();
+    for (const segment of segments) for (const lot of segment.lots) rawLots.set(lot.id, 0);
     let totalTenantShare = 0;
     const categories: RegularizationCategoryDetail[] = [];
     for (const { category, charges: catCharges } of byCategory.values()) {
@@ -422,6 +426,10 @@ export function computeBuildingRegularization(input: {
         const amount = catCharges.reduce((s, c) => s + chargeAmountForPeriod(c, seg.start, seg.end), 0);
         occupiedAmount += amount;
         allocatedAmount += amount * seg.lots.reduce((s, lot) => s + lotAllocationRate(category, lot, totals), 0);
+        for (const lot of seg.lots) {
+          const part = totalAmount ? (lotAmountById.get(lot.id) ?? 0) * (amount / totalAmount) : 0;
+          rawLots.set(lot.id, (rawLots.get(lot.id) ?? 0) + part);
+        }
         const segLotsAmount = seg.lots.reduce((s, lot) => s + (lotAmountById.get(lot.id) ?? 0), 0);
         tenantShare += totalAmount !== 0 ? segLotsAmount * (amount / totalAmount) : 0;
       }
@@ -448,6 +456,7 @@ export function computeBuildingRegularization(input: {
     warnings.push(...leaseWarnings);
     results.push({
       leaseId: lease.id,
+      lotCharges: lotChargesAtCents(rawLots, totalCharges),
       occupancyStart: occupancy.start,
       occupancyEnd: occupancy.end,
       prorataDays: occupancy.days,
@@ -509,6 +518,7 @@ export function consolidateLeaseRegularization(shares: BuildingRegularizationSha
   const label = (share: BuildingRegularizationShare) => share.buildingName ?? "autre immeuble";
   return {
     ...primary.result,
+    lotCharges: ordered.flatMap((s) => s.result.lotCharges ?? []),
     totalCharges,
     totalProvisions,
     balance: roundMoney(totalCharges - totalProvisions),
@@ -1118,6 +1128,7 @@ export async function runBuildingRegularization(params: {
       monthsCovered: inclusiveMonths(result.occupancyStart, result.occupancyEnd),
       shareRatio: result.shareRatio,
       lotShares: result.lotShares,
+      lotCharges: result.lotCharges ?? [],
       totalShares: result.totalShares,
       provisionsSource: "APPELS_VALIDES",
       categories: result.categories,

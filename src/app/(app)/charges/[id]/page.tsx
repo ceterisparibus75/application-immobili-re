@@ -1,3 +1,4 @@
+import { getParisDateParts } from "@/lib/paris-date";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { getChargeById } from "@/actions/charge";
@@ -67,6 +68,11 @@ export default async function ChargeDetailPage({
         </Button>
       </div>
 
+      <Button asChild variant="outline">
+        <Link href={`/charges/budget?buildingId=${charge.buildingId}&year=${getParisDateParts(charge.periodStart).year}`}>
+          Voir la répartition annuelle par lot
+        </Link>
+      </Button>
       <Card>
         <CardHeader>
           <CardTitle>Détails</CardTitle>

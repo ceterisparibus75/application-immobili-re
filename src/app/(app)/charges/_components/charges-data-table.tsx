@@ -13,6 +13,8 @@ interface ChargeRow {
   isPaid: boolean;
   categoryName: string;
   nature: string;
+  recoverable: number;
+  possibleDuplicate: boolean;
   buildingName: string;
 }
 
@@ -27,18 +29,6 @@ interface Props {
   activeFilters?: Record<string, string>;
   buildings: { id: string; name: string }[];
 }
-
-const NATURE_LABELS: Record<string, string> = {
-  PROPRIETAIRE: "Propriétaire",
-  RECUPERABLE: "Récupérable",
-  MIXTE: "Mixte",
-};
-
-const NATURE_VARIANTS: Record<string, "default" | "secondary" | "warning"> = {
-  PROPRIETAIRE: "secondary",
-  RECUPERABLE: "default",
-  MIXTE: "warning",
-};
 
 const columns: DataTableColumn<ChargeRow>[] = [
   {
@@ -56,7 +46,8 @@ const columns: DataTableColumn<ChargeRow>[] = [
     sortable: true,
     render: (row) => (
       <div className="min-w-0 overflow-hidden">
-        <p className="text-sm font-medium truncate">{row.description}</p>
+        {row.possibleDuplicate && <Badge variant="warning">Doublon possible</Badge>}
+        <p title={row.description} className="text-sm font-medium line-clamp-2 break-words">{row.description}</p>
         <p className="text-xs text-muted-foreground truncate">
           {row.categoryName}
           {row.supplierName && ` ${String.fromCharCode(183)} ${row.supplierName}`}
@@ -69,20 +60,23 @@ const columns: DataTableColumn<ChargeRow>[] = [
     label: "Immeuble",
     className: "w-[160px]",
     render: (row) => (
-      <div className="w-[160px] truncate">
+      <div className="break-words">
         <span className="text-sm text-muted-foreground">{row.buildingName}</span>
       </div>
     ),
   },
   {
     key: "nature",
-    label: "Nature",
-    align: "center",
-    className: "w-[110px]",
+    label: "Récupérable",
+    align: "right",
+    className: "w-[135px]",
     render: (row) => (
-      <Badge variant={NATURE_VARIANTS[row.nature] ?? "secondary"}>
-        {NATURE_LABELS[row.nature] ?? row.nature}
-      </Badge>
+      <div className="text-sm tabular-nums">
+        {formatCurrency(row.recoverable)}
+        <p className="text-xs text-muted-foreground">
+          {row.nature === "MIXTE" ? "Partielle" : row.nature === "PROPRIETAIRE" ? "Propriétaire" : "Intégrale"}
+        </p>
+      </div>
     ),
   },
   {
@@ -97,7 +91,7 @@ const columns: DataTableColumn<ChargeRow>[] = [
   },
   {
     key: "isPaid",
-    label: "Statut",
+    label: "Fournisseur",
     align: "center",
     className: "w-[100px]",
     render: (row) => (
@@ -127,7 +121,7 @@ export function ChargesDataTable({
     },
     {
       key: "isPaid",
-      label: "Règlement",
+      label: "Paiement fournisseur",
       options: [
         { value: "true", label: "Réglées" },
         { value: "false", label: "Non réglées" },
@@ -137,8 +131,8 @@ export function ChargesDataTable({
       key: "nature",
       label: "Nature",
       options: [
-        { value: "Propriétaire", label: "Propriétaire" },
-        { value: "Récupérable", label: "Récupérable" },
+        { value: "PROPRIETAIRE", label: "Propriétaire" },
+        { value: "RECUPERABLE", label: "Récupérable" },
         { value: "MIXTE", label: "Mixte" },
       ],
     },

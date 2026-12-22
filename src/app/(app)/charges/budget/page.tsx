@@ -1,7 +1,8 @@
-﻿import { headers } from "next/headers";
+﻿import { ChargeSteps } from "../_components/charge-steps";
+import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import Link from "next/link";
-import { ArrowLeft, TrendingDown, TrendingUp, Minus, SlidersHorizontal, ChevronRight, CheckCircle, Clock } from "lucide-react";
+import { ArrowLeft, TrendingDown, TrendingUp, Minus, ChevronRight, CheckCircle, Clock } from "lucide-react";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { StatCard } from "@/components/ui/stat-card";
 import { Button } from "@/components/ui/button";
@@ -12,7 +13,7 @@ import { getTenantChargeDetail } from "@/actions/charge-tenant-detail";
 import { prisma } from "@/lib/prisma";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
-export const metadata = { title: "Budget prévisionnel des charges" };
+export const metadata = { title: "Répartition des charges" };
 
 interface PageProps {
   searchParams: Promise<Record<string, string | string[] | undefined>>;
@@ -25,16 +26,21 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
 
   const params = await searchParams;
   const currentYear = new Date().getFullYear();
-  const year = typeof params.year === "string" ? parseInt(params.year) : currentYear;
+  const requestedYear = Number(params.year);
+  const year = Number.isInteger(requestedYear) && requestedYear >= 2000 && requestedYear <= currentYear + 2 ? requestedYear : currentYear;
   const buildingId = typeof params.buildingId === "string" ? params.buildingId : undefined;
 
-  const [result, buildings, tenantDetail] = await Promise.all([
+  const [result, buildings, keys, tenantDetail] = await Promise.all([
     getChargeBudgetSummary(societyId, year, buildingId),
     prisma.building.findMany({
       where: { societyId },
       select: { id: true, name: true },
       orderBy: { name: "asc" },
     }),
+    buildingId ? prisma.chargeCategory.findMany({
+      where: { societyId, buildingId, allocationMethod: { in: ["COMPTEUR", "PERSONNALISE"] } },
+      select: { id: true, name: true },
+    }) : [],
     buildingId ? getTenantChargeDetail(societyId, buildingId, year) : Promise.resolve(null),
   ]);
 
@@ -42,7 +48,14 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
   const tenants = tenantDetail?.success ? tenantDetail.data : null;
   const selectedBuilding = buildingId ? buildings.find((b) => b.id === buildingId) : null;
 
-  const years = Array.from({ length: 5 }, (_, i) => currentYear - 2 + i);
+  const years = [...new Set([year, currentYear - 2, currentYear - 1, currentYear, currentYear + 1, currentYear + 2])].sort();
+  const selected = data?.buildings.find(b => b.buildingId === buildingId);
+  const names = new Map<string, string[]>();
+  for (const t of tenants ?? []) names.set(t.leaseId, [...(names.get(t.leaseId) ?? []), t.tenantName]);
+  const lotId = typeof params.lot === "string" ? params.lot : "";
+  const focusedLot = selected?.lots.find(l => l.id === lotId);
+  const visibleTenants = focusedLot ? tenants?.filter(t => focusedLot.leaseIds.includes(t.leaseId)) : tenants;
+  const reportsUrl = `/charges/comptes-rendus?buildingId=${buildingId}&year=${year}`;
 
   function buildUrl(newYear?: number, newBuildingId?: string | null) {
     const p = new URLSearchParams();
@@ -61,16 +74,16 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
           </Link>
         </Button>
         <div>
-          <h1 className="text-2xl font-bold tracking-tight">Budget prévisionnel des charges</h1>
+          <h1 className="text-2xl font-bold tracking-tight">Répartition des charges</h1>
           <p className="text-muted-foreground">Provisions appelées vs charges récupérables par immeuble</p>
         </div>
       </div>
 
-      {/* Filters */}
+      <ChargeSteps active={1} year={year} buildingId={buildingId} />
       <div className="flex flex-wrap gap-3">
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           <span className="text-sm text-muted-foreground">Exercice :</span>
-          <div className="flex gap-1">
+          <div className="flex flex-wrap gap-1">
             {years.map((y) => (
               <Button key={y} asChild variant={y === year ? "default" : "outline"} size="sm" className="min-w-[60px]">
                 <Link href={buildUrl(y, buildingId)}>
@@ -136,7 +149,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
             <Card>
               <CardHeader className="flex flex-row items-center justify-between">
                 <CardTitle>Détail par immeuble</CardTitle>
-                <p className="text-xs text-muted-foreground">Cliquez sur un immeuble pour le détail locataires</p>
+                <p className="text-xs text-muted-foreground">Sélectionnez un immeuble pour voir ses lots et locataires</p>
               </CardHeader>
               <CardContent>
                 <div className="overflow-x-auto">
@@ -147,7 +160,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                         <th className="pb-3 text-right font-medium">Provisions</th>
                         <th className="pb-3 text-right font-medium">Charges récupérables</th>
                         <th className="pb-3 text-right font-medium">Part théorique</th>
-                        <th className="pb-3 text-right font-medium">Solde</th>
+                        <th className="pb-3 text-right font-medium">Provisions − charges</th>
                         <th className="pb-3 text-right font-medium">Taux consommé</th>
                         <th className="pb-3" />
                       </tr>
@@ -216,10 +229,8 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                               )}
                             </td>
                             <td className="py-3 pl-2">
-                              <Button asChild variant="ghost" size="icon" title="Gérer les clés de répartition">
-                                <Link href={`/charges/categories?buildingId=${row.buildingId}`}>
-                                  <SlidersHorizontal className="h-3.5 w-3.5 text-muted-foreground" />
-                                </Link>
+                              <Button asChild variant="outline" size="sm">
+                                <Link href={buildUrl(year, row.buildingId) + "#lots"}>{row.lots.length} lots</Link>
                               </Button>
                             </td>
                           </tr>
@@ -248,23 +259,50 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
             </Card>
           )}
 
-          {/* Tenant detail (shown when a building is selected) */}
-          {selectedBuilding && tenants && (
-            <Card>
+          {selected && (
+            <Card id="lots" className="scroll-mt-36">
+              <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+                <CardTitle>Lots · {selected.buildingName}</CardTitle>
+                <Button asChild size="sm"><Link href={reportsUrl}>Préparer les décomptes {year}</Link></Button>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <p className="text-sm text-muted-foreground">Charges imputables par lot en {year}, avant déduction des provisions. Les provisions sont déduites une seule fois par bail.</p>
+                {tenantDetail && !tenantDetail.success && <p role="alert">{tenantDetail.error}</p>}
+                <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+                  {selected.lots.map(lot => (
+                    <Link href={buildUrl(year, buildingId) + (lot.id === lotId ? "" : "&lot=" + lot.id) + "#occupants"}
+                      className={`rounded-lg border p-4 hover:border-primary ${lot.id === lotId ? "border-primary bg-primary/5" : ""}`} key={lot.id}>
+                      <div className="flex justify-between gap-2 font-semibold">
+                        <span>Lot {lot.number}</span>
+                        <span className="tabular-nums text-primary">{formatCurrency(lot.amount)}</span>
+                      </div>
+                      <p className="mt-1 text-sm text-muted-foreground">
+                        {lot.leaseIds.flatMap(id => names.get(id) ?? []).join(" · ") || "Aucune ventilation disponible"}
+                      </p>
+                    </Link>
+                  ))}
+                </div>
+                {!selected.lots.length && <p>Aucun lot dans cet immeuble.</p>}
+                {selected.unallocated !== 0 && <p className="text-sm text-warning">Dont {formatCurrency(selected.unallocated)} sans détail par lot dans les décomptes finalisés. Cette part est incluse dans le total de l’immeuble.</p>}
+                {keys.length > 0 && <div className="flex flex-wrap gap-2 text-sm">Clés de répartition
+                  {keys.map(k => <Link className="text-primary underline" key={k.id} href={`/charges/categories/${k.id}/cles`}>{k.name}</Link>)}
+                </div>}
+              </CardContent>
+            </Card>
+          )}
+          {selectedBuilding && visibleTenants && (
+            <Card id="occupants" className="scroll-mt-36">
               <CardHeader className="flex flex-row items-center justify-between flex-wrap gap-2">
                 <CardTitle className="text-base">
                   Locataires — {selectedBuilding.name}
+                  {focusedLot && <> · Lot {focusedLot.number} <Link className="text-sm text-primary underline" href={buildUrl(year, buildingId) + "#lots"}>Tous les lots</Link></>}
                 </CardTitle>
-                <Button asChild variant="outline" size="sm">
-                  <Link href={`/charges/categories?buildingId=${buildingId}`}>
-                    <SlidersHorizontal className="h-4 w-4" />
-                    Clés de répartition
-                  </Link>
-                </Button>
+                <Button asChild size="sm"><Link href={reportsUrl}>Voir les décomptes</Link></Button>
               </CardHeader>
               <CardContent>
-                {tenants.length === 0 ? (
-                  <p className="text-sm text-muted-foreground py-4 text-center">Aucun locataire actif pour cet exercice.</p>
+                {focusedLot && <p className="mb-3 text-sm text-muted-foreground">Le tableau présente les baux liés à ce lot, avec leurs autres lots éventuels.</p>}
+                {visibleTenants.length === 0 ? (
+                  <p className="text-sm text-muted-foreground py-4 text-center">Aucun locataire associé dans le détail disponible.</p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm">
@@ -275,12 +313,12 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                           <th className="pb-3 text-right font-medium">Provisions appelées</th>
                           <th className="pb-3 text-right font-medium">Provisions réglées</th>
                           <th className="pb-3 text-right font-medium">Charges allouées</th>
-                          <th className="pb-3 text-right font-medium">Solde</th>
+                          <th className="pb-3 text-right font-medium">Charges − provisions</th>
                           <th className="pb-3 text-center font-medium">Régularisation</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y">
-                        {tenants.map((t) => (
+                        {visibleTenants.map((t) => (
                           <tr key={t.rowKey} className="hover:bg-muted/30 transition-colors">
                             <td className="py-2.5 pr-4">
                               <span className="font-medium">{t.tenantName}</span>
@@ -298,7 +336,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                                 <p className="text-xs text-muted-foreground">Bail sur plusieurs immeubles : charges de cet immeuble, solde du décompte tous immeubles</p>
                               )}
                             </td>
-                            <td className="py-2.5 pr-4 text-muted-foreground">Lot {t.lotNumber}</td>
+                            <td className="py-2.5 pr-4 text-muted-foreground">{selected?.lots.filter(l => l.leaseIds.includes(t.leaseId)).map(l => l.number).join(", ") || (t.secondaryBuilding ? "—" : t.lotNumber)}</td>
                             <td className="py-2.5 text-right tabular-nums">
                               {t.secondaryBuilding ? <span className="text-muted-foreground">—</span> : formatCurrency(t.totalProvisions)}
                             </td>
@@ -328,7 +366,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                                 </Badge>
                               ) : (
                                 <Button asChild variant="ghost" size="sm" className="h-6 text-xs text-muted-foreground">
-                                  <Link href={`/charges/comptes-rendus`}>
+                                  <Link href={reportsUrl}>
                                     Générer
                                   </Link>
                                 </Button>
@@ -341,12 +379,12 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                     <p className="mt-3 text-xs text-muted-foreground">
                       Le solde est calculé sur les provisions appelées, comme la régularisation ; les provisions réglées sont indiquées pour information, d'après les règlements enregistrés à ce jour (un appel impayé reste dû au titre des loyers).
                     </p>
-                    {tenants.some((t) => t.sharedLease) && (
+                    {visibleTenants.some((t) => t.sharedLease) && (
                       <p className="mt-3 text-xs text-muted-foreground">
                         Bail partagé : charges réparties au prorata des jours de chaque titulaire, provisions appelées au nom de chacun ; le solde par titulaire peut donc différer de sa part dans la facture de régularisation, qui répartit le solde au prorata des jours.
                       </p>
                     )}
-                    {tenants.some((t) => t.multiBuilding) && (
+                    {visibleTenants.some((t) => t.multiBuilding) && (
                       <p className="mt-3 text-xs text-muted-foreground">
                         Bail sur plusieurs immeubles : le solde du détail est celui du décompte, tous immeubles confondus (positif = complément dû par le locataire), alors que le solde du budget compare les provisions aux charges de cet immeuble seul ; les deux ne se recoupent donc pas.
                       </p>

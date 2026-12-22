@@ -723,7 +723,7 @@ describe("finalizeChargeReport", () => {
     expect(r.success).toBe(true)
     expect(prismaMock.chargeRegularization.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "reg-1", societyId: SOCIETY_ID },
+        where: { id: "reg-1", societyId: SOCIETY_ID, isFinalized: false },
         data: expect.objectContaining({ isFinalized: true }),
       })
     )

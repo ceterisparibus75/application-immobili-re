@@ -380,3 +380,12 @@ describe("A96 — clé personnalisée qui ne couvre pas tous les lots", () => {
     );
   });
 });
+
+it("ventile le bail entre ses lots, sans répéter ses provisions", () => {
+  const { results: [r] } = computeBuildingRegularization({
+    periodStart: Y_START, periodEnd: Y_END, charges: [charge(1000)],
+    buildingLots: LOTS, leases: [lease({ lotIds: ["A", "B"], calledProvisions: 120 })],
+  });
+  expect(r.lotCharges).toEqual([{ lotId: "A", amount: 100 }, { lotId: "B", amount: 200 }]);
+  expect(r.balance).toBe(180);
+});
