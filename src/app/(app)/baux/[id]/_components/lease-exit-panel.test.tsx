@@ -137,7 +137,10 @@ describe("LeaseExitPanel — restitution du dépôt (A281)", { timeout: 20000 },
     expect(alert).toBeInTheDocument();
     expect(mock.mock.calls[0]![1]).toMatchObject({ amount: 900, confirmerDepassement: false });
 
-    fireEvent.click(await screen.findByRole("button", { name: /Confirmer la restitution/ }, { timeout: 10000 }));
+    // Le panneau peut apparaître pendant que la première transition désactive encore le bouton.
+    const confirmRefund = () => screen.getByRole("button", { name: /Confirmer la restitution/ });
+    await waitFor(() => expect(confirmRefund()).toBeEnabled(), { timeout: 10000 });
+    fireEvent.click(confirmRefund());
     await waitFor(() => expect(mock).toHaveBeenCalledTimes(2), { timeout: 10000 });
     expect(mock.mock.calls[1]![1]).toMatchObject({ amount: 900, confirmerDepassement: true });
   });
