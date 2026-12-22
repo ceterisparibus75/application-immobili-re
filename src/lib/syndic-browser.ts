@@ -13,7 +13,7 @@ const accounts=/sélectionner un compte|choisir un compte/i;
 async function selectPowimo(page:Page,reference:string,beforeLogin:()=>Promise<void>){
   const cards=page.locator('main a[href]:visible,main button:visible,main [role=button]:visible,main [role=option]:visible');
   await cards.first().waitFor({timeout:10000}).catch(()=>{});
-  if(!await page.getByText(accounts).first().isVisible())return;
+  if(!await page.getByText(accounts).filter({visible:true}).first().isVisible())return;
   const labels=await cards.allInnerTexts();
   if(!labels.length)throw new Pause("Powimo ne propose aucun compte. Vérifiez le rattachement de la copropriété auprès de Citya Nord de France.");
   const candidates=(values:string[])=>values.filter(l=>matchesReference(l,reference)&&/copropri[ée]taire/i.test(l)&&!/locataire|bailleur/i.test(l));
@@ -39,7 +39,10 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
       await page.locator('input[id*="captcha" i]:visible,iframe[src*="captcha"]:visible,input[autocomplete="one-time-code"]:visible').count())
       throw new Pause("Vérification demandée par le syndic ou redirection non reconnue.");
   };
-  await page.goto(access.portalUrl,{waitUntil:"domcontentloaded"}).catch(()=>{throw new Pause("Portail inaccessible ou redirection non reconnue. Vérifiez le site du syndic.")});
+  const start=access.portalUrl===foncia?"https://my-foncia.fonciamillenium.net/login":access.portalUrl;
+  if(!acceptsUrl(start,origins))throw new Pause("Adresse de connexion non reconnue.");
+  const response=await page.goto(start,{waitUntil:"domcontentloaded"}).catch(()=>{throw new Pause("Portail inaccessible ou redirection non reconnue. Vérifiez le site du syndic.")});
+  if(response&&response.status()>=400)throw new Pause(`Portail indisponible (HTTP ${response.status()}). Vérifiez l’accès au site du syndic.`);
   await check();
   const rejectCookies=page.getByRole("button",{name:/^Non merci.*sans accepter les cookies/i});
   const resolveCookies=async()=>{
@@ -50,7 +53,7 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   const login=page.locator('input:is([type=email],[autocomplete=username],[type=text],:not([type])):visible');
   await login.first().or(entry).first().waitFor({timeout:15000}).catch(()=>{});
   await check();
-  if(access.portalUrl===foncia&&await entry.isVisible()){
+  if(access.portalUrl===foncia){
     await rejectCookies.waitFor({timeout:2000}).catch(()=>{});
     await resolveCookies();
   }
@@ -77,14 +80,19 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   const submit=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion|valider|accéder à mon espace|s['’]identifier)$/i});
   if(await submit.count()===1)await submit.click();
   else await page.locator('input[type=submit]:visible,button[type=submit]:visible').click();
-  const menu=page.getByText(section,{exact:true}).first();
+  const menu=page.getByText(section,{exact:true}).filter({visible:true}).first();
   if(access.portalUrl===powimo){
-    const prompt=page.getByText(accounts).first();
+    const prompt=page.getByText(accounts).filter({visible:true}).first();
     await menu.or(prompt).first().waitFor({timeout:20000}).catch(()=>{});
     await check();
     if(await prompt.isVisible())await selectPowimo(page,access.reference,beforeLogin);
   }
-  await menu.waitFor({timeout:20000}).catch(()=>{throw new Pause("Connexion ou espace documents non confirmé. Vérifiez le portail et les éventuels codes demandés.")});
+  await menu.waitFor({timeout:20000}).catch(async()=>{
+    await check();
+    if(await password.count())throw new Pause("Le formulaire de connexion reste affiché. Vérifiez le compte auprès du syndic.");
+    if(access.portalUrl===powimo&&await page.getByText(/aucun compte|aucun espace|sélectionnez (?:un|votre) compte/i).filter({visible:true}).count())
+      throw new Pause("Powimo ne propose pas de compte exploitable. Vérifiez le rattachement auprès de Citya Nord de France.");
+    throw new Pause("Connexion ou espace documents non confirmé. Vérifiez le portail et les éventuels codes demandés.")});
   await check();
   if(await password.count())throw new Pause("Connexion non confirmée.");
   await resolveCookies();

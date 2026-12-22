@@ -12,7 +12,7 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("teste sans tél�
   const page=await context.newPage();
   const home='<input type="email"><input type="password"><button type="submit" onclick="location.href=\'/menu\'">Connexion</button>';
   const routes:Record<string,string>={
-    "/":home,"/menu":'<a href="/docs">Mes documents</a>',
+    "/login":home,"/menu":'<a href="/docs">Mes documents</a>',
     "/docs":'<li><a href="/1.pdf">Décompte 2024</a></li><li><a href="/2.pdf">Facture eau</a></li><a href="/more">Suivant</a>',
     "/more":'<li><a href="/3.pdf">Décompte 2025</a></li>',
     "/1.pdf":"%PDF-1.7 Autre immeuble 555555","/2.pdf":"Erreur","/3.pdf":"%PDF-1.7 copropriété 123456"
@@ -51,7 +51,7 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["foncia","lens","vide","ambigu
     "/login":foncia?'<input type="text"><a href="/pass" role="button">VÉRIFIER L’IDENTIFIANT</a>':
       '<input type="text"><input type="password"><a role="button" href="'+portalUrl+'accounts">Se connecter</a>',
     "/pass":'<input type="password"><a role="button" href="/menu">Connexion</a>',
-    "/accounts":'<main><h1>Bienvenue sur votre espace client, merci de sélectionner un compte</h1>'+
+    "/accounts":'<div hidden>Sélectionner un compte</div><main><h1>Bienvenue sur votre espace client, merci de sélectionner un compte</h1>'+
       (scenario==="vide"?"":scenario==="role"?cards.replace("Copropriétaire","Autre"):cards+(scenario==="ambigu"?cards:'<a href="/wrong">Copropriétaire 53 boulevard Artois</a>'))+'</main>',
     "/menu":'<a href="/docs">Mes documents</a>',
     "/docs":foncia?'<a href="/annual">Lien vers les documents bilan annuel des charges</a><a href="/expenses">Relevé général des dépenses</a>':'<a href="/file.pdf">Décompte 2025</a>',
