@@ -1168,7 +1168,7 @@ Le cron Vercel `/api/cron/document-monitor` vérifie le secret habituel et passe
 - Les dépôts GED upload et register calculent l’empreinte sur le contenu reçu et signalent une concordance avec une trace Document de la même société. La détection est indicative, sans fusion, et dépend des empreintes enregistrées. Les PDF de bail marqués reprise-interne restent hors portail. Conserver les originaux et leurs annexes.
 - L’inventaire quotidien ignore une décision StorageReview seulement pour le même objet, chemin, ETag et horodatage. Compteurs par type dans known. Toute modification relance la revue après 24 h. Le compteur gaps recense aussi les baux actifs et quittances payées de plus d’une heure sans fichier permanent identifié. Examiner les identifiants par société avant toute reprise. Un écart ne prouve pas une perte. Aucun nettoyage automatique, aucun renvoi d’e-mail lors d’une reprise documentaire.
 - Tests ciblés avec Vitest sur pdf-archive, document-monitor, invoice-lifecycle, register, upload-security-routes et les routes portail. Tester les rapprochements sur une copie isolée puis contrôler à nouveau les empreintes en production.
-- Le segment charges/suivi-annuel apparaît comme « Suivi annuel » dans le fil d’Ariane.
+- Le segment charges/suivi-annuel apparaît comme « Suivi annuel » dans le fil d’Ariane. Utiliser useConfirm pour les deux confirmations et text-warning pour les échéances de cette page.
 
 ### Factur-X / CII XML (`src/lib/einvoice-generator.ts`)
 

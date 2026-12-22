@@ -100,7 +100,7 @@ export default async function Annual({searchParams}:{searchParams:Promise<{year?
               <div className={r?.payment==="GAP"?"text-destructive":""}>{r&&paymentStates[r.payment as keyof typeof paymentStates]}</div>
             </div>
             <div className="mt-3 flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
-              {state!=="DONE"&&(state!=="EXTERNAL"||r?.payment==="GAP")&&<span className={stage?"font-semibold text-amber-700":""}>Suivi au {day.split("-").reverse().join("/")} · {stage??"À venir"}</span>}
+              {state!=="DONE"&&(state!=="EXTERNAL"||r?.payment==="GAP")&&<span className={stage?"font-semibold text-warning":""}>Suivi au {day.split("-").reverse().join("/")} · {stage??"À venir"}</span>}
               {report&&<Link className="font-semibold text-primary underline" href={"/charges/comptes-rendus?buildingId="+b.id+"&year="+year+"#rapport-"+report.id}>
                 {report.isFinalized?"Décompte finalisé":stale?"Brouillon à recalculer":state==="DRAFT"?"Relire et valider":"Consulter le décompte"} · {formatCurrency(report.balance)}
               </Link>}
