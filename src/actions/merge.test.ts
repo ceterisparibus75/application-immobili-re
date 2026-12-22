@@ -25,6 +25,17 @@ describe("merge actions", () => {
     vi.clearAllMocks();
   });
 
+  it("interrompt la fusion si deux sources syndic ou deux justificatifs entrent en conflit", async () => {
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+    prismaMock.building.findFirst.mockResolvedValueOnce({id: SOURCE_ID} as never)
+      .mockResolvedValueOnce({id: TARGET_ID} as never);
+    prismaMock.syndicEvidence.updateMany.mockRejectedValueOnce(Object.assign(new Error("collision"), {code:"P2002"}));
+    const result = await mergeBuildings(SOCIETY_ID, SOURCE_ID, TARGET_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("syndic");
+    expect(prismaMock.building.delete).not.toHaveBeenCalled();
+  });
+
   it("bloque la fusion d'un immeuble avec lui-même", async () => {
     mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
 

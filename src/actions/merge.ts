@@ -79,6 +79,19 @@ export async function mergeBuildings(
     if (!target) return { success: false, error: "Immeuble cible introuvable" };
 
     await prisma.$transaction(async (tx: Tx) => {
+      // Transférer avant les documents. Les contraintes uniques arbitrent
+      // aussi les conflits concurrents et annulent toute la transaction.
+      const syndicMove = { where: { societyId, buildingId: sourceId }, data: { buildingId: targetId } };
+      try {
+        await tx.syndicSource.updateMany(syndicMove);
+        await tx.syndicEvidence.updateMany(syndicMove);
+      } catch (error) {
+        if (error instanceof Error && "code" in error && error.code === "P2002") {
+          throw new MergeConflictError("Fusion interrompue. Vérifiez les connexions syndic et les justificatifs identiques sur les deux immeubles.");
+        }
+        throw error;
+      }
+
       // Lots : un même numéro dans les deux immeubles violerait la clé
       // unique (immeuble, numéro). Refus explicite plutôt qu'un écrasement.
       const [sourceLots, targetLots] = await Promise.all([
@@ -132,6 +145,8 @@ export async function mergeBuildings(
 
       const where = { buildingId: sourceId };
       await assertNothingLeft([
+        ["connexions syndic", tx.syndicSource.count({ where })],
+        ["justificatifs syndic", tx.syndicEvidence.count({ where })],
         ["lots", tx.lot.count({ where })],
         ["diagnostics", tx.diagnostic.count({ where })],
         ["interventions", tx.maintenance.count({ where })],
