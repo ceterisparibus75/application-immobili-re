@@ -1,3 +1,5 @@
+import { tenantHistoriesSelect } from "@/lib/lease-state-at";
+import { canShareFullStatement } from "@/lib/regularization-holders";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
@@ -32,11 +34,12 @@ export default async function PortalChargesPage() {
   });
   const leaseIds = leases.map((l) => l.id);
 
-  const regularizations = await prisma.chargeRegularization.findMany({
+  const candidates = await prisma.chargeRegularization.findMany({
     where: { leaseId: { in: leaseIds }, societyId: portal.societyId, isFinalized: true },
     include: {
       lease: {
         include: {
+          tenantHistories: tenantHistoriesSelect,
           lot: {
             include: {
               building: { select: { name: true, addressLine1: true, city: true } },
@@ -49,6 +52,7 @@ export default async function PortalChargesPage() {
     orderBy: [{ fiscalYear: "desc" }],
   });
 
+  const regularizations = candidates.filter(r => canShareFullStatement(r, portal.tenantId));
   const byYear = regularizations.reduce(
     (acc, r) => {
       const y = r.fiscalYear;

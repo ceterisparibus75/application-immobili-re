@@ -1,5 +1,6 @@
 "use server";
 
+import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -225,6 +226,7 @@ export async function updateCharge(
     }
 
     const updateData: Record<string, unknown> = { ...rest };
+    if (existing.invoiceUrl?.startsWith("/documents?documentId=")) delete updateData.invoiceUrl;
     if (date) updateData.date = new Date(date);
     if (periodStart) updateData.periodStart = new Date(periodStart);
     if (periodEnd) updateData.periodEnd = new Date(periodEnd);
@@ -348,7 +350,7 @@ export async function deleteSocietyChargeCategory(societyId: string, id: string)
 
 
 export async function finalizeChargeReport(societyId: string, regularizationId: string,
-  reviewed?: { totalCharges: number; totalProvisions: number; balance: number; periodStart: Date; periodEnd: Date }
+  reviewed?: { details: Prisma.JsonValue; totalCharges: number; totalProvisions: number; balance: number; periodStart: Date; periodEnd: Date }
 ): Promise<ActionResult> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -356,6 +358,7 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
       where: {
         id: regularizationId, societyId, isFinalized: false,
         ...(reviewed && {
+          details: { equals: reviewed.details ?? Prisma.DbNull },
           totalCharges: reviewed.totalCharges, totalProvisions: reviewed.totalProvisions, balance: reviewed.balance,
           periodStart: reviewed.periodStart, periodEnd: reviewed.periodEnd,
         }),

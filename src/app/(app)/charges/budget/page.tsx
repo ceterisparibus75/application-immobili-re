@@ -300,6 +300,7 @@ export default async function ChargeBudgetPage({ searchParams }: PageProps) {
                 <Button asChild size="sm"><Link href={reportsUrl}>Voir les décomptes</Link></Button>
               </CardHeader>
               <CardContent>
+                {visibleTenants.some(t => t.hasRegularization && !t.regularizationIsFinalized) && <p className="mb-3 text-sm text-warning">Les lots reflètent le calcul actuel. Après toute modification des charges, recalculez les décomptes en brouillon pour actualiser les soldes ci-dessous.</p>}
                 {focusedLot && <p className="mb-3 text-sm text-muted-foreground">Le tableau présente les baux liés à ce lot, avec leurs autres lots éventuels.</p>}
                 {visibleTenants.length === 0 ? (
                   <p className="text-sm text-muted-foreground py-4 text-center">Aucun locataire associé dans le détail disponible.</p>

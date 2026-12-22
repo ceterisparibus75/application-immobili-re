@@ -56,3 +56,24 @@ export async function analyzeChargePdf(file: File): Promise<ParsedCharge> {
     return json.data!;
   }
 }
+
+// Le fichier de lecture IA est temporaire et indépendant de l'original validé.
+export async function stageChargeOriginal(file: File) {
+  if (file.type !== "application/pdf" || !file.size || file.size > 20 * 1024 * 1024) {
+    throw Error("Sélectionnez un PDF de 20 Mo maximum.");
+  }
+  const response = await fetch("/api/storage/signed-upload", {
+    method: "POST", headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ filename: "charge-" + crypto.randomUUID() + ".pdf", fileSize: file.size, mimeType: file.type }),
+  });
+  if (!response.ok) throw Error("Impossible de préparer le dépôt GED.");
+  const { storagePath, signedUrl } = await response.json();
+  const upload = await fetch(signedUrl, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
+  if (!upload.ok) throw Error("Transfert du PDF impossible. Réessayez.");
+  return { fileName: file.name, storagePath: String(storagePath) };
+}
+
+export async function chargeFingerprint(file: File) {
+  const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+  return Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+}

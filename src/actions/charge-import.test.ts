@@ -8,6 +8,12 @@ import { lotChargesAtCents, savedLotCharges } from "@/lib/charge-lots";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 
+const { discard } = vi.hoisted(() => ({ discard: vi.fn().mockResolvedValue(undefined) }));
+vi.mock("@/lib/charge-original", () => ({
+  archiveChargeOriginal: vi.fn(async () => ({ fields: { storagePath: "documents/society-1/charges/a.pdf" }, discardIfUnlinked: discard })),
+}));
+vi.mock("@/lib/document-fulltext", () => ({ extractAndStoreFullText: vi.fn().mockResolvedValue(undefined) }));
+const original = { fileName: "fac.pdf", storagePath: "temp/user-1/test.pdf" };
 const buildingId = "clh3x2z4k0000qh8g7z1y2v3t";
 const categoryId = "clh3x2z4k0001qh8g7z1y2v3u";
 const doc = {
@@ -19,15 +25,19 @@ const doc = {
 describe("Import de factures de charges", () => {
   beforeEach(() => {
     mockAuthSession();
+    discard.mockClear();
+    prismaMock.document.create.mockResolvedValue({ id: "ged1" } as never);
     prismaMock.chargeCategory.findMany.mockResolvedValue([{ id: categoryId, buildingId }] as never);
   });
 
   it("crée les postes dans une transaction avec une identité stable pour chaque PDF", async () => {
-    expect(await importChargeInvoice("society-1", doc)).toEqual({ created: 2 });
+    expect(await importChargeInvoice("society-1", doc, original)).toEqual({ created: 2, documentId: "ged1" });
     const data = prismaMock.charge.createMany.mock.calls[0][0]?.data;
-    expect(data).toMatchObject([{ amount: 100.01 }, { amount: 10.09 }]);
+    expect(data).toMatchObject([{ amount: 100.01, invoiceUrl: "/documents?documentId=ged1" }, { amount: 10.09, invoiceUrl: "/documents?documentId=ged1" }]);
+    expect(prismaMock.document.create).toHaveBeenCalledOnce();
+    expect(discard).not.toHaveBeenCalled();
     expect(prismaMock.auditLog.createMany).toHaveBeenCalledOnce();
-    await importChargeInvoice("society-1", doc);
+    await importChargeInvoice("society-1", doc, original);
     expect(prismaMock.charge.createMany.mock.calls[1][0]?.data).toEqual(data);
   });
 
@@ -35,29 +45,35 @@ describe("Import de factures de charges", () => {
     expect(invoiceSchema.safeParse({ ...doc, ...patch }).success).toBe(false);
   });
 
+  it("nettoie le PDF si une écriture échoue", async () => {
+    prismaMock.charge.createMany.mockRejectedValueOnce(Error("panne"));
+    expect((await importChargeInvoice("society-1", doc, original)).error).toBeTruthy();
+    expect(discard).toHaveBeenCalledOnce();
+  });
+
   it("refuse une catégorie d’un autre immeuble", async () => {
     prismaMock.chargeCategory.findMany.mockResolvedValue([{ id: categoryId, buildingId: "autre" }] as never);
-    expect((await importChargeInvoice("society-1", doc)).error).toMatch(/catégories/);
+    expect((await importChargeInvoice("society-1", doc, original)).error).toMatch(/catégories/);
     expect(prismaMock.charge.createMany).not.toHaveBeenCalled();
   });
 
   it("ne réimporte pas le fichier même après confirmation de similarité", async () => {
     prismaMock.charge.findFirst.mockResolvedValue({ id: "existante" } as never);
-    expect((await importChargeInvoice("society-1", doc, true)).error).toMatch(/déjà/);
+    expect((await importChargeInvoice("society-1", doc, original, true)).error).toMatch(/déjà/);
     expect(prismaMock.charge.createMany).not.toHaveBeenCalled();
   });
 
   it("signale un montant similaire avant écriture", async () => {
     prismaMock.charge.findFirst.mockResolvedValueOnce(null).mockResolvedValueOnce({ description: "FA1" } as never);
-    expect(await importChargeInvoice("society-1", doc)).toMatchObject({ similar: true });
+    expect(await importChargeInvoice("society-1", doc, original)).toMatchObject({ similar: true });
     expect(prismaMock.charge.createMany).not.toHaveBeenCalled();
   });
 
   it("ne finalise que les montants contrôlés", async () => {
-    const reviewed = { totalCharges: 100, totalProvisions: 80, balance: 20, periodStart: new Date(), periodEnd: new Date() };
+    const reviewed = { details: { categories: ["Eau"] }, totalCharges: 100, totalProvisions: 80, balance: 20, periodStart: new Date(), periodEnd: new Date() };
     prismaMock.chargeRegularization.updateMany.mockResolvedValue({ count: 0 });
     expect((await finalizeChargeReport("society-1", "reg", reviewed)).success).toBe(false);
-    expect(prismaMock.chargeRegularization.updateMany.mock.calls[0][0].where).toMatchObject({ ...reviewed, isFinalized: false });
+    expect(prismaMock.chargeRegularization.updateMany.mock.calls[0][0].where).toMatchObject({ ...reviewed, details: { equals: reviewed.details }, isFinalized: false });
   });
 
   it("conserve les centimes malgré les proratas et distingue un décompte sans détail", () => {

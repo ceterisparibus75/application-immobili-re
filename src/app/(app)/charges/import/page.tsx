@@ -20,7 +20,7 @@ export default async function ImportPage({ searchParams }: { searchParams: Promi
     <div className="mx-auto max-w-6xl space-y-5">
       <Link href="/charges" className="text-sm text-primary">← Charges et refacturation</Link>
       <h1 className="text-2xl font-bold">Importer des factures</h1>
-      <p className="text-sm text-muted-foreground">Un PDF par facture, 20 Mo maximum par fichier. L’IA propose une ventilation à vérifier. Seules les charges validées sont enregistrées. Conservez les PDF originaux.</p>
+      <p className="text-sm text-muted-foreground">Un PDF par facture, 20 Mo maximum par fichier. L’IA propose une ventilation à vérifier. Seules les charges validées sont enregistrées. Chaque original est conservé dans la GED et lié à tous ses postes.</p>
       <ImportInvoices key={societyId} societyId={societyId} buildings={buildings}
         initialBuilding={buildings.find(b => b.id === buildingId)?.id ?? (buildings.length === 1 ? buildings[0].id : "")}
         categories={categories.map(c => ({ id: c.id, name: c.name, buildingId: c.buildingId,

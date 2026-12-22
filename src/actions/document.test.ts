@@ -128,6 +128,13 @@ describe("deleteDocument", () => {
     expect(r.error).toBe("Document introuvable");
   });
 
+  it("préserve une facture liée à une charge", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.charge.findFirst.mockResolvedValueOnce({ id: "c1" } as never);
+    expect((await deleteDocument(SOCIETY_ID, DOC_ID)).error).toMatch(/liée à des charges/);
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
   it("archive le document en base et crée un audit log", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);

@@ -1,4 +1,6 @@
-﻿import { prisma } from "@/lib/prisma";
+﻿import { canShareFullStatement } from "@/lib/regularization-holders";
+import { regularizationAmounts } from "@/actions/charge-shared";
+import { prisma } from "@/lib/prisma";
 import { ChargeSteps } from "../_components/charge-steps";
 import { FinalizeButton } from "./_components/finalize-button";
 import { getChargeRegularizations } from "@/actions/charge";
@@ -124,7 +126,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                     </CardTitle>
                     <div className="text-right text-sm">
                       <p>Compléments <strong>{formatCurrency(supplements)}</strong> · Trop-perçus <strong>{formatCurrency(credits)}</strong></p>
-                      <p className="text-xs text-muted-foreground">Tous décomptes, dont {yearReports.filter(r => !r.isFinalized).length} en brouillon</p>
+                      <p className="text-xs text-muted-foreground">Avant TVA · Tous décomptes, dont {yearReports.filter(r => !r.isFinalized).length} en brouillon</p>
                     </div>
                   </div>
                 </CardHeader>
@@ -132,6 +134,8 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                   <div className="divide-y">
                     {yearReports.map((report) => {
                       const details = report.details && typeof report.details === "object" && !Array.isArray(report.details) ? report.details : {};
+                      const canShare = canShareFullStatement(report, report.lease.tenantId);
+                      const amounts = regularizationAmounts(report.balance, report.lease);
                       const documents = report.lease.invoices.filter(i => i.periodStart?.getTime() === report.periodStart.getTime() && i.periodEnd?.getTime() === report.periodEnd.getTime());
                       const tenantName = typeof details.tenantName === "string" ? details.tenantName :
                         report.lease.tenant.entityType === "PERSONNE_MORALE"
@@ -159,7 +163,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                               </div>
                               <p className="mt-1 text-xs text-muted-foreground">
                                 {buildingName} · Lot principal {report.lease.lot.number}
-                                {report.lease.leaseLots.filter(l => l.lot.number !== report.lease.lot.number).map(l => " · Lot " + l.lot.number).join("")}
+                                {report.lease.leaseLots.filter(l => l.lot.id !== report.lease.lot.id).map(l => " · " + l.lot.building.name + " · Lot " + l.lot.number).join("")}
                                 {" · "}Exercice {formatDate(report.periodStart)} – {formatDate(report.periodEnd)}
                               </p>
                               {occupancyLabel && (
@@ -179,7 +183,8 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                                     }
                                   >
                                     {report.balance > 0 ? "+" : ""}
-                                    {formatCurrency(report.balance)}
+                                    {formatCurrency(report.balance)}{amounts.vatRate > 0 && " HT"}
+                                    {amounts.vatRate > 0 && <span className="block text-xs">Estimation TTC · {formatCurrency(amounts.totalTTC)}</span>}
                                   </span>
                                 </p>
                                 <p className="text-xs text-muted-foreground">
@@ -200,17 +205,18 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                               {latestDelivery && <DeliveryProofBadge sentAt={latestDelivery.createdAt} status={latestDelivery.status} errorMessage={latestDelivery.errorMessage} />}
                               {latestDelivery && <DeliveryProofPdfButton deliveryId={latestDelivery.id} />}
                               <ChargeStatementPdfButton regularizationId={report.id} />
-                              {report.isFinalized && report.lease.tenant.email && (
+                              {report.isFinalized && canShare && report.lease.tenant.email && (
                                 <SendStatementButton
                                   societyId={societyId}
                                   regularizationId={report.id}
                                   tenantEmail={report.lease.tenant.email}
                                 />
                               )}
-                              {report.isFinalized && !report.lease.tenant.email && <MissingTenantEmailBadge />}
+                              {report.isFinalized && canShare && !report.lease.tenant.email && <MissingTenantEmailBadge />}
+                              {!canShare && <p className="text-xs text-warning">Changement de titulaire · portail et envoi désactivés pour ce décompte.</p>}
                               {!report.isFinalized && <FinalizeButton societyId={societyId} id={report.id}
                                 label={`${tenantName} · ${buildingName} · Lot ${report.lease.lot.number} · ${year}`}
-                                reviewed={{ totalCharges: report.totalCharges, totalProvisions: report.totalProvisions, balance: report.balance, periodStart: report.periodStart, periodEnd: report.periodEnd }} />}
+                                reviewed={{ details: report.details, totalCharges: report.totalCharges, totalProvisions: report.totalProvisions, balance: report.balance, periodStart: report.periodStart, periodEnd: report.periodEnd }} />}
                               {documents.map((doc, index) => (
                                 <Button key={doc.id} asChild size="sm" variant="outline">
                                   <Link href={`/facturation/${doc.id}`}>{doc.invoiceType === "AVOIR" ? "Avoir" : "Facture"}{documents.length > 1 ? " " + (index + 1) : ""}{doc.status === "BROUILLON" ? " · Brouillon" : " · Ouvrir"}</Link>

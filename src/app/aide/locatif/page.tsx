@@ -256,7 +256,7 @@ export default function LocatifPage() {
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Importer des factures</p>
             <p>Choisissez un immeuble par défaut puis sélectionnez plusieurs PDF, une facture par fichier de 20 Mo maximum. La lecture IA propose les postes de chaque facture. Vérifiez le fournisseur, les dates de prestation et chaque montant TTC. Pour une facture de 500 € dont 80 € de travaux à votre charge, affectez 420 € à la catégorie concernée et 80 € à une catégorie propriétaire.</p>
-            <p className="mt-2">Le reste à ventiler doit être nul. Cochez les factures vérifiées puis importez la sélection. Un échec sur un fichier laisse les autres disponibles. Les PDF servent à la lecture et ne sont pas archivés par cet import. Conservez les originaux. Les charges ne créent pas d’écriture comptable ni de paiement.</p>
+            <p className="mt-2">Le reste à ventiler doit être nul. Cochez les factures vérifiées puis importez la sélection. Un échec sur un fichier laisse les autres disponibles. Chaque facture validée est conservée une fois dans la GED, sous « Facture ». Ouvrez une charge pour télécharger le PDF original ou retrouver les autres postes depuis la fiche GED. Une facture répartie sur plusieurs immeubles reste classée au niveau de la société. La suppression de la pièce est bloquée tant qu’une charge y est liée. Le même archivage s’applique au PDF joint dans « Nouvelle charge ». Les charges ne créent pas d’écriture comptable ni de paiement.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Immeubles et lots</p>
@@ -264,7 +264,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Décomptes et facturation</p>
-            <p>Calculez les décomptes de l’immeuble. Vérifiez le détail par catégorie et les provisions appelées. Le calcul met à jour les brouillons. Finaliser fige le décompte et le rend visible sur le portail du titulaire actuel. Créez ensuite un brouillon de facture pour un complément ou un avoir pour un trop-perçu. Un solde nul ne nécessite aucun document de facturation. L’envoi par courriel est séparé.</p>
+            <p>Calculez les décomptes de l’immeuble. Vérifiez le détail par catégorie et les provisions appelées. Le calcul met à jour les brouillons. Finaliser fige le décompte. Le portail et l’envoi du décompte complet sont réservés au titulaire actuel lorsqu’il est le seul concerné sur la période. Les compléments et trop-perçus sont présentés avant TVA éventuelle du bail. Créez ensuite un brouillon de facture pour un complément ou un avoir pour un trop-perçu. Un solde nul ne nécessite aucun document de facturation. L’envoi par courriel est séparé.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Clés de répartition</p>

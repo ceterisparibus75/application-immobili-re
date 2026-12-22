@@ -6,12 +6,12 @@ import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { formatCurrency } from "@/lib/utils";
-import { analyzeChargePdf } from "@/lib/analyze-charge-pdf";
+import { analyzeChargePdf, chargeFingerprint, stageChargeOriginal } from "@/lib/analyze-charge-pdf";
 import { cents, invoiceSchema, suggestCategory, type CategoryChoice, type ChargeImport } from "@/lib/charge-import";
 import { importChargeInvoice } from "@/actions/charge-import";
 
 type Review = {
-  file: File; doc: ChargeImport; checked?: boolean; saved?: boolean;
+  documentId?: string; file: File; doc: ChargeImport; checked?: boolean; saved?: boolean;
   error?: string; similar?: boolean; allowSimilar?: boolean;
 };
 const methods: Record<string, string> = {
@@ -42,8 +42,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
       setBusy(`Lecture IA · ${index + 1} / ${files.length} · ${file.name}`);
       try {
         if (file.type !== "application/pdf" || file.size > 20 * 1024 * 1024) throw Error("PDF de 20 Mo maximum requis.");
-        const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
-        const fingerprint = Array.from(new Uint8Array(hash), b => b.toString(16).padStart(2, "0")).join("");
+        const fingerprint = await chargeFingerprint(file);
         if (seen.has(fingerprint)) throw Error("PDF déjà sélectionné.");
         const data = await analyzeChargePdf(file);
         if (!data || data.error) throw Error(data?.error || "Lecture impossible.");
@@ -70,9 +69,9 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
     for (const row of ready) {
       setBusy("Enregistrement · " + row.file.name);
       try {
-        const result = await importChargeInvoice(societyId, row.doc, row.allowSimilar);
+        const result = await importChargeInvoice(societyId, row.doc, await stageChargeOriginal(row.file), row.allowSimilar);
         if (result.error) update(row, { error: result.error, similar: "similar" in result && result.similar, checked: false });
-        else update(row, { saved: true, checked: false, error: undefined });
+        else if ("documentId" in result) update(row, { documentId: result.documentId, saved: true, checked: false, error: undefined });
       } catch {
         update(row, { error: "Connexion interrompue. Vérifiez les charges avant de réessayer.", checked: false });
       }
@@ -115,7 +114,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
                 window.open(url, "_blank", "noopener,noreferrer");
                 setTimeout(() => URL.revokeObjectURL(url), 60000);
               }}>Lire le PDF</Button>
-              {row.saved ? <span className="text-success">Importée · {doc.lines.length} poste(s)</span> :
+              {row.saved ? <Link target="_blank" href={`/documents?documentId=${row.documentId}`} className="text-success underline">Importée · {doc.lines.length} poste(s) · Voir dans la GED</Link> :
                 <Button variant="ghost" size="sm" disabled={!!busy} onClick={() => setRows(prev => prev.filter(r => r !== row))}>Retirer</Button>}
             </div>
             {!row.saved && <fieldset className="space-y-4" disabled={busy.startsWith("Enregistrement")}>

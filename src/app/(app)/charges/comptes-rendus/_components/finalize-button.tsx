@@ -37,8 +37,8 @@ export function FinalizeButton({ societyId, id, label, reviewed }: {
       <DialogContent>
         <DialogHeader><DialogTitle>Finaliser ce décompte ?</DialogTitle></DialogHeader>
         <p className="font-medium">{label}</p>
-        <p>{formatCurrency(reviewed.totalCharges)} de charges − {formatCurrency(reviewed.totalProvisions)} de provisions appelées = {formatCurrency(reviewed.balance)}</p>
-        <p className="text-sm">Le décompte sera figé et visible sur le portail du titulaire actuel du bail. La création du document de facturation et l’envoi par courriel restent des actions séparées.</p>
+        <p>Avant TVA éventuelle · {formatCurrency(reviewed.totalCharges)} de charges − {formatCurrency(reviewed.totalProvisions)} de provisions appelées = {formatCurrency(reviewed.balance)}</p>
+        <p className="text-sm">Le décompte sera figé. Il sera visible sur le portail uniquement si le titulaire actuel est le seul concerné. La création du document de facturation et l’envoi par courriel restent des actions séparées.</p>
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <DialogFooter>
           <Button variant="outline" onClick={() => setOpen(false)}>Annuler</Button>

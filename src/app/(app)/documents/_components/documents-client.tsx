@@ -9,7 +9,8 @@ import { Textarea } from "@/components/ui/textarea";
 
 import { Dialog, DialogContent, DialogDescription, DialogFooter, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { NativeSelect } from "@/components/ui/native-select";
-import { cn } from "@/lib/utils";
+import Link from "next/link";
+import { cn, formatCurrency } from "@/lib/utils";
 import {
   FileText, FileSpreadsheet, FileArchive, FileImage, File, Grid3X3,
   Search, X, Loader2, Tag, Clock, AlertTriangle,
@@ -47,6 +48,7 @@ type DocumentVersion = {
 };
 
 type DocumentItem = {
+  linkedCharges?: { id: string; description: string; amount: number; building: { name: string } }[];
   id: string;
   fileName: string;
   fileUrl: string;
@@ -1169,6 +1171,14 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
             <InfoRow label="Expiration" value={doc.expiresAt ? new Date(doc.expiresAt).toLocaleDateString("fr-FR") : "—"} />
             <InfoRow label={isOriginalFile ? "Ajouté le" : "Version déposée le"} value={new Date(analyzedCreatedAt).toLocaleDateString("fr-FR")} />
             {!isOriginalFile && <InfoRow label="Document créé le" value={new Date(doc.createdAt).toLocaleDateString("fr-FR")} />}
+            {!!doc.linkedCharges?.length && (
+              <div className="space-y-2 border-t pt-3">
+                <p className="font-semibold">Charges liées ({doc.linkedCharges.length})</p>
+                {doc.linkedCharges.map(c => <Link className="block text-primary underline" key={c.id} href={`/charges/${c.id}`}>
+                  {c.building.name} · {c.description} · {formatCurrency(c.amount)}
+                </Link>)}
+              </div>
+            )}
             {doc.userTags && doc.userTags.length > 0 && (
               <div className="flex items-start gap-2 py-1">
                 <span className="text-muted-foreground w-28 flex-shrink-0">Tags</span>
@@ -1193,7 +1203,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
           </Button>
         )}
         <Button size="sm" variant="ghost" className="gap-1.5 h-7 text-xs text-destructive hover:text-destructive ml-auto"
-          onClick={handleDelete} disabled={deleting}>
+          onClick={handleDelete} disabled={deleting || !!doc.linkedCharges?.length}>
           {deleting ? <Loader2 className="h-3 w-3 animate-spin" /> : <Trash2 className="h-3 w-3" />}Supprimer
         </Button>
       </div>

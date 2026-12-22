@@ -1,3 +1,5 @@
+import { prisma } from "@/lib/prisma";
+import { documentFileHref } from "@/lib/document-current-version";
 import { getParisDateParts } from "@/lib/paris-date";
 import { headers } from "next/headers";
 import { notFound } from "next/navigation";
@@ -32,6 +34,12 @@ export default async function ChargeDetailPage({
 
   const charge = await getChargeById(societyId, id);
   if (!charge) return notFound();
+
+  const documentId = charge.invoiceUrl?.match(/^\/documents\?documentId=([a-z0-9]+)$/i)?.[1];
+  const original = documentId ? await prisma.document.findFirst({
+    where: { id: documentId, societyId, deletedAt: null },
+    select: { storagePath: true, fileUrl: true, fileName: true },
+  }) : null;
 
   const fmt = (v: number) =>
     new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(v);
@@ -135,10 +143,13 @@ export default async function ChargeDetailPage({
 
       {charge.invoiceUrl && (
         <Card>
-          <CardContent className="pt-6">
+          <CardContent className="space-y-3 pt-6">
+            {original && <Button asChild className="w-full">
+              <a href={documentFileHref(original)} target="_blank" rel="noopener noreferrer">Ouvrir le PDF original</a>
+            </Button>}
             <Button asChild variant="outline" className="w-full">
               <a href={charge.invoiceUrl} target="_blank" rel="noopener noreferrer">
-                Voir la facture fournisseur
+                {documentId ? "Voir la facture et ses charges dans la GED" : "Voir la facture fournisseur"}
               </a>
             </Button>
           </CardContent>

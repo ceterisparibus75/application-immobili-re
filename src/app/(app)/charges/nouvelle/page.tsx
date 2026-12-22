@@ -22,7 +22,9 @@ import { cn } from "@/lib/utils";
 type BuildingOption = { id: string; name: string; city: string };
 type CategoryOption = { id: string; name: string; nature: string };
 
-import { analyzeChargePdf, type ParsedCharge } from "@/lib/analyze-charge-pdf";
+import { invoiceSchema } from "@/lib/charge-import";
+import { importChargeInvoice } from "@/actions/charge-import";
+import { chargeFingerprint, stageChargeOriginal, analyzeChargePdf, type ParsedCharge } from "@/lib/analyze-charge-pdf";
 
 export default function NouvelleChargePage() {
   const router = useRouter();
@@ -41,6 +43,7 @@ export default function NouvelleChargePage() {
   );
 
   // PDF AI pre-fill
+  const [original, setOriginal] = useState<File | null>(null);
   const [pdfAnalyzing, setPdfAnalyzing] = useState(false);
   const [pdfError, setPdfError] = useState("");
   const [pdfFileName, setPdfFileName] = useState("");
@@ -88,6 +91,7 @@ export default function NouvelleChargePage() {
     setPdfAnalyzing(true);
     setPdfError("");
     setAiPrefilled(false);
+    setOriginal(file);
     setPdfFileName(file.name);
 
     try {
@@ -132,6 +136,28 @@ export default function NouvelleChargePage() {
     }
     setIsLoading(true);
 
+    if (original) {
+      try {
+        const input = {
+          fingerprint: await chargeFingerprint(original), supplier: supplierName, reference: "",
+          total: amount, date, periodStart, periodEnd, paid: isPaid,
+          lines: [{ buildingId: selectedBuildingId, categoryId, description, amount }],
+        };
+        const checked = invoiceSchema.safeParse(input);
+        if (!checked.success) {
+          setError(checked.error.issues[0].message);
+          return;
+        }
+        const result = await importChargeInvoice(activeSociety.id, input, await stageChargeOriginal(original));
+        if (result.error) setError(result.error + ("similar" in result ? " Utilisez l’import de factures pour confirmer une pièce distincte." : ""));
+        else router.push("/charges");
+      } catch {
+        setError("Dépôt GED non confirmé. Vérifiez les charges avant de réessayer.");
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
     const result = await createCharge(activeSociety.id, {
       buildingId: selectedBuildingId,
       categoryId,
@@ -232,7 +258,7 @@ export default function NouvelleChargePage() {
               <div className="flex-1 min-w-0">
                 <p className="text-sm font-medium truncate">{pdfFileName}</p>
                 <p className="text-xs text-muted-foreground">
-                  {aiPrefilled ? "Formulaire pré-rempli — vérifiez et complétez" : "Fichier chargé"}
+                  PDF conservé dans la GED à l’enregistrement. {aiPrefilled ? "Formulaire pré-rempli — vérifiez et complétez" : "Fichier chargé"}
                 </p>
               </div>
               <Button aria-label="Retirer le fichier"
@@ -241,6 +267,7 @@ export default function NouvelleChargePage() {
                 className="h-6 w-6 shrink-0"
                 type="button"
                 onClick={() => {
+                  setOriginal(null);
                   setPdfFileName("");
                   setAiPrefilled(false);
                   setPdfError("");
@@ -371,10 +398,11 @@ export default function NouvelleChargePage() {
                 />
               </div>
               <div className="space-y-2">
-                <Label htmlFor="supplierName">Fournisseur</Label>
+                <Label htmlFor="supplierName">Fournisseur{original && " *"}</Label>
                 <Input
                   id="supplierName"
                   name="supplierName"
+                  required={!!original}
                   placeholder="Nom du prestataire"
                   value={supplierName}
                   onChange={(e) => setSupplierName(e.target.value)}
@@ -438,7 +466,7 @@ export default function NouvelleChargePage() {
               Annuler
             </Link>
           </Button>
-          <Button type="submit" disabled={isLoading}>
+          <Button type="submit" disabled={isLoading || pdfAnalyzing}>
             {isLoading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />

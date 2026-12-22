@@ -54,7 +54,7 @@ const baseRegularization = {
     totalRecoverableAllocated: 600,
   },
   lease: {
-    id: "lease-1",
+    id: "lease-1", tenantId: "tenant-1",
     tenant: {
       id: "tenant-1",
       firstName: "Jean",
@@ -95,6 +95,18 @@ describe("sendChargeRegularization", () => {
     requireSocietyActionContext.mockRejectedValue(new Error("Acces refuse"));
     const result = await sendChargeRegularization("soc-1", "reg-1");
     expect(result.success).toBe(false);
+  });
+
+  it.each([
+    { isFinalized: false },
+    { details: { holders: [{ tenantId: "ancien" }] } },
+    { lease: { ...baseRegularization.lease, tenantHistories: [
+      { tenantId: "ancien", startDate: new Date("2023-01-01"), endDate: new Date("2024-06-30") },
+    ] } },
+  ])("ne transmet pas un brouillon ou une période d’un autre titulaire", async patch => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValueOnce({ ...baseRegularization, ...patch } as never);
+    expect((await sendChargeRegularization("soc-1", "reg-1")).success).toBe(false);
+    expect(sendChargeStatementEmail).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur si la regularisation est introuvable", async () => {
@@ -209,7 +221,7 @@ describe("sendChargeRegularization", () => {
       statementFileUrl: null,
       details: null,
       lease: {
-        id: "lease-2",
+        id: "lease-2", tenantId: "tenant-2",
         tenant: {
           id: "tenant-2",
           firstName: null,

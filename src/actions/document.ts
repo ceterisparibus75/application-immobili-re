@@ -166,7 +166,21 @@ async function findSocietyDocuments(societyId: string, userId: string, filters?:
   const admin = docs.some(isBankDocument) ? await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE") : null;
   const visible = admin?.userId === userId ? docs : docs.filter(doc => !isBankDocument(doc));
   const manager = await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE");
-  if (manager?.userId === userId) return visible;
+  if (manager?.userId === userId) {
+    if (!visible.some(d => d.storagePath?.startsWith(`documents/${societyId}/charges/`))) return visible;
+    const rows = await prisma.charge.findMany({
+      where: { societyId, invoiceUrl: { startsWith: "/documents?documentId=" } },
+      select: { id: true, description: true, amount: true, invoiceUrl: true, building: { select: { name: true } } },
+    });
+    const byLink = new Map<string, typeof rows>();
+    for (const row of rows) {
+      if (!row.invoiceUrl) continue;
+      const list = byLink.get(row.invoiceUrl) ?? [];
+      list.push(row);
+      byLink.set(row.invoiceUrl, list);
+    }
+    return visible.map(d => ({ ...d, linkedCharges: byLink.get("/documents?documentId=" + d.id) }));
+  }
   return visible.map(doc => ({
     ...doc, aiSummary: null, aiTags: [] as string[],
     versions: doc.versions?.map(v => ({ ...v, aiSummary: null, aiTags: [] as string[] })),
@@ -244,6 +258,7 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
     // réécrit et la suppression est annoncée introuvable.
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${documentId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if (await tx.charge.findFirst({ where: { societyId, invoiceUrl: "/documents?documentId=" + documentId }, select: { id: true } })) return "linked" as const;
       if (await hasUnconfirmedSignatureSend(tx, { documentId })) return "blocked" as const;
       const written = await tx.document.updateMany({
         where: { id: documentId, societyId, deletedAt: null },
@@ -251,6 +266,7 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
       });
       return written.count === 0 ? ("missing" as const) : ("deleted" as const);
     });
+    if (outcome === "linked") return { success: false, error: "Cette facture originale est liée à des charges et doit être conservée." };
     if (outcome === "blocked") return { success: false, error: TRASH_BLOCKED_BY_SIGNATURE_MESSAGE };
     if (outcome === "missing") return { success: false, error: "Document introuvable" };
 

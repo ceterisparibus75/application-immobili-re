@@ -86,3 +86,15 @@ export function regularizationHolderShares(reg: RegularizationHolderInput): Regu
     amount: s.amount,
   }));
 }
+
+/** Le décompte complet n'est communicable qu'au titulaire unique de la période. */
+export function canShareFullStatement(reg: RegularizationHolderInput, tenantId: string): boolean {
+  if (!tenantId || tenantId !== reg.lease.tenantId) return false;
+  const details = reg.details;
+  if (details && typeof details === "object" && "holders" in details) {
+    if (!Array.isArray(details.holders) || !details.holders.length ||
+      details.holders.some(h => h?.tenantId !== tenantId)) return false;
+  }
+  const shares = regularizationHolderShares(reg);
+  return shares.length === 1 && shares[0].tenantId === tenantId;
+}

@@ -1,5 +1,7 @@
 "use server";
 
+import { tenantHistoriesSelect } from "@/lib/lease-state-at";
+import { canShareFullStatement } from "@/lib/regularization-holders";
 import { createHash } from "crypto";
 import { CHARGE_DELIVERY_TAG } from "@/lib/email-delivery-transitions";
 import { prisma } from "@/lib/prisma";
@@ -68,6 +70,7 @@ export async function sendChargeRegularization(
       include: {
         lease: {
           include: {
+            tenantHistories: tenantHistoriesSelect,
             tenant: {
               select: {
                 id: true,
@@ -91,6 +94,8 @@ export async function sendChargeRegularization(
     if (!reg) return { success: false, error: "Regularisation introuvable" };
 
     const { tenant } = reg.lease;
+    if (!reg.isFinalized) return { success: false, error: "Finalisez d’abord le décompte." };
+    if (!canShareFullStatement(reg, tenant.id)) return { success: false, error: "Le titulaire actuel ne couvre pas seul toute la période." };
     if (!tenant.email) return { success: false, error: "Le locataire n'a pas d'email" };
 
     const tenantName =

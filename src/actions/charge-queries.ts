@@ -1,5 +1,6 @@
 "use server";
 
+import { tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -151,7 +152,8 @@ export async function getChargeRegularizations(societyId: string, buildingId?: s
     include: {
       lease: {
         include: {
-          leaseLots: { select: { lot: { select: { number: true } } } },
+          tenantHistories: tenantHistoriesSelect,
+          leaseLots: { select: { lot: { select: { id: true, number: true, building: { select: { name: true } } } } } },
           invoices: {
             where: { societyId, status: { not: "ANNULEE" }, OR: [
               { invoiceType: "REGULARISATION_CHARGES" },
