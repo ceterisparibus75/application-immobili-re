@@ -1759,3 +1759,6 @@ Les administrateurs lancent un test sans import ou une synchronisation par immeu
 
 ### Confirmation des accès syndic et import des bilans
 Le formulaire vérifie la référence normalisée et suggère une adresse modifiable unique dans la société. Les champs sont effacés seulement après succès et relecture de la révision sauvegardée. Aucun identifiant dans les erreurs. Les PDF de 3 Mo au plus passent en FormData vers archiveSyndicPdf avec contrôle de l’empreinte. Les autres pièces conservent leur dépôt temporaire. Foncia distingue BILAN-CHARGES et SITUATION-COMPTE avec dates calendaires complètes. Un téléchargement incomplet suspend le passage et rétablit le curseur du début du lot.
+
+### Parcours de collecte Foncia et Powimo
+Le portail Citya Nord de France utilise auth.monespaceclient.immo pour la connexion. La sélection exige une seule carte copropriétaire avec la référence enregistrée, vérifiée à nouveau avant le clic. Aucun rattachement automatique côté syndic. Foncia passe par la vérification d’identifiant puis consulte les bilans et les relevés de dépenses. Le curseur réserve les pages 1 à 100 aux bilans et 101 à 200 aux relevés. Un téléchargement échoué bloque l’avancement du curseur. Les justificatifs RGDD travaux restent à classer lorsque leur durée est ambiguë. Tests hors ligne avec SYNDIC_BROWSER_TEST=1.

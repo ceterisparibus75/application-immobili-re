@@ -92,3 +92,9 @@ it("reprend les téléchargements incomplets sans perdre les originaux",async()=
   expect((await collectNext())?.ok).toBe(false);
   expect(db.syndicSource.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{page:2,position:3}}));
 });
+it("réserve la connexion Powimo au portail Nord de France et à son authentification officielle",()=>{
+  const origins=allowedOrigins("https://sqhndf.monespaceclient.immo/");
+  expect(acceptsUrl("https://auth.monespaceclient.immo/",origins)).toBe(true);
+  expect(acceptsUrl("https://autre.monespaceclient.immo/",origins)).toBe(false);
+  expect(acceptsUrl("https://auth.monespaceclient.immo/",allowedOrigins("https://myfoncia.com/"))).toBe(false);
+});

@@ -33,3 +33,7 @@ it("distingue la répartition Foncia de la situation et exige un exercice entier
   expect(classify("SITUATION-COMPTE-20250101-20251231.pdf",[])).toEqual({kind:"PROOF",fiscalYear:2025});
   expect(classify("BILAN-CHARGES-20250101-20261231.pdf",[]).fiscalYear).toBeNull();
 });
+it("classe le relevé annuel Foncia sans attribuer un exercice certain aux travaux pluriannuels",()=>{
+  expect(classify("RGDD_N_20250101-20251231.pdf",[])).toEqual({kind:"PROOF",fiscalYear:2025});
+  expect(classify("RGDD_TRAVAUX_20250101-20251231_FACADE.pdf",[]).fiscalYear).toBeNull();
+});

@@ -4,6 +4,7 @@ export const directAccount="direct-v1";
 export function allowedOrigins(portal:string){
   if(!portal || !portals.some(p=>p.url===portal))return [];
   const origin=new URL(portal).origin;
+  if(origin==="https://sqhndf.monespaceclient.immo")return [origin,"https://auth.monespaceclient.immo"];
   return origin==="https://myfoncia.com"?[origin,"https://my-foncia.fonciamillenium.net"]:[origin];
 }
 
@@ -24,5 +25,5 @@ export function matchesReference(text:string,reference:string){
 }
 
 export function relevant(label:string){
-  return /\b(decomptes?|repartitions?|regularisations?|justificatifs?|factures?|charges|depenses|appels? de fonds|appels? de provisions)\b/.test(normalize(label));
+  return /\b(rgdd|decomptes?|repartitions?|regularisations?|justificatifs?|factures?|charges|depenses|appels? de fonds|appels? de provisions)\b/.test(normalize(label));
 }

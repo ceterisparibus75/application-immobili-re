@@ -357,3 +357,5 @@ Les nouveaux dépôts GED, baux, diagnostics et courriers utilisent un chemin st
 En cas de secret versionné, révoquer les accès concernés chez le fournisseur, remplacer les valeurs dans les environnements utilisés, contrôler les journaux d’utilisation et coordonner le nettoyage des copies et de l’historique partagé. Ne jamais joindre les valeurs aux tickets. Les anciens journaux Powens peuvent contenir des codes de connexion.
 
 Pour chaque syndic, vérifier la référence proposée sur les PDF et attendre la mention « Accès enregistré ». Les erreurs d’activation conservent les champs dans la page ouverte. Les bilans annuels Foncia et situations de compte pour une année civile entière sont classés selon la période du fichier, indépendamment de leur date de publication.
+
+Sur Citya Nord de France, si le portail propose plusieurs comptes, MyGestia vérifie la référence et la qualité de copropriétaire avant de sélectionner la fiche. Une liste vide ou ambiguë suspend le passage. Sur MyFoncia, la collecte examine le bilan annuel et le relevé général des dépenses. Les PDF sans référence confirmée restent exclus.

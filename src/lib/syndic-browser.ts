@@ -6,6 +6,29 @@ import {isBankDocument} from "./bank-document";
 
 export class Pause extends Error {}
 type Access={portalUrl:string;login:string;password:string;reference:string};
+const powimo="https://sqhndf.monespaceclient.immo/";
+const foncia="https://myfoncia.com/";
+const accounts=/sélectionner un compte|choisir un compte/i;
+
+async function selectPowimo(page:Page,reference:string,beforeLogin:()=>Promise<void>){
+  const cards=page.locator('main a[href]:visible,main button:visible,main [role=button]:visible,main [role=option]:visible');
+  await cards.first().waitFor({timeout:10000}).catch(()=>{});
+  if(!await page.getByText(accounts).first().isVisible())return;
+  const labels=await cards.allInnerTexts();
+  if(!labels.length)throw new Pause("Powimo ne propose aucun compte. Vérifiez le rattachement de la copropriété auprès de Citya Nord de France.");
+  const candidates=(values:string[])=>values.filter(l=>matchesReference(l,reference)&&/copropri[ée]taire/i.test(l)&&!/locataire|bailleur/i.test(l));
+  const matches=candidates(labels);
+  if(matches.length!==1)throw new Pause("Powimo ne présente pas de compte copropriétaire unique pour cette référence. Vérifiez la référence de l’immeuble.");
+  await beforeLogin();
+  await page.waitForTimeout(600);
+  const updated=await cards.allInnerTexts();
+  if(candidates(updated).length!==1||!updated.includes(matches[0]!))throw new Pause("Liste des comptes Powimo modifiée.");
+  const choice=cards.nth(updated.indexOf(matches[0]!));
+  if(await choice.innerText()!==matches[0]||new URL(page.url()).origin!==new URL(powimo).origin)
+    throw new Pause("Choix de compte Powimo modifié. Vérifiez la copropriété.");
+  await choice.click();
+}
+
 const section=/^(?:mes |les |vos )?(?:documents(?: privés| personnels| comptables| de la copropriété)?|décomptes|charges|justificatifs|appels de fonds)$/i;
 const challenge=/captcha|code (?:de |à )?(?:sécurité|vérification|usage unique)|authentification (?:à deux|forte)|confirmez votre identité/i;
 
@@ -18,41 +41,67 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   };
   await page.goto(access.portalUrl,{waitUntil:"domcontentloaded"}).catch(()=>{throw new Pause("Portail inaccessible ou redirection non reconnue. Vérifiez le site du syndic.")});
   await check();
+  const rejectCookies=page.getByRole("button",{name:/^Non merci.*sans accepter les cookies/i});
+  const resolveCookies=async()=>{
+    if(access.portalUrl===foncia&&await rejectCookies.isVisible())await rejectCookies.click();
+  };
   const entry=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion)$/i})
     .or(page.getByRole("link",{name:/^(?:me connecter|je me connecte|se connecter|connexion)$/i})).first();
   const login=page.locator('input:is([type=email],[autocomplete=username],[type=text],:not([type])):visible');
   await login.first().or(entry).first().waitFor({timeout:15000}).catch(()=>{});
   await check();
+  if(access.portalUrl===foncia&&await entry.isVisible()){
+    await rejectCookies.waitFor({timeout:2000}).catch(()=>{});
+    await resolveCookies();
+  }
   if(!await login.count()&&await entry.isVisible())await entry.click();
+  await check();
   await login.first().waitFor({timeout:7000}).catch(()=>{throw new Pause("Champ identifiant introuvable. Vérifiez le formulaire du portail.")});
   await check();
   if(await login.count()!==1)throw new Pause("Formulaire de connexion non reconnu.");
+  await resolveCookies();
   await beforeLogin();
   await login.fill(access.login);
   const password=page.locator('input[type=password]:visible');
   if(!await password.count()){
-    await page.getByRole("button",{name:/^(continuer|suivant|valider)$/i}).click();
-    await password.waitFor();
+    const next=access.portalUrl===foncia?/^(vérifier l['’]identifiant|continuer|suivant|valider)$/i:/^(continuer|suivant|valider)$/i;
+    await page.getByRole("button",{name:next}).click();
+    await password.waitFor({timeout:15000}).catch(async()=>{
+      await check();
+      throw new Pause("Le portail n’a pas proposé la saisie du mot de passe après l’identifiant. Vérifiez votre accès.");
+    });
   }
   await check();
   await beforeLogin();
   await password.fill(access.password);
-  await page.locator('button:visible,input[type=submit]:visible').filter({hasText:/^(?:me connecter|je me connecte|se connecter|connexion|valider|accéder à mon espace)$/i})
-    .or(page.locator('input[type=submit]:visible,button[type=submit]:visible')).first().click();
+  const submit=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion|valider|accéder à mon espace|s['’]identifier)$/i});
+  if(await submit.count()===1)await submit.click();
+  else await page.locator('input[type=submit]:visible,button[type=submit]:visible').click();
   const menu=page.getByText(section,{exact:true}).first();
+  if(access.portalUrl===powimo){
+    const prompt=page.getByText(accounts).first();
+    await menu.or(prompt).first().waitFor({timeout:20000}).catch(()=>{});
+    await check();
+    if(await prompt.isVisible())await selectPowimo(page,access.reference,beforeLogin);
+  }
   await menu.waitFor({timeout:20000}).catch(()=>{throw new Pause("Connexion ou espace documents non confirmé. Vérifiez le portail et les éventuels codes demandés.")});
   await check();
   if(await password.count())throw new Pause("Connexion non confirmée.");
+  await resolveCookies();
   await menu.click();
 }
 
 const fonciaPdfs="https://fon-mil-prod-plato-prv.s3.eu-west-3.amazonaws.com";
+function fonciaName(label:string){
+  const name=/^Télécharger en PDF - ((?:BILAN-CHARGES|SITUATION-COMPTE)-\d{8}-\d{8}|RGDD (?:N|TRAVAUX) \d{8}-\d{8}(?: [^/\\]+)?)$/i.exec(label)?.[1];
+  return name?.replace(/^RGDD (N|TRAVAUX) (\d{8}-\d{8})( ?)/i,(_,kind,dates,suffix)=>"RGDD_"+kind+"_"+dates+(suffix?"_":""));
+}
 const rows='a[href]:visible,button:visible,[role=button]:visible';
 async function documents(page:Page){
   return page.locator(rows).evaluateAll(elements=>elements.map((e,i)=>{
     const row=e.closest('tr,li,[role=row],article')??e.parentElement;
     const labels=[e.getAttribute("aria-label"),e.getAttribute("title"),e.textContent].map(l=>l?.trim()??"");
-    const label=labels.find(l=>/^Télécharger en PDF - (BILAN-CHARGES|SITUATION-COMPTE)-\d{8}-\d{8}$/i.test(l))??
+    const label=labels.find(l=>/^Télécharger en PDF - /i.test(l))??
       labels.find(l=>/télécharger|telecharger|download/i.test(l))??labels.join(" ");
     return {i,label,title:(row?.textContent??label).replace(/\s+/g," ").trim().slice(0,200),
       href:e instanceof HTMLAnchorElement?e.href:""};
@@ -78,21 +127,23 @@ async function download(page:Page,item:Awaited<ReturnType<typeof documents>>[num
     },{url:item.href,max}),"base64");
   }
   const link=page.locator(rows).nth(item.i);
-  const annual=/^Télécharger en PDF - ((?:BILAN-CHARGES|SITUATION-COMPTE)-\d{8}-\d{8})$/i.exec(item.label);
+  const annual=fonciaName(item.label);
   if(annual&&origins.includes("https://myfoncia.com")){
     const [popup,pdf]=await Promise.all([
       page.waitForEvent("popup",{timeout:15000}),
       page.context().waitForEvent("response",{timeout:15000,predicate:r=>
         r.ok()&&r.request().isNavigationRequest()&&new URL(r.url()).origin===fonciaPdfs&&
-        (r.headers()["content-disposition"]??"").includes(annual[1]+".pdf")}),
+        (r.headers()["content-disposition"]??"").includes(annual+".pdf")}),
       link.click()
     ]);
-    if(popup.url()!==pdf.url())throw Error();
-    const size=Number(pdf.headers()["content-length"]);
-    if(!(size>0&&size<=max))throw Error();
-    const bytes=await pdf.body();
-    if(bytes.length!==size)throw Error();
-    return bytes;
+    try{
+      await popup.waitForURL(u=>u.href===pdf.url(),{timeout:5000,waitUntil:"commit"});
+      const size=Number(pdf.headers()["content-length"]);
+      if(!(size>0&&size<=max))throw Error();
+      const bytes=await pdf.body();
+      if(bytes.length!==size)throw Error();
+      return bytes;
+    }finally{await popup.close().catch(()=>{})}
   }
   if(!/^(?:télécharger|telecharger|download)(?: (?:le )?(?:document|pdf|fichier))?$/i.test(item.label))throw Error();
   const [file]=await Promise.all([page.waitForEvent("download",{timeout:12000}),link.click()]);
@@ -134,26 +185,50 @@ export async function browse(access:Access,start:number,position:number,beforeLo
       throw new Pause("Connexion interrompue au niveau du formulaire du syndic. Vérifiez les étapes de connexion.");
     });
     if(testOnly)return {more:false,skipped:0,seen:0};
-    if(access.portalUrl==="https://myfoncia.com/"){
+    let expenseList:string|undefined;
+    if(access.portalUrl===foncia){
       const annual=page.getByRole("link",{name:"Lien vers les documents bilan annuel des charges"});
-      await annual.waitFor({timeout:5000}).catch(()=>{});
-      if(await annual.isVisible())await annual.click();
+      const expenses=page.getByRole("link",{name:/relevé général des dépenses/i});
+      await annual.or(expenses).first().waitFor({timeout:5000}).catch(()=>{});
+      if(await annual.isVisible()||await expenses.isVisible()){
+        if(await expenses.isVisible()){
+          const href=await expenses.getAttribute("href");
+          if(!href)throw new Pause("Lien du relevé général Foncia indisponible.");
+          expenseList=new URL(href,page.url()).href;
+          if(!acceptsUrl(expenseList,origins))throw new Pause("Adresse de relevé Foncia non reconnue.");
+        }
+        if(start<=100&&await annual.isVisible())await annual.click();
+        else if(expenseList){
+          await page.goto(expenseList,{waitUntil:"domcontentloaded"});
+          expenseList=undefined;
+          if(start<=100){start=101;position=0}
+        }else throw new Pause("Rubrique des dépenses indisponible. Vérifiez les documents Foncia.");
+      }
     }
+    // Pages 1 à 100 pour les bilans, 101 à 200 pour les relevés.
     let read=0,skipped=0,seen=0;
-    for(let n=1;n<=100;n++){
+    let failed=false;
+    const advance=async(n:number,i:number)=>{if(!failed)await checkpoint(n,i)};
+    for(let n=start>100?101:1;n<=200;n++){
       if(Date.now()>deadline)throw new Pause("Pagination trop lente. Contrôle requis.");
       let items=await documents(page);
       for(let attempt=0;!items.length&&attempt<20;attempt++){
         await page.waitForTimeout(300);
         items=await documents(page);
       }
+      if(!items.length&&expenseList&&await page.getByText(/aucun (?:document|bilan)|pas de document/i).first().isVisible()){
+        await page.goto(expenseList,{waitUntil:"domcontentloaded"});
+        expenseList=undefined;
+        await advance(101,0);
+        n=100;
+        continue;
+      }
       if(!items.length)throw new Pause("Aucune liste de PDF reconnue. Vérifiez la rubrique Documents du portail.");
       if(n>=start){
         for(let i=n===start?position:0;i<items.length;i++){
           if(Date.now()>deadline||read>=15)return {more:true,skipped,seen};
           const item=items[i]!;
-          const annualName=access.portalUrl==="https://myfoncia.com/"?
-            /^Télécharger en PDF - ((?:BILAN-CHARGES|SITUATION-COMPTE)-\d{8}-\d{8})$/i.exec(item.label)?.[1]:undefined;
+          const annualName=access.portalUrl===foncia?fonciaName(item.label):undefined;
           if((annualName||relevant(item.title))&&!isBankDocument({fileName:item.title})){
             seen++;
             if(JSON.stringify((await documents(page))[i])!==JSON.stringify(item))throw new Pause("La liste du syndic a changé.");
@@ -167,17 +242,26 @@ export async function browse(access:Access,start:number,position:number,beforeLo
               await store(name,bytes,text);
             }else {
               skipped++;
+              if(!bytes)failed=true;
               onSkip?.(!bytes?"Téléchargement impossible":!text?"PDF illisible ou sans texte":"Référence non confirmée");
             }
           }
-          await checkpoint(n,i+1);
+          await advance(n,i+1);
         }
       }
       const next=page.getByRole("button",{name:/^(?:page )?suivante?$/i}).or(page.getByRole("link",{name:/^(?:page )?suivante?$/i})).first();
       if(!await next.isVisible()||!await next.isEnabled()){
+        if(expenseList){
+          await page.goto(expenseList,{waitUntil:"domcontentloaded"});
+          expenseList=undefined;
+          await advance(101,0);
+          n=100;
+          continue;
+        }
         if(n<start)throw new Pause("Pagination modifiée. Relancez la collecte.");
         return {more:false,skipped,seen};
       }
+      if(n===100||n===200)throw new Pause("Plus de 100 pages dans cette rubrique.");
       await next.click();
       let advanced=false;
       for(let attempt=0;attempt<30;attempt++){
@@ -186,7 +270,7 @@ export async function browse(access:Access,start:number,position:number,beforeLo
         if(after.length&&JSON.stringify(items)!==JSON.stringify(after)){advanced=true;break}
       }
       if(!advanced)throw new Pause("Page suivante non confirmée.");
-      if(n>=start)await checkpoint(n+1,0);
+      if(n>=start)await advance(n+1,0);
     }
     throw new Pause("Plus de 100 pages. Contrôle du portail requis.");
   }finally{clearTimeout(stop);await browser.close()}

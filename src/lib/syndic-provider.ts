@@ -23,7 +23,7 @@ export function suggestPortal(label:string){
 export function classify(name:string,tags:string[]){
   const text=name.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[_-]/g," ");
   // Un nom Foncia encode la période comptable et non la date de publication.
-  const annual=/^(bilan charges|situation compte) (20\d\d)0101 (?:\2)1231\.pdf$/.exec(text);
+  const annual=/^(bilan charges|situation compte|rgdd n) (20\d\d)0101 (?:\2)1231\.pdf$/.exec(text);
   if(annual)return {kind:annual[1]==="bilan charges"?"STATEMENT":"PROOF",fiscalYear:Number(annual[2])};
   const call=/appels?\s+(?:de\s+)?(?:fonds|provisions?|charges)/.test(text);
   const statement=!call && !/decompte (de )?gestion/.test(text) && /decompte|regularisation|repartition (des )?charges|rg cc/.test(text);

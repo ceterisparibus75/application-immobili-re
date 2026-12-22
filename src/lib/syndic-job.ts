@@ -65,18 +65,23 @@ export async function claimCollection(request?:RequestRun){
     });
   }
   async function execute(){
+    let phase="Lecture de l’accès enregistré impossible. Vérifiez la configuration.";
     try{
       const access=JSON.parse(decrypt(secret));
       if(Object.entries(target).some(([k,v])=>access[k]!==v))throw new Pause("Accès à renouveler.");
+      phase="Le navigateur de collecte n’a pas pu ouvrir le portail.";
       const result=await browse(access,source.page,source.position,async()=>{
         if(!await prisma.syndicSource.count({where}))throw Error();
       },async(name,bytes,text)=>{
+        phase="Dépôt du PDF dans la GED impossible.";
         if(test)throw Error();
         if(await collectPdf({...target,nextAt:lease,runId},name,new Blob([new Uint8Array(bytes)]),text)==="imported")imported++;
         else duplicates++;
       },async(page,position)=>{
+        phase="Enregistrement de la progression interrompu.";
         const saved=await prisma.syndicSource.updateMany({where,data:{page,position,resume:"reading"}});
         if(!saved.count)throw Error();
+        phase="Lecture de la liste de documents interrompue.";
       },test,reason=>{warnings[reason]=(warnings[reason]??0)+1});
       if(test)return finish(true,"Connexion réussie · Menu Documents détecté");
       if(warnings["Téléchargement impossible"]){
@@ -88,7 +93,7 @@ export async function claimCollection(request?:RequestRun){
         " · "+imported+" ajout(s) · "+duplicates+" doublon(s)"+warning;
       return finish(true,message,result.more);
     }catch(error){
-      return finish(false,error instanceof Pause?error.message:"Accès ou lecture impossible. Vérifiez le portail avant de relancer.");
+      return finish(false,error instanceof Pause?error.message:phase);
     }
   }
   return {runId,execute};
