@@ -1817,7 +1817,7 @@ export async function reconcileTransactionWithAllocations(
       return { success: false, error: "Une même facture ne peut pas apparaître plusieurs fois dans la ventilation" };
     }
     for (const a of allocations) {
-      if (!Number.isFinite(a.amount) || a.amount <= 0) {
+      if (!Number.isFinite(a.amount) || a.amount <= 0 || toCents(a.amount) / 100 !== a.amount) {
         return { success: false, error: "Tous les montants alloués doivent être strictement positifs" };
       }
     }
@@ -1836,7 +1836,7 @@ export async function reconcileTransactionWithAllocations(
 
     const alreadyAllocated = transaction.reconciliations.reduce((s, r) => s + r.amount, 0);
     const totalAllocated = allocations.reduce((s, a) => s + a.amount, 0);
-    if (alreadyAllocated + totalAllocated > transaction.amount + 0.01) {
+    if (toCents(alreadyAllocated) + toCents(totalAllocated) > toCents(transaction.amount)) {
       return {
         success: false,
         error: `Ventilation totale (${(alreadyAllocated + totalAllocated).toFixed(2)} €) dépasse le montant du virement (${transaction.amount.toFixed(2)} €)`,
@@ -1880,9 +1880,7 @@ export async function reconcileTransactionWithAllocations(
     }
     const tenantId = invoices[0].tenantId;
 
-    const excess = round2(transaction.amount - alreadyAllocated - totalAllocated);
     const creditExcess = options?.creditExcessToTenant !== false; // défaut: true
-    const willCreditExcess = excess > 0.01 && creditExcess;
 
     // Collecte les factures APPEL_LOYER qui basculent à PAYE pour déclencher
     // la génération de quittance (en dehors de la transaction pour éviter
@@ -1909,7 +1907,7 @@ export async function reconcileTransactionWithAllocations(
           throw new PaymentConflictError("Crédit indisponible ou incompatible avec ce locataire. Rechargez la page.");
         }
       }
-      if (totalAllocated > available + 0.01) {
+      if (toCents(totalAllocated) > toCents(available)) {
         throw new PaymentConflictError(
           `Ventilation (${round2(totalAllocated).toFixed(2)} €) supérieure au reste disponible du virement (${Math.max(0, available).toFixed(2)} €) : il a été affecté entre-temps. Rechargez la page.`,
         );
@@ -1927,7 +1925,7 @@ export async function reconcileTransactionWithAllocations(
       for (const allocation of allocations) {
         const fresh = (freshInvoices ?? []).find((i) => i.id === allocation.invoiceId);
         if (!fresh) throw new PaymentConflictError("Une ou plusieurs factures sont introuvables pour cette société");
-        if (locked.isReconciled && (fresh.tenantId !== tenantId || fresh.isThirdPartyManaged))
+        if (fresh.tenantId !== tenantId || (locked.isReconciled && fresh.isThirdPartyManaged))
           throw new PaymentConflictError("La facture a changé de locataire ou de mode de gestion.");
         const freshError = nonReconcilableInvoiceError(fresh);
         if (freshError) throw new PaymentConflictError(freshError);
@@ -1939,7 +1937,7 @@ export async function reconcileTransactionWithAllocations(
         }
       }
       const excessUnderLock = round2(locked.amount - consumed - totalAllocated);
-      const fullyReconcile = (excessUnderLock > 0.01 && creditExcess) || Math.abs(excessUnderLock) <= 0.01;
+      const fullyReconcile = excessUnderLock === 0 || (excessUnderLock > 0 && creditExcess);
 
       const paymentIds: string[] = [];
 
@@ -2024,7 +2022,7 @@ export async function reconcileTransactionWithAllocations(
         });
       }
 
-      return { paymentIds, balanceAdjustmentId: null as string | null };
+      return { paymentIds, balanceAdjustmentId: null as string | null, excess: creditExcess ? excessUnderLock : 0 };
     });
 
     await createAuditLog({
@@ -2038,7 +2036,7 @@ export async function reconcileTransactionWithAllocations(
         transactionId,
         allocations: allocations.length,
         totalAllocated: round2(totalAllocated),
-        excess: willCreditExcess ? excess : 0,
+        excess: created.excess,
         tenantId,
         invoiceIds: allocations.map((a) => a.invoiceId),
       },
@@ -2065,7 +2063,7 @@ export async function reconcileTransactionWithAllocations(
     revalidatePath(`/locataires/${tenantId}`);
     revalidateSocietyAnalytics(societyId);
 
-    return { success: true, data: created };
+    return { success: true, data: { paymentIds: created.paymentIds, balanceAdjustmentId: created.balanceAdjustmentId } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

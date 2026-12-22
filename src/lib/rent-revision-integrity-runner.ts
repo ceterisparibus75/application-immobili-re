@@ -5,6 +5,7 @@
 // une ligne « INTEGRITY: … » distincte du motif de blocage écrit par la
 // détection (aucune migration). Le digest quotidien compte ces baux.
 
+import { checkMonthlyRent } from "./monthly-rent-check";
 import { prisma } from "@/lib/prisma";
 import type { IndexType } from "@/generated/prisma/client";
 import { getIndicesForType, type IndexCache } from "@/lib/rent-revision-loader";
@@ -35,6 +36,22 @@ export async function runRevisionIntegrityChecks(options: { now?: Date } = {}): 
           select: {
             id: true,
             currentRentHT: true,
+            societyId: true,
+            paymentFrequency: true,
+            invoices: {
+              where: {
+                invoiceType: "APPEL_LOYER",
+                status: { notIn: ["ANNULEE", "BROUILLON"] },
+                periodEnd: { gte: new Date(now.getTime() - 366 * 86400000), lte: new Date(now.getTime() + 93 * 86400000) },
+                lease: { paymentFrequency: "MENSUEL" },
+              },
+              orderBy: { periodStart: "desc" },
+              select: {
+                creditNotes: { where: { status: { notIn: ["ANNULEE", "BROUILLON"] } }, select: { id: true }, take: 1 },
+                societyId: true, periodStart: true, periodEnd: true,
+                lines: { where: { label: { startsWith: "Loyer", mode: "insensitive" } }, select: { totalHT: true } },
+              },
+            },
             indexType: true,
             baseIndexValue: true,
             baseIndexQuarter: true,
@@ -51,6 +68,7 @@ export async function runRevisionIntegrityChecks(options: { now?: Date } = {}): 
                 scheduledDate: true,
                 previousRentHT: true,
                 newRentHT: true,
+                indexType: true,
                 newIndexValue: true,
                 formula: true,
                 referenceQuarter: true,
@@ -84,6 +102,17 @@ export async function runRevisionIntegrityChecks(options: { now?: Date } = {}): 
               ? await getIndicesForType(prisma, lease.indexType as IndexType, indexCache)
               : [];
           const issues = checkLeaseRevisionIntegrity({ ...lease, revisions: lease.rentRevisions, indices });
+          if (lease.paymentFrequency === "MENSUEL") {
+            const ordered = [...lease.rentRevisions].sort((a,b) => b.effectiveDate.getTime() - a.effectiveDate.getTime());
+            const changes = [...lease.amendments.map(a => a.effectiveDate), ...lease.rentSteps
+              .filter(s => !ordered.some(r => r.status === "VALIDEE" && r.effectiveDate.getTime() === s.startDate.getTime() && r.newRentHT === s.rentHT))
+              .map(s => s.startDate)];
+            for (const call of lease.invoices) {
+              if (call.societyId !== lease.societyId || !call.periodStart || !call.periodEnd || call.lines.length !== 1) continue;
+              const issue = checkMonthlyRent(call.periodStart, call.periodEnd, call.lines[0].totalHT, ordered, changes, call.creditNotes.length > 0);
+              if (issue) issues.push(issue);
+            }
+          }
           result.checked++;
           if (issues.length > 0) {
             result.withIssues++;

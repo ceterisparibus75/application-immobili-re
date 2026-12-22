@@ -190,6 +190,18 @@ describe("validateRevision", () => {
     expect(r.error).toContain("n'est pas en cours")
   })
 
+  it("relit après verrouillage et refuse un indice déjà validé sur une autre échéance", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.rentRevision.findFirst.mockResolvedValue(pendingRevision() as never)
+    prismaMock.lease.findFirst.mockResolvedValue({currentRentHT:1000, amendments:[], rentSteps:[],
+      rentRevisions:[pendingRevision({status:"VALIDEE", effectiveDate:d(2023,7,1), scheduledDate:d(2023,7,1),
+        previousRentHT:990, newRentHT:1000})]} as never)
+    const result = await validateRevision(SOCIETY_ID, VALID_CUID)
+    expect(result.error).toContain("déjà appliquée")
+    expect(prismaMock.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(prismaMock.lease.findFirst.mock.invocationCallOrder[0])
+    expect(prismaMock.rentRevision.updateMany).not.toHaveBeenCalled()
+  })
+
   it("I2 : double validation concurrente → conflit, rien n'est écrit sur le bail", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.rentRevision.findFirst.mockResolvedValue(pendingRevision() as never)

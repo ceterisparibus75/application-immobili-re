@@ -15,9 +15,11 @@
  */
 
 import { getApplicableIndexYear, parseIndexQuarter } from "@/lib/rent-revision-proposal";
+import { toParisDayKey } from "./paris-date";
 import { isIndexReleasedAt } from "@/lib/insee-release";
 
 export interface IntegrityRevision {
+  indexType?: string | null;
   status: string;
   effectiveDate: Date;
   scheduledDate?: Date | null;
@@ -68,6 +70,7 @@ export type LeaseIntegrityIssueCode =
   | "RENT_MISMATCH"
   | "LAST_INDEX_MISMATCH"
   | "CHAIN_BROKEN"
+  | "RENT_CALL_MISMATCH"
   | "DUPLICATE_REVISION"
   | "INDEX_NOT_PUBLISHED";
 
@@ -195,12 +198,10 @@ export function checkLeaseRevisionIntegrity(input: LeaseIntegrityInput): LeaseIn
     const cur = validated[i];
     const sameSchedule =
       prev.scheduledDate && cur.scheduledDate && prev.scheduledDate.getTime() === cur.scheduledDate.getTime();
-    if (sameSchedule || cur.effectiveDate.getTime() - prev.effectiveDate.getTime() < minGapMs) {
+    if (!sameSchedule && cur.effectiveDate.getTime() - prev.effectiveDate.getTime() < minGapMs) {
       issues.push({
         code: "DUPLICATE_REVISION",
-        message: sameSchedule
-          ? `Deux révisions validées pour l'échéance du ${fmtDate(cur.scheduledDate as Date)}`
-          : `Révisions rapprochées le ${fmtDate(prev.effectiveDate)} et le ${fmtDate(cur.effectiveDate)}`,
+        message: `Révisions rapprochées le ${fmtDate(prev.effectiveDate)} et le ${fmtDate(cur.effectiveDate)}`,
       });
     }
   }
@@ -278,6 +279,19 @@ export function checkRentChain(
   timeline = buildRentTimeline(input),
 ): LeaseIntegrityIssue[] {
   const issues: LeaseIntegrityIssue[] = [];
+  const used = new Set<string>();
+  for (const event of timeline) {
+    const r = event.revision;
+    if (!r) continue;
+    const keys: string[] = [];
+    if (r.scheduledDate) keys.push("échéance " + toParisDayKey(r.scheduledDate));
+    if (r.indexType && r.indexType !== "POURCENTAGE_FIXE" && r.referenceYear && r.referenceQuarter) {
+      keys.push(r.indexType + " T" + r.referenceQuarter + " " + r.referenceYear);
+    }
+    const duplicate = keys.find(k => used.has(k));
+    if (duplicate) issues.push({code: "DUPLICATE_REVISION", message: "Révision déjà appliquée pour " + duplicate});
+    for (const key of keys) used.add(key);
+  }
   const last = timeline[timeline.length - 1];
   if (last && Math.abs(last.newRentHT - input.currentRentHT) > EPS_RENT) {
     // Un palier de loyer postérieur au dernier événement explique l'écart.

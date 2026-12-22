@@ -375,3 +375,9 @@ La collecte vérifie la saisie avant soumission et suspend le passage si les cha
 Si la fenêtre de collecte ne reçoit pas les frappes, MyGestia complète uniquement un champ visible, vide et modifiable du portail autorisé avant sa validation normale.
 
 Le parcours MyFoncia revient au sommaire pour ouvrir les relevés sans adresse directe. Administra confirme la présence du dossier Appels de Fonds.
+
+## Contrôle des révisions et des surplus bancaires
+
+La validation verrouille le bail puis relit son historique avec la proposition. Une échéance ou un même indice trimestriel déjà utilisé sur ce bail bloque la validation. Le contrôle quotidien examine les appels mensuels émis avec une seule ligne de loyer, sur des mois complets terminant entre J−366 et J+93. Il signale un ancien loyer ou une possible double application, sans réémettre la facture. Vérifier les paliers, le prorata, les formalités du bail et les avoirs avant toute correction.
+
+La ventilation bancaire recalcule le disponible sous verrou au centime et vérifie le locataire. Un reliquat déjà intégré au compte ne doit pas créer une seconde reprise de solde. Une écriture bancaire en brouillon reste à valider en comptabilité.

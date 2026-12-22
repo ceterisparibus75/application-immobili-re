@@ -14,7 +14,8 @@ export async function revisionRentRefusal(
       rentRevisions: {
         where: { status: "VALIDEE" },
         select: { status: true, effectiveDate: true, scheduledDate: true, previousRentHT: true,
-          newRentHT: true, newIndexValue: true, formula: true, validatedAt: true },
+          newRentHT: true, newIndexValue: true, formula: true, validatedAt: true,
+          indexType: true, referenceYear: true, referenceQuarter: true },
       },
       amendments: {
         where: { newRentHT: { not: null } },

@@ -235,6 +235,26 @@ describe("reconcileTransactionWithAllocations", () => {
     });
   });
 
+  it.each([874.98, 874.971])("refuse la surimputation ou une fraction de centime (%s)", async amount => {
+    mockAuthSession(UserRole.COMPTABLE);
+    mockTransaction(874.97);
+    mockInvoices([{id: INVOICE_A, tenantId:TENANT_ID, totalTTC:900}]);
+    const {txMock}=mockTxScope();
+    const result=await reconcileTransactionWithAllocations(SOCIETY_ID,TX_ID,[{invoiceId:INVOICE_A,amount}]);
+    expect(result.success).toBe(false);
+    expect(txMock.payment.create).not.toHaveBeenCalled();
+  });
+
+  it("conserve un centime ouvert si la clôture du surplus est désactivée", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    mockTransaction(871.51);
+    mockInvoices([{id: INVOICE_A, tenantId:TENANT_ID, totalTTC:871.50}]);
+    const {txMock}=mockTxScope();
+    const result=await reconcileTransactionWithAllocations(SOCIETY_ID,TX_ID,[{invoiceId:INVOICE_A,amount:871.50}],{creditExcessToTenant:false});
+    expect(result.success).toBe(true);
+    expect(txMock.bankTransaction.update).not.toHaveBeenCalled();
+  });
+
   it("désactive le trop-perçu si creditExcessToTenant = false", async () => {
     mockAuthSession(UserRole.COMPTABLE);
     mockTransaction(3000);

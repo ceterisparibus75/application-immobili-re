@@ -62,6 +62,18 @@ describe("runRevisionIntegrityChecks", () => {
     expect(prismaMock.inseeIndex.findMany).toHaveBeenCalledTimes(1);
   });
 
+  it("signale un ancien loyer même avec un avoir et un palier créé par la révision", async () => {
+    prismaMock.lease.findMany.mockResolvedValueOnce([lease({
+      societyId: "s", paymentFrequency: "MENSUEL",
+      rentSteps: [{ startDate: d(2024, 7), rentHT: 1040 }],
+      invoices: [{ societyId: "s", periodStart: d(2026, 9), periodEnd: d(2026, 9, 30),
+        lines: [{ totalHT: 1000 }], creditNotes: [{ id: "avoir" }] }],
+    })] as never);
+    const result = await runRevisionIntegrityChecks({ now: NOW });
+    expect(result.errors).toEqual([]);
+    expect(prismaMock.lease.update.mock.calls[0][0].data.lastRevisionCheckError).toMatch(/2026-09.*avoir/);
+  });
+
   it("efface une anomalie corrigée", async () => {
     prismaMock.lease.findMany.mockResolvedValueOnce([lease({ lastRevisionCheckError: "INTEGRITY: ancienne anomalie" })] as never);
     await runRevisionIntegrityChecks({ now: NOW });

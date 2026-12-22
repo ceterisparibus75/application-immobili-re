@@ -225,6 +225,8 @@ async function validatePendingRevision(
     const revisionLabel = `Révision du ${effectiveDate.toLocaleDateString("fr-FR")}`;
 
     await prisma.$transaction(async (tx) => {
+      // Sérialiser les propositions distinctes du même bail avant la relecture.
+      await tx.$queryRaw`SELECT "id" FROM "Lease" WHERE "id" = ${revision.leaseId} AND "societyId" = ${societyId} FOR UPDATE`;
       const refusal = await revisionRentRefusal(tx, societyId, revision.leaseId, revision.previousRentHT, {
         ...revision, status: "VALIDEE", effectiveDate, validatedAt: now,
       });
