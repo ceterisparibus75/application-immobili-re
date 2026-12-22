@@ -38,11 +38,11 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("teste sans tél�
   }finally{vi.restoreAllMocks();await browser.close()}
 },45000);
 
-it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["foncia","lens","vide","ambigu","role","sansBilan","reprise"])("parcours du syndic %s sans réseau",async(scenario)=>{
+it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["option","invalide","foncia","lens","vide","ambigu","role","sansBilan","reprise"])("parcours du syndic %s sans réseau",async(scenario)=>{
   const browser=await chromium.launch({executablePath:chromium.executablePath(),headless:true});
   const context=await browser.newContext();
   const page=await context.newPage();
-  const foncia=["foncia","sansBilan","reprise"].includes(scenario);
+  const foncia=["option","invalide","foncia","sansBilan","reprise"].includes(scenario);
   const portalUrl=foncia?"https://myfoncia.com/":"https://sqhndf.monespaceclient.immo/";
   const login=foncia?"https://my-foncia.fonciamillenium.net":"https://auth.monespaceclient.immo";
   const cards='<a href="/menu">Copropriétaire 13 bis route de Béthune</a>';
@@ -50,7 +50,9 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["foncia","lens","vide","ambigu
     "/":'<a href="'+login+'/login">Connexion</a>',
     "/login":foncia?'<input type="text"><a href="/pass" role="button">VÉRIFIER L’IDENTIFIANT</a>':
       '<input type="text"><input type="password"><a role="button" href="'+portalUrl+'accounts">Se connecter</a>',
-    "/pass":'<input type="password"><a role="button" href="/menu">Connexion</a>',
+    "/pass":scenario==="option"?'<a href="/password" role="button">Utiliser mon mot de passe</a>':
+      scenario==="invalide"?"Identifiant inconnu":'<input type="password"><a role="button" href="/menu">Connexion</a>',
+    "/password":'<input type="password"><a role="button" href="/menu">Connexion</a>',
     "/accounts":'<div hidden>Sélectionner un compte</div><main><h1>Bienvenue sur votre espace client, merci de sélectionner un compte</h1>'+
       (scenario==="vide"?"":scenario==="role"?cards.replace("Copropriétaire","Autre"):cards+(scenario==="ambigu"?cards:'<a href="/wrong">Copropriétaire 53 boulevard Artois</a>'))+'</main>',
     "/menu":'<a href="/docs">Mes documents</a>',
@@ -67,12 +69,15 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["foncia","lens","vide","ambigu
   const store=vi.fn(async()=>{});
   try{
     const run=browse({portalUrl,login:"fictif",password:"fictif",reference:"13 bis route de Bethune"},scenario==="reprise"?101:1,0,async()=>{},store,async()=>{});
-    if(scenario==="vide"||scenario==="ambigu"||scenario==="role"){
+    if(scenario==="invalide"){
+      await expect(run).rejects.toThrow("problème d’identifiant");
+      expect(store).not.toHaveBeenCalled();
+    }else if(scenario==="vide"||scenario==="ambigu"||scenario==="role"){
       await expect(run).rejects.toThrow(scenario==="vide"?"aucun compte":"unique");
       expect(store).not.toHaveBeenCalled();
     }else{
       expect((await run).skipped).toBe(0);
-      expect(store).toHaveBeenCalledTimes(scenario==="foncia"?2:1);
+      expect(store).toHaveBeenCalledTimes(scenario==="foncia"||scenario==="option"?2:1);
     }
   }finally{vi.restoreAllMocks();await browser.close()}
 },45000);

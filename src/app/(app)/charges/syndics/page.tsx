@@ -50,7 +50,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{year?:s
           {source.account===directAccount&&source.checkedAt&&<p>Dernier contrôle le {source.checkedAt.toLocaleString("fr-FR",{timeZone:"Europe/Paris"})}</p>}
           <Runs key={id+source.revision} societyId={societyId} buildingId={id} revision={source.revision} admin={!!admin}
             enabled={source.account===directAccount} active={["running","reading","testing"].includes(source.resume)}/>
-          {admin&&(allowedOrigins(source.portalUrl).length>0||source.account===directAccount)&&<Automatic address={buildings.some(b=>b.id!==id&&normalize(b.addressLine1)===normalize(addressLine1))?"":addressLine1} key={source.revision} enabled={source.account===directAccount} label={source.label} societyId={societyId} buildingId={id} revision={source.revision}/>}
+          {admin&&(allowedOrigins(source.portalUrl).length>0||source.account===directAccount)&&<Automatic paused={source.resume==="paused"} address={buildings.some(b=>b.id!==id&&normalize(b.addressLine1)===normalize(addressLine1))?"":addressLine1} key={source.revision} enabled={source.account===directAccount} label={source.label} societyId={societyId} buildingId={id} revision={source.revision}/>}
         </div>}
         {admin?<Controls key={source?.revision??"new"} buildingId={id} societyId={societyId} revision={source?.revision??""} url={source?.portalUrl??""} supplier={source?.label??charges[0]?.supplierName??""}/>:!source?.portalUrl&&<p>Configuration réservée aux administrateurs de la société.</p>}
         {!!list.length&&<details className="mt-4" open={list.some(f=>!f.fiscalYear&&f.kind!=="CALL")}>

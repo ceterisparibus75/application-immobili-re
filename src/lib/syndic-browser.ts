@@ -99,18 +99,37 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   await resolveCookies();
   await beforeLogin();
   await check();
-  await login.fill(access.login);
+  if(access.portalUrl===foncia&&await login.getAttribute("autocomplete")==="email"&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(access.login.trim()))
+    throw new Pause("MyFoncia attend une adresse e-mail. Modifiez l’identifiant enregistré.");
+  await login.fill(access.login.trim());
+  await login.blur();
   const password=page.locator('input[type=password]:visible');
   if(!await password.count()){
     const next=access.portalUrl===foncia?/^(vérifier l['’]identifiant|continuer|suivant|valider)$/i:/^(continuer|suivant|valider)$/i;
     await page.getByRole("button",{name:next}).click();
+    if(access.portalUrl===foncia){
+      const option=page.getByRole("button",{name:/^(?:utiliser (?:mon |un )?mot de passe|se connecter avec (?:mon |un )?mot de passe|connexion par mot de passe)$/i});
+      const problem=page.getByText(/identifiant (?:inconnu|incorrect|invalide)|adresse e-mail (?:inconnue|incorrecte|invalide)|aucun compte associé|compte (?:bloqué|verrouillé)/i).filter({visible:true}).first();
+      const confirmation=page.getByText(/consultez (?:votre|vos) (?:boîte|e-mails)|code envoyé|lien de connexion envoyé/i).filter({visible:true}).first();
+      await password.or(option).or(problem).or(confirmation).first().waitFor({timeout:18000}).catch(()=>{});
+      await check();
+      if(await problem.isVisible())throw new Pause("MyFoncia signale un problème d’identifiant ou de compte. Vérifiez l’adresse e-mail enregistrée.");
+      if(await confirmation.isVisible())throw new Pause("MyFoncia demande une confirmation par e-mail. Validez-la sur le portail.");
+      if(!await password.count()&&await option.count()===1)await option.click();
+    }
     await password.waitFor({timeout:15000}).catch(async()=>{
       await check();
+      if(access.portalUrl===foncia){
+        const reason=apiFailed?"service de vérification indisponible":scriptFailed?"chargement interrompu":
+          await login.count()?"adresse e-mail toujours demandée":appError?"erreur de l’application":"étape de connexion non reconnue";
+        throw new Pause("MyFoncia · "+reason+". Aucun mot de passe envoyé.");
+      }
       throw new Pause("Le portail n’a pas proposé la saisie du mot de passe après l’identifiant. Vérifiez votre accès.");
     });
   }
   await check();
   await beforeLogin();
+  await check();
   await password.fill(access.password);
   const submit=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion|valider|accéder à mon espace|s['’]identifier)$/i});
   if(await submit.count()===1)await submit.click();

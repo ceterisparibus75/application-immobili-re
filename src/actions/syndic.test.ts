@@ -91,3 +91,13 @@ it("archive le PDF direct avec sa destination et refuse un dépôt mixte",async(
   expect(await importSyndic("society-1",{...file,storagePath:""},data)).toMatchObject({duplicate:true});
   expect(archiveSyndicPdf).toHaveBeenCalledWith("society-1","b",file.fileName,expect.any(Blob),file.digest);
 });
+
+it("réserve la correction Powimo aux administrateurs et exige la confirmation",async()=>{
+  const {applyPowimoNotices}=await import("./syndic");
+  const input={buildingId:"b",revision:"r",consent:true};
+  mockAuthSession(UserRole.GESTIONNAIRE);
+  expect((await applyPowimoNotices("society-1",input)).error).toBeTruthy();
+  mockAuthSession(UserRole.ADMIN_SOCIETE);
+  expect((await applyPowimoNotices("society-1",{...input,consent:false})).error).toBeTruthy();
+  expect(prismaMock.syndicSource.findFirst).not.toHaveBeenCalled();
+});

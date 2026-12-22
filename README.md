@@ -363,3 +363,5 @@ Sur Citya Nord de France, si le portail propose plusieurs comptes, MyGestia vér
 La collecte Foncia utilise directement le formulaire MyFoncia et ses deux passerelles client. Pour Lens, vérifier que le compte copropriétaire est visible dans Powimo avant de relancer la collecte.
 
 Chaque test ou synchronisation manuelle Powimo vérifie la concordance avec les deux appels fournisseurs les plus récents. MyFoncia signale les échecs de chargement avant la connexion.
+
+Powimo permet à un administrateur de remplacer un identifiant en cas de suspension après confirmation de la réutilisation du mot de passe existant et concordance de deux appels distincts. MyFoncia prend en charge le choix explicite de la connexion par mot de passe.

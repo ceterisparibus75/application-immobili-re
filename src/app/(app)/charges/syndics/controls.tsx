@@ -3,7 +3,7 @@ import {useConfirm} from "@/components/ui/confirm-dialog";
 import {useState,useTransition} from "react";
 import {useRouter} from "next/navigation";
 import {Button} from "@/components/ui/button";
-import {configureCollection,assignEvidence,savePortal} from "@/actions/syndic";
+import {applyPowimoNotices,configureCollection,assignEvidence,savePortal} from "@/actions/syndic";
 import {matchesReference} from "@/lib/syndic-automatic";
 import {portals,suggestPortal,resolvePortal} from "@/lib/syndic-provider";
 
@@ -66,12 +66,16 @@ export function Assign({societyId,buildingId,documentId,version,kind,fiscalYear}
   </form>;
 }
 
-export function Automatic({societyId,buildingId,revision,enabled,label,address}:{address:string;revision:string;enabled:boolean;label:string}&Context){
+export function Automatic({societyId,buildingId,revision,enabled,label,address,paused}:{paused:boolean;address:string;revision:string;enabled:boolean;label:string}&Context){
   const confirm=useConfirm();
   const {busy,run,status}=useTask();
   const target={buildingId,revision};
   const [invalid,setInvalid]=useState(false);
   return <div className="mt-2 space-y-2">
+    {enabled&&paused&&label===portals.find(p=>p.id==="ndf")?.name&&<Button variant="outline" disabled={busy} onClick={async()=>{
+      if(await confirm({title:"Utiliser l’identifiant des deux appels ?",description:"Confirmez que le mot de passe enregistré correspond à cet identifiant extranet. MyGestia remplacera l’identifiant et programmera la collecte pour cet immeuble."}))
+        run(()=>applyPowimoNotices(societyId,{...target,consent:true}),"Identifiant des appels enregistré. Collecte programmée.");
+    }}>Utiliser l’identifiant des appels</Button>}
     {enabled&&<Button variant="outline" disabled={busy} onClick={async()=>{
       if(await confirm({title:"Révoquer la collecte ?",description:"Les identifiants seront supprimés. Les PDF déjà archivés seront conservés."}))
         run(()=>configureCollection(societyId,{...target,access:null}),"Accès supprimé.");

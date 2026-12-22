@@ -1,5 +1,6 @@
 "use server";
-import {encrypt} from "@/lib/encryption";
+import {confirmedNoticeLogin,powimoNotices} from "@/lib/syndic-powimo";
+import {decrypt,encrypt} from "@/lib/encryption";
 import {directAccount,allowedOrigins,matchesReference} from "@/lib/syndic-automatic";
 import {randomUUID} from "node:crypto";
 import {z} from "zod";
@@ -104,6 +105,10 @@ export async function assignEvidence(societyId:string,input:unknown){
 }
 
 export async function configureCollection(societyId:string,input:unknown){
+  return saveCollection(societyId,input);
+}
+
+async function saveCollection(societyId:string,input:unknown,paused?:{nextAt:Date;checkedAt:Date|null}){
   let failure="Session expirée ou droits insuffisants. Reconnectez-vous comme administrateur de cette société.";
   try{
     const {userId}=await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
@@ -114,7 +119,7 @@ export async function configureCollection(societyId:string,input:unknown){
         password:z.string().min(1).max(512),reference:z.string().trim().max(120).refine(v=>matchesReference(v,v))}).nullable()
     }).parse(input);
     failure="Accès non confirmé. Consultez la fiche avant de réessayer.";
-    const where={societyId,buildingId,revision,building:{societyId,society:{isDemo:false}}};
+    const where={societyId,buildingId,revision,building:{societyId,society:{isDemo:false}},...(paused?{...paused,resume:"paused",account:directAccount,portalUrl:"https://sqhndf.monespaceclient.immo/"}:{})};
     const source=await prisma.syndicSource.findFirst({where,select:{portalUrl:true}});
     if(!source || (access&&!allowedOrigins(source.portalUrl??"").length))return {error:"Portail incompatible ou modifié."};
     const next=randomUUID();
@@ -136,4 +141,24 @@ export async function configureCollection(societyId:string,input:unknown){
     refresh();
     return {error:""};
   }catch(error){return {error:error instanceof Error&&error.message==="stale"?"Accès modifié entre-temps. Actualisez la fiche.":failure}}
+}
+
+export async function applyPowimoNotices(societyId:string,input:unknown){
+  try{
+    await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
+    const {buildingId,revision}=z.object({buildingId:z.string().min(1),revision:z.string().min(1),consent:z.literal(true)}).parse(input);
+    const portalUrl="https://sqhndf.monespaceclient.immo/";
+    const scope={societyId,buildingId,revision,portalUrl};
+    const source=await prisma.syndicSource.findFirst({where:{...scope,account:directAccount,resume:"paused",
+      building:{societyId,society:{isDemo:false}}},select:{secret:true,nextAt:true,checkedAt:true}});
+    if(!source?.secret)return {error:"Accès non disponible ou collecte non suspendue."};
+    const login=confirmedNoticeLogin(await powimoNotices(societyId,buildingId));
+    if(!login)return {error:"Deux appels de fonds distincts et concordants sont nécessaires."};
+    const access=JSON.parse(decrypt(source.secret));
+    if(Object.entries(scope).some(([key,value])=>access[key]!==value))return {error:"Accès modifié. Actualisez la fiche."};
+    if(access.login===login)return {error:"L’identifiant enregistré correspond déjà aux appels."};
+    return await saveCollection(societyId,{buildingId,revision,access:{
+      consent:true,login,password:access.password,reference:access.reference
+    }},{nextAt:source.nextAt,checkedAt:source.checkedAt});
+  }catch{return {error:"Modification Powimo impossible. Vérifiez les appels et les droits administrateur."}}
 }
