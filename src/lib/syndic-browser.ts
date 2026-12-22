@@ -1,3 +1,4 @@
+import {observeSubmission} from "./syndic-form";
 import chromium from "@sparticuz/chromium";
 import {chromium as engine,type Page} from "playwright-core";
 import {readPdfText} from "./document-fulltext";
@@ -6,6 +7,7 @@ import {isBankDocument} from "./bank-document";
 
 export class Pause extends Error {}
 type Access={portalUrl:string;login:string;password:string;reference:string};
+const administra="https://administra-immo.crypto-extranet.com/connexion";
 const powimo="https://sqhndf.monespaceclient.immo/";
 const foncia="https://myfoncia.com/";
 const accounts=/sélectionner un compte|choisir un compte/i;
@@ -34,8 +36,9 @@ const challenge=/captcha|code (?:de |à )?(?:sécurité|vérification|usage uniq
 
 async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   const origins=allowedOrigins(access.portalUrl);
+  const submission=observeSubmission(page,access.portalUrl);
   const check=async()=>{
-    if(!acceptsUrl(page.url(),origins)||await page.getByText(challenge).first().isVisible()||
+    if(!acceptsUrl(page.url(),origins)||await page.getByText(challenge).filter({visible:true}).first().isVisible()||
       await page.locator('input[id*="captcha" i]:visible,iframe[src*="captcha"]:visible,input[autocomplete="one-time-code"]:visible').count())
       throw new Pause("Vérification demandée par le syndic ou redirection non reconnue.");
   };
@@ -103,9 +106,13 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
     throw new Pause("MyFoncia attend une adresse e-mail. Modifiez l’identifiant enregistré.");
   await login.fill(access.login.trim());
   await login.blur();
+  if(await login.inputValue()!==access.login.trim())throw new Pause("L’identifiant n’a pas été conservé par le formulaire.");
+  await check();
   const password=page.locator('input[type=password]:visible');
   if(!await password.count()){
     const next=access.portalUrl===foncia?/^(vérifier l['’]identifiant|continuer|suivant|valider)$/i:/^(continuer|suivant|valider)$/i;
+    await resolveCookies();
+    await submission.begin();
     await page.getByRole("button",{name:next}).click();
     if(access.portalUrl===foncia){
       const option=page.getByRole("button",{name:/^(?:utiliser (?:mon |un )?mot de passe|se connecter avec (?:mon |un )?mot de passe|connexion par mot de passe)$/i});
@@ -120,9 +127,8 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
     await password.waitFor({timeout:15000}).catch(async()=>{
       await check();
       if(access.portalUrl===foncia){
-        const reason=apiFailed?"service de vérification indisponible":scriptFailed?"chargement interrompu":
-          await login.count()?"adresse e-mail toujours demandée":appError?"erreur de l’application":"étape de connexion non reconnue";
-        throw new Pause("MyFoncia · "+reason+". Aucun mot de passe envoyé.");
+        const reason=await submission.reason();
+        throw new Pause("MyFoncia · "+reason+" Aucun mot de passe envoyé.");
       }
       throw new Pause("Le portail n’a pas proposé la saisie du mot de passe après l’identifiant. Vérifiez votre accès.");
     });
@@ -131,10 +137,16 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   await beforeLogin();
   await check();
   await password.fill(access.password);
+  await password.blur();
+  await resolveCookies();
+  await check();
+  if(await login.count()===1&&await login.inputValue()!==access.login.trim())
+    throw new Pause("L’identifiant a changé avant validation.");
+  await submission.begin();
   const submit=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion|valider|accéder à mon espace|s['’]identifier)$/i});
   if(await submit.count()===1)await submit.click();
   else await page.locator('input[type=submit]:visible,button[type=submit]:visible').click();
-  const menu=page.getByText(section,{exact:true}).filter({visible:true}).first();
+  const menu=page.getByText(access.portalUrl===administra?/^documents$/i:section,{exact:true}).filter({visible:true}).first();
   if(access.portalUrl===powimo){
     const prompt=page.getByText(accounts).filter({visible:true}).first();
     await menu.or(prompt).first().waitFor({timeout:20000}).catch(()=>{});
@@ -143,14 +155,14 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   }
   await menu.waitFor({timeout:20000}).catch(async()=>{
     await check();
-    if(await password.count())throw new Pause("Le formulaire de connexion reste affiché. Vérifiez le compte auprès du syndic.");
+    if(await password.count())throw new Pause((access.portalUrl===powimo?"Powimo · ":"")+await submission.reason());
     if(access.portalUrl===powimo&&await page.getByText(/aucun compte|aucun espace|sélectionnez (?:un|votre) compte/i).filter({visible:true}).count())
       throw new Pause("Powimo ne propose pas de compte exploitable. Vérifiez le rattachement auprès de Citya Nord de France.");
     throw new Pause("Connexion ou espace documents non confirmé. Vérifiez le portail et les éventuels codes demandés.")});
   await check();
   if(await password.count())throw new Pause("Connexion non confirmée.");
   await resolveCookies();
-  await menu.click();
+  if(access.portalUrl!==administra)await menu.click();
 }
 
 const fonciaPdfs="https://fon-mil-prod-plato-prv.s3.eu-west-3.amazonaws.com";
@@ -159,7 +171,35 @@ function fonciaName(label:string){
   return name?.replace(/^RGDD (N|TRAVAUX) (\d{8}-\d{8})( ?)/i,(_,kind,dates,suffix)=>"RGDD_"+kind+"_"+dates+(suffix?"_":""));
 }
 const rows='a[href]:visible,button:visible,[role=button]:visible';
+const adminRows=".row.mat-mdc-tooltip-trigger i.fa-download:visible";
+async function openAdministra(page:Page){
+  const folder=page.getByText("Appels de Fonds",{exact:true}).filter({visible:true});
+  await folder.click();
+  const years=page.getByRole("button",{name:/^20\d\d$/});
+  await years.first().waitFor();
+  const count=await years.count();
+  if(count>30)throw new Pause("Nombre de rubriques Administra inattendu.");
+  for(let i=0;i<count;i++){
+    const year=years.nth(i);
+    const name=(await year.innerText()).trim();
+    if(await year.getAttribute("aria-expanded")!=="true")await year.click();
+    await page.getByRole("region",{name,exact:true}).locator(adminRows).first().waitFor();
+  }
+  for(const name of await years.allInnerTexts()){
+    if(!await page.getByRole("region",{name:name.trim(),exact:true}).locator(adminRows).first().isVisible())
+      throw new Pause("Une rubrique Administra a été refermée.");
+  }
+}
 async function documents(page:Page){
+  if(acceptsUrl(page.url(),[new URL(administra).origin])){
+    return page.locator(adminRows).evaluateAll(elements=>elements.map((e,i)=>{
+      const row=e.closest(".row");
+      const name=(row instanceof HTMLElement?row.innerText:"").split("\n")[0]?.trim()??"";
+      const call=/^ch([1-4])t(20\d\d)$/i.exec(name);
+      const title=call?"Appel de fonds "+call[2]+" T"+call[1]:name;
+      return {i,title,label:"Télécharger",href:""};
+    }));
+  }
   return page.locator(rows).evaluateAll(elements=>elements.map((e,i)=>{
     const row=e.closest('tr,li,[role=row],article')??e.parentElement;
     const labels=[e.getAttribute("aria-label"),e.getAttribute("title"),e.textContent].map(l=>l?.trim()??"");
@@ -188,7 +228,7 @@ async function download(page:Page,item:Awaited<ReturnType<typeof documents>>[num
       return btoa(result);
     },{url:item.href,max}),"base64");
   }
-  const link=page.locator(rows).nth(item.i);
+  const link=page.locator(origins.includes(new URL(administra).origin)?adminRows:rows).nth(item.i);
   const annual=fonciaName(item.label);
   if(annual&&origins.includes("https://myfoncia.com")){
     const [popup,pdf]=await Promise.all([
@@ -248,6 +288,7 @@ export async function browse(access:Access,start:number,position:number,beforeLo
       throw new Pause("Connexion interrompue au niveau du formulaire du syndic. Vérifiez les étapes de connexion.");
     });
     if(testOnly)return {more:false,skipped:0,seen:0};
+    if(access.portalUrl===administra)await openAdministra(page).catch(()=>{throw new Pause("Administra · Dossier des appels et apurements inaccessible.")});
     let expenseList:string|undefined;
     if(access.portalUrl===foncia){
       const annual=page.getByRole("link",{name:"Lien vers les documents bilan annuel des charges"});

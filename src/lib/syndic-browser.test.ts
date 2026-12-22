@@ -81,3 +81,33 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["option","invalide","foncia","
     }
   }finally{vi.restoreAllMocks();await browser.close()}
 },45000);
+
+it.skipIf(!process.env.SYNDIC_BROWSER_TEST)("Administra ouvre les publications 2026 pour trouver un apurement 2025",async()=>{
+  const browser=await chromium.launch({executablePath:chromium.executablePath(),headless:true});
+  const context=await browser.newContext();
+  const page=await context.newPage();
+  const routes:Record<string,string>={
+    "/connexion":`<input type="text"><input type="password"><button onclick="location.href='/xnet'">S'identifier</button>`,
+    "/xnet":`<p>DOCUMENTS</p><div onclick="location.href='/docs'">Appels de Fonds</div>`,
+    "/docs":`<button onclick="document.querySelector('section').hidden=false">2026</button>
+    <section aria-label="2026" hidden><div class="row mat-mdc-tooltip-trigger"><div>Apurement de Charges 2025</div><div>30/07/2026</div>
+    <a download="document.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="fa-download">PDF</i></a></div></section>
+    <button onclick="document.getElementById('older').hidden=false">2025</button>
+    <section id="older" aria-label="2025" hidden><div class="row mat-mdc-tooltip-trigger"><div>Ch3t2025</div><div>13/06/2025</div>
+    <a download="Ch3t2025.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="fa-download">PDF</i></a></div></section>`
+  };
+  await page.route("**/*",route=>{
+    const path=new URL(route.request().url()).pathname;
+    return route.fulfill({contentType:"text/html; charset=utf-8",body:routes[path]??""});
+  });
+  vi.spyOn(chromium,"launch").mockResolvedValue(browser);
+  vi.spyOn(browser,"newContext").mockResolvedValue(context);
+  vi.spyOn(context,"newPage").mockResolvedValue(page);
+  const store=vi.fn(async()=>{});
+  try{
+    const result=await browse({portalUrl:"https://administra-immo.crypto-extranet.com/connexion",login:"demo",password:"test",reference:"123456"},1,0,async()=>{},store,async()=>{});
+    expect(result).toMatchObject({skipped:0,seen:2});
+    expect(store).toHaveBeenCalledWith("Appel de fonds 2025 T3.pdf",expect.any(Buffer),expect.any(String));
+    expect(store).toHaveBeenCalledWith("Apurement de Charges 2025.pdf",expect.any(Buffer),expect.any(String));
+  }finally{vi.restoreAllMocks();await browser.close()}
+},45000);

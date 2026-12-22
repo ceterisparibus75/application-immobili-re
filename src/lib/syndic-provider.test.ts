@@ -5,6 +5,7 @@ import {reportBuildings} from "./syndic-links";
 
 const meta={filename:"Décompte annuel 2025.pdf"};
 it("réserve les rattachements aux années explicites et isole les appels",()=>{
+  expect(classify("Apurement de Charges 2025.pdf",[])).toEqual({kind:"STATEMENT",fiscalYear:2025});
   expect(classify(meta.filename,[])).toEqual({kind:"STATEMENT",fiscalYear:2025});
   expect(classify("Appels_de_fonds_2025.pdf",["Exercice-2025"])).toEqual({kind:"CALL",fiscalYear:null});
   expect(classify("Facture du 02-01-2026.pdf",[]).fiscalYear).toBeNull();

@@ -1766,3 +1766,7 @@ Le portail Citya Nord de France utilise auth.monespaceclient.immo pour la connex
 Powimo compare les deux derniers appels sur demande manuelle dans le périmètre société et immeuble. Aucun remplacement automatique du compte. MyFoncia peut reprendre une page vide une fois avant saisie. Les diagnostics ne contiennent ni données du formulaire ni URL.
 
 Powimo permet à un administrateur de remplacer un identifiant en cas de suspension après confirmation de la réutilisation du mot de passe existant et concordance de deux appels distincts. MyFoncia prend en charge le choix explicite de la connexion par mot de passe.
+
+Les diagnostics des formulaires syndics utilisent des catégories fixes et le statut HTTP. Ne jamais journaliser de texte du portail, de valeur saisie ou d’URL de connexion. Une erreur suspend le passage sans nouvelle soumission.
+
+Administra ouvre les années de publication du dossier Appels de Fonds. Les apurements sont classés selon leur exercice. Les appels trimestriels restent hors du montant à régulariser.

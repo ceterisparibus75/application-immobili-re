@@ -365,3 +365,7 @@ La collecte Foncia utilise directement le formulaire MyFoncia et ses deux passer
 Chaque test ou synchronisation manuelle Powimo vérifie la concordance avec les deux appels fournisseurs les plus récents. MyFoncia signale les échecs de chargement avant la connexion.
 
 Powimo permet à un administrateur de remplacer un identifiant en cas de suspension après confirmation de la réutilisation du mot de passe existant et concordance de deux appels distincts. MyFoncia prend en charge le choix explicite de la connexion par mot de passe.
+
+L’historique des collectes distingue les refus du portail, les validations de sécurité, les champs invalides et les erreurs de service.
+
+Administra ouvre les années de publication du dossier Appels de Fonds. Les apurements sont classés selon leur exercice. Les appels trimestriels restent hors du montant à régulariser.

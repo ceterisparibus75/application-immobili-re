@@ -25,6 +25,8 @@ export function classify(name:string,tags:string[]){
   // Un nom Foncia encode la période comptable et non la date de publication.
   const annual=/^(bilan charges|situation compte|rgdd n) (20\d\d)0101 (?:\2)1231\.pdf$/.exec(text);
   if(annual)return {kind:annual[1]==="bilan charges"?"STATEMENT":"PROOF",fiscalYear:Number(annual[2])};
+  const settlement=/^apurement de charges (20\d\d)\.pdf$/.exec(text);
+  if(settlement)return {kind:"STATEMENT",fiscalYear:Number(settlement[1])};
   const call=/appels?\s+(?:de\s+)?(?:fonds|provisions?|charges)/.test(text);
   const statement=!call && !/decompte (de )?gestion/.test(text) && /decompte|regularisation|repartition (des )?charges|rg cc/.test(text);
   const years=new Set(tags.map(t=>/^exercice[ -](20\d\d)$/i.exec(t)?.[1]).filter(Boolean));
