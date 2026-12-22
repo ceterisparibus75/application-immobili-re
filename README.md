@@ -376,6 +376,8 @@ Si la fenêtre de collecte ne reçoit pas les frappes, MyGestia complète unique
 
 Le parcours MyFoncia revient au sommaire pour ouvrir les relevés sans adresse directe. Administra confirme la présence du dossier Appels de Fonds.
 
+MyFoncia accepte les PDF en téléchargement direct ou dans une fenêtre de lecture. Les bilans et relevés doivent porter le nom attendu et correspondre à la référence de l’immeuble.
+
 ## Contrôle des révisions et des surplus bancaires
 
 La validation verrouille le bail puis relit son historique avec la proposition. Une échéance ou un même indice trimestriel déjà utilisé sur ce bail bloque la validation. Le contrôle quotidien examine les appels mensuels émis avec une seule ligne de loyer, sur des mois complets terminant entre J−366 et J+93. Il signale un ancien loyer ou une possible double application, sans réémettre la facture. Vérifier les paliers, le prorata, les formalités du bail et les avoirs avant toute correction.

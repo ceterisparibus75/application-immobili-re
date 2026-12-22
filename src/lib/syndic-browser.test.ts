@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {it,expect,vi} from "vitest";
 import {chromium} from "playwright-core";
-import {browse} from "./syndic-browser";
+import {browse,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
 vi.mock("@sparticuz/chromium",()=>({default:{args:[],executablePath:async()=>""}}));
 vi.mock("./document-fulltext",()=>({readPdfText:async(b:Buffer)=>b.toString()}));
 
@@ -112,3 +112,12 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST)("Administra ouvre les publications 2
     expect(store).toHaveBeenCalledWith("Apurement de Charges 2025.pdf",expect.any(Buffer),expect.any(String));
   }finally{vi.restoreAllMocks();await browser.close()}
 },45000);
+
+it("reconnaît exactement le fichier annoncé par Foncia",()=>{
+  expect(matchesFonciaPdf("RGDD N 20250101-20251231.pdf","RGDD_N_20250101-20251231.pdf")).toBe(true);
+  expect(matchesFonciaPdf("RGDD N 20240101-20241231.pdf","RGDD_N_20250101-20251231.pdf")).toBe(false);
+  expect(fonciaFileName('inline; filename="BILAN-CHARGES-20250101-20251231.pdf"')).toBe("BILAN-CHARGES-20250101-20251231.pdf");
+  expect(fonciaFileName("attachment; filename*=UTF-8''RGDD%20N.pdf")).toBe("RGDD N.pdf");
+  expect(fonciaFileName("attachment; filename*=UTF-8''%ZZ")).toBeUndefined();
+  expect(fonciaFileName('inline; filename="autre.pdf"')).not.toBe("BILAN-CHARGES-20250101-20251231.pdf");
+});

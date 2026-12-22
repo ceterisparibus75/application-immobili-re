@@ -1,6 +1,6 @@
 import {observeSubmission} from "./syndic-form";
 import chromium from "@sparticuz/chromium";
-import {chromium as engine,type Page,type ElementHandle} from "playwright-core";
+import {chromium as engine,type Page,type ElementHandle,type Download,type Route} from "playwright-core";
 import {readPdfText} from "./document-fulltext";
 import {allowsPortalApi,allowedOrigins,acceptsUrl,matchesReference,relevant} from "./syndic-automatic";
 import {isBankDocument} from "./bank-document";
@@ -217,9 +217,22 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
 }
 
 const fonciaPdfs="https://fon-mil-prod-plato-prv.s3.eu-west-3.amazonaws.com";
+export function fonciaFileName(header:string){
+  const encoded=/filename\*\s*=\s*UTF-8''([^;]+)/i.exec(header)?.[1];
+  if(encoded){
+    try{return decodeURIComponent(encoded.trim())}catch{return undefined}
+  }
+  const match=/(?:^|;)\s*filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(header);
+  return (match?.[1]??match?.[2])?.trim();
+}
 function fonciaName(label:string){
   const name=/^Télécharger en PDF - ((?:BILAN-CHARGES|SITUATION-COMPTE)-\d{8}-\d{8}|RGDD (?:N|TRAVAUX) \d{8}-\d{8}(?: [^/\\]+)?)$/i.exec(label)?.[1];
   return name?.replace(/^RGDD (N|TRAVAUX) (\d{8}-\d{8})( ?)/i,(_,kind,dates,suffix)=>"RGDD_"+kind+"_"+dates+(suffix?"_":""));
+}
+export function matchesFonciaPdf(name:string|undefined,expected:string){
+  if(!name)return false;
+  return name===expected||name.replace(/^RGDD (N|TRAVAUX) (\d{8}-\d{8})( ?)/i,
+    (_,kind,dates,suffix)=>"RGDD_"+kind+"_"+dates+(suffix?"_":""))===expected;
 }
 const rows='a[href]:visible,button:visible,[role=button]:visible';
 const adminRows=".row.mat-mdc-tooltip-trigger i.fa-download:visible";
@@ -263,7 +276,9 @@ async function documents(page:Page){
 
 async function download(page:Page,item:Awaited<ReturnType<typeof documents>>[number],origins:string[]){
   const max=20*1024*1024;
+  const annual=origins.includes("https://myfoncia.com")?fonciaName(item.label):undefined;
   if(item.href && acceptsUrl(item.href,origins) && /\.pdf(?:$|[?#])/i.test(item.href)){
+    if(annual&&!matchesFonciaPdf(decodeURIComponent(new URL(item.href).pathname.split("/").pop()??""),annual+".pdf"))throw Error();
     return Buffer.from(await page.evaluate(async ({url,max})=>{
       const response=await fetch(url,{redirect:"error",signal:AbortSignal.timeout(15000)});
       if(!response.ok||!response.body)throw Error();
@@ -280,26 +295,61 @@ async function download(page:Page,item:Awaited<ReturnType<typeof documents>>[num
     },{url:item.href,max}),"base64");
   }
   const link=page.locator(origins.includes(new URL(administra).origin)?adminRows:rows).nth(item.i);
-  const annual=fonciaName(item.label);
-  if(annual&&origins.includes("https://myfoncia.com")){
-    const [popup,pdf]=await Promise.all([
-      page.waitForEvent("popup",{timeout:15000}),
-      page.context().waitForEvent("response",{timeout:15000,predicate:r=>
-        r.ok()&&r.request().isNavigationRequest()&&new URL(r.url()).origin===fonciaPdfs&&
-        (r.headers()["content-disposition"]??"").includes(annual+".pdf")}),
-      link.click()
-    ]);
+  if(annual){
+    const context=page.context();
+    const pattern=fonciaPdfs+"/**";
+    const popups=new Set<Page>();
+    const remember=(popup:Page)=>popups.add(popup);
+    const expected=annual+".pdf";
+    let resolvePdf!:(bytes:Buffer|null)=>void;
+    const ready=new Promise<Buffer|null>(resolve=>{resolvePdf=resolve});
+    const timeout=setTimeout(()=>resolvePdf(null),18000);
+    // Le navigateur serveur peut fermer l’onglet PDF dès la réception du fichier.
+    // Lire la réponse de la navigation autorisée une seule fois, sans redirection.
+    const handler=async(route:Route)=>{
+      const req=route.request();
+      if(req.method()!=="GET"||!req.isNavigationRequest()||!acceptsUrl(req.url(),[fonciaPdfs]))
+        return route.abort();
+      try{
+        const pdf=await route.fetch({maxRedirects:0,timeout:14000});
+        try{
+          const headers=pdf.headers();
+          const name=fonciaFileName(headers["content-disposition"]??"");
+          const size=Number(headers["content-length"]);
+          if(pdf.status()!==200||!matchesFonciaPdf(name,expected)||!(size>0&&size<=max))throw Error();
+          const bytes=await pdf.body();
+          if(bytes.length!==size||bytes.toString("ascii",0,5)!=="%PDF-")throw Error();
+          resolvePdf(bytes);
+        }finally{await pdf.dispose()}
+      }catch{resolvePdf(null)}
+      await route.fulfill({status:204}).catch(()=>{});
+    };
+    const direct=(file:Download)=>{
+      if(matchesFonciaPdf(file.suggestedFilename(),expected)&&acceptsUrl(file.url(),[...origins,fonciaPdfs]))
+        void readDownload(file,max).then(resolvePdf,()=>resolvePdf(null));
+    };
+    await context.route(pattern,handler);
+    page.on("popup",remember);
+    page.on("download",direct);
     try{
-      await popup.waitForURL(u=>u.href===pdf.url(),{timeout:5000,waitUntil:"commit"});
-      const size=Number(pdf.headers()["content-length"]);
-      if(!(size>0&&size<=max))throw Error();
-      const bytes=await pdf.body();
-      if(bytes.length!==size)throw Error();
+      await link.click();
+      const bytes=await ready;
+      if(!bytes)throw Error();
       return bytes;
-    }finally{await popup.close().catch(()=>{})}
+    }finally{
+      clearTimeout(timeout);
+      page.off("popup",remember);
+      page.off("download",direct);
+      await context.unroute(pattern,handler);
+      for(const popup of popups)await popup.close().catch(()=>{});
+    }
   }
   if(!/^(?:télécharger|telecharger|download)(?: (?:le )?(?:document|pdf|fichier))?$/i.test(item.label))throw Error();
   const [file]=await Promise.all([page.waitForEvent("download",{timeout:12000}),link.click()]);
+  return readDownload(file,max);
+}
+
+async function readDownload(file:Download,max:number){
   try{
     const chunks:Buffer[]=[];
     let size=0;
