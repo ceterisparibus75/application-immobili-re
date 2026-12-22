@@ -263,10 +263,9 @@ export default async function ProprietaireDashboardPage({
 
       {/* ── Endettement consolidé ── */}
       {data.kpis.activeLoanCount > 0 && (
-        <div className="grid gap-5 lg:grid-cols-3">
-          {/* KPI + tableau par société (2/3) */}
-          <div className="lg:col-span-2">
-            <Card className="border-0 shadow-brand bg-card rounded-xl overflow-hidden">
+        <div className="@container/debt">
+          <div className={data.lenderSummaries.length ? "grid grid-cols-1 gap-5 @min-[75rem]/debt:grid-cols-[minmax(0,1fr)_30%]" : ""}>
+            <Card className="@container min-w-0 border-0 shadow-brand bg-card rounded-xl overflow-hidden">
               <CardHeader className="pb-3">
                 <div className="flex items-center gap-2">
                   <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-[var(--color-brand-blue)]/10">
@@ -277,33 +276,33 @@ export default async function ProprietaireDashboardPage({
                 <CardDescription>Capital restant dû et mensualités — toutes sociétés</CardDescription>
               </CardHeader>
               <CardContent className="p-0">
-                <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-px bg-border">
-                  <div className="bg-card p-4">
+                <div className="grid grid-cols-1 @min-[18rem]:grid-cols-2 @min-[30rem]:grid-cols-3 @min-[51rem]:grid-cols-[repeat(5,minmax(0,1fr))_0.65fr] gap-px bg-border">
+                  <div className="row-span-3 grid grid-rows-subgrid bg-card px-2 py-3 @min-[30rem]:px-3">
                     <p className="text-xs text-muted-foreground mb-1">Capital initial emprunté</p>
-                    <p className="text-lg font-semibold tabular-nums text-[var(--color-brand-deep)]">{fmt(data.kpis.initialLoanCapital)}</p>
+                    <p className="text-base font-semibold tabular-nums @min-[60rem]:text-lg text-[var(--color-brand-deep)]">{fmt(data.kpis.initialLoanCapital)}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">Total des emprunts en cours</p>
                   </div>
-                  <div className="bg-card p-4">
+                  <div className="row-span-3 grid grid-rows-subgrid bg-card px-2 py-3 @min-[30rem]:px-3">
                     <p className="text-xs text-muted-foreground mb-1">Capital restant dû</p>
-                    <p className="text-lg font-semibold tabular-nums text-danger">{fmt(data.kpis.totalDebt)}</p>
+                    <p className="text-base font-semibold tabular-nums @min-[60rem]:text-lg text-danger">{fmt(data.kpis.totalDebt)}</p>
                   </div>
-                  <div className="bg-card p-4">
+                  <div className="row-span-3 grid grid-rows-subgrid bg-card px-2 py-3 @min-[30rem]:px-3">
                     <p className="text-xs text-muted-foreground mb-1">Mensualité totale</p>
-                    <p className="text-lg font-semibold tabular-nums text-[var(--color-brand-deep)]">{fmt(data.kpis.monthlyLoanPayment)}</p>
+                    <p className="text-base font-semibold tabular-nums @min-[60rem]:text-lg text-[var(--color-brand-deep)]">{fmt(data.kpis.monthlyLoanPayment)}</p>
                   </div>
-                  <div className="bg-card p-4">
+                  <div className="row-span-3 grid grid-rows-subgrid bg-card px-2 py-3 @min-[30rem]:px-3">
                     <p className="text-xs text-muted-foreground mb-1">Capital amorti — mois</p>
-                    <p className="text-lg font-semibold tabular-nums text-success">{fmt(data.kpis.principalAmortizedMonth)}</p>
+                    <p className="text-base font-semibold tabular-nums @min-[60rem]:text-lg text-success">{fmt(data.kpis.principalAmortizedMonth)}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">Échéances passées ce mois-ci</p>
                   </div>
-                  <div className="bg-card p-4">
+                  <div className="row-span-3 grid grid-rows-subgrid bg-card px-2 py-3 @min-[30rem]:px-3">
                     <p className="text-xs text-muted-foreground mb-1">Capital amorti — YTD</p>
-                    <p className="text-lg font-semibold tabular-nums text-success">{fmt(data.kpis.principalAmortizedYTD)}</p>
+                    <p className="text-base font-semibold tabular-nums @min-[60rem]:text-lg text-success">{fmt(data.kpis.principalAmortizedYTD)}</p>
                     <p className="text-xs text-muted-foreground mt-0.5">Depuis le 1<sup>er</sup> janvier</p>
                   </div>
-                  <div className="bg-card p-4">
+                  <div className="row-span-3 grid grid-rows-subgrid bg-card px-2 py-3 @min-[30rem]:px-3">
                     <p className="text-xs text-muted-foreground mb-1">LTV</p>
-                    <p className={"text-lg font-semibold tabular-nums " + (data.kpis.ltv !== null && data.kpis.ltv > 80 ? "text-danger" : data.kpis.ltv !== null && data.kpis.ltv > 60 ? "text-warning" : "text-success")}>
+                    <p className={"text-base font-semibold tabular-nums @min-[60rem]:text-lg " + (data.kpis.ltv !== null && data.kpis.ltv > 80 ? "text-danger" : data.kpis.ltv !== null && data.kpis.ltv > 60 ? "text-warning" : "text-success")}>
                       {data.kpis.ltv !== null ? `${data.kpis.ltv}%` : "—"}
                     </p>
                   </div>
@@ -311,35 +310,35 @@ export default async function ProprietaireDashboardPage({
                 {/* Tableau endettement par société */}
                 {ownerSocieties.filter((s) => s.totalDebt > 0).length > 0 && (
                   <div className="overflow-x-auto">
-                    <table className="w-full text-sm">
+                    <table className="w-full text-sm [&_th]:px-2 [&_td]:px-2 [&_tr>:first-child]:pl-4 [&_tr>:last-child]:pr-4 [&_td:not(:first-child)]:whitespace-nowrap">
                       <thead>
                         <tr className="border-y border-border bg-muted/30">
-                          <th className="text-left py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Société</th>
-                          <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Capital initial</th>
-                          <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Restant dû</th>
-                          <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Mensualité</th>
-                          <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amorti mois</th>
-                          <th className="text-right py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amorti YTD</th>
-                          <th className="text-center py-2.5 px-4 text-xs font-semibold text-muted-foreground uppercase tracking-wide">LTV</th>
+                          <th className="text-left py-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Société</th>
+                          <th className="text-right py-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Capital initial</th>
+                          <th className="text-right py-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Restant dû</th>
+                          <th className="text-right py-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Mensualité</th>
+                          <th className="text-right py-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amorti mois</th>
+                          <th className="text-right py-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">Amorti YTD</th>
+                          <th className="text-center py-2.5 text-xs font-semibold text-muted-foreground uppercase tracking-wide">LTV</th>
                         </tr>
                       </thead>
                       <tbody>
                         {ownerSocieties.filter((s) => s.totalDebt > 0).map((s) => (
                           <tr key={s.id} className="border-b border-border/50 last:border-0 hover:bg-muted/30 transition-colors">
-                            <td className="py-3 px-4">
+                            <td className="py-3">
                               <div className="flex items-center gap-2.5">
                                 <div className="h-7 w-7 rounded-lg bg-muted text-[var(--color-brand-deep)] text-xs font-bold flex items-center justify-center shrink-0">
                                   {s.name.slice(0, 2).toUpperCase()}
                                 </div>
-                                <span className="font-medium text-[var(--color-brand-deep)] truncate">{s.name}</span>
+                                <span className="font-medium text-[var(--color-brand-deep)] wrap-anywhere">{s.name}</span>
                               </div>
                             </td>
-                            <td className="py-3 px-4 text-right tabular-nums text-muted-foreground">{fmt(s.initialLoanCapital)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums font-semibold text-[var(--color-brand-deep)]">{fmt(s.totalDebt)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums text-muted-foreground">{fmt(s.monthlyLoanPayment)}<span className="text-xs text-muted-foreground">/mois</span></td>
-                            <td className="py-3 px-4 text-right tabular-nums text-success font-medium">{fmt(s.principalAmortizedMonth)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums text-success font-semibold">{fmt(s.principalAmortizedYTD)}</td>
-                            <td className="py-3 px-4 text-center">
+                            <td className="py-3 text-right tabular-nums text-muted-foreground">{fmt(s.initialLoanCapital)}</td>
+                            <td className="py-3 text-right tabular-nums font-semibold text-[var(--color-brand-deep)]">{fmt(s.totalDebt)}</td>
+                            <td className="py-3 text-right tabular-nums text-muted-foreground">{fmt(s.monthlyLoanPayment)}</td>
+                            <td className="py-3 text-right tabular-nums text-success font-medium">{fmt(s.principalAmortizedMonth)}</td>
+                            <td className="py-3 text-right tabular-nums text-success font-semibold">{fmt(s.principalAmortizedYTD)}</td>
+                            <td className="py-3 text-center">
                               {s.ltv !== null ? (
                                 <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-muted ${s.ltv > 80 ? "text-danger" : s.ltv > 60 ? "text-warning" : "text-[var(--color-brand-deep)]"}`}>{s.ltv}%</span>
                               ) : <span className="text-muted-foreground">—</span>}
@@ -350,13 +349,13 @@ export default async function ProprietaireDashboardPage({
                       {ownerSocieties.filter((s) => s.totalDebt > 0).length > 1 && (
                         <tfoot>
                           <tr className="bg-muted/30 border-t border-border">
-                            <td className="py-3 px-4 font-semibold text-muted-foreground">Total</td>
-                            <td className="py-3 px-4 text-right tabular-nums font-bold text-muted-foreground">{fmt(data.kpis.initialLoanCapital)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums font-bold text-[var(--color-brand-deep)]">{fmt(data.kpis.totalDebt)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums font-bold text-muted-foreground">{fmt(data.kpis.monthlyLoanPayment)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums font-bold text-success">{fmt(data.kpis.principalAmortizedMonth)}</td>
-                            <td className="py-3 px-4 text-right tabular-nums font-bold text-success">{fmt(data.kpis.principalAmortizedYTD)}</td>
-                            <td className="py-3 px-4 text-center">
+                            <td className="py-3 font-semibold text-muted-foreground">Total</td>
+                            <td className="py-3 text-right tabular-nums font-bold text-muted-foreground">{fmt(data.kpis.initialLoanCapital)}</td>
+                            <td className="py-3 text-right tabular-nums font-bold text-[var(--color-brand-deep)]">{fmt(data.kpis.totalDebt)}</td>
+                            <td className="py-3 text-right tabular-nums font-bold text-muted-foreground">{fmt(data.kpis.monthlyLoanPayment)}</td>
+                            <td className="py-3 text-right tabular-nums font-bold text-success">{fmt(data.kpis.principalAmortizedMonth)}</td>
+                            <td className="py-3 text-right tabular-nums font-bold text-success">{fmt(data.kpis.principalAmortizedYTD)}</td>
+                            <td className="py-3 text-center">
                               {data.kpis.ltv !== null && (
                                 <span className={`inline-flex text-xs font-semibold px-2 py-0.5 rounded-full bg-muted ${data.kpis.ltv > 80 ? "text-danger" : data.kpis.ltv > 60 ? "text-warning" : "text-[var(--color-brand-deep)]"}`}>{data.kpis.ltv}%</span>
                               )}
@@ -369,48 +368,47 @@ export default async function ProprietaireDashboardPage({
                 )}
               </CardContent>
             </Card>
-          </div>
 
-          {/* Par établissement bancaire (1/3) — cartes empilées lisibles */}
-          {data.lenderSummaries.length > 0 && (
-            <Card className="border-0 shadow-brand bg-card rounded-xl">
-              <CardHeader className="pb-3">
-                <div className="flex items-center gap-2">
-                  <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-danger-soft">
-                    <Banknote className="h-4 w-4 text-danger" />
+            {data.lenderSummaries.length > 0 && (
+              <Card className="border-0 shadow-brand bg-card rounded-xl">
+                <CardHeader className="pb-3">
+                  <div className="flex items-center gap-2">
+                    <div className="flex h-7 w-7 items-center justify-center rounded-lg bg-danger-soft">
+                      <Banknote className="h-4 w-4 text-danger" />
+                    </div>
+                    <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)]">Par établissement</CardTitle>
                   </div>
-                  <CardTitle className="text-base font-semibold text-[var(--color-brand-deep)]">Par établissement</CardTitle>
-                </div>
-              </CardHeader>
-              <CardContent className="space-y-3">
-                {data.lenderSummaries.map((ls) => (
-                  <div key={ls.lender} className="rounded-lg bg-muted/50 p-3.5 space-y-2">
-                    <div className="flex items-center justify-between">
-                      <span className="text-sm font-semibold text-[var(--color-brand-deep)]">{ls.lender}</span>
-                      <span className="text-xs font-medium text-muted-foreground">{ls.loanCount} emprunt{ls.loanCount > 1 ? "s" : ""}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-muted-foreground">Restant dû</span>
-                      <span className="text-sm font-semibold tabular-nums text-danger">{fmt(ls.remainingBalance)}</span>
-                    </div>
-                    <div className="flex items-center justify-between">
-                      <span className="text-xs text-muted-foreground">Mensualité</span>
-                      <span className="text-sm tabular-nums text-[var(--color-brand-deep)]">{fmt(ls.monthlyPayment)}</span>
-                    </div>
-                    <div className="flex items-center justify-between gap-3">
-                      <span className="text-xs text-muted-foreground">Remboursé</span>
-                      <div className="flex items-center gap-2 flex-1 max-w-[140px]">
-                        <div className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden">
-                          <div className="h-full rounded-full bg-brand-gradient-soft" style={{ width: ls.pctRepaid + "%" }} />
+                </CardHeader>
+                <CardContent className="grid grid-cols-1 gap-3 @min-[40rem]/debt:grid-cols-2 @min-[60rem]/debt:grid-cols-3 @min-[75rem]/debt:grid-cols-1">
+                  {data.lenderSummaries.map((ls) => (
+                    <div key={ls.lender} className="rounded-lg bg-muted/50 p-3.5 space-y-2">
+                      <div className="flex flex-wrap items-center justify-between gap-x-2">
+                        <span className="text-sm font-semibold wrap-anywhere text-[var(--color-brand-deep)]">{ls.lender}</span>
+                        <span className="text-xs font-medium text-muted-foreground">{ls.loanCount} emprunt{ls.loanCount > 1 ? "s" : ""}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-2">
+                        <span className="text-xs text-muted-foreground">Restant dû</span>
+                        <span className="text-sm font-semibold tabular-nums text-danger">{fmt(ls.remainingBalance)}</span>
+                      </div>
+                      <div className="flex flex-wrap items-center justify-between gap-x-2">
+                        <span className="text-xs text-muted-foreground">Mensualité</span>
+                        <span className="text-sm tabular-nums text-[var(--color-brand-deep)]">{fmt(ls.monthlyPayment)}</span>
+                      </div>
+                      <div className="flex items-center justify-between gap-3">
+                        <span className="text-xs text-muted-foreground">Remboursé</span>
+                        <div className="flex items-center gap-2 flex-1 max-w-[140px]">
+                          <div className="h-1.5 flex-1 rounded-full bg-muted overflow-hidden">
+                            <div className="h-full rounded-full bg-brand-gradient-soft" style={{ width: ls.pctRepaid + "%" }} />
+                          </div>
+                          <span className="tabular-nums text-xs font-semibold text-[var(--color-brand-deep)] w-8 text-right">{ls.pctRepaid}%</span>
                         </div>
-                        <span className="tabular-nums text-xs font-semibold text-[var(--color-brand-deep)] w-8 text-right">{ls.pctRepaid}%</span>
                       </div>
                     </div>
-                  </div>
-                ))}
-              </CardContent>
-            </Card>
-          )}
+                  ))}
+                </CardContent>
+              </Card>
+            )}
+          </div>
         </div>
       )}
 
