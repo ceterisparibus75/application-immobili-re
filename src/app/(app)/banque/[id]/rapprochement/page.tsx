@@ -9,6 +9,8 @@ import {
   getUnreconciledBalanceAdjustments,
 } from "@/actions/bank-reconciliation";
 import { getBankAccountSummaryById } from "@/actions/bank";
+import { prisma } from "@/lib/prisma";
+import { toCents } from "@/lib/money-cents";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { notFound } from "next/navigation";
@@ -74,55 +76,15 @@ export default async function RapprochementPage({
         </div>
       </div>
 
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-xs text-muted-foreground">Transactions non rapprochées</p>
-            <p className={`text-2xl font-bold ${transactions.length > 0 ? "text-warning" : "text-success"}`}>
-              {transactions.length}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-xs text-muted-foreground">Règlements saisis</p>
-            <p className={`text-2xl font-bold ${payments.length > 0 ? "text-warning" : "text-success"}`}>
-              {payments.length}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-xs text-muted-foreground">Loyers et factures en attente</p>
-            <p className={`text-2xl font-bold ${pendingInvoices.length > 0 ? "text-info" : "text-success"}`}>
-              {pendingInvoices.length}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-xs text-muted-foreground">Échéances de prêts</p>
-            <p className={`text-2xl font-bold ${loanLines.length > 0 ? "text-warning" : "text-success"}`}>
-              {loanLines.length}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-xs text-muted-foreground">Fournisseurs</p>
-            <p className={`text-2xl font-bold ${supplierInvoices.length > 0 ? "text-warning" : "text-success"}`}>
-              {supplierInvoices.length}
-            </p>
-          </CardContent>
-        </Card>
-        <Card>
-          <CardContent className="pt-6">
-            <p className="text-xs text-muted-foreground">Reprises de solde</p>
-            <p className={`text-2xl font-bold ${balanceAdjustments.length > 0 ? "text-highlight" : "text-success"}`}>
-              {balanceAdjustments.length}
-            </p>
-          </CardContent>
-        </Card>
+      <div className="grid gap-3 sm:grid-cols-3">
+        {[
+          ["Débits à traiter", formatCurrency(transactions.reduce((sum,t) => sum + Math.max(0,-toCents(t.amount)),0)/100)],
+          ["Crédits à affecter", formatCurrency(transactions.reduce((sum,t) => sum + (t.amount > 0 ? toCents(t.remainingAmount ?? t.amount) : 0),0)/100)],
+          ["Opérations sans suggestion", transactions.length - suggestions.filter(s => s.bestCandidate).length],
+        ].map(([label, value]) => <Card key={label}><CardContent className="pt-4 pb-4">
+          <p className="text-sm text-muted-foreground">{label}</p>
+          <p className="text-xl font-semibold tabular-nums">{value}</p>
+        </CardContent></Card>)}
       </div>
 
       <ReconciliationClient
@@ -137,6 +99,9 @@ export default async function RapprochementPage({
         balanceAdjustments={balanceAdjustments}
       />
 
+      <Suspense fallback={<ReconciledItemsSkeleton />}>
+        <SupplierHistory societyId={societyId} bankAccountId={id} />
+      </Suspense>
       <Suspense fallback={<ReconciledItemsSkeleton />}>
         <ReconciledItemsSection promise={reconciledPromise} societyId={societyId} />
       </Suspense>
@@ -215,3 +180,41 @@ function ReconciledItemsSkeleton() {
   );
 }
 
+
+async function SupplierHistory({ societyId, bankAccountId }: { societyId: string; bankAccountId: string }) {
+  const rows = await prisma.$queryRaw<Array<{id:string; label:string; amount:number; transactionDate:Date; journalEntryId:string}>>`
+    SELECT t.id, t.label, t.amount, t."transactionDate", t."journalEntryId"
+    FROM "BankTransaction" t JOIN "BankAccount" a ON a.id=t."bankAccountId"
+    WHERE a."societyId"=${societyId} AND a.id=${bankAccountId} AND t."isReconciled" AND t.amount<0
+      AND EXISTS (SELECT 1 FROM "SupplierInvoice" i WHERE i."societyId"=a."societyId"
+        AND i."bankJournalEntryId"=t."journalEntryId" AND i.status='PAID')
+    ORDER BY t."transactionDate" DESC, t.id LIMIT 50`;
+  if (!rows.length) return null;
+  const invoices = await prisma.supplierInvoice.findMany({
+    where: { societyId, bankJournalEntryId: { in: rows.map(r => r.journalEntryId) }, status: "PAID" },
+    select: { id: true, invoiceNumber: true, supplierName: true, paymentReference: true, amountTTC: true,
+      chargeId: true, bankJournalEntryId: true },
+  });
+  const groups = new Map<string, typeof invoices>();
+  for (const invoice of invoices) {
+    const key = invoice.bankJournalEntryId!;
+    groups.set(key, [...(groups.get(key) ?? []), invoice]);
+  }
+  return <Card><CardHeader><CardTitle>Derniers débits fournisseurs rapprochés</CardTitle></CardHeader>
+    <CardContent className="divide-y text-sm">{rows.map(t => {
+      const bills = groups.get(t.journalEntryId);
+      if (!bills?.length) return null;
+      const remainder = -toCents(t.amount) - bills.reduce((n, b) => n + toCents(b.amountTTC ?? 0), 0);
+      return <details key={t.id} className="py-3">
+        <summary className="cursor-pointer"><strong>{formatCurrency(t.amount)}</strong> · {formatDate(t.transactionDate)} · {bills[0].supplierName}
+          {remainder !== 0 && <span className="ml-2 text-muted-foreground">Écart avec les factures · {formatCurrency(remainder / 100)}</span>}
+        </summary>
+        <p className="my-2 text-muted-foreground">{t.label}</p>
+        {bills.map(b => <div key={b.id} className="py-1">
+          <Link className="underline" href={"/banque/factures-fournisseurs/" + b.id}>{b.invoiceNumber || "Facture"} · {formatCurrency(b.amountTTC ?? 0)}</Link>
+          {b.chargeId && <Link className="ml-3 underline" href={"/charges/" + b.chargeId}>Voir la charge</Link>}
+          <p className="break-words text-muted-foreground">{b.paymentReference}</p>
+        </div>)}
+      </details>;
+    })}</CardContent></Card>;
+}

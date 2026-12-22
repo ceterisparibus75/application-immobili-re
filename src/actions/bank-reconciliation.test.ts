@@ -1584,11 +1584,11 @@ describe("reconcileWithSupplierInvoice", () => {
       })
     );
     expect(prismaMock.bankTransaction.update).toHaveBeenCalledWith({
-      where: { id: TX_ID },
+      where: { id: TX_ID, isReconciled: false, AND: { journalEntryId: null } },
       data: { isReconciled: true, journalEntryId: JOURNAL_ID },
     });
     expect(prismaMock.supplierInvoice.update).toHaveBeenCalledWith({
-      where: { id: SUPPLIER_INVOICE_ID },
+      where: expect.objectContaining({ id: SUPPLIER_INVOICE_ID, societyId: SOCIETY_ID, bankJournalEntryId: null }),
       data: expect.objectContaining({
         status: "PAID",
         paymentStatus: "CONFIRMED",
@@ -1621,7 +1621,7 @@ describe("reconcileWithSupplierInvoice", () => {
   it("refuse une facture fournisseur si le montant ne correspond pas au débit bancaire", async () => {
     prismaMock.supplierInvoice.findFirst.mockResolvedValue({
       id: SUPPLIER_INVOICE_ID,
-      amountTTC: 300,
+      amountTTC: 449.99,
       status: "VALIDATED",
       bankJournalEntryId: null,
     } as never);
@@ -1790,7 +1790,7 @@ describe("reconcileWithJournalEntry", () => {
 
     expect(result.success).toBe(true);
     expect(prismaMock.bankTransaction.update).toHaveBeenCalledWith({
-      where: { id: TX_ID },
+      where: { id: TX_ID, isReconciled: false, AND: { journalEntryId: null } },
       data: { isReconciled: true, journalEntryId: JOURNAL_ID },
     });
     expect(createAuditLog).toHaveBeenCalledWith(

@@ -1,5 +1,6 @@
 "use server";
 import { loadBankTransactionShares } from "@/lib/tenant-bank-share";
+import { toCents as moneyCents } from "@/lib/money-cents";
 import { tenantResidual } from "@/lib/tenant-residual";
 
 
@@ -1045,8 +1046,11 @@ export async function reconcileWithSupplierInvoice(
     if (transaction.amount >= 0) {
       return { success: false, error: "Une facture fournisseur doit être rapprochée avec une transaction bancaire débitrice" };
     }
-    if (invoice.amountTTC == null || Math.abs(Math.abs(transaction.amount) - invoice.amountTTC) > 0.01) {
+    if (invoice.amountTTC == null || -moneyCents(transaction.amount) !== moneyCents(invoice.amountTTC)) {
       return { success: false, error: "Le montant de la transaction ne correspond pas à la facture fournisseur sélectionnée" };
+    }
+    if (!["VALIDATED", "PAID"].includes(invoice.status) || (invoice.bankAccountId && invoice.bankAccountId !== transaction.bankAccountId)) {
+      return { success: false, error: "Statut ou compte de la facture incompatible" };
     }
     if (invoice.bankJournalEntryId) {
       const existingLinkedTransaction = await prisma.bankTransaction.findFirst({
@@ -1118,17 +1122,17 @@ export async function reconcileWithSupplierInvoice(
       }
 
       await tx.bankTransaction.update({
-        where: { id: transactionId },
+        where: { id: transactionId, isReconciled: false, AND: { journalEntryId: transaction.journalEntryId } },
         data: { isReconciled: true, journalEntryId },
       });
       if (invoice.chargeId) {
         await tx.charge.update({
-          where: { id: invoice.chargeId },
+          where: { id: invoice.chargeId, societyId },
           data: { isPaid: true },
         });
       }
       await tx.supplierInvoice.update({
-        where: { id: supplierInvoiceId },
+        where: { id: supplierInvoiceId, societyId, updatedAt: invoice.updatedAt, bankJournalEntryId: invoice.bankJournalEntryId },
         data: {
           status: "PAID",
           paymentStatus: "CONFIRMED",
@@ -1371,12 +1375,12 @@ export async function reconcileWithJournalEntry(
         return sum + line.debit - line.credit;
       }, 0)
     );
-    if (Math.abs(bankAmount - roundCents(transaction.amount)) > 0.01) {
+    if (moneyCents(bankAmount) !== moneyCents(transaction.amount)) {
       return { success: false, error: "Le montant banque de l'écriture BQUE ne correspond pas à la transaction" };
     }
 
     await prisma.bankTransaction.update({
-      where: { id: transactionId },
+      where: { id: transactionId, isReconciled: false, AND: { journalEntryId: null } },
       data: { isReconciled: true, journalEntryId },
     });
 
@@ -1869,7 +1873,6 @@ export async function reconcileTransactionWithAllocations(
       return { success: false, error: "Les factures ventilées doivent appartenir au même locataire" };
     }
     const tenantId = invoices[0].tenantId;
-    const leaseId = invoices.find((i) => i.leaseId)?.leaseId ?? null;
 
     const excess = round2(transaction.amount - alreadyAllocated - totalAllocated);
     const creditExcess = options?.creditExcessToTenant !== false; // défaut: true

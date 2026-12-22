@@ -7,6 +7,11 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { Check, FileText, GitMerge, Loader2, Zap, Receipt, Banknote, Building2, Split } from "lucide-react";
+import { Input } from "@/components/ui/input";
+import Link from "next/link";
+import { SupplierSplit, type Bills } from "./supplier-split";
+import { matchesSearch } from "@/lib/supplier-split";
+import { toCents } from "@/lib/money-cents";
 import { AllocationSheet } from "./allocation-sheet";
 import {
   autoReconcile,
@@ -81,19 +86,6 @@ type LoanLine = {
   insuranceBankTransactionId: string | null;
   loan: { id: string; label: string; lender: string };
 };
-type SupplierInvoice = {
-  id: string;
-  supplierName: string | null;
-  amountTTC: number | null;
-  dueDate: Date | null;
-  status: string;
-  paymentStatus: string | null;
-  paymentMethod: string | null;
-  paymentReference: string | null;
-  bankAccountId: string | null;
-  bankJournalEntryId: string | null;
-};
-
 type BalanceAdjustment = {
   id: string;
   label: string;
@@ -160,7 +152,7 @@ interface ReconciliationClientProps {
   payments: Payment[];
   pendingInvoices: PendingInvoice[];
   loanLines: LoanLine[];
-  supplierInvoices: SupplierInvoice[];
+  supplierInvoices: Bills;
   suggestions: BankReconciliationSuggestion[];
   balanceAdjustments: BalanceAdjustment[];
 }
@@ -192,7 +184,16 @@ export default function ReconciliationClient({
 
   const [checkedPaymentIds, setCheckedPaymentIds] = useState<string[]>([]);
 
+  const [query, search] = useState("");
+  const [direction, filter] = useState("all");
+  const [billQuery, searchBills] = useState("");
+  function resetChoice() {
+    setSelectedTxId(null);
+    setCheckedPaymentIds([]);
+    searchBills("");
+  }
   function toggleTx(id: string) {
+    searchBills("");
     setSelectedTxId((p) => (p === id ? null : id));
     setCheckedPaymentIds([]);
   }
@@ -324,7 +325,19 @@ export default function ReconciliationClient({
     });
   }
 
-  function handleReconcileInline(
+  async function confirmSupplier(id: string, fallback = "Facture fournisseur") {
+    const bill = supplierInvoices.find(i => i.id === id);
+    if (!selectedTx) return false;
+    return confirm({
+      title: "Solder la facture de " + formatCurrency(-selectedTx.amount) + " ?",
+      description: [bill?.supplierName || fallback, bill?.invoiceNumber, selectedTx.label,
+        selectedTx.journalEntryId ? "L’écriture liée sera utilisée." :
+        "Une nouvelle écriture de banque sera créée. Si elle existe déjà, annulez et choisissez « Ventiler un débit fournisseur »."].filter(Boolean).join(" · "),
+      confirmLabel: "Rapprocher la facture",
+    });
+  }
+
+  async function handleReconcileInline(
     kind: "payment" | "invoice" | "loanLine" | "supplierInvoice" | "balanceAdjustment",
     rightId: string
   ) {
@@ -335,6 +348,7 @@ export default function ReconciliationClient({
       setOperationNotice({ type: "error", message });
       return;
     }
+    if (kind === "supplierInvoice" && !await confirmSupplier(rightId)) return;
     setReconcileTargetId(rightId);
     setOperationNotice({ type: "info", message: "Rapprochement en cours..." });
     startTransition(() => {
@@ -377,7 +391,7 @@ export default function ReconciliationClient({
     });
   }
 
-  function handleApplySuggestion(candidate: ReconciliationCandidate) {
+  async function handleApplySuggestion(candidate: ReconciliationCandidate) {
     const transactionId = selectedTxId;
     if (!transactionId) {
       const message = "Sélectionnez une transaction bancaire avant d'appliquer une suggestion";
@@ -385,6 +399,12 @@ export default function ReconciliationClient({
       setOperationNotice({ type: "error", message });
       return;
     }
+    if (candidate.kind === "supplierInvoice" && !await confirmSupplier(candidate.targetId, candidate.label)) return;
+    if (candidate.kind === "journalEntry" && !await confirm({
+      title: "Rapprocher uniquement l’écriture de banque ?",
+      description: candidate.label + " · " + formatCurrency(candidate.amount) + ". Les factures associées resteront inchangées. Pour les solder avec ce débit, choisissez la ventilation fournisseur.",
+      confirmLabel: "Lier uniquement l’écriture",
+    })) return;
     setReconcileTargetId(candidate.targetId);
     setOperationNotice({ type: "info", message: `Application de la suggestion ${candidate.label}...` });
     startTransition(() => {
@@ -437,6 +457,13 @@ export default function ReconciliationClient({
   );
   const selectedSuggestion = selectedTxId ? suggestionsByTransaction.get(selectedTxId) : null;
 
+  const visible = transactions.filter(t =>
+    (direction === "all" || (direction === "debit" && t.amount < 0) || (direction === "credit" && t.amount > 0) ||
+      (direction === "manual" && !suggestionsByTransaction.get(t.id)?.bestCandidate)) &&
+    matchesSearch(query, [t.label, t.reference, formatDate(t.transactionDate)], t.amount));
+  const exact = (n: number | null) => !!selectedTx && selectedTx.amount < 0 && toCents(n ?? 0) === -toCents(selectedTx.amount);
+  const bills = supplierInvoices.filter(i => matchesSearch(billQuery, [i.supplierName, i.invoiceNumber, i.paymentReference], i.amountTTC ?? 0))
+    .sort((a,b) => Number(exact(b.amountTTC)) - Number(exact(a.amountTTC)));
   if (transactions.length === 0 && totalRight === 0) {
     return (
       <Card>
@@ -564,17 +591,24 @@ const KIND_LABELS: Record<string, string> = {
           <CardHeader>
             <CardTitle className="text-base flex items-center gap-2">
               <Banknote className="h-4 w-4 text-muted-foreground" />
-              Transactions ({transactions.length})
+              Opérations ({visible.length}/{transactions.length})
             </CardTitle>
+            <div className="flex flex-wrap gap-2">
+              <Input type="search" className="flex-1 min-w-36" aria-label="Rechercher une opération" placeholder="Libellé, référence, date, montant…" value={query} onChange={e => {search(e.target.value); resetChoice();}} />
+              <select aria-label="Filtrer les opérations" value={direction} onChange={e => {filter(e.target.value); resetChoice();}} className="rounded-md border bg-background px-2 text-sm">
+                <option value="all">Toutes</option><option value="debit">Débits</option><option value="credit">Crédits</option><option value="manual">Sans suggestion</option>
+              </select>
+            </div>
           </CardHeader>
           <CardContent className="p-0 max-h-[600px] overflow-y-auto">
-            {transactions.length === 0 ? (
+            {suggestions.length < transactions.length && <p className="px-4 pb-2 text-xs text-muted-foreground">Suggestions calculées sur les {suggestions.length} dernières opérations.</p>}
+            {visible.length === 0 ? (
               <p className="text-sm text-muted-foreground text-center py-6">
-                Aucune transaction à rapprocher
+                Aucune opération pour cette sélection
               </p>
             ) : (
               <div className="divide-y">
-                {transactions.map((tx) => (
+                {visible.map((tx) => (
                   <div
                     key={tx.id}
                     className={
@@ -585,7 +619,7 @@ const KIND_LABELS: Record<string, string> = {
                     }
                   >
                     <button
-                      onClick={() => toggleTx(tx.id)}
+                      aria-pressed={tx.id === selectedTxId} onClick={() => toggleTx(tx.id)}
                       className="w-full flex items-center justify-between p-4 text-left"
                     >
                       <div>
@@ -672,6 +706,12 @@ const KIND_LABELS: Record<string, string> = {
                 </p>
               </div>
             )}
+            {selectedTx && selectedTx.amount < 0 && !selectedTx.journalEntryId && (
+              <div className="px-4 py-3 border-b">
+                <SupplierSplit key={selectedTx.id} bank={selectedTx} invoices={supplierInvoices} societyId={societyId} bankAccountId={bankAccountId} done={() => {resetChoice();router.refresh();}} />
+                <p className="mt-2 text-xs text-muted-foreground">Pour plusieurs factures ou régularisations sur une écriture bancaire existante.</p>
+              </div>
+            )}
             {selectedSuggestion?.bestCandidate && (
               <div className="border-b border-border/60 px-4 py-3">
                 <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">
@@ -708,9 +748,9 @@ const KIND_LABELS: Record<string, string> = {
                 </div>
               </div>
             )}
-            <Tabs defaultValue="payments" className="w-full">
+            <Tabs key={selectedTxId ?? "none"} defaultValue={selectedTx && selectedTx.amount < 0 ? "suppliers" : "payments"} className="w-full">
               <div className="px-4 pt-4">
-                <TabsList className="w-full">
+                <TabsList className="w-full h-auto flex-wrap">
                   <TabsTrigger value="payments" className="flex-1 gap-1.5">
                     Règlements
                     {payments.length > 0 && (
@@ -934,13 +974,15 @@ const KIND_LABELS: Record<string, string> = {
 
               {/* Factures fournisseurs */}
               <TabsContent value="suppliers" className="mt-0 max-h-[520px] overflow-y-auto">
-                {supplierInvoices.length === 0 ? (
+                <div className="px-4 pt-3"><Input type="search" aria-label="Rechercher une facture" placeholder="Fournisseur, référence, montant…" value={billQuery} onChange={e => searchBills(e.target.value)}/></div>
+                {supplierInvoices.length >= 100 && <p className="px-4 pt-2 text-xs text-muted-foreground">Recherche sur les 100 premières factures par échéance.</p>}
+                {bills.length === 0 ? (
                   <p className="text-sm text-muted-foreground text-center py-6">
                     Aucune facture fournisseur à rapprocher
                   </p>
                 ) : (
                   <div className="divide-y">
-                    {supplierInvoices.map((invoice) => (
+                    {bills.map((invoice) => (
                       <div
                         key={invoice.id}
                         className="flex items-center justify-between p-4 hover:bg-muted/50 transition-colors"
@@ -953,6 +995,8 @@ const KIND_LABELS: Record<string, string> = {
                             </p>
                           </div>
                           <p className="text-xs text-muted-foreground">
+                            <Link className="underline text-primary" target="_blank" href={"/banque/factures-fournisseurs/" + invoice.id}>{invoice.invoiceNumber || "Facture"}</Link>
+                            {invoice.chargeId && <Link className="underline ml-2" target="_blank" href={"/charges/" + invoice.chargeId}>Charge</Link>} ·{" "}
                             {invoice.dueDate ? `Éch. ${formatDate(invoice.dueDate)}` : "Échéance non renseignée"}
                             {invoice.paymentMethod && ` · ${invoice.paymentMethod}`}
                             {invoice.paymentReference && ` · ${invoice.paymentReference}`}
@@ -963,7 +1007,8 @@ const KIND_LABELS: Record<string, string> = {
                           <span className="text-sm font-medium tabular-nums text-destructive">
                             {formatCurrency(invoice.amountTTC ?? 0)}
                           </span>
-                          {selectedTxId && reconcileBtn("supplierInvoice", invoice.id)}
+                          {exact(invoice.amountTTC) ? reconcileBtn("supplierInvoice", invoice.id) : selectedTx && selectedTx.amount < 0 &&
+                            <span className="text-xs text-muted-foreground">Écart {formatCurrency(Math.abs(selectedTx.amount + (invoice.amountTTC ?? 0)))}</span>}
                         </div>
                       </div>
                     ))}

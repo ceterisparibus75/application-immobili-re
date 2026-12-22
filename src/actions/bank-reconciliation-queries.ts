@@ -1,5 +1,6 @@
 "use server";
 import { loadBankTransactionShares } from "@/lib/tenant-bank-share";
+import { toCents } from "@/lib/money-cents";
 import { tenantResidual } from "@/lib/tenant-residual";
 
 
@@ -248,6 +249,13 @@ export async function getSupplierInvoicesToReconcile(societyId: string) {
     select: {
       id: true,
       supplierName: true,
+      invoiceNumber: true,
+      invoiceDate: true,
+      chargeId: true,
+      updatedAt: true,
+      currency: true,
+      paymentScheduledAt: true,
+      paymentExecutedAt: true,
       amountTTC: true,
       dueDate: true,
       status: true,
@@ -389,6 +397,7 @@ export async function getBankReconciliationSuggestions(
       where: {
         societyId,
         journalType: "BQUE",
+        status: "BROUILLON", isValidated: false,
         bankTransaction: null,
       },
       select: {
@@ -429,6 +438,8 @@ export async function getBankReconciliationSuggestions(
       date: Date | null,
       expectedDirection: "credit" | "debit" | "any"
     ) => {
+      if ((expectedDirection === "credit" && transaction.amount <= 0) ||
+          (expectedDirection === "debit" && transaction.amount >= 0)) return;
       const { score, reason } = computeSuggestionScore({
         transactionAmount: transaction.amount,
         candidateAmount: amount,
@@ -457,6 +468,7 @@ export async function getBankReconciliationSuggestions(
       );
     }
     for (const supplierInvoice of supplierInvoices) {
+      if (transaction.amount >= 0 || -toCents(transaction.amount) !== toCents(supplierInvoice.amountTTC ?? 0)) continue;
       addCandidate(
         "supplierInvoice",
         supplierInvoice.id,
@@ -484,6 +496,7 @@ export async function getBankReconciliationSuggestions(
         if (!line.account.code.startsWith("512")) return sum;
         return sum + line.debit - line.credit;
       }, 0);
+      if (toCents(bankAmount) !== toCents(transaction.amount)) continue;
       addCandidate("journalEntry", entry.id, entry.label, bankAmount, entry.entryDate, "any");
     }
     for (const adj of balanceAdjustments) {

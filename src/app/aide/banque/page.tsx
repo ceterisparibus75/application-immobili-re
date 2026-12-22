@@ -75,6 +75,7 @@ export default function BanquePage() {
         <p>
           Le rapprochement bancaire consiste à associer chaque transaction bancaire à la facture ou l'écriture comptable correspondante. Cela garantit la cohérence entre votre banque et votre comptabilité.
         </p>
+        <p>Pour un débit fournisseur, recherchez le libellé ou le montant, puis ouvrez la facture et sa charge pour vérifier les pièces. Pour un règlement groupé, cliquez sur « Ventiler un débit fournisseur ». Sélectionnez une écriture de banque disponible du même jour et du même montant, cochez les factures validées du même fournisseur et détaillez les régularisations du relevé. Indiquez la référence du justificatif. Le reste doit être nul. La confirmation solde les factures et les charges associées sans émettre de paiement. Les compléments restent explicatifs. Retrouvez le détail dans les 50 derniers débits fournisseurs rapprochés.</p>
         <HelpStep number={1} title="Accédez au rapprochement">
           <p>Depuis la fiche d'un compte, cliquez sur <strong>Rapprochement</strong>. L'écran se divise en deux colonnes : les transactions bancaires à gauche, les factures/écritures à droite.</p>
         </HelpStep>
