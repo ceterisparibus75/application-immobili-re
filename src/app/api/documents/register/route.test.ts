@@ -38,7 +38,7 @@ describe("POST /api/documents/register — extraction du texte au dépôt", () =
     requireActiveSocietyRouteContext.mockResolvedValue({ societyId: "society-1", userId: "user-1" });
     createAuditLog.mockResolvedValue(undefined);
     createClient.mockReturnValue({
-      storage: { from: () => ({ createSignedUrl: vi.fn().mockResolvedValue({ data: { signedUrl: "https://stockage.invalid/s" } }) }) },
+      storage: { from: () => ({ download: async () => ({ data: { size: 1024, arrayBuffer: async () => new ArrayBuffer(1024) } }), createSignedUrl: vi.fn().mockResolvedValue({ data: { signedUrl: "https://stockage.invalid/s" } }) }) },
     });
     prismaMock.document.create.mockResolvedValue({ id: "doc-1" } as never);
     // Déclenchement de l'analyse IA (fetch interne) : simulé, aucun appel réseau.

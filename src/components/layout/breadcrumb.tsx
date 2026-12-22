@@ -8,6 +8,7 @@ import { useEffect, useState, useRef } from "react";
 export const BREADCRUMB_LABELS: Record<string, string> = {
   dashboard: "Tableau de bord", patrimoine: "Patrimoine", immeubles: "Immeubles",
   lots: "Lots", baux: "Baux", locataires: "Locataires", facturation: "Facturation",
+  "suivi-annuel": "Suivi annuel",
   charges: "Charges", comptabilite: "Comptabilité", cashflow: "Cash-flow",
   banque: "Banque", emprunts: "Emprunts", relances: "Relances", contacts: "Contacts",
   documents: "Documents", rgpd: "RGPD", parametres: "Paramètres",

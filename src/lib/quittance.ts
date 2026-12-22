@@ -1,3 +1,4 @@
+import { archivePdf } from "@/lib/pdf-archive";
 import { resolveLogoStoragePath } from "@/lib/logo-path";
 // Génération et envoi des quittances — module serveur interne.
 // Volontairement hors "use server" : ces fonctions n'ont pas de contrôle
@@ -72,7 +73,11 @@ export async function generateAndSendQuittance(
         periodEnd: paidInvoice.periodEnd,
       },
     });
-    if (existingQuittance) return { success: true, data: { quittanceId: existingQuittance.id } };
+    if (existingQuittance) {
+      if (existingQuittance.fileUrl === null && !existingQuittance.sentAt)
+        await generateQuittancePdfAndSend(societyId, existingQuittance.id, actorUserId, true);
+      return { success: true, data: { quittanceId: existingQuittance.id } };
+    }
 
     // Lignes reprises de l'appel de loyer, arrondies au centime ; totaux = somme
     // des lignes (règle unique A287) : la quittance porte 929,03 €, jamais 929,028 €.
@@ -119,9 +124,7 @@ export async function generateAndSendQuittance(
     // Attendu (et non plus lancé sans await) : sur Vercel, une promesse
     // orpheline est gelée dès la fin de la requête et l'email ne part jamais.
     // Les appelants planifient cette fonction via runAfterResponse().
-    await generateQuittancePdfAndSend(societyId, quittance.id, actorUserId).catch((err) => {
-      console.error("[generateAndSendQuittance] Envoi email/PDF échoué:", err);
-    });
+    await generateQuittancePdfAndSend(societyId, quittance.id, actorUserId);
 
     revalidatePath("/facturation");
     revalidatePath("/locataires");
@@ -144,7 +147,7 @@ export async function generateAndSendQuittance(
 async function generateQuittancePdfAndSend(
   societyId: string,
   quittanceId: string,
-  actorUserId?: string
+  actorUserId?: string, archiveOnly = false
 ) {
   const { renderToBuffer } = await import("@react-pdf/renderer");
   const { InvoicePdf } = await import("@/lib/invoice-pdf");
@@ -167,7 +170,7 @@ async function generateQuittancePdfAndSend(
   const soc = quittance.society;
   const tenant = quittance.tenant;
   const to = tenant.billingEmail || tenant.email;
-  if (!to) return;
+
   // Règlements de l'appel de loyer constaté (plus de paiement propre, 15/12/2026).
   const payments = await loadReceiptPayments({ ...quittance, societyId });
 
@@ -230,7 +233,7 @@ async function generateQuittancePdfAndSend(
       bankName: soc.bankName, vatRegime: soc.vatRegime, legalMentions: soc.legalMentions,
       signatoryName: soc.signatoryName, logoSignedUrl, iban, bic, email: soc.email ?? null,
     } : null,
-    tenant: { name: tenantName, address: tenantAddress ?? null, email: to },
+    tenant: { name: tenantName, address: tenantAddress ?? null, email: to ?? null },
     lotLabel: quittance.lease?.lot
       ? `${quittance.lease.lot.building.name} - Lot ${quittance.lease.lot.number}`
       : null,
@@ -266,6 +269,8 @@ async function generateQuittancePdfAndSend(
     "quittance"
   );
 
+  const { path, sha256 } = await archivePdf(supabase, bucket, quittance, pdfBuffer, pdfFileName, "generation");
+  if (!to || archiveOnly) return;
   const { getMandataireBccEmails } = await import("@/lib/tenant-email-routing");
   const [internalBcc, mandataireBcc] = await Promise.all([
     getAllEmailCopyBcc(societyId),
@@ -278,7 +283,7 @@ async function generateQuittancePdfAndSend(
   // proofContext.societyId permet à resolveFrom() d'utiliser le sender société
   // vérifié (ou unified sender de l'admin) au lieu du fallback noreply@mygestia.
   // Aligne le comportement des quittances sur celui des factures.
-  await sendReceiptEmail({
+  const result = await sendReceiptEmail({
     to,
     tenantName,
     invoiceRef: quittance.invoiceNumber!,
@@ -286,7 +291,7 @@ async function generateQuittancePdfAndSend(
     period,
     paidAt: (receiptPaidAt(payments) ?? new Date()).toLocaleDateString("fr-FR"),
     societyName: soc?.name ?? "",
-    pdfAttachment: { filename: pdfFileName, content: pdfBuffer },
+    pdfAttachment: { filename: pdfFileName, content: pdfBuffer, storagePath: path },
     bcc,
     proofContext: {
       societyId,
@@ -298,39 +303,9 @@ async function generateQuittancePdfAndSend(
     },
   });
 
-  if (supabase) {
-    const year = new Date(quittance.issueDate).getFullYear();
-    const docStoragePath = `quittances/${societyId}/${year}/${pdfFileName}`;
-
-    const { error: uploadError } = await supabase.storage.from(bucket).upload(docStoragePath, pdfBuffer, {
-      contentType: "application/pdf",
-      upsert: true,
-    });
-    if (uploadError) {
-      console.error("[generateQuittancePdfAndSend] Upload quittance échoué:", uploadError.message);
-      return;
-    }
-
-    await prisma.invoice.update({
-      where: { id: quittanceId },
-      data: { fileUrl: docStoragePath, sentAt: new Date(), sentBy: to, status: "PAYE" },
-    });
-
-    await prisma.document.create({
-      data: {
-        societyId,
-        tenantId: quittance.tenantId,
-        ...(quittance.leaseId ? { leaseId: quittance.leaseId } : {}),
-        fileName: pdfFileName,
-        fileUrl: docStoragePath,
-        storagePath: docStoragePath,
-        fileSize: pdfBuffer.length,
-        mimeType: "application/pdf",
-        category: "quittance",
-        description: `Quittance ${quittance.invoiceNumber} générée automatiquement le ${new Date().toLocaleDateString("fr-FR")}`,
-      },
-    });
-  }
+  if (!result.success) throw new Error("Quittance archivée, envoi échoué");
+  await prisma.invoice.update({ where: { id: quittanceId, societyId },
+    data: { sentAt: new Date(), sentBy: to } });
 
   await createAuditLog({
     societyId,
@@ -340,6 +315,6 @@ async function generateQuittancePdfAndSend(
     action: "SEND_EMAIL",
     entity: "Invoice",
     entityId: quittanceId,
-    details: { to, invoiceNumber: quittance.invoiceNumber, type: "AUTO_QUITTANCE", source: "automatique" },
+    details: { storagePath: path, sha256, proofId: result.proofId ?? null, to, invoiceNumber: quittance.invoiceNumber, type: "AUTO_QUITTANCE", source: "automatique" },
   });
 }

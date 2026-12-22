@@ -1,3 +1,4 @@
+import { importFingerprint } from "@/lib/import-fingerprint";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { ForbiddenError } from "@/lib/permissions";
@@ -66,9 +67,16 @@ export async function POST(req: NextRequest) {
     let fileUrl = storagePath;
     const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
-    if (supabaseUrl && supabaseKey) {
+    if (!supabaseUrl || !supabaseKey) return NextResponse.json({ error: "Stockage indisponible" }, { status: 503 });
+    let fingerprint;
+    {
       const supabase = createClient(supabaseUrl, supabaseKey);
       const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
+      const store = supabase.storage.from(bucket);
+      const blob = await store.download(storagePath);
+      if (blob.error || !blob.data || blob.data.size !== fileSize)
+        return NextResponse.json({ error: "Dépôt incomplet" }, { status: 409 });
+      fingerprint = await importFingerprint(context.societyId, Buffer.from(await blob.data.arrayBuffer()));
       const { data } = await supabase.storage
         .from(bucket)
         .createSignedUrl(storagePath, 24 * 3600); // 24h
@@ -118,7 +126,7 @@ export async function POST(req: NextRequest) {
       action: "CREATE",
       entity: "Document",
       entityId: doc.id,
-      details: { fileName, category, buildingId: association.buildingId, lotId: association.lotId, leaseId: association.leaseId, tenantId: association.tenantId },
+      details: { ...fingerprint, fileName, category, buildingId: association.buildingId, lotId: association.lotId, leaseId: association.leaseId, tenantId: association.tenantId },
     });
 
     // Déclencher l'analyse IA en arrière-plan
@@ -137,7 +145,7 @@ export async function POST(req: NextRequest) {
       runAfterResponse("documents/register.fulltext", () => extractAndStoreFullText(doc.id, storagePath));
     }
 
-    return NextResponse.json({ success: true, document: { id: doc.id, fileUrl } });
+    return NextResponse.json({ success: true, duplicateDetected: fingerprint.duplicateDetected, document: { id: doc.id, fileUrl } });
   } catch (error) {
     if (error instanceof ForbiddenError)
       return NextResponse.json({ error: error.message }, { status: 403 });

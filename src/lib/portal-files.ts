@@ -29,6 +29,7 @@ export function portalLeaseFileHref(leaseId: string): string {
 
 /** Le bail a-t-il un contrat consultable (chemin brut ou ancienne URL) ? */
 export function leaseHasFile(lease: { leaseFileStoragePath?: string | null; leaseFileUrl?: string | null }): boolean {
+  if (lease.leaseFileStoragePath?.includes("/reprise-interne-")) return false;
   return !!(lease.leaseFileStoragePath || lease.leaseFileUrl);
 }
 
@@ -59,10 +60,10 @@ export async function resolvePortalDocumentFile(
     },
     select: { ...VERSION_SELECT, versions: { where: { deletedAt: null }, select: VERSION_SELECT } },
   });
-  if (!doc || isBankDocument(doc)) return null;
+  if (!doc || doc.storagePath?.includes("/reprise-interne-") || isBankDocument(doc)) return null;
   const current = currentDocumentFile(doc);
   const path = current.storagePath ?? extractSocietyStoragePath(current.fileUrl, portal.societyId);
-  return path ? { path, fileName: current.fileName } : null;
+  return path && !path.includes("/reprise-interne-") ? { path, fileName: current.fileName } : null;
 }
 
 /** Contrat d'un bail du locataire de la session (non supprimé), ou null. */
@@ -71,7 +72,7 @@ export async function resolvePortalLeaseFile(portal: PortalTenantContext, leaseI
     where: { id: leaseId, tenantId: portal.tenantId, societyId: portal.societyId, deletedAt: null },
     select: { leaseFileStoragePath: true, leaseFileUrl: true },
   });
-  if (!lease) return null;
+  if (!lease || !leaseHasFile(lease)) return null;
   const path =
     (lease.leaseFileStoragePath && extractSocietyStoragePath(lease.leaseFileStoragePath, portal.societyId)) ||
     (lease.leaseFileUrl && extractSocietyStoragePath(lease.leaseFileUrl, portal.societyId)) ||

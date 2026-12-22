@@ -12,3 +12,18 @@ SELECT r.id, o.id IS NOT NULL AS encore_present,
        o.metadata->>'size' AS octets, o.updated_at
 FROM revue r LEFT JOIN storage.objects o ON o.id=r.id
 ORDER BY o.updated_at;
+
+-- Dossiers à vérifier indépendamment des objets non référencés.
+-- Bucket de production. Adapter "documents" pour une autre installation.
+WITH permanent AS (
+  SELECT name FROM storage.objects WHERE bucket_id='documents' AND name NOT LIKE 'temp/%'
+)
+SELECT 'bail' AS type, l."societyId", l.id FROM "Lease" l
+WHERE l."deletedAt" IS NULL AND l.status='EN_COURS'
+  AND NOT EXISTS (SELECT 1 FROM permanent WHERE name=l."leaseFileStoragePath")
+  AND NOT EXISTS (SELECT 1 FROM "Document" d JOIN permanent p ON p.name=d."storagePath"
+    WHERE d."societyId"=l."societyId" AND d."leaseId"=l.id AND d.category='bail' AND d."deletedAt" IS NULL)
+UNION ALL SELECT 'quittance',i."societyId",i.id FROM "Invoice" i
+WHERE i."invoiceType"='QUITTANCE' AND i.status='PAYE'
+  AND NOT EXISTS (SELECT 1 FROM permanent WHERE name=i."fileUrl")
+  AND i."createdAt" < now() - interval '1 hour' ORDER BY 1,2,3;

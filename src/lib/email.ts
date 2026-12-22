@@ -897,7 +897,7 @@ interface InvoiceEmailParams {
   /** Avoir = somme créditée au compte locataire (pas de règlement attendu). */
   isAvoir?: boolean;
   items?: Array<{ label: string; amount: number }>;
-  pdfAttachment?: { filename: string; content: Buffer };
+  pdfAttachment?: { filename: string; content: Buffer; storagePath?: string | null };
   bcc?: string | string[];
   proofContext?: EmailDeliveryProofContext;
 }
@@ -951,7 +951,7 @@ interface ReceiptEmailParams {
   period: string;
   paidAt: string;
   societyName: string;
-  pdfAttachment?: { filename: string; content: Buffer };
+  pdfAttachment?: { filename: string; content: Buffer; storagePath?: string | null };
   bcc?: string | string[];
   proofContext?: EmailDeliveryProofContext;
 }

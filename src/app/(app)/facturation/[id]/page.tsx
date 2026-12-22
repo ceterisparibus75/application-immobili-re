@@ -39,6 +39,7 @@ import { ValidateInvoiceButton } from "./_components/validate-invoice-button";
 import { DatesEditor } from "./_components/dates-editor";
 import { LinesEditor } from "./_components/lines-editor";
 import { InvoiceMoreActionsMenu } from "./_components/invoice-more-actions-menu";
+import { PdfHistory } from "./_components/pdf-history";
 import { EmailDeliveryProofsCard } from "./_components/email-delivery-proofs-card";
 import { isEInvoicingConfigured } from "@/lib/pa-client";
 import { resolveActiveOwnership } from "@/lib/lot-ownership-resolver";
@@ -551,6 +552,7 @@ export default async function FactureDetailPage({
             initialNote={invoice.note ?? null}
           /> : invoice.note ? <p className="whitespace-pre-wrap">{invoice.note}</p> : null}
 
+          <PdfHistory societyId={societyId} invoiceId={id} />
           <EmailDeliveryProofsCard
             proofs={deliveryProofs.map((proof) => ({
               id: proof.id,

@@ -1161,6 +1161,15 @@ Le cron Vercel `/api/cron/document-monitor` vérifie le secret habituel et passe
 - **Alertes.** La boîte de contact MyGestia reçoit les évolutions de la liste et les incidents, sans pièce ni nom client. Nouvel essai au passage suivant en cas de refus. Rappel après six heures si le même incident persiste. Un arrêt complet du planificateur ou de la messagerie demande une supervision externe.
 - **Revue interne.** Exécuter uniquement en administration la requête en lecture seule `scripts/controle-documents.sql`. Les identifiants affichés permettent de retrouver les objets dans Storage. La clé first désigne la trace retenue, verified atteste le succès et incident indique une erreur active le cas échéant. Ne pas réinitialiser les indicateurs pour tester en production.
 
+### Archivage et reprise documentaire du 22/12/2026
+
+- `src/lib/pdf-archive.ts` dépose une nouvelle version sous UUID, sans écrasement. Journaliser SHA-256 et chemin par facture dans AuditLog (GENERATE_PDF, pdf-version). Ne jamais remplacer un PDF déjà rattaché lors de la consultation. La fiche interne rapproche les 100 derniers événements des preuves d’envoi par empreinte. Une preuve peut inclure un échec. Son statut fait foi.
+- Préparer l’archive avant le courriel et transmettre son chemin à la preuve dès sa création. Lier la quittance et sa GED dans la même transaction, y compris sans e-mail. Une reprise sans lien ni date d’envoi peut régénérer le fichier sans renvoyer le courriel. Une acceptation par le prestataire suivie d’une panne en base exige de consulter les preuves avant tout renvoi. Ne jamais rétrograder un paiement concurrent.
+- Les dépôts GED upload et register calculent l’empreinte sur le contenu reçu et signalent une concordance avec une trace Document de la même société. La détection est indicative, sans fusion, et dépend des empreintes enregistrées. Les PDF de bail marqués reprise-interne restent hors portail. Conserver les originaux et leurs annexes.
+- L’inventaire quotidien ignore une décision StorageReview seulement pour le même objet, chemin, ETag et horodatage. Compteurs par type dans known. Toute modification relance la revue après 24 h. Le compteur gaps recense aussi les baux actifs et quittances payées de plus d’une heure sans fichier permanent identifié. Examiner les identifiants par société avant toute reprise. Un écart ne prouve pas une perte. Aucun nettoyage automatique, aucun renvoi d’e-mail lors d’une reprise documentaire.
+- Tests ciblés avec Vitest sur pdf-archive, document-monitor, invoice-lifecycle, register, upload-security-routes et les routes portail. Tester les rapprochements sur une copie isolée puis contrôler à nouveau les empreintes en production.
+- Le segment charges/suivi-annuel apparaît comme « Suivi annuel » dans le fil d’Ariane.
+
 ### Factur-X / CII XML (`src/lib/einvoice-generator.ts`)
 
 Génère des factures électroniques conformes EN 16931 (norme européenne) via **node-zugferd** (profil BASIC) :

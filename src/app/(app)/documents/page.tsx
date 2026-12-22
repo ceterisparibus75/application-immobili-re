@@ -16,7 +16,7 @@ export const metadata: Metadata = { title: "Documents" };
 export const maxDuration = 60;
 
 type DocumentsPageProps = {
-  searchParams?: Promise<{ uploaded?: string; documentId?: string; tenantId?: string }>;
+  searchParams?: Promise<{ uploaded?: string; duplicates?: string; documentId?: string; tenantId?: string }>;
 };
 
 export default async function DocumentsPage({ searchParams }: DocumentsPageProps) {
@@ -81,6 +81,9 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
             </p>
           </div>
         </div>
+      )}
+      {showUploadSuccess && Number(params.duplicates)>0 && (
+        <p role="status" className="rounded-lg border p-3">{Number(params.duplicates)} fichier(s) identique(s) à un dépôt antérieur dans cette société. Les deux copies sont conservées.</p>
       )}
       {showUploadSuccess && (
         <div className="rounded-2xl border border-success-border bg-success-soft px-4 py-3">

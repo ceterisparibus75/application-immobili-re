@@ -153,7 +153,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
       const err = await regRes.json().catch(() => ({}));
       throw new Error("Enregistrement : " + extractErrorMsg(err));
     }
-    // La route register déclenche déjà la lecture et l’indexation.
+    return Boolean((await regRes.json().catch(() => null))?.duplicateDetected);
   }
 
   async function handleSubmit(e: React.SyntheticEvent<HTMLFormElement>) {
@@ -165,6 +165,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
       : entityType === "lot" && lotId ? "lots/" + lotId
       : entityType === "lease" && leaseId ? "leases/" + leaseId
       : entityType === "tenant" && tenantId ? "tenants/" + tenantId : "general";
+    let duplicates = 0;
     const uncertain: string[] = [];
     const failed: File[] = [];
     const messages: string[] = [];
@@ -172,7 +173,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
       for (let i = 0; i < filesToUpload.length; i++) {
         setCurrentFileIdx(i + 1);
         setUploadProgress(Math.round((i / filesToUpload.length) * 100));
-        try { await uploadOne(filesToUpload[i], baseFolder); }
+        try { if (await uploadOne(filesToUpload[i], baseFolder)) duplicates++; }
         catch (err) {
           if (err instanceof UncertainRegistration) { uncertain.push(relativeName(filesToUpload[i])); continue; }
           failed.push(filesToUpload[i]);
@@ -190,6 +191,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
       }
       setUploadProgress(100);
       const params = new URLSearchParams({ uploaded: "1" });
+      if (duplicates) params.set("duplicates",String(duplicates));
       if (entityType === "tenant" && tenantId) params.set("tenantId", tenantId);
       router.push(`/documents?${params.toString()}`);
     } catch (err: unknown) {

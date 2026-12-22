@@ -1,3 +1,4 @@
+import { archivePdf } from "@/lib/pdf-archive";
 import { resolveLogoStoragePath } from "@/lib/logo-path";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { NextRequest, NextResponse } from "next/server";
@@ -242,23 +243,8 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       "pdf",
       "facture"
     );
-    const year = new Date(invoice.issueDate).getFullYear();
-    const pdfPath = `invoices/${context.societyId}/${year}/${pdfFileName}`;
-    if (!isPreview && supabase) {
-      try {
-        const { error: uploadError } = await supabase.storage.from(bucket).upload(pdfPath, pdfBuffer, {
-          contentType: "application/pdf",
-          upsert: true,
-        });
-        if (uploadError) {
-          console.error("[pdf] Échec upload Supabase:", uploadError.message, "| path:", pdfPath, "| bucket:", bucket);
-        } else {
-          await prisma.invoice.update({ where: { id }, data: { fileUrl: pdfPath } });
-        }
-      } catch (uploadError) {
-        console.error("[pdf] Échec upload Supabase:", uploadError);
-        // On continue quand même — le PDF sera renvoyé au client
-      }
+    if (!isPreview && !invoice.fileUrl) {
+      await archivePdf(supabase, bucket, invoice, pdfBuffer, pdfFileName, "generation");
     }
 
     // 11. Audit log

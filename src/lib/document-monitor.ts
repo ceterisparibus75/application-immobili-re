@@ -79,7 +79,7 @@ async function firstInvoice(now: Date) {
   await save("verified", JSON.stringify({ event: event.id, at: now.toISOString() }));
 }
 
-type Stored = { id: string; name: string; bytes: number; modified: Date };
+type Stored = { kind?: string | null; id: string; name: string; bytes: number; modified: Date };
 export function review(objects: Stored[], refs: string[], now: Date) {
   const keys = new Set<string>();
   const origin = new URL(env.NEXT_PUBLIC_SUPABASE_URL!).origin;
@@ -100,7 +100,7 @@ export function review(objects: Stored[], refs: string[], now: Date) {
 
     } catch { /* Chemin brut déjà pris en compte. */ }
   }
-  const candidates = objects.filter(o => !keys.has(o.name) && +now - +o.modified >= day);
+  const candidates = objects.filter(o => !keys.has(o.name) && !o.kind && +now - +o.modified >= day);
   return {
     total: objects.length, count: candidates.length,
     bytes: candidates.reduce((n, o) => n + o.bytes, 0),
@@ -113,9 +113,16 @@ async function inventory(now: Date) {
   const prior = JSON.parse((await get("inventory")) ?? "{}");
   if (Date.parse(prior.at) > +now - day) return;
   const objects = await prisma.$queryRaw<Stored[]>`
-    SELECT id::text, name, COALESCE((metadata->>'size')::float8,0) AS bytes,
+    WITH decisions AS (
+      SELECT DISTINCT ON (details->>'objectId') details->>'objectId' AS oid, details
+      FROM "AuditLog" WHERE entity='StorageReview' AND action='UPDATE'
+      ORDER BY details->>'objectId', "createdAt" DESC
+    )
+    SELECT o.id::text, o.name, CASE WHEN d.details->>'etag'=o.metadata->>'eTag'
+      AND d.details->>'storagePath'=o.name AND o.updated_at=(d.details->>'modified')::timestamptz
+      THEN d.details->>'kind' END AS kind, COALESCE((metadata->>'size')::float8,0) AS bytes,
       GREATEST(created_at,updated_at) AS modified
-    FROM storage.objects WHERE bucket_id=${bucket} LIMIT 50001`;
+    FROM storage.objects o LEFT JOIN decisions d ON d.oid=o.id::text WHERE bucket_id=${bucket} LIMIT 50001`;
   if (!objects.length || objects.length > 50000) throw new Error("inventaire");
   const refs = await prisma.$queryRaw<{ref: string}[]>`
     SELECT DISTINCT ref FROM (
@@ -152,16 +159,30 @@ async function inventory(now: Date) {
       UNION ALL SELECT jsonb_array_elements_text(jsonb_path_query_array("documents", '$.** ? (@.type() == "string")')) FROM "Candidate"
       UNION ALL SELECT unnest(ARRAY["storagePath"]) AS ref FROM "SupplierInboundAttachment"
       UNION ALL SELECT unnest(ARRAY["fileUrl", "storagePath", "sepaXmlUrl", "sepaXmlStoragePath", "xmlStoragePath"]) AS ref FROM "SupplierInvoice"
-      UNION ALL SELECT details->>'storagePath' FROM "AuditLog" WHERE action='GENERATE_PDF' AND entity='Invoice' AND details->>'format'='facturx-basic'
+      UNION ALL SELECT details->>'storagePath' FROM "AuditLog" WHERE action='GENERATE_PDF' AND entity='Invoice' AND details->>'format' IN ('facturx-basic','pdf-version')
     ) AS paths WHERE ref IS NOT NULL AND ref<>'' LIMIT 100001`;
   if (!refs.length || refs.length > 100000) throw new Error("références");
   const report = review(objects, refs.map(row => row.ref), now);
-  const fingerprint = sha(JSON.stringify(report.ids));
-  if (fingerprint !== prior.fingerprint && (report.count || prior.count)) {
+  const known: Record<string, number> = {};
+  for (const o of objects) if (o.kind) known[o.kind] = (known[o.kind] ?? 0) + 1;
+  const gaps = await prisma.$queryRaw<{ id: string }[]>`
+    WITH permanent AS (
+      SELECT name FROM storage.objects WHERE bucket_id=${bucket} AND name NOT LIKE 'temp/%'
+    )
+    SELECT l.id FROM "Lease" l WHERE l."deletedAt" IS NULL AND l.status='EN_COURS'
+      AND NOT EXISTS (SELECT 1 FROM permanent WHERE name=l."leaseFileStoragePath")
+      AND NOT EXISTS (SELECT 1 FROM "Document" d JOIN permanent p ON p.name=d."storagePath"
+        WHERE d."societyId"=l."societyId" AND d."leaseId"=l.id AND d.category='bail' AND d."deletedAt" IS NULL)
+    UNION ALL SELECT i.id FROM "Invoice" i WHERE i."invoiceType"='QUITTANCE' AND i.status='PAYE'
+      AND NOT EXISTS (SELECT 1 FROM permanent WHERE name=i."fileUrl")
+      AND i."createdAt" < now() - interval '1 hour'  ORDER BY 1`;
+  const missing = Array.isArray(gaps) ? gaps.map(g => g.id) : [];
+  const fingerprint = sha(JSON.stringify([report.ids, missing]));
+  if (fingerprint !== prior.fingerprint && (report.count || prior.count || missing.length || prior.gaps)) {
     await notify("MyGestia – inventaire des fichiers à examiner",
-      `${report.count} fichiers de 24 h ou plus sans référence identifiée, dont ${report.temporary} temporaires. Volume : ${report.bytes} octets. Vérification humaine nécessaire.`);
+      `${report.count} fichiers de 24 h ou plus sans référence identifiée, dont ${report.temporary} temporaires. Volume : ${report.bytes} octets. Dossiers sans fichier permanent (baux et quittances) : ${missing.length}. Vérification humaine nécessaire.`);
   }
-  await save("inventory", JSON.stringify({ ...report, fingerprint, at: now.toISOString() }));
+  await save("inventory", JSON.stringify({ ...report, known, gaps: missing.length, fingerprint, at: now.toISOString() }));
 }
 
 export async function monitor(now: Date) {

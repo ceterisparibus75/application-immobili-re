@@ -1,3 +1,4 @@
+import { importFingerprint } from "@/lib/import-fingerprint";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
@@ -88,6 +89,7 @@ export async function POST(req: NextRequest) {
     if (!supabase) {
       return NextResponse.json({ error: "Stockage non configuré" }, { status: 500 });
     }
+    const fingerprint = await importFingerprint(context.societyId, fileBuffer);
     const { error: uploadError } = await supabase.storage
       .from(env.SUPABASE_STORAGE_BUCKET ?? "documents")
       .upload(resolvedStoragePath, fileBuffer, { contentType: metadataValidation.mimeType, upsert: false });
@@ -146,6 +148,7 @@ export async function POST(req: NextRequest) {
       entity: "Document",
       entityId: doc.id,
       details: {
+        ...fingerprint,
         fileName: file.name,
         category,
         buildingId: association.buildingId,
@@ -164,7 +167,7 @@ export async function POST(req: NextRequest) {
       }).catch(() => null);
     }
 
-    return NextResponse.json({ success: true, document: { id: doc.id, fileUrl } });
+    return NextResponse.json({ success: true, duplicateDetected: fingerprint.duplicateDetected, document: { id: doc.id, fileUrl } });
   } catch (error) {
     console.error("[documents/upload]", error);
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });

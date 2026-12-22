@@ -57,6 +57,7 @@ describe("document upload route security", () => {
     createClient.mockReturnValue({
       storage: {
         from: vi.fn().mockReturnValue({
+          download: vi.fn().mockResolvedValue({ data: { size: 1024, arrayBuffer: async () => new ArrayBuffer(1024) } }),
           createSignedUrl: vi.fn().mockResolvedValue({
             data: { signedUrl: "https://signed.example/document.pdf" },
           }),

@@ -1,3 +1,4 @@
+import { archivePdf } from "@/lib/pdf-archive";
 import { resolveLogoStoragePath } from "@/lib/logo-path";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { NextRequest, NextResponse } from "next/server";
@@ -69,6 +70,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     if (!invoice)
       return NextResponse.json({ error: { code: "NOT_FOUND", message: "Facture introuvable" } }, { status: 404 });
 
+    if (invoice.status === "ANNULEE")
+      return NextResponse.json({ error: { code: "INVALID_STATUS", message: "Facture annulée" } }, { status: 409 });
     if (invoice.status === "BROUILLON" || !invoice.invoiceNumber)
       return NextResponse.json({ error: { code: "INVALID_STATUS", message: "Impossible d'envoyer une facture en brouillon. Veuillez d'abord la valider." } }, { status: 400 });
 
@@ -255,6 +258,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
 
     const emailQuota = await emailQuotaResponse(context.societyId);
     if (emailQuota) return emailQuota;
+    const { path: uploadedStoragePath, sha256 } = await archivePdf(supabase,
+      env.SUPABASE_STORAGE_BUCKET ?? "documents", invoice, pdfBuffer, pdfFileName, "envoi");
     const emailResult = isQuittance
       ? await sendReceiptEmail({
           to,
@@ -264,7 +269,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
           period,
           paidAt: (receiptPaidAt(printedPayments) ?? new Date()).toLocaleDateString("fr-FR"),
           societyName: soc?.name ?? "",
-          pdfAttachment: { filename: pdfFileName, content: pdfBuffer },
+          pdfAttachment: { filename: pdfFileName, content: pdfBuffer, storagePath: uploadedStoragePath },
           bcc,
           proofContext,
         })
@@ -279,7 +284,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
           typeLabel,
           isAvoir: invoice.invoiceType === "AVOIR",
           items: invoice.lines.map((l) => ({ label: l.label, amount: l.totalTTC })),
-          pdfAttachment: { filename: pdfFileName, content: pdfBuffer },
+          pdfAttachment: { filename: pdfFileName, content: pdfBuffer, storagePath: uploadedStoragePath },
           bcc,
           proofContext,
         });
@@ -288,62 +293,24 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       return NextResponse.json({ error: { code: "EMAIL_ERROR", message: emailResult.error ?? "Erreur d'envoi" } }, { status: 500 });
 
     const sentAt = new Date();
-    let uploadedStoragePath: string | null = null;
-
-    // Dépôt automatique du PDF dans le module documents
-    if (supabase) {
-      try {
-        const bucketName = env.SUPABASE_STORAGE_BUCKET ?? "documents";
-        const year = new Date(invoice.issueDate).getFullYear();
-        const folder = isQuittance ? "quittances" : "invoices";
-        const docStoragePath = `${folder}/${context.societyId}/${year}/${pdfFileName}`;
-
-        const { error: uploadError } = await supabase.storage
-          .from(bucketName)
-          .upload(docStoragePath, pdfBuffer, { contentType: "application/pdf", upsert: true });
-        if (uploadError) {
-          console.error("[send-email] Upload document échoué:", uploadError.message, "path:", docStoragePath);
-          throw uploadError;
-        }
-        uploadedStoragePath = docStoragePath;
-
-        await prisma.document.create({
-          data: {
-            societyId: context.societyId,
-            tenantId: invoice.tenantId,
-            ...(invoice.leaseId ? { leaseId: invoice.leaseId } : {}),
-            fileName: pdfFileName,
-            fileUrl: docStoragePath,
-            storagePath: docStoragePath,
-            fileSize: pdfBuffer.length,
-            mimeType: "application/pdf",
-            category: isQuittance ? "quittance" : "facture",
-            description: isQuittance
-              ? `Quittance ${invoice.invoiceNumber} ${wasAlreadySent ? "renvoyée" : "envoyée"} par email le ${sentAt.toLocaleDateString("fr-FR")}`
-              : `Facture ${invoice.invoiceNumber} ${wasAlreadySent ? "renvoyée" : "envoyée"} par email le ${sentAt.toLocaleDateString("fr-FR")}`,
-          },
-        });
-      } catch (docError) {
-        console.error("[send-email] Dépôt document échoué (non bloquant):", docError);
-      }
-    }
-
-    if (emailResult.proofId && uploadedStoragePath) {
-      await prisma.emailDeliveryProof.updateMany({
-        where: { id: emailResult.proofId, societyId: context.societyId },
-        data: { attachmentStoragePath: uploadedStoragePath },
+    await prisma.$transaction(async tx => {
+      if (!wasAlreadySent) await tx.invoice.updateMany({
+        where: { id, societyId: context.societyId, status: { in: ["VALIDEE", "EN_ATTENTE"] } },
+        data: { status: "ENVOYEE" },
       });
-    }
-
-    const nextStatus =
-      !wasAlreadySent && (invoice.status === "VALIDEE" || invoice.status === "EN_ATTENTE")
-        ? "ENVOYEE"
-        : invoice.status;
-
-    await prisma.invoice.update({
-      where: { id },
+      if (!await tx.document.findFirst({ where: { societyId: context.societyId, storagePath: uploadedStoragePath } }))
+        await tx.document.create({ data: {
+          societyId: context.societyId, tenantId: invoice.tenantId, leaseId: invoice.leaseId,
+          fileName: pdfFileName, fileUrl: uploadedStoragePath, storagePath: uploadedStoragePath,
+          fileSize: pdfBuffer.length, mimeType: "application/pdf", category: isQuittance ? "quittance" : "facture",
+          description: `PDF envoyé le ${sentAt.toLocaleDateString("fr-FR")}`,
+        } });
+      await tx.auditLog.create({ data: { societyId: context.societyId, action: "SEND_EMAIL", entity: "Invoice", entityId: id,
+        details: { storagePath: uploadedStoragePath, sha256, proofId: emailResult.proofId ?? null } } });
+    await tx.invoice.update({
+      where: { id, societyId: context.societyId },
       data: {
-        ...(uploadedStoragePath ? { fileUrl: uploadedStoragePath } : {}),
+        fileUrl: uploadedStoragePath,
         sentAt: wasAlreadySent ? invoice.sentAt : sentAt,
         ...(snapshotPreviousBalance
           ? { previousBalanceSnapshot: previousBalance, previousBalanceSnapshotAt: sentAt }
@@ -351,10 +318,11 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         sentBy: wasAlreadySent ? (invoice.sentBy ?? to) : to,
         ...(emailResult.emailId ? { resendEmailId: emailResult.emailId } : {}),
         emailDeliveryStatus: null,
-        status: nextStatus,
+
       },
     });
 
+    });
     await createAuditLog({
       societyId: context.societyId,
       userId: context.userId,

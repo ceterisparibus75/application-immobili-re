@@ -66,6 +66,7 @@ export default async function PortalDocumentsPage({
       deletedAt: null,
       // Documents originaux : la route du portail sert leur dernière version (A221).
       versionOf: null,
+      AND: [{ OR: [{ storagePath: null }, { storagePath: { not: { contains: "/reprise-interne-" } } }] }],
       OR: [
         { tenantId: { in: tenantIds } },
         ...(ownLeaseIds.length > 0 ? [{ leaseId: { in: ownLeaseIds } }] : []),
