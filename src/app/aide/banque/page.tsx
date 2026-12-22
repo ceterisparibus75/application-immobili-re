@@ -101,6 +101,7 @@ export default function BanquePage() {
       </HelpSection>
 
       <HelpSection id="factures-fournisseurs-courriel" title="Factures fournisseurs reçues par courriel">
+        <p>Après une fusion, une charge déjà réglée ne peut plus donner lieu à un nouveau virement Qonto ou SEPA. Si la facture reste validée, contrôlez son rapprochement bancaire. Si le virement est en attente, vérifiez son exécution auprès de la banque avant toute reprise.</p>
           <p>La validation d’une facture fournisseur peut créer une charge même si la dépense a déjà été saisie dans Charges. Avant la création, les trois parcours (validation fournisseur, saisie manuelle et import PDF) recherchent le même immeuble, le même jour et le même montant, y compris le total ventilé d’un PDF lié à la GED. En cas d’alerte, ouvrez la charge existante et comparez la facture. Annulez si elle correspond. Confirmez uniquement pour deux dépenses distinctes. Les anciennes lignes restent comptées jusqu’à vérification.</p>
         <p>
           Chaque société peut disposer d'une adresse de réception dédiée (<strong>factures-…@inbox.mygestia.immo</strong>). Les PDF joints aux courriels reçus à cette adresse arrivent dans <strong>Banque &gt; Factures fournisseurs</strong>, au statut « En attente de validation », puis sont analysés par l'IA.

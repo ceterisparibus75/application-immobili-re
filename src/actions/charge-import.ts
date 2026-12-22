@@ -30,7 +30,7 @@ export async function importChargeInvoice(societyId: string, input: ChargeImport
       if (doc.lines.some(line => !categories.some(c => c.id === line.categoryId && c.buildingId === line.buildingId))) {
         return { error: "Vérifiez les catégories de chaque immeuble." };
       }
-      const existing = await tx.charge.findFirst({ where: { societyId, id: { startsWith: prefix } }, select: { id: true } });
+      const existing = await tx.charge.findFirst({ where: { societyId, OR: [{ id: { startsWith: prefix } }, { mergedChargeIds: { hasSome: Array.from({ length: 100 }, (_, i) => prefix + String(i).padStart(3, "0")) } }] }, select: { id: true } });
       if (existing) return { error: "Ce PDF a déjà été importé. Vérifiez les charges existantes." };
       const buildings = [...new Set(doc.lines.map(l => l.buildingId))];
       await checkChargeDuplicate(tx, {

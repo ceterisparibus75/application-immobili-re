@@ -19,18 +19,20 @@ export async function checkChargeDuplicate(tx: Prisma.TransactionClient, input: 
   const rows = await tx.charge.findMany({
     where: { societyId,
       date: { gte: startOfAccountingDay(date), lt: startOfNextAccountingDay(date) } },
-    select: { id: true, buildingId: true, description: true, amount: true, invoiceUrl: true, supplierName: true, isPaid: true, updatedAt: true },
+    select: { id: true, buildingId: true, description: true, amount: true, invoiceUrl: true, extraInvoiceUrls: true, supplierName: true, isPaid: true, updatedAt: true },
     orderBy: { id: "asc" },
   });
   const cents = (n: number) => Math.round(n * 100);
   const totals = new Map<string, number>();
+  const gedLinks = (r: typeof rows[number]) => [r.invoiceUrl, ...(r.extraInvoiceUrls ?? [])]
+    .filter((u): u is string => !!u?.startsWith("/documents?documentId="));
   for (const row of rows) {
-    if (row.invoiceUrl?.startsWith("/documents?documentId=")) {
-      totals.set(row.invoiceUrl, (totals.get(row.invoiceUrl) ?? 0) + cents(row.amount));
+    for (const url of gedLinks(row)) {
+      totals.set(url, (totals.get(url) ?? 0) + cents(row.amount));
     }
   }
   const matches = rows.filter(r => buildings.includes(r.buildingId) && (cents(r.amount) === cents(amount) ||
-    (r.invoiceUrl && totals.get(r.invoiceUrl) === cents(amount)) ||
+    gedLinks(r).some(url => totals.get(url) === cents(amount)) ||
     (reference && supplier === r.supplierName && (r.description.startsWith(reference + " · ") ||
       r.description === `Facture ${supplier} n°${reference}`))));
   const first = matches[0];

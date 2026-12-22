@@ -1,3 +1,5 @@
+import { chargeEvidenceHref } from "@/lib/charge-evidence";
+import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { documentFileHref } from "@/lib/document-current-version";
 import { getParisDateParts } from "@/lib/paris-date";
@@ -33,7 +35,16 @@ export default async function ChargeDetailPage({
   if (!societyId) return notFound();
 
   const charge = await getChargeById(societyId, id);
-  if (!charge) return notFound();
+  if (!charge) {
+    const merged = await prisma.charge.findFirst({ where: { societyId, mergedChargeIds: { has: id } }, select: { id: true } });
+    if (merged) redirect("/charges/" + merged.id);
+    return notFound();
+  }
+  const mainUrl = charge.invoiceUrl && chargeEvidenceHref(charge.invoiceUrl, societyId);
+  const absorbed = charge.mergedChargeIds?.length ?? 0;
+  const bill = absorbed ? await prisma.supplierInvoice.findFirst({
+    where: { societyId, chargeId: charge.id }, select: { id: true, invoiceNumber: true, status: true },
+  }) : null;
 
   const documentId = charge.invoiceUrl?.match(/^\/documents\?documentId=([a-z0-9]+)$/i)?.[1];
   const original = documentId ? await prisma.document.findFirst({
@@ -141,17 +152,28 @@ export default async function ChargeDetailPage({
         </CardContent>
       </Card>
 
-      {charge.invoiceUrl && (
+      {absorbed > 0 && <p className="rounded-lg bg-info-soft p-3 text-sm">Fusion enregistrée · {absorbed + 1} lignes réunies en une seule dépense. Les justificatifs restent rattachés à cette fiche.</p>}
+      {bill && <div className="text-sm">
+        <Link className="text-primary underline" href={`/banque/factures-fournisseurs/${bill.id}`}>Facture fournisseur {bill.invoiceNumber} et règlement</Link>
+        {bill.status === "VALIDATED" && charge.isPaid && <p className="mt-1 text-warning">Charge réglée, facture encore validée. Vérifiez le rapprochement bancaire.</p>}
+      </div>}
+      {(mainUrl || charge.extraInvoiceUrls?.length > 0) && (
         <Card>
           <CardContent className="space-y-3 pt-6">
             {original && <Button asChild className="w-full">
               <a href={documentFileHref(original)} target="_blank" rel="noopener noreferrer">Ouvrir le PDF original</a>
             </Button>}
-            <Button asChild variant="outline" className="w-full">
-              <a href={charge.invoiceUrl} target="_blank" rel="noopener noreferrer">
+            {mainUrl && <Button asChild variant="outline" className="w-full">
+              <a href={mainUrl} target="_blank" rel="noopener noreferrer">
                 {documentId ? "Voir la facture et ses charges dans la GED" : "Voir la facture fournisseur"}
               </a>
-            </Button>
+            </Button>}
+            {(charge.extraInvoiceUrls ?? []).map((url, i) => {
+              const href = chargeEvidenceHref(url, societyId);
+              return href && <Button asChild key={i} variant="outline" className="w-full">
+                <a href={href} target="_blank" rel="noopener noreferrer">Justificatif complémentaire {i + 1}{url.startsWith("/documents?") ? " · GED" : ""}</a>
+              </Button>;
+            })}
           </CardContent>
         </Card>
       )}

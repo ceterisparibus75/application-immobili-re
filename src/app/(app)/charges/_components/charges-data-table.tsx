@@ -1,5 +1,6 @@
 ﻿"use client";
 
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { DataTable, type DataTableColumn, type FilterOption } from "@/components/ui/data-table";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -15,6 +16,7 @@ interface ChargeRow {
   nature: string;
   recoverable: number;
   source: string;
+  canMerge: boolean;
   possibleDuplicate: boolean;
   buildingName: string;
 }
@@ -47,7 +49,11 @@ const columns: DataTableColumn<ChargeRow>[] = [
     sortable: true,
     render: (row) => (
       <div className="min-w-0 overflow-hidden">
-        {row.possibleDuplicate && <Badge variant="warning">Doublon possible · {row.source}</Badge>}
+        {row.possibleDuplicate && <div className="mb-1 flex flex-wrap items-center gap-2">
+          <Badge variant="warning">Doublon possible · {row.source}</Badge>
+          {row.canMerge && <Link className="text-xs font-semibold text-primary underline underline-offset-2" onClick={e => e.stopPropagation()}
+            href={`/charges/${row.id}/comparer`}>Comparer et fusionner</Link>}
+        </div>}
         <p title={row.description} className="text-sm font-medium line-clamp-2 break-words">{row.description}</p>
         <p className="text-xs text-muted-foreground truncate">
           {row.categoryName}

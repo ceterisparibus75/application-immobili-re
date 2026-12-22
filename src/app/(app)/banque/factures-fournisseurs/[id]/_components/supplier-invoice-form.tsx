@@ -112,6 +112,7 @@ interface InvoiceData {
   categoryId: string | null;
   accountingAccountId: string | null;
   chargeId: string | null;
+  chargePaid?: boolean;
   paymentMethod: string | null;
   paymentStatus: string | null;
   paymentScheduledAt: string | null;
@@ -785,6 +786,9 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
               Paiement
             </p>
 
+            {invoice.chargePaid ? <p className="rounded bg-warning-soft p-3 text-sm">
+              La charge liée est déjà réglée. Vérifiez le rapprochement bancaire avant d’enregistrer un règlement manuel. Les virements sont désactivés.
+            </p> : <>
             {/* SEPA XML */}
             <Button
               variant="outline"
@@ -831,6 +835,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
               </div>
             )}
 
+            </>}
             {/* Paiement manuel */}
             <Button
               variant="outline"

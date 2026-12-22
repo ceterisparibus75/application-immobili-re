@@ -1,3 +1,4 @@
+import type { Prisma } from "@/generated/prisma/client";
 // Helpers de calcul + types — pas de "use server".
 
 import { lotChargesAtCents, type LotCharge } from "@/lib/charge-lots";
@@ -845,8 +846,8 @@ export type RunBuildingRegularizationResult =
   | { ok: true; created: number; totalBalance: number; warnings: string[] }
   | { ok: false; error: string };
 
-export function regularizationChargesQuery(societyId: string, buildingId: string | { in: string[] }, periodStart: Date, periodEnd: Date) {
-  return prisma.charge.findMany({
+export function regularizationChargesQuery(societyId: string, buildingId: string | { in: string[] }, periodStart: Date, periodEnd: Date, db: Prisma.TransactionClient = prisma) {
+  return db.charge.findMany({
     where: {
       societyId,
       buildingId,
@@ -904,9 +905,16 @@ export async function runBuildingRegularization(params: {
   periodStart: Date;
   periodEnd: Date;
 }): Promise<RunBuildingRegularizationResult> {
+  return prisma.$transaction(async tx => {
+    await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"charge-reports:" + params.societyId}))`;
+    return calculateLocked(tx, params);
+  }, { isolationLevel: "ReadCommitted", timeout: 30000 });
+}
+
+async function calculateLocked(tx: Prisma.TransactionClient, params: Parameters<typeof runBuildingRegularization>[0]): Promise<RunBuildingRegularizationResult> {
   const { societyId, buildingId, fiscalYear, periodStart, periodEnd } = params;
 
-  const charges = await regularizationChargesQuery(societyId, buildingId, periodStart, periodEnd);
+  const charges = await regularizationChargesQuery(societyId, buildingId, periodStart, periodEnd, tx);
 
   if (charges.length === 0) {
     return { ok: false, error: "Aucune charge trouvée pour cet immeuble sur cette période" };
@@ -918,13 +926,13 @@ export async function runBuildingRegularization(params: {
   }
 
   // Tous les lots de l'immeuble, vacants compris (dénominateur de la répartition).
-  const buildingLots = await prisma.lot.findMany({
+  const buildingLots = await tx.lot.findMany({
     where: { buildingId, building: { societyId } },
     select: { id: true, area: true, commonShares: true, number: true },
   });
   const buildingLotIds = buildingLots.map((l) => l.id);
 
-  const leases = await prisma.lease.findMany({
+  const leases = await tx.lease.findMany({
     where: {
       societyId,
       deletedAt: null,
@@ -970,7 +978,7 @@ export async function runBuildingRegularization(params: {
 
   // Provisions réellement appelées : appels de loyer émis (hors brouillons et
   // factures annulées) et avoirs qui les annulent.
-  const invoices = await prisma.invoice.findMany({
+  const invoices = await tx.invoice.findMany({
     where: calledProvisionInvoicesWhere(societyId, occupying.map((l) => l.id), periodStart, periodEnd),
     select: {
       leaseId: true,
@@ -1051,12 +1059,12 @@ export async function runBuildingRegularization(params: {
   const otherResults = new Map<string, BuildingRegularizationShare[]>();
   if (otherBuildingIds.length > 0) {
     const [otherCharges, otherLots, buildings] = await Promise.all([
-      regularizationChargesQuery(societyId, { in: otherBuildingIds }, periodStart, periodEnd),
-      prisma.lot.findMany({
+      regularizationChargesQuery(societyId, { in: otherBuildingIds }, periodStart, periodEnd, tx),
+      tx.lot.findMany({
         where: { buildingId: { in: otherBuildingIds }, building: { societyId } },
         select: { id: true, area: true, commonShares: true, number: true, buildingId: true },
       }),
-      prisma.building.findMany({
+      tx.building.findMany({
         where: { id: { in: [buildingId, ...otherBuildingIds] }, societyId },
         select: { id: true, name: true },
       }),
@@ -1090,7 +1098,7 @@ export async function runBuildingRegularization(params: {
   }
 
   const leaseById = new Map(occupying.map((l) => [l.id, l]));
-  const finalized = await prisma.chargeRegularization.findMany({
+  const finalized = await tx.chargeRegularization.findMany({
     where: { societyId, fiscalYear, leaseId: { in: results.map((r) => r.leaseId) }, isFinalized: true },
     select: { leaseId: true },
   });
@@ -1146,7 +1154,7 @@ export async function runBuildingRegularization(params: {
       details,
       isFinalized: false,
     };
-    await prisma.chargeRegularization.upsert({
+    await tx.chargeRegularization.upsert({
       // En cas de finalisation concurrente, la clé unique empêche aussi une recréation.
       where: { leaseId_fiscalYear: { leaseId: result.leaseId, fiscalYear }, societyId, isFinalized: false },
       update: data,

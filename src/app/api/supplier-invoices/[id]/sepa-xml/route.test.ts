@@ -72,13 +72,29 @@ describe("POST /api/supplier-invoices/[id]/sepa-xml", () => {
     expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
   });
 
+  it("bloque avant de remettre un XML si une fusion a changé la facture", async () => {
+    prismaMock.supplierInvoice.updateMany.mockResolvedValueOnce({ count: 0 });
+    const res = await route.POST(request(), { params: Promise.resolve({ id: "inv-1" }) });
+    expect(res.status).toBe(409);
+    expect(upload).not.toHaveBeenCalled();
+  });
+
+  it("conserve le suivi du virement même si le stockage du XML échoue", async () => {
+    upload.mockResolvedValueOnce({ error: "indisponible" });
+    const res = await route.POST(request(), { params: Promise.resolve({ id: "inv-1" }) });
+    expect(res.status).toBe(200);
+    expect(prismaMock.supplierInvoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      data: { paymentStatus: "SUBMITTED", paymentMethod: "SEPA_XML" },
+    }));
+  });
+
   it("génère le XML et marque le paiement soumis, dans la société active", async () => {
     const res = await route.POST(request(), { params: Promise.resolve({ id: "inv-1" }) });
 
     expect(res.status).toBe(200);
     expect(res.headers.get("content-disposition")).toContain("attachment");
     expect(prismaMock.supplierInvoice.updateMany).toHaveBeenCalledWith({
-      where: { id: "inv-1", societyId: "soc-1" },
+      where: expect.objectContaining({ id: "inv-1", societyId: "soc-1", status: "VALIDATED" }),
       data: expect.objectContaining({ paymentStatus: "SUBMITTED" }),
     });
   });

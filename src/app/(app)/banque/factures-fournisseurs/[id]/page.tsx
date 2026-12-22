@@ -99,6 +99,7 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
     categoryId: invoice.categoryId,
     accountingAccountId: invoice.accountingAccountId,
     chargeId: invoice.chargeId,
+    chargePaid: invoice.charge?.isPaid,
     paymentMethod: invoice.paymentMethod,
     paymentStatus: invoice.paymentStatus,
     paymentScheduledAt: invoice.paymentScheduledAt?.toISOString() ?? null,

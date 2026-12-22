@@ -40,6 +40,8 @@ export async function POST(
         id: true,
         societyId: true,
         status: true,
+        updatedAt: true,
+        charge: { select: { isPaid: true } },
         supplierIbanEncrypted: true,
         supplierBic: true,
         supplierName: true,
@@ -66,6 +68,7 @@ export async function POST(
   }
 
   // ── Vérifications métier ─────────────────────────────────────────────────
+  if (invoice.charge?.isPaid) return NextResponse.json({ error: "Charge déjà réglée. Vérifiez le rapprochement bancaire." }, { status: 422 });
   if (invoice.status !== "VALIDATED") {
     return NextResponse.json(
       { error: "Seules les factures validées peuvent générer un virement SEPA" },
@@ -174,6 +177,15 @@ export async function POST(
   // ── Générer le XML PAIN.001 ───────────────────────────────────────────────
   const xmlString = buildPain001Xml(sepaInput);
 
+  // Réserver avant de remettre un ordre, même si la copie de stockage échoue.
+  const reserved = await prisma.supplierInvoice.updateMany({
+    where: { id: invoice.id, societyId: context.societyId, updatedAt: invoice.updatedAt, status: "VALIDATED",
+      OR: [{ paymentStatus: null }, { paymentStatus: { in: ["FAILED", "CANCELLED"] } }],
+      NOT: { charge: { isPaid: true } } },
+    data: { paymentMethod: "SEPA_XML", paymentStatus: "SUBMITTED" },
+  });
+  if (reserved.count !== 1) return NextResponse.json({ error: "Facture modifiée ou paiement en cours. Actualisez la page." }, { status: 409 });
+
   // ── Upload XML dans Supabase Storage ─────────────────────────────────────
   const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
   const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;
@@ -200,8 +212,6 @@ export async function POST(
           data: {
             sepaXmlStoragePath: xmlStoragePath,
             sepaXmlUrl: xmlStoragePath,
-            paymentMethod: "SEPA_XML",
-            paymentStatus: "SUBMITTED",
           },
         });
       }

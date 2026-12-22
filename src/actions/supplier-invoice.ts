@@ -240,10 +240,11 @@ export async function getSupplierPaymentDashboard(
     options.bankAccountIds && options.bankAccountIds.length > 0
       ? { bankAccountId: { in: options.bankAccountIds } }
       : {};
-  const payableWhere = {
+  const payableWhere: import("@/generated/prisma/client").Prisma.SupplierInvoiceWhereInput = {
     societyId,
     status: "VALIDATED",
-    paymentStatus: { not: "SUBMITTED" },
+    NOT: { charge: { isPaid: true } },
+    OR: [{ paymentStatus: null }, { paymentStatus: { in: ["FAILED", "CANCELLED"] } }],
     ...bankAccountFilter,
   } as const;
   const overdueWhere = {
@@ -902,8 +903,10 @@ export async function initiateQontoPayment(
 
     const invoice = await prisma.supplierInvoice.findFirst({
       where: { id: invoiceId, societyId },
+      include: { charge: { select: { isPaid: true } } },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
+    if (invoice.charge?.isPaid) return { success: false, error: "Charge déjà réglée. Vérifiez le rapprochement bancaire." };
     if (invoice.status !== "VALIDATED") {
       return { success: false, error: "Seules les factures validées peuvent être payées via Qonto" };
     }
@@ -946,6 +949,15 @@ export async function initiateQontoPayment(
     const qontoSlug = decrypt(bankAccount.connection.qontoSlugEncrypted);
     const qontoSecretKey = decrypt(bankAccount.connection.qontoSecretKeyEncrypted);
     const supplierIban = decrypt(invoice.supplierIbanEncrypted);
+
+    // La fusion modifie la version de la facture sous le même verrou de ligne.
+    const reserved = await prisma.supplierInvoice.updateMany({
+      where: { id: invoiceId, societyId, updatedAt: invoice.updatedAt, status: "VALIDATED",
+        OR: [{ paymentStatus: null }, { paymentStatus: { in: ["FAILED", "CANCELLED"] } }],
+        NOT: { charge: { isPaid: true } } },
+      data: { paymentMethod: "QONTO", paymentStatus: "PENDING" },
+    });
+    if (reserved.count !== 1) return { success: false, error: "Facture modifiée ou paiement en cours. Actualisez la page." };
 
     // Initier le virement via l'API Qonto
     const transfer = await createQontoTransfer(
@@ -994,7 +1006,7 @@ export async function initiateQontoPayment(
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[initiateQontoPayment]", error);
-    return { success: false, error: "Erreur lors de l'initiation du virement Qonto" };
+    return { success: false, error: "Virement non confirmé. Vérifiez Qonto et le rapprochement avant toute nouvelle tentative." };
   }
 }
 

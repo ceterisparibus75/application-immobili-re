@@ -2022,6 +2022,8 @@ model Charge {
   date         DateTime
   periodStart  DateTime // Début de la période couverte
   periodEnd    DateTime // Fin de la période couverte
+  mergedChargeIds String[] @default([])
+  extraInvoiceUrls String[] @default([])
   invoiceUrl   String?
   supplierName String?
   isPaid       Boolean  @default(false)

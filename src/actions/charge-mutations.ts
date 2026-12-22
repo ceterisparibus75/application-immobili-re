@@ -236,12 +236,16 @@ export async function updateCharge(
     }
 
     const updateData: Record<string, unknown> = { ...rest };
+    if (existing.mergedChargeIds?.length) {
+      if (existing.isPaid && rest.isPaid === false) return { success: false, error: "Le règlement conservé par la fusion est protégé." };
+      delete updateData.invoiceUrl;
+    }
     if (existing.invoiceUrl?.startsWith("/documents?documentId=")) delete updateData.invoiceUrl;
     if (date) updateData.date = new Date(date);
     if (periodStart) updateData.periodStart = new Date(periodStart);
     if (periodEnd) updateData.periodEnd = new Date(periodEnd);
 
-    await prisma.charge.update({ where: { id: existing.id }, data: updateData });
+    await prisma.charge.update({ where: { id: existing.id, societyId, updatedAt: existing.updatedAt }, data: updateData });
 
     await createAuditLog({
       societyId,
@@ -274,7 +278,8 @@ export async function deleteCharge(
     });
     if (!existing) return { success: false, error: "Charge introuvable" };
 
-    await prisma.charge.delete({ where: { id: chargeId } });
+    if (existing.mergedChargeIds?.length) return { success: false, error: "Une charge fusionnée conserve les justificatifs et ne peut pas être supprimée." };
+    await prisma.charge.delete({ where: { id: chargeId, societyId, updatedAt: existing.updatedAt, mergedChargeIds: { isEmpty: true } } });
 
     await createAuditLog({
       societyId,

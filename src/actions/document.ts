@@ -169,15 +169,17 @@ async function findSocietyDocuments(societyId: string, userId: string, filters?:
   if (manager?.userId === userId) {
     if (!visible.some(d => d.storagePath?.startsWith(`documents/${societyId}/charges/`))) return visible;
     const rows = await prisma.charge.findMany({
-      where: { societyId, invoiceUrl: { startsWith: "/documents?documentId=" } },
-      select: { id: true, description: true, amount: true, invoiceUrl: true, building: { select: { name: true } } },
+      where: { societyId, OR: [{ invoiceUrl: { startsWith: "/documents?documentId=" } }, { extraInvoiceUrls: { isEmpty: false } }] },
+      select: { id: true, description: true, amount: true, invoiceUrl: true, extraInvoiceUrls: true, building: { select: { name: true } } },
     });
     const byLink = new Map<string, typeof rows>();
     for (const row of rows) {
-      if (!row.invoiceUrl) continue;
-      const list = byLink.get(row.invoiceUrl) ?? [];
-      list.push(row);
-      byLink.set(row.invoiceUrl, list);
+      for (const url of [row.invoiceUrl, ...(row.extraInvoiceUrls ?? [])]) {
+        if (!url?.startsWith("/documents?documentId=")) continue;
+        const list = byLink.get(url) ?? [];
+        list.push({ ...row, invoiceUrl: url, extraInvoiceUrls: [] });
+        byLink.set(url, list);
+      }
     }
     return visible.map(d => ({ ...d, linkedCharges: byLink.get("/documents?documentId=" + d.id) }));
   }
@@ -258,7 +260,7 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
     // réécrit et la suppression est annoncée introuvable.
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${documentId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
-      if (await tx.charge.findFirst({ where: { societyId, invoiceUrl: "/documents?documentId=" + documentId }, select: { id: true } })) return "linked" as const;
+      if (await tx.charge.findFirst({ where: { societyId, OR: [{ invoiceUrl: "/documents?documentId=" + documentId }, { extraInvoiceUrls: { has: "/documents?documentId=" + documentId } }] }, select: { id: true } })) return "linked" as const;
       if (await hasUnconfirmedSignatureSend(tx, { documentId })) return "blocked" as const;
       const written = await tx.document.updateMany({
         where: { id: documentId, societyId, deletedAt: null },

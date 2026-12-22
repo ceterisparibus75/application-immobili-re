@@ -365,7 +365,7 @@ describe("updateCharge", () => {
     expect(r.success).toBe(true)
     expect(prismaMock.charge.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: VALID_CUID },
+        where: { id: VALID_CUID, societyId: "society-1" },
         data: expect.objectContaining({ description: "Mise a jour" }),
       })
     )
@@ -436,7 +436,7 @@ describe("deleteCharge", () => {
     const r = await deleteCharge("society-1", VALID_CUID)
     expect(r.success).toBe(true)
     expect(prismaMock.charge.delete).toHaveBeenCalledWith({
-      where: { id: VALID_CUID },
+      where: { id: VALID_CUID, societyId: "society-1", mergedChargeIds: { isEmpty: true } },
     })
 
     const { createAuditLog } = await import("@/lib/audit")

@@ -1,3 +1,4 @@
+import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { ChargeSteps } from "./_components/charge-steps";
 import { recoverableRateFor, roundMoney } from "@/actions/charge-shared";
 import { getParisDateParts, toParisDayKey } from "@/lib/paris-date";
@@ -63,6 +64,7 @@ export default async function ChargesPage({ searchParams }: PageProps) {
     }) },
     select: { id: true, buildingId: true, date: true, amount: true, invoiceUrl: true },
   }) : [];
+  const canMerge = matches.length > 0 && !!await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE");
   const key = (c: typeof matches[number]) => [c.buildingId, toParisDayKey(c.date), c.amount].join("/");
   const counts = new Map<string, Set<string>>();
   for (const match of matches) {
@@ -149,6 +151,7 @@ export default async function ChargesPage({ searchParams }: PageProps) {
             recoverable: roundMoney(c.amount * recoverableRateFor(c.category.nature, c.category.recoverableRate)),
             source: c.supplierInvoice ? "Facture fournisseur" : c.statementId ? "Relevé de tiers"
               : c.invoiceUrl?.startsWith("/documents?documentId=") ? "PDF lié à la GED" : "Autre saisie",
+            canMerge,
             possibleDuplicate: (counts.get(key(c))?.size ?? 0) > 1,
             buildingName: c.building.name,
           }))}

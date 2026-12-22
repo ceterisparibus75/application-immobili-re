@@ -274,7 +274,9 @@ Les événements disponibles sont la création d’un ticket du portail et le pa
 
 Les tickets utilisent une séquence annuelle globale. Le premier message est enregistré avec le ticket. Les modifications partielles des interventions préservent les dates absentes et la synthèse Excel sépare les immeubles homonymes.
 
-## Prévention des doublons de charges
+## Prévention et fusion des doublons de charges
+
+Dans Charges, cliquez sur « Comparer et fusionner » à côté d’un doublon possible. Ouvrez les justificatifs, contrôlez le règlement et choisissez la ligne dont vous souhaitez conserver le libellé, le fournisseur, la période et la catégorie. Vérifiez le résultat, cochez la case et confirmez la fusion définitive. Une seule dépense reste comptée. Les pièces et les liens de paiement sont conservés. Une charge réglée reste réglée. La fusion ne déclenche aucun virement et ne modifie pas les écritures. Les brouillons indiqués à l’écran sont retirés et doivent être recalculés. Deux factures fournisseurs liées, un virement en cours, un relevé de tiers ou un décompte finalisé ou transmis bloquent la fusion.
 
 La validation d’une facture fournisseur peut créer une charge même si la dépense a déjà été saisie dans Charges. Avant la création, les trois parcours (validation fournisseur, saisie manuelle et import PDF) recherchent le même immeuble, le même jour et le même montant, y compris le total ventilé d’un PDF lié à la GED. En cas d’alerte, ouvrez la charge existante et comparez la facture. Annulez si elle correspond. Confirmez uniquement pour deux dépenses distinctes. Les anciennes lignes restent comptées jusqu’à vérification.
 

@@ -218,7 +218,8 @@ describe("getSupplierPaymentDashboard", () => {
         where: expect.objectContaining({
           societyId: SOCIETY_ID,
           status: "VALIDATED",
-          paymentStatus: { not: "SUBMITTED" },
+          NOT: { charge: { isPaid: true } },
+          OR: expect.arrayContaining([{ paymentStatus: null }]),
         }),
       })
     );
@@ -771,10 +772,18 @@ describe("initiateQontoPayment", () => {
     expect(result.error).toContain("Identifiant de compte");
   });
 
+  it("refuse un virement sur une charge déjà réglée", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeValidatedInvoice({ charge: { isPaid: true } }) as never);
+    expect((await initiateQontoPayment(SOCIETY_ID, INVOICE_ID, BANK_ACCOUNT_ID)).error).toMatch(/déjà réglée/);
+    expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
+  });
+
   it("initie le virement Qonto avec succès", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeValidatedInvoice() as never);
     prismaMock.bankAccount.findFirst.mockResolvedValue(makeQontoBankAccount() as never);
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 1 });
     prismaMock.supplierInvoice.update.mockResolvedValue(makeValidatedInvoice({ qontoTransferId: "qonto-1" }) as never);
 
     const result = await initiateQontoPayment(SOCIETY_ID, INVOICE_ID, BANK_ACCOUNT_ID);
@@ -1171,6 +1180,7 @@ describe("initiateQontoPayment — branches restantes", () => {
       makeValidatedInvoice({ supplierBic: null, description: null, invoiceNumber: null }) as never
     );
     prismaMock.bankAccount.findFirst.mockResolvedValue(makeQontoBankAccount() as never);
+    prismaMock.supplierInvoice.updateMany.mockResolvedValue({ count: 1 });
     prismaMock.supplierInvoice.update.mockResolvedValue(makeValidatedInvoice() as never);
     const result = await initiateQontoPayment(SOCIETY_ID, INVOICE_ID, BANK_ACCOUNT_ID);
     expect(result.success).toBe(true);
