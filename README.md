@@ -347,3 +347,5 @@ Le contrôle documentaire quotidien distingue les objets examinés des nouveaux 
 
 ### Collecte des syndics en arrière-plan (bêta)
 Dans Charges → Extranets des syndics, l’administrateur active chaque immeuble avec un compte autorisé et une référence unique imprimée sur les pièces. Le serveur tente une première lecture, puis un passage quotidien sur les portails compatibles. Vérifier le résultat sur chaque espace privé. Si une vérification interactive est demandée, la collecte est suspendue. La révocation supprime les identifiants conservés dans MyGestia et conserve les originaux. Le dépôt manuel reste disponible.
+
+Dans chaque fiche activée, **Tester la connexion** vérifie l’accès sans import. **Synchroniser maintenant** lance immédiatement un passage en arrière-plan. Les administrateurs déclenchent les opérations. Les gestionnaires consultent l’historique par immeuble et les liens GED, y compris les ajouts effectués avant une interruption. Un échec de connexion suspend la collecte. Après vérification du portail, relancer la synchronisation pour reprendre.

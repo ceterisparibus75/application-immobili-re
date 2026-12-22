@@ -83,7 +83,8 @@ async function download(page:Page,item:Awaited<ReturnType<typeof documents>>[num
 }
 
 export async function browse(access:Access,start:number,position:number,beforeLogin:()=>Promise<void>,
-  store:(name:string,bytes:Buffer,text:string)=>Promise<void>,checkpoint:(page:number,position:number)=>Promise<void>){
+  store:(name:string,bytes:Buffer,text:string)=>Promise<void>,checkpoint:(page:number,position:number)=>Promise<void>,testOnly=false,
+  onSkip?:(reason:string)=>void){
   const origins=allowedOrigins(access.portalUrl);
   if(!origins.length)throw new Pause("Portail non pris en charge.");
   const browser=await engine.launch({executablePath:await chromium.executablePath(),
@@ -98,6 +99,7 @@ export async function browse(access:Access,start:number,position:number,beforeLo
     const page=await context.newPage();
     page.setDefaultTimeout(10000);
     await connect(page,access,beforeLogin);
+    if(testOnly)return {more:false,skipped:0,seen:0};
     let read=0,skipped=0,seen=0;
     for(let n=1;n<=100;n++){
       if(Date.now()>deadline)throw new Pause("Pagination trop lente. Contrôle requis.");
@@ -122,7 +124,10 @@ export async function browse(access:Access,start:number,position:number,beforeLo
             if(bytes&&matchesReference(text,access.reference)){
               const name=item.title.replace(/[\\/\x00-\x1f]/g," ").replace(/\.pdf$/i,"").trim()+".pdf";
               await store(name,bytes,text);
-            }else skipped++;
+            }else {
+              skipped++;
+              onSkip?.(!bytes?"Téléchargement impossible":!text?"PDF illisible ou sans texte":"Référence non confirmée");
+            }
           }
           await checkpoint(n,i+1);
         }

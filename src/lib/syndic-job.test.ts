@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {it,expect,vi,beforeEach} from "vitest";
 import {prismaMock as db} from "@/test/mocks/prisma";
-import {collectNext} from "./syndic-job";
+import {claimCollection,collectNext} from "./syndic-job";
 import {browse,Pause} from "./syndic-browser";
 import {decrypt} from "./encryption";
 import {allowedOrigins,acceptsUrl,matchesReference,relevant} from "./syndic-automatic";
@@ -47,4 +47,38 @@ it("reprend le curseur et consigne les PDF écartés",async()=>{
   expect((await collectNext())?.ok).toBe(true);
   expect(db.syndicSource.updateMany).toHaveBeenLastCalledWith(expect.objectContaining({
     data:expect.objectContaining({message:expect.stringContaining("1 PDF")})}));
+});
+
+const testRequest={...target,userId:"u",mode:"test" as const};
+it("teste immédiatement sans avancer le curseur ni reprendre une collecte suspendue",async()=>{
+  const nextAt=new Date(Date.now()+3600000);
+  db.syndicSource.findFirst.mockResolvedValue({...source,resume:"paused",page:3,position:4,nextAt} as never);
+  vi.mocked(browse).mockResolvedValueOnce({more:false,seen:0,skipped:0});
+  const job=await claimCollection(testRequest);
+  expect(job).toBeTruthy();
+  expect(browse).not.toHaveBeenCalled();
+  expect(await job!.execute()).toEqual({ok:true,imported:0});
+  expect(vi.mocked(browse).mock.calls[0]?.[6]).toBe(true);
+  const data=db.syndicSource.updateMany.mock.calls.at(-1)?.[0].data;
+  expect(data).toMatchObject({nextAt,resume:"paused"});
+  expect(data).not.toHaveProperty("page");
+  expect(db.auditLog.create).toHaveBeenLastCalledWith(expect.objectContaining({data:expect.objectContaining({entityId:job!.runId})}));
+});
+it("empêche une commande manuelle concurrente puis journalise une erreur sans détail privé",async()=>{
+  db.syndicSource.findFirst.mockResolvedValueOnce({...source,resume:"reading",nextAt:new Date(Date.now()+60000)} as never);
+  expect(await claimCollection(testRequest)).toBeNull();
+  vi.mocked(browse).mockRejectedValueOnce(Error("détail confidentiel"));
+  const job=await claimCollection({...testRequest,mode:"manual"});
+  expect((await job!.execute()).ok).toBe(false);
+  expect(JSON.stringify(db.auditLog.create.mock.calls)).not.toContain("confidentiel");
+  expect(db.auditLog.create).toHaveBeenLastCalledWith(expect.objectContaining({data:expect.objectContaining({
+    entityId:job!.runId,details:expect.objectContaining({ok:false})
+  })}));
+});
+it("suspend un test expiré sans créer de second passage",async()=>{
+  db.syndicSource.findFirst.mockResolvedValue({...source,resume:"testing"} as never);
+  expect(await collectNext()).toBeNull();
+  expect(db.auditLog.create).not.toHaveBeenCalled();
+  expect(browse).not.toHaveBeenCalled();
+  expect(db.syndicSource.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({resume:"paused"})}));
 });

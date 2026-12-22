@@ -55,6 +55,7 @@ const nextConfig: NextConfig = {
   // l'exécution, pas par le bundler, donc ni lui ni ses dépendances ne sont tracés
   // d'office. Ajoutés au paquet des routes qui extraient le texte des PDF.
   outputFileTracingIncludes: {
+    "/charges/syndics":[...PDF_TEXT_WORKER_FILES,"./node_modules/@sparticuz/chromium/bin/**"],
     "/api/cron/syndic-collect":[...PDF_TEXT_WORKER_FILES,"./node_modules/@sparticuz/chromium/bin/**"],
     ...Object.fromEntries(
     ["/api/documents/register", "/api/documents/upload-version", "/api/cron/extract-document-text"].map((route) => [

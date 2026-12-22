@@ -4,20 +4,21 @@ import {prisma} from "@/lib/prisma";
 import {getOptionalSocietyActionContext} from "@/lib/action-society";
 import {requirePageSocietyAccess} from "@/lib/active-society";
 import {ChargeSteps} from "../_components/charge-steps";
+import {Runs} from "./runs";
 import {Direct} from "./direct";
 import {allowedOrigins,directAccount} from "@/lib/syndic-automatic";
 import {Controls,Assign,Automatic} from "./controls";
 import {syndicFiles} from "@/lib/syndic-links";
 
 export const metadata={title:"Extranets des syndics"};
-export const maxDuration=120;
+export const maxDuration=300;
 export default async function Page({searchParams}:{searchParams:Promise<{year?:string;buildingId?:string}>}){
   const societyId=await requirePageSocietyAccess((await headers()).get("x-society-id"),"GESTIONNAIRE");
   const params=await searchParams;
   const year=/^20\d{2}$/.test(params.year??"")?Number(params.year):new Date().getFullYear()-1;
   const admin=await getOptionalSocietyActionContext(societyId,"ADMIN_SOCIETE");
   const buildings=await prisma.building.findMany({where:{societyId},orderBy:{name:"asc"},select:{id:true,name:true,
-    syndicSource:{select:{account:true,label:true,revision:true,portalUrl:true,message:true,checkedAt:true,societyId:true}},
+    syndicSource:{select:{resume:true,account:true,label:true,revision:true,portalUrl:true,message:true,checkedAt:true,societyId:true}},
     charges:{where:{societyId,supplierName:{not:null},OR:[{description:{contains:"copropri",mode:"insensitive"}},{supplierName:{contains:"syndic",mode:"insensitive"}}]},orderBy:{date:"desc"},take:1,select:{supplierName:true}}
   }});
   const files=await syndicFiles(societyId);
@@ -47,6 +48,8 @@ export default async function Page({searchParams}:{searchParams:Promise<{year?:s
         {source?.portalUrl&&<div className="my-3 rounded-lg border bg-muted/30 p-4">
           <h3 className="font-medium">Collecte automatique · {source.account===directAccount?source.message:allowedOrigins(source.portalUrl).length?"Non activée":"Portail personnalisé non compatible"}</h3>
           {source.account===directAccount&&source.checkedAt&&<p>Dernier contrôle le {source.checkedAt.toLocaleString("fr-FR",{timeZone:"Europe/Paris"})}</p>}
+          <Runs key={id+source.revision} societyId={societyId} buildingId={id} revision={source.revision} admin={!!admin}
+            enabled={source.account===directAccount} active={["running","reading","testing"].includes(source.resume)}/>
           {admin&&(allowedOrigins(source.portalUrl).length>0||source.account===directAccount)&&<Automatic key={source.revision} enabled={source.account===directAccount} label={source.label} societyId={societyId} buildingId={id} revision={source.revision}/>}
         </div>}
         {admin?<Controls key={source?.revision??"new"} buildingId={id} societyId={societyId} revision={source?.revision??""} url={source?.portalUrl??""} supplier={source?.label??charges[0]?.supplierName??""}/>:!source?.portalUrl&&<p>Configuration réservée aux administrateurs de la société.</p>}

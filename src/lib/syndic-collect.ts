@@ -4,7 +4,7 @@ import {archiveSyndicPdf} from "./charge-original";
 import {classify} from "./syndic-provider";
 import {isBankDocument} from "./bank-document";
 
-type Destination = {societyId:string; buildingId:string; revision:string; portalUrl:string; nextAt:Date};
+type Destination = {societyId:string; buildingId:string; revision:string; portalUrl:string; nextAt:Date; runId:string};
 
 // Le connecteur doit établir la correspondance avec l'immeuble avant tout téléchargement.
 export async function collectPdf(destination:Destination,fileName:string,pdf:Blob,fullText:string){
@@ -34,6 +34,8 @@ export async function collectPdf(destination:Destination,fileName:string,pdf:Blo
       },select:{id:true}});
       await tx.auditLog.create({data:{societyId,entity:"Document",entityId:doc.id,action:"CREATE",
         details:{source:"Syndic",channel:"auto",sha256:digest,buildingId,kind,fiscalYear}}});
+      await tx.auditLog.create({data:{societyId,entity:"SyndicRunDocument",entityId:destination.runId,action:"CREATE",
+        details:{documentId:doc.id,buildingId}}});
       return true;
     });
     return linked?"imported":"duplicate";

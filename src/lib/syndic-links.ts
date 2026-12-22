@@ -3,10 +3,10 @@ import {getOptionalSocietyActionContext} from "./action-society";
 import {isBankDocument,bankMetadata} from "./bank-document";
 import {maskIbansInText} from "./iban-text-mask";
 
-export async function syndicFiles(societyId:string,years?:number[]){
+export async function syndicFiles(societyId:string,years?:number[],selection?:{buildingId:string;ids:string[]}){
   if(!await getOptionalSocietyActionContext(societyId,"GESTIONNAIRE"))return [];
   const files=await prisma.syndicEvidence.findMany({
-    where:{societyId,...(years?{fiscalYear:{in:years},kind:{in:["STATEMENT","PROOF"]}}:{}),
+    where:{societyId,...(selection?{buildingId:selection.buildingId,documentId:{in:selection.ids}}:{}),...(years?{fiscalYear:{in:years},kind:{in:["STATEMENT","PROOF"]}}:{}),
       document:{societyId,building:{societyId},deletedAt:null}},
     select:{buildingId:true,documentId:true,kind:true,fiscalYear:true,version:true,document:{select:{
       ...bankMetadata,buildingId:true,parentDocument:{select:bankMetadata},versions:{select:bankMetadata},

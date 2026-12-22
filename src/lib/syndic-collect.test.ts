@@ -15,7 +15,7 @@ it("arrête une collecte révoquée et dédoublonne sous verrou après un dépô
   db.syndicSource.updateMany.mockResolvedValueOnce({count:0}).mockResolvedValue({count:1});
   db.syndicEvidence.findUnique.mockResolvedValueOnce(null).mockResolvedValueOnce(null)
     .mockResolvedValueOnce({documentId:"d"} as never).mockResolvedValue(null);
-  const run=()=>collectPdf(target,"Décompte 2025.pdf",pdf,"texte");
+  const run=()=>collectPdf({...target,runId:"run"},"Décompte 2025.pdf",pdf,"texte");
   await expect(run()).rejects.toThrow("Source modifiée");
   expect(await run()).toBe("duplicate");
   expect(await run()).toBe("imported");
@@ -30,8 +30,8 @@ it("arrête une collecte révoquée et dédoublonne sous verrou après un dépô
 });
 it("écarte les RIB et les sources inactives avant tout dépôt",async()=>{
   vi.clearAllMocks();
-  await expect(collectPdf(target,"RIB.pdf",pdf,"texte")).rejects.toThrow("hors périmètre");
+  await expect(collectPdf({...target,runId:"run"},"RIB.pdf",pdf,"texte")).rejects.toThrow("hors périmètre");
   db.syndicSource.findFirst.mockResolvedValue(null);
-  await expect(collectPdf(target,"Décompte.pdf",pdf,"texte")).rejects.toThrow("inactive");
+  await expect(collectPdf({...target,runId:"run"},"Décompte.pdf",pdf,"texte")).rejects.toThrow("inactive");
   expect(archiveSyndicPdf).not.toHaveBeenCalled();
 });
