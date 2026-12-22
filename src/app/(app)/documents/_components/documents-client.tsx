@@ -1,5 +1,8 @@
 "use client";
 
+function PlainArea({ children }: { children: React.ReactNode }) { return <>{children}</>; }
+import { documentFolders } from "@/lib/document-folders";
+import { buildFolders, childrenOf, ExplorerDrop, FolderBar, FolderTree } from "./folder-browser";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useMemo, useCallback, useRef, useEffect } from "react";
 import { Button } from "@/components/ui/button";
@@ -1226,7 +1229,8 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function DocumentsClient({ initialDocuments, initialDocumentId, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId }: {
+export function DocumentsClient({ explorer = false, initialDocuments, initialDocumentId, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId }: {
+  explorer?: boolean;
   initialDocuments: DocumentItem[];
   /** Document ouvert à l'arrivée : lien de la recherche globale (A206) ou d'une notification, ex. dépôt d'un locataire (A217). */
   initialDocumentId?: string;
@@ -1345,8 +1349,31 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
     setSelectedIds(new Set(docs.map(d => d.id)));
   }, []);
 
+  const [browse, setBrowse] = useState(explorer);
+  const [history, setHistory] = useState({ paths: [""], index: 0 });
+  const paths = useMemo(() => new Map(documents.map(doc => {
+    const parts = documentFolders(doc.storagePath, societyId);
+    if (doc.storagePath?.startsWith(`documents/${societyId}/charges/`)) parts.unshift("Factures de charges");
+    const location = getBuildingLabel(doc);
+    if (location) parts.unshift(location);
+    return [doc.id, parts] as const;
+  })), [documents, societyId]);
+  const folders = useMemo(() => buildFolders([...paths.values()]), [paths]);
+  const root = folders.get("")!;
+  const current = folders.get(history.paths[history.index]) ?? root;
+  const go = (path: string) => {
+    if (editDirty.current) { toast.error("Enregistrez ou fermez la fiche en cours avant de changer de dossier."); return; }
+    setSelectedIds(new Set());
+    setActiveDoc(null);
+    setSearch("");
+    setHistory(h => h.paths[h.index] === path ? h : { paths: [...h.paths.slice(0, h.index + 1), path], index: h.index + 1 });
+  };
   const sorted = useMemo(() => {
     const filtered = documents.filter(d => {
+      if (browse) {
+        const path = (paths.get(d.id) ?? []).map(p => "/" + encodeURIComponent(p)).join("");
+        if (search || category !== "all" ? path !== current.path && !path.startsWith(current.path + "/") : path !== current.path) return false;
+      }
       if (building !== "all" && building !== "general") {
         if (getBuildingKey(d) !== building) return false;
       }
@@ -1361,7 +1388,7 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
       if (tagFilter && !(d.userTags ?? []).includes(tagFilter)) return false;
       if (search) {
         const q = search.toLowerCase();
-        const inName = d.fileName.toLowerCase().includes(q);
+        const inName = d.fileName.toLowerCase().includes(q) || (browse && (paths.get(d.id) ?? []).some(p => p.toLowerCase().includes(q)));
         const inDesc = d.description?.toLowerCase().includes(q) ?? false;
         const inTags = (d.userTags ?? []).some(t => t.includes(q));
         // Texte extrait : résultat de la recherche sur serveur.
@@ -1381,14 +1408,15 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
       return sortDir === "asc" ? v : -v;
     });
     return filtered;
-  }, [documents, building, category, themeFilter, search, sortKey, sortDir, expirationFilter, tagFilter, contentIds]);
+  }, [documents, browse, current.path, paths, building, category, themeFilter, search, sortKey, sortDir, expirationFilter, tagFilter, contentIds]);
   /**
    * Suppression groupée (A550) : le résultat de chaque suppression est lu ; le
    * bilan annonce supprimés et refusés (avec la raison) et seuls les refusés
    * restent sélectionnés.
    */
+  const visibleSelection = sorted.filter(d => selectedIds.has(d.id)).map(d => d.id);
   const handleBulkDelete = async () => {
-    const ids = [...selectedIds];
+    const ids = visibleSelection;
     if (!(await confirm({ title: `Supprimer ${ids.length} document${ids.length > 1 ? "s" : ""} ?`, description: "Les documents seront retirés de la liste et archivés.", confirmLabel: "Supprimer", destructive: true }))) return;
     setBulkDeleteReport(null);
     const results = await Promise.all(ids.map(async (id) => {
@@ -1415,7 +1443,7 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
   };
 
   const handleBulkDownload = () => {
-    const ids = [...selectedIds];
+    const ids = visibleSelection;
     const docs = ids.map(id => findDocumentById(documents, id)).filter(Boolean) as DocumentItem[];
     docs.forEach((d, i) => {
       setTimeout(() => {
@@ -1443,22 +1471,36 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
     a.download = "documents.csv"; a.click();
   };
+  const DropArea = explorer ? ExplorerDrop : PlainArea;
   const allSelected = sorted.length > 0 && sorted.every(d => selectedIds.has(d.id));
 
   return (
-    <div className="flex h-full gap-0">
-      <TreeSidebar tree={tree}
+    <div className="relative flex h-[72vh] min-h-[480px] overflow-hidden rounded-xl border bg-card">
+      <aside className="hidden w-60 shrink-0 overflow-auto border-r bg-muted/20 md:block">
+      {browse ? <div className="p-2">
+        <p className="mb-2 px-2 py-1 text-xs font-semibold uppercase tracking-wide text-muted-foreground">Explorateur</p>
+        <FolderTree node={root} active={current.path} go={go} />
+      </div> : <TreeSidebar tree={tree}
         selected={building} onSelect={(k) => { setBuilding(k); setThemeFilter("all"); }}
         selectedTheme={themeFilter} onThemeSelect={(k) => { setThemeFilter(k); setBuilding("all"); }}
         expirationFilter={expirationFilter} onExpirationFilter={setExpirationFilter}
-        tagFilter={tagFilter} onTagFilter={setTagFilter} />
+        tagFilter={tagFilter} onTagFilter={setTagFilter} />}
+      </aside>
 
       <div className="flex-1 flex flex-col min-w-0 overflow-hidden">
-        {/* Toolbar */}
+        {browse && <FolderBar node={current} go={go} canBack={history.index > 0} canForward={history.index + 1 < history.paths.length}
+          move={step => {
+            if (editDirty.current) { toast.error("Enregistrez ou fermez la fiche en cours."); return; }
+            setSearch(""); setSelectedIds(new Set()); setActiveDoc(null);
+            setHistory(h => ({ ...h, index: h.index + step }));
+          }} />}
         <div className="flex items-center gap-2 px-4 py-3 border-b flex-wrap">
+          {explorer && <Button variant="outline" size="sm" onClick={() => {
+            setBrowse(!browse); setSelectedIds(new Set()); setBuilding("all"); setThemeFilter("all"); setTagFilter(""); setExpirationFilter("all");
+          }}><FolderOpen className="h-4 w-4" />{browse ? "Tous les fichiers" : "Explorateur"}</Button>}
           <div className="relative flex-1 min-w-[180px]">
             <Search className="absolute left-2.5 top-2.5 h-3.5 w-3.5 text-muted-foreground" />
-            <Input value={search} onChange={e => setSearch(e.target.value)}
+            <Input value={search} onChange={e => { setSelectedIds(new Set()); setSearch(e.target.value); }}
               placeholder="Rechercher dans les documents…" className="pl-8 pr-8 h-8 text-sm" />
             {contentLoading && (
               <span role="status" aria-label="Recherche dans le contenu des documents en cours" className="absolute right-2.5 top-2.5">
@@ -1467,7 +1509,7 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
             )}
           </div>
           <NativeSelect options={[{ value: "all", label: "Toutes catégories" }, ...CATEGORIES_OPTIONS]}
-            value={category} onChange={e => setCategory(e.target.value)} className="w-44 h-8 text-sm" />
+            value={category} onChange={e => { setSelectedIds(new Set()); setCategory(e.target.value); }} className="w-44 h-8 text-sm" />
           <div className="flex items-center gap-1">
             <Button aria-label="Affichage en liste" size="icon" variant={viewMode === "list" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("list")}><List className="h-4 w-4" /></Button>
             <Button aria-label="Affichage en grille" size="icon" variant={viewMode === "grid" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("grid")}><Grid3X3 className="h-4 w-4" /></Button>
@@ -1475,9 +1517,9 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
           <Button size="sm" variant="outline" onClick={exportCsv} className="gap-1.5 h-8 text-xs hidden sm:flex"><FileDown className="h-3.5 w-3.5" />CSV</Button>
         </div>
         {/* Bulk actions bar */}
-        {selectedIds.size > 0 && (
+        {visibleSelection.length > 0 && (
           <div className="flex items-center gap-2 px-4 py-2 bg-info-soft border-b text-sm flex-wrap">
-            <span className="font-medium text-info">{selectedIds.size} sélectionné{selectedIds.size > 1 ? "s" : ""}</span>
+            <span className="font-medium text-info">{visibleSelection.length} sélectionné{visibleSelection.length > 1 ? "s" : ""}</span>
             <Button size="sm" variant="outline" onClick={() => setBulkRecatOpen(true)} className="h-7 text-xs gap-1"><Tag className="h-3 w-3" />Catégoriser</Button>
             <Button size="sm" variant="outline" onClick={handleBulkDownload} className="h-7 text-xs gap-1"><Download className="h-3 w-3" />Télécharger</Button>
             {datarooms.length > 0 && (
@@ -1518,9 +1560,18 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
           </div>
         )}
 
-        {/* Content */}
-        <div className="flex-1 overflow-auto">
-          {sorted.length === 0 ? (
+        <DropArea canLeave={() => !editDirty.current} societyId={societyId} tenantId={tenantId}>
+        <div className="flex-1 overflow-auto" key={browse ? current.path : "all"}>
+          {browse && !search && category === "all" && current.children.size > 0 && <div className={viewMode === "grid" ? "grid gap-2 border-b p-3 sm:grid-cols-2 xl:grid-cols-3" : "divide-y border-b"}>
+            {childrenOf(current).map(child => (
+              <button key={child.path} className="flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-primary/5" onClick={() => go(child.path)}>
+                <FolderOpen className="h-5 w-5 shrink-0 fill-amber-200 text-amber-600" />
+                <span className="flex-1 truncate font-medium">{child.label}</span>
+                <span className="text-xs text-muted-foreground">{child.count} fichier{child.count > 1 ? "s" : ""}</span>
+              </button>
+            ))}
+          </div>}
+          {sorted.length === 0 && browse && !search && category === "all" && current.children.size > 0 ? null : sorted.length === 0 ? (
             <div className="flex flex-col items-center justify-center h-full py-16 text-center">
               <FileText className="h-10 w-10 text-muted-foreground mb-3" />
               <p className="text-muted-foreground text-sm">Aucun document trouvé</p>
@@ -1583,11 +1634,12 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
             </table>
           )}
         </div>
+        </DropArea>
       </div>
 
       {/* Detail Panel */}
       {activeDoc && (
-        <div className="w-[360px] flex-shrink-0 border-l flex flex-col overflow-hidden">
+        <div className="absolute inset-y-0 right-0 z-20 flex w-full max-w-[390px] shrink-0 flex-col overflow-hidden border-l bg-card shadow-lg xl:static xl:w-[360px]">
           <DetailsPanel
             key={activeDoc.id}
             doc={findDocumentById(documents, activeDoc.id) ?? activeDoc}
@@ -1602,13 +1654,13 @@ export function DocumentsClient({ initialDocuments, initialDocumentId, societyId
 
       {bulkRecatOpen && (
         <BulkRecategorizeDialog open={bulkRecatOpen} onOpenChange={setBulkRecatOpen}
-          docIds={[...selectedIds]} societyId={societyId}
+          docIds={visibleSelection} societyId={societyId}
           onSuccess={async () => { setSelectedIds(new Set()); await refresh(); }} />
       )}
 
       {bulkDataroomOpen && (
         <BulkDataroomPickerDialog open={bulkDataroomOpen} onOpenChange={setBulkDataroomOpen}
-          docIds={[...selectedIds]} societyId={societyId} datarooms={datarooms}
+          docIds={visibleSelection} societyId={societyId} datarooms={datarooms}
           onAdded={async () => { setSelectedIds(new Set()); await refresh(); }} />
       )}
     </div>

@@ -1,7 +1,9 @@
 "use client";
 
 import { useRouter } from "next/navigation";
-import { useState } from "react";
+import { collectDrop, relativeName, selectLocalFiles, type FolderSelection } from "@/lib/folder-import";
+import { FolderOpen } from "lucide-react";
+import { useState, useRef } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -27,6 +29,8 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
   societyId: string; buildings: { id: string; name: string }[]; categories: CategoryChoice[]; initialBuilding: string;
 }) {
   const router = useRouter();
+  const picker = useRef<HTMLInputElement | null>(null);
+  const [selection, setSelection] = useState<FolderSelection | null>(null);
   const [building, setBuilding] = useState(initialBuilding);
   const [rows, setRows] = useState<Review[]>([]);
   const [busy, setBusy] = useState("");
@@ -39,7 +43,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
     const seen = new Set(rows.map(r => r.doc.fingerprint));
     setErrors([]);
     for (const [index, file] of files.entries()) {
-      setBusy(`Lecture IA · ${index + 1} / ${files.length} · ${file.name}`);
+      setBusy(`Lecture IA · ${index + 1} / ${files.length} · ${relativeName(file)}`);
       try {
         if (file.type !== "application/pdf" || file.size > 20 * 1024 * 1024) throw Error("PDF de 20 Mo maximum requis.");
         const fingerprint = await chargeFingerprint(file);
@@ -59,7 +63,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
         seen.add(fingerprint);
         setRows(prev => [...prev, { file, doc }]);
       } catch (e) {
-        setErrors(prev => [...prev, file.name + " · " + (e instanceof Error ? e.message : "Lecture impossible")]);
+        setErrors(prev => [...prev, relativeName(file) + " · " + (e instanceof Error ? e.message : "Lecture impossible")]);
       }
     }
     setBusy("");
@@ -93,6 +97,32 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
             void read(files);
           }} />
         </label>
+        <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border-2 border-dashed bg-background p-4 sm:col-span-2 hover:border-primary"
+          onDragOver={e => e.preventDefault()} onDrop={async e => {
+            e.preventDefault();
+            if (busy) return;
+            setBusy("Lecture des dossiers…");
+            try { setSelection(await collectDrop(e.dataTransfer, true)); }
+            catch { setErrors(["Dossier illisible. Utilisez le sélecteur."]); }
+            finally { setBusy(""); }
+          }}>
+          <span>Déposez ici vos dossiers, sous-dossiers ou PDF</span>
+          <Button type="button" variant="outline" onClick={() => picker.current?.click()}><FolderOpen className="h-4 w-4" />Choisir un dossier</Button>
+          <input type="file" multiple hidden ref={el => { picker.current = el; el?.setAttribute("webkitdirectory", ""); }}
+            onChange={e => { setSelection(selectLocalFiles(Array.from(e.target.files ?? []), true)); e.target.value = ""; }} />
+        </div>
+        {selection && <div className="space-y-3 sm:col-span-2">
+          <p>{selection.files.length} PDF à analyser · {selection.ignored.length} élément(s) ignoré(s)</p>
+          <ul className="max-h-44 overflow-auto break-all text-xs">
+            {selection.files.map((file, i) => <li key={i} className="flex items-center justify-between gap-2 border-b py-1">
+              {relativeName(file)}
+              <button type="button" className="text-primary underline" onClick={() => setSelection({ ...selection, files: selection.files.filter(f => f !== file) })}>Retirer</button>
+            </li>)}
+            {selection.ignored.map((path, i) => <li className="text-muted-foreground" key={"skip" + i}>Ignoré · {path}</li>)}
+          </ul>
+          <Button disabled={!selection.files.length} onClick={() => { setSelection(null); void read(selection.files); }}>Lancer la lecture IA ({selection.files.length})</Button>
+          <Button variant="ghost" onClick={() => setSelection(null)}>Annuler</Button>
+        </div>}
       </fieldset>
       {busy && <p role="status" className="break-all text-sm text-primary">{busy}</p>}
       {errors.map((e, i) => <p role="alert" key={i} className="text-sm text-destructive">{e}</p>)}
@@ -108,7 +138,7 @@ export function ImportInvoices({ societyId, buildings, categories, initialBuildi
         return (
           <section key={doc.fingerprint} className="space-y-4 rounded-xl border bg-card p-5 text-sm">
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h2 className="break-all font-semibold">{row.file.name} · {formatCurrency(cents(doc.total) / 100)}</h2>
+              <h2 className="break-all font-semibold">{relativeName(row.file)} · {formatCurrency(cents(doc.total) / 100)}</h2>
               <Button variant="outline" size="sm" onClick={() => {
                 const url = URL.createObjectURL(row.file);
                 window.open(url, "_blank", "noopener,noreferrer");

@@ -1,3 +1,4 @@
+import { encodeFolders } from "./document-folders";
 import { createHash, randomUUID } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { env } from "@/lib/env";
@@ -6,7 +7,7 @@ import { validateDocumentUploadMetadata, verifyDocumentMagicBytes } from "@/lib/
 import { isSafeStoragePath } from "@/lib/storage-paths";
 import { documentFileHref } from "@/lib/document-current-version";
 
-export type StagedOriginal = { fileName: string; storagePath: string };
+export type StagedOriginal = { relativePath?: string; fileName: string; storagePath: string };
 
 export async function archiveChargeOriginal(
   societyId: string, userId: string, original: StagedOriginal, fingerprint: string
@@ -29,7 +30,8 @@ export async function archiveChargeOriginal(
     const { data, error } = await bucket.download(temp);
     if (error || !data || data.size > 20 * 1024 * 1024) throw Error("Original indisponible");
     const mimeType = "application/pdf";
-    const storagePath = `documents/${societyId}/charges/${randomUUID()}.pdf`;
+    const folder = encodeFolders(original.relativePath ?? fileName);
+    const storagePath = [`documents/${societyId}/charges`, folder, randomUUID() + ".pdf"].filter(Boolean).join("/");
     const check = validateDocumentUploadMetadata({ fileName, fileSize: data.size, mimeType, societyId, storagePath });
     if (!check.ok) throw Error(check.error);
     const bytes = Buffer.from(await data.arrayBuffer());

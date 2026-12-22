@@ -1,3 +1,4 @@
+import { relativeName } from "./folder-import";
 export type ParsedCharge = {
   description?: string | null;
   amount?: number | null;
@@ -70,7 +71,7 @@ export async function stageChargeOriginal(file: File) {
   const { storagePath, signedUrl } = await response.json();
   const upload = await fetch(signedUrl, { method: "PUT", headers: { "Content-Type": file.type }, body: file });
   if (!upload.ok) throw Error("Transfert du PDF impossible. Réessayez.");
-  return { fileName: file.name, storagePath: String(storagePath) };
+  return { fileName: file.name, relativePath: relativeName(file), storagePath: String(storagePath) };
 }
 
 export async function chargeFingerprint(file: File) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { matchesIndex, roomStatus } from "@/lib/dataroom-index";
 import { rememberNewShareToken } from "./share-link-handoff";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useState, useTransition } from "react";
@@ -63,6 +64,12 @@ type DataroomItem = {
 
 export function DataroomList({ societyId, datarooms }: { societyId: string; datarooms: DataroomItem[] }) {
   const router = useRouter();
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState("ALL");
+  const now = new Date();
+  const statuses = datarooms.map(dr => ({ dr, status: roomStatus(dr, now) }));
+  const shown = statuses.filter(({ dr, status }) => (scope === "ALL" || scope === status || (scope === "ACTIF" && status === "BIENTOT"))
+    && matchesIndex(query, dr.name, dr.description ?? "", getPurposeLabel(dr.purpose)));
   const [creating, startCreating] = useTransition();
   const [deleting, startDeleting] = useTransition();
   const [dialogOpen, setDialogOpen] = useState(false);
@@ -172,7 +179,16 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
 
   return (
     <div className="space-y-4">
-      <div className="flex justify-end">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
+        {[["ALL", "Toutes"], ["BROUILLON", "En préparation"], ["ACTIF", "Actives"], ["BIENTOT", "Fin sous 7 jours"], ["EXPIRE", "Expirées"], ["ARCHIVE", "Archivées"]].map(([key, label]) => (
+          <button key={key} aria-pressed={scope === key} onClick={() => setScope(key)}
+            className={`rounded-lg border p-3 text-left text-sm ${scope === key ? "border-primary bg-primary/5 text-primary" : "bg-card hover:border-primary/50"}`}>
+            {label}<strong className="mt-1 block text-xl tabular-nums">{statuses.filter(row => key === "ALL" || row.status === key || (key === "ACTIF" && row.status === "BIENTOT")).length}</strong>
+          </button>
+        ))}
+      </div>
+      <div className="flex flex-wrap justify-between gap-3">
+        <Input aria-label="Rechercher une dataroom" placeholder="Nom, description, objet…" className="max-w-sm" value={query} onChange={e => setQuery(e.target.value)} />
         <Dialog open={dialogOpen} onOpenChange={(open) => { setDialogOpen(open); if (!open) resetForm(); }}>
           <DialogTrigger asChild>
             <Button><Plus className="h-4 w-4 mr-1" />Créer une dataroom</Button>
@@ -395,7 +411,8 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
         </Card>
       ) : (
         <div className="grid gap-4 md:grid-cols-2 lg:grid-cols-3">
-          {datarooms.map((dr) => (
+          {!shown.length && <p className="text-sm text-muted-foreground">Aucun dossier ne correspond aux filtres.</p>}
+          {shown.map(({ dr, status }) => (
             <Card key={dr.id} className="group hover:border-primary/30 transition-colors">
               <CardHeader className="pb-2">
                 <div className="flex items-start justify-between">
@@ -404,6 +421,7 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                   </Link>
                   <DataroomStatusBadge status={dr.status === "ACTIF" && dr.expiresAt && new Date(dr.expiresAt) <= new Date() ? "EXPIRE" : dr.status} />
                 </div>
+                {status === "BIENTOT" && <p className="text-sm font-medium text-warning">Accès à revoir avant le {formatDate(dr.expiresAt!)}</p>}
                 {dr.description && (
                   <CardDescription className="line-clamp-2 text-xs">{dr.description}</CardDescription>
                 )}

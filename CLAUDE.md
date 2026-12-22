@@ -1387,6 +1387,12 @@ Les envois juridiquement sensibles utilisent une preuve d'envoi transversale :
 
 ## Documents (GED) et dataroom
 
+Dans Documents, utilisez l’arborescence par immeuble, le fil d’Ariane et les boutons Précédent, Suivant et Dossier parent. Une recherche ou une catégorie inclut les sous-dossiers. « Tous les fichiers » donne accès aux filtres transversaux. Déposez un dossier, vérifiez les fichiers retenus et choisissez le rattachement avant de confirmer. Les sous-dossiers contenant des fichiers importés sont conservés. Les dossiers vides et les fichiers cachés sont ignorés. Vous pouvez aussi déposer des dossiers entiers dans Charges, retirer certains PDF puis lancer la lecture IA. Les sous-dossiers sont conservés sous « Factures de charges » dans la GED après validation.
+
+Le filtre des échéances proches couvre les sept prochains jours. Dans une dataroom, « À traiter » renvoie vers les actions en attente. Recherchez une pièce par nom ou numéro. L’index interne suit les sections. Chaque invité dispose d’un index par catégorie limité aux pièces autorisées. Les numéros peuvent différer entre les deux vues.
+
+Les chemins relatifs sont encodés par segment sous ged-v1 dans storagePath (src/lib/document-folders.ts). Le dépôt vers le formulaire GED reste en mémoire deux minutes, lié à la société. Numéroter les documents invités uniquement après contrôle des droits et avant recherche.
+
 ### Stockage fichiers (Supabase Storage)
 
 Reprise (20/12/2026) — voir `docs/pra-storage.md` et `docs/runbook-pra.md`. `scripts/pra.py` copie les objets séparément de la base, chiffre vers PRA_AGE_RECIPIENT sur un hôte dédié et restaure uniquement en local. Tests hors ligne avec age. Aucun secret de secours dans Vercel. Avant toute bascule, contrôler les pièces, les droits et les suppressions RGPD. Pour une violation, appliquer la section 3.6 selon le rôle de MyGestia. Pour les intégrations, rapprocher `node scripts/revue-prestataires.mjs`, `docs/dpa-registry.md` et la page /dpa avant activation.

@@ -276,6 +276,10 @@ Les tickets utilisent une séquence annuelle globale. Le premier message est enr
 
 ## Dataroom
 
+Dans Documents, utilisez l’arborescence par immeuble, le fil d’Ariane et les boutons Précédent, Suivant et Dossier parent. Une recherche ou une catégorie inclut les sous-dossiers. « Tous les fichiers » donne accès aux filtres transversaux. Déposez un dossier, vérifiez les fichiers retenus et choisissez le rattachement avant de confirmer. Les sous-dossiers contenant des fichiers importés sont conservés. Les dossiers vides et les fichiers cachés sont ignorés. Vous pouvez aussi déposer des dossiers entiers dans Charges, retirer certains PDF puis lancer la lecture IA. Les sous-dossiers sont conservés sous « Factures de charges » dans la GED après validation.
+
+Le filtre des échéances proches couvre les sept prochains jours. Dans une dataroom, « À traiter » renvoie vers les actions en attente. Recherchez une pièce par nom ou numéro. L’index interne suit les sections. Chaque invité dispose d’un index par catégorie limité aux pièces autorisées. Les numéros peuvent différer entre les deux vues.
+
 Les ajouts individuels et groupés partagent le même traitement. Une pièce déjà présente ne déclenche aucun email. Le partage exige une dataroom active, un mot de passe (12 caractères minimum à la saisie) et une échéance future. Les questions et les déplacements sont sérialisés par dossier. Les anciennes positions identiques sont départagées lors du prochain déplacement.
 
 Le [mode opératoire de sauvegarde sur Mac](docs/pra-storage.md#exploitation-sur-mac-avec-google-drive) précise les alertes et les limites de la synchronisation Drive.

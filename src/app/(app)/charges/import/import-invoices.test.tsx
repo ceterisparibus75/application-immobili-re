@@ -37,3 +37,14 @@ it("continue après un échec de lecture et ne crée que les factures vérifiée
   expect(vi.mocked(importChargeInvoice).mock.calls[0][1].lines[0].categoryId).toBe(categoryId);
   expect(await screen.findByText(/Importée · 1/)).toBeInTheDocument();
 });
+
+it("permet de retirer un PDF déposé avant toute lecture IA", async () => {
+  vi.clearAllMocks();
+  render(<ImportInvoices societyId="soc" initialBuilding="" buildings={[]} categories={[]} />);
+  fireEvent.drop(screen.getByText(/Déposez ici/), { dataTransfer: {
+    files: [new File(["a"], "test.pdf", { type: "application/pdf" })], items: [],
+  } });
+  fireEvent.click(await screen.findByText("Retirer"));
+  expect(screen.getByText(/Lancer la lecture IA/)).toBeDisabled();
+  expect(analyzeChargePdf).not.toHaveBeenCalled();
+});

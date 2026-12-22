@@ -1,5 +1,7 @@
 "use client";
 
+import { matchesIndex, roomCategory, roomIndex, roomStatus } from "@/lib/dataroom-index";
+import { documentFileHref } from "@/lib/document-current-version";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { useEffect, useState, useTransition } from "react";
 import Link from "next/link";
@@ -91,6 +93,7 @@ type DataroomFull = {
       id: string;
       fileName: string;
       fileUrl: string;
+      storagePath: string | null;
       fileSize: number | null;
       mimeType: string | null;
       category: string | null;
@@ -196,6 +199,9 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
   const [docAccessLevel, setDocAccessLevel] = useState<"INHERIT" | "VISIBLE" | "HIDDEN">("INHERIT");
   const [docAllowDownload, setDocAllowDownload] = useState<"INHERIT" | "ALLOW" | "BLOCK">("INHERIT");
   const [docWatermark, setDocWatermark] = useState<"INHERIT" | "ON" | "OFF">("INHERIT");
+  const [filterSection, setFilterSection] = useState("");
+  const [filterText, setFilterText] = useState("");
+  const [filterAccess, setFilterAccess] = useState("");
   const [docSection, setDocSection] = useState("");
   const [qnaQuestion, setQnaQuestion] = useState("");
   const [qnaCategory, setQnaCategory] = useState("Général");
@@ -240,6 +246,20 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
   const qna = readQna(dataroom.qna);
   const { uniqueVisitors, accessesLast7Days, totalAccesses } = dataroom.accessStats;
   const restrictedDocuments = dataroom.documents.filter((doc) => doc.accessLevel === "HIDDEN" || doc.allowDownload === false || doc.watermarkEnabled === true).length;
+
+  const indexed = roomIndex(dataroom.documents, d => d.section?.trim() || roomCategory(d.document.category));
+  const sections = [...new Set(indexed.map(d => d.section))];
+  const visibleRows = indexed.filter(({ item, section, index }) =>
+    (!filterSection || section === filterSection) &&
+    (!filterAccess || (filterAccess === "hidden" ? item.accessLevel === "HIDDEN" : item.accessLevel !== "HIDDEN")) &&
+    matchesIndex(filterText, index, section, item.document.fileName, roomCategory(item.document.category)));
+  const filtered = visibleRows.length !== indexed.length;
+  const tasks = [
+    { target: "preparation", title: "Points obligatoires à vérifier", count: detailChecklist.filter(c => c.required && !c.done).length },
+    { target: "questions", title: "Questions ouvertes", count: qna.filter(q => q.status === "OUVERTE").length },
+    { target: "pieces", title: "Ajouter des pièces visibles", count: Number(!indexed.some(d => d.item.accessLevel !== "HIDDEN")) },
+    { target: "partage", title: expired ? "Accès expiré" : "Accès à revoir sous 7 jours", count: Number(["EXPIRE", "BIENTOT"].includes(roomStatus(dataroom, new Date()))) },
+  ].filter(t => t.count > 0);
 
   function copyLink() {
     if (!shareUrl) return;
@@ -585,7 +605,18 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
       </div>
 
       {/* Stats + Lien de partage */}
-      <div className="grid gap-4 md:grid-cols-3">
+      <nav className="flex flex-wrap gap-2 border-b pb-3 text-sm" aria-label="Sections de la dataroom">
+        {[["pieces", "Index des pièces"], ["preparation", "Préparation"], ["questions", "Questions"], ["partage", "Partage"], ...(dataroom.accesses.length ? [["acces", "Historique"]] : [])].map(([id, label]) =>
+          <a className="rounded-md bg-muted px-3 py-2 hover:bg-primary/10" key={id} href={"#" + id}>{label}</a>)}
+      </nav>
+      <section className="flex flex-wrap items-center gap-3 rounded-xl border bg-card p-4">
+        <h2 className="font-semibold">À traiter</h2>
+        {!tasks.length && <span className="text-sm text-muted-foreground">Aucun point en attente.</span>}
+        {tasks.map(task => <a key={task.target} href={"#" + task.target} className="rounded-lg border px-3 py-2 text-sm hover:border-primary">
+          <strong className="mr-2 text-primary">{task.count}</strong>{task.title} →
+        </a>)}
+      </section>
+      <div id="partage" className="grid scroll-mt-36 gap-4 md:grid-cols-3">
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-3">
@@ -649,7 +680,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
         </Card>
       </div>
 
-      <div className="grid gap-4 lg:grid-cols-3">
+      <div id="preparation" className="grid scroll-mt-36 gap-4 lg:grid-cols-3">
         <Card>
           <CardHeader className="pb-2">
             <CardTitle className="flex items-center gap-2 text-base">
@@ -671,11 +702,11 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
               {detailChecklist.length === 0 ? (
                 <p className="text-sm text-muted-foreground">Aucune checklist sur ce modèle.</p>
               ) : (
-                detailChecklist.slice(0, 6).map((item) => (
+                detailChecklist.map((item) => (
                   <label key={item.id} className="flex items-start gap-2 text-sm">
                     <Checkbox checked={item.done === true} onCheckedChange={(checked) => handleChecklistToggle(item.id, checked === true)} disabled={pending} />
                     <span className={item.done ? "text-muted-foreground line-through" : ""}>
-                      {item.label}
+                      {item.label}{item.required && " · Obligatoire"}
                       <span className="ml-1 text-xs text-muted-foreground">· {item.section}</span>
                     </span>
                   </label>
@@ -833,9 +864,10 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
       )}
 
       {/* Documents */}
-      <Card>
+      <Card id="pieces" className="scroll-mt-36">
         <CardHeader className="flex flex-row items-center justify-between">
-          <CardTitle className="text-lg">Documents</CardTitle>
+          <p className="text-xs text-muted-foreground">Les invités disposent de leur propre numérotation par catégorie, limitée aux pièces partagées.</p>
+          <CardTitle className="text-lg">Index interne des pièces · {visibleRows.length} / {indexed.length}</CardTitle>
           <Dialog open={addDocOpen} onOpenChange={setAddDocOpen}>
             <DialogTrigger asChild>
               <Button size="sm"><Plus className="h-4 w-4 mr-1" />Ajouter un document</Button>
@@ -862,10 +894,20 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
           </Dialog>
         </CardHeader>
         <CardContent>
-          {dataroom.documents.length === 0 ? (
+          <div className="mb-3 flex flex-wrap gap-2">
+            <Input aria-label="Rechercher dans les pièces" placeholder="N°, nom, section ou catégorie…" className="max-w-xs" value={filterText} onChange={e => setFilterText(e.target.value)} />
+            <select className="max-w-full rounded-md border bg-background px-2 text-sm" aria-label="Section" value={filterSection} onChange={e => setFilterSection(e.target.value)}>
+              <option value="">Toutes les sections</option>{sections.map(s => <option key={s}>{s}</option>)}
+            </select>
+            <select className="rounded-md border bg-background px-2 text-sm" aria-label="Visibilité" value={filterAccess} onChange={e => setFilterAccess(e.target.value)}>
+              <option value="">Toutes les pièces</option><option value="hidden">Masquées</option><option value="shown">Non masquées</option>
+            </select>
+            {filtered && <Button variant="ghost" onClick={() => { setFilterSection(""); setFilterAccess(""); setFilterText(""); }}>Réinitialiser</Button>}
+          </div>
+          {visibleRows.length === 0 ? (
             <div className="text-center py-8">
               <FileText className="h-10 w-10 text-muted-foreground/30 mx-auto mb-3" />
-              <p className="text-sm text-muted-foreground">Aucun document dans cette dataroom</p>
+              <p className="text-sm text-muted-foreground">{filtered ? "Aucune pièce trouvée" : "Aucun document dans cette dataroom"}</p>
             </div>
           ) : (
             <Table>
@@ -879,18 +921,22 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                 </TableRow>
               </TableHeader>
               <TableBody>
-                {dataroom.documents.map((dd, i) => (
+                {visibleRows.map(({ item: dd, position: i, index, section }) => (
                   <TableRow key={dd.id}>
-                    <TableCell className="text-muted-foreground">{i + 1}</TableCell>
-                    <TableCell className="font-medium">{dd.document.fileName}</TableCell>
-                    <TableCell className="hidden sm:table-cell text-xs text-muted-foreground">{dd.document.category ?? "Autre"}</TableCell>
+                    <TableCell className="text-muted-foreground">{index}</TableCell>
+                    <TableCell className="font-medium">
+                      <span className="block text-xs text-muted-foreground">{section}</span>
+                      {dd.document.fileName}
+                      <span className="block text-xs text-muted-foreground">{dd.accessLevel === "HIDDEN" ? "Masquée" : (dd.allowDownload ?? dataroom.allowDownload) ? "Téléchargement autorisé" : "Consultation"}</span>
+                    </TableCell>
+                    <TableCell className="hidden sm:table-cell text-xs text-muted-foreground">{roomCategory(dd.document.category)}</TableCell>
                     <TableCell className="hidden md:table-cell text-xs text-muted-foreground">{formatFileSize(dd.document.fileSize)}</TableCell>
                     <TableCell>
                       <div className="flex gap-0.5">
                         <Button
                           variant="ghost" size="icon" className="h-7 w-7"
                           onClick={() => handleReorder(dd.document.id, "up")}
-                          disabled={pending || i === 0}
+                          disabled={pending || filtered || i === 0}
                           title="Monter"
                         >
                           <ChevronUp className="h-3.5 w-3.5" />
@@ -898,13 +944,13 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                         <Button
                           variant="ghost" size="icon" className="h-7 w-7"
                           onClick={() => handleReorder(dd.document.id, "down")}
-                          disabled={pending || i === dataroom.documents.length - 1}
+                          disabled={pending || filtered || i === dataroom.documents.length - 1}
                           title="Descendre"
                         >
                           <ChevronDown className="h-3.5 w-3.5" />
                         </Button>
                         <Button asChild aria-label="Ouvrir" variant="ghost" size="icon" className="h-7 w-7" title="Ouvrir">
-                          <a href={dd.document.fileUrl} target="_blank" rel="noopener noreferrer">
+                          <a href={documentFileHref(dd.document)} target="_blank" rel="noopener noreferrer">
                             <ExternalLink className="h-3.5 w-3.5" />
                           </a>
                         </Button>
@@ -986,7 +1032,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
         </DialogContent>
       </Dialog>
 
-      <Card>
+      <Card id="questions" className="scroll-mt-36">
         <CardHeader>
           <CardTitle className="flex items-center gap-2 text-lg">
             <MessageSquare className="h-5 w-5" />
@@ -1053,7 +1099,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
 
       {/* Historique des accès */}
       {dataroom.accesses.length > 0 && (
-        <Card>
+        <Card id="acces" className="scroll-mt-36">
           <CardHeader>
             <CardTitle className="text-lg">Historique des accès</CardTitle>
           </CardHeader>

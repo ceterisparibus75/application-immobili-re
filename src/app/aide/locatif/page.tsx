@@ -255,6 +255,7 @@ export default function LocatifPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Importer des factures</p>
+        <p>Vous pouvez aussi déposer des dossiers entiers dans Charges, retirer certains PDF puis lancer la lecture IA. Les sous-dossiers sont conservés sous « Factures de charges » dans la GED après validation.</p>
             <p>Choisissez un immeuble par défaut puis sélectionnez plusieurs PDF, une facture par fichier de 20 Mo maximum. La lecture IA propose les postes de chaque facture. Vérifiez le fournisseur, les dates de prestation et chaque montant TTC. Pour une facture de 500 € dont 80 € de travaux à votre charge, affectez 420 € à la catégorie concernée et 80 € à une catégorie propriétaire.</p>
             <p className="mt-2">Le reste à ventiler doit être nul. Cochez les factures vérifiées puis importez la sélection. Un échec sur un fichier laisse les autres disponibles. Chaque facture validée est conservée une fois dans la GED, sous « Facture ». Ouvrez une charge pour télécharger le PDF original ou retrouver les autres postes depuis la fiche GED. Une facture répartie sur plusieurs immeubles reste classée au niveau de la société. La suppression de la pièce est bloquée tant qu’une charge y est liée. Le même archivage s’applique au PDF joint dans « Nouvelle charge ». Les charges ne créent pas d’écriture comptable ni de paiement.</p>
           </div>

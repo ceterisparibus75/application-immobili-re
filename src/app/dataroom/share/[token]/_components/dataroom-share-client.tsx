@@ -1,5 +1,6 @@
 "use client";
 
+import { roomCategory, roomIndex, matchesIndex } from "@/lib/dataroom-index";
 import { useState } from "react";
 import Image from "next/image";
 import { Card, CardContent } from "@/components/ui/card";
@@ -73,6 +74,11 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
   const [codeInfo, setCodeInfo] = useState("");
   const [errorMsg, setErrorMsg] = useState("");
   const [documents, setDocuments] = useState<ApiDocument[]>([]);
+  const [search, setSearch] = useState("");
+  const [category, setCategory] = useState("");
+  const indexed = roomIndex(documents, doc => roomCategory(doc.category));
+  const visible = indexed.filter(({ item, index, section }) => (!category || section === category) &&
+    matchesIndex(search, index, item.fileName, section, item.description ?? ""));
   const [allowDownload, setAllowDownload] = useState(meta.allowDownload);
   const [watermarkEnabled, setWatermarkEnabled] = useState(meta.watermarkEnabled);
   const branding = readBranding(meta.branding);
@@ -323,29 +329,36 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
           <div className="space-y-3">
             <div className="flex items-center justify-between mb-4">
               <p className="text-sm text-muted-foreground">
-                {documents.length} document{documents.length !== 1 ? "s" : ""}
+                Index invité · {documents.length} document{documents.length !== 1 ? "s" : ""}
               </p>
               {(watermarkEnabled || documents.some((doc) => doc.watermarkEnabled)) && (
                 <Badge variant="outline" className="text-xs">Filigrane activé</Badge>
               )}
             </div>
-            {documents.length === 0 ? (
+            <div className="flex flex-wrap gap-2">
+              <Input value={search} onChange={e => setSearch(e.target.value)} className="min-w-44 flex-1" aria-label="Rechercher une pièce" placeholder="Rechercher par numéro ou par nom…" />
+              <select aria-label="Catégorie" className="max-w-full rounded-md border bg-background px-2 text-sm" value={category} onChange={e => setCategory(e.target.value)}>
+                <option value="">Toutes les catégories</option>
+                {[...new Set(indexed.map(d => d.section))].map(s => <option key={s}>{s}</option>)}
+              </select>
+            </div>
+            {visible.length === 0 ? (
               <Card>
                 <CardContent className="text-center py-12">
                   <FileText className="h-12 w-12 text-muted-foreground/30 mx-auto mb-3" />
-                  <p className="text-sm text-muted-foreground">Aucun document dans cette dataroom</p>
+                  <p className="text-sm text-muted-foreground">{documents.length ? "Aucun résultat" : "Aucun document dans cette dataroom"}</p>
                 </CardContent>
               </Card>
             ) : (
-              documents.map((doc, i) => (
+              visible.map(({ item: doc, index, section }) => (
                 <Card key={doc.id}>
                   <CardContent className="flex items-center gap-3 py-3">
-                    <span className="text-sm font-medium text-muted-foreground w-6 text-right shrink-0">{i + 1}</span>
+                    <span className="text-sm font-medium text-muted-foreground w-6 text-right shrink-0">{index}</span>
                     <FileText className="h-5 w-5 text-muted-foreground shrink-0" />
                     <div className="flex-1 min-w-0">
                       <p className="text-sm font-medium truncate">{doc.fileName}</p>
                       <p className="text-xs text-muted-foreground">
-                        {doc.category ?? "Document"}
+                        {section}
                         {doc.fileSize ? " · " + formatFileSize(doc.fileSize) : ""}
                       </p>
                       {doc.description && (

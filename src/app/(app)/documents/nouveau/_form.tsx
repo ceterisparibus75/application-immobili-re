@@ -10,7 +10,10 @@ import { ArrowLeft, Loader2, FileUp, FolderOpen, CheckCircle2, X, Upload, File a
 import Link from "next/link";
 import { DOCUMENT_CATEGORY_GROUPS } from "@/lib/document-categories";
 import { cn } from "@/lib/utils";
-import { isAllowedDocumentMimeType } from "@/lib/document-upload-security";
+import { collectDrop, queuedDrop, relativeName, selectLocalFiles, type FolderSelection } from "@/lib/folder-import";
+import { encodeFolders } from "@/lib/document-folders";
+
+class UncertainRegistration extends Error {}
 
 type Props = {
   societyId: string;
@@ -19,14 +22,14 @@ type Props = {
   leases: { id: string; label: string }[];
   tenants: { id: string; label: string }[];
   initialTenantId?: string;
+  dropKey?: string;
 };
 
-export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants, initialTenantId }: Props) {
+export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants, initialTenantId, dropKey }: Props) {
   const router = useRouter();
   const fileInputRef = useRef<HTMLInputElement>(null);
   const [isLoading, setIsLoading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
-  const [error, setError] = useState("");
   const [file, setFile] = useState<File | null>(null);
   const [entityType, setEntityType] = useState<"building" | "lot" | "lease" | "tenant" | "">(initialTenantId ? "tenant" : "");
   const [buildingId, setBuildingId] = useState("");
@@ -36,22 +39,44 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
   const [category, setCategory] = useState("");
   const [description, setDescription] = useState("");
   const [expiresAt, setExpiresAt] = useState("");
-  const [mode, setMode] = useState<"file" | "folder">("file");
-  const [folderFiles, setFolderFiles] = useState<File[]>([]);
-  const [folderName, setFolderName] = useState("");
+  const [initial] = useState(() => queuedDrop(societyId, dropKey));
+  const [error, setError] = useState(dropKey && !initial ? "Sélection expirée. Déposez à nouveau vos fichiers." : "");
+  const [scanning, setScanning] = useState(false);
+  const [ignored, setIgnored] = useState(initial?.ignored ?? []);
+  const [mode, setMode] = useState<"file" | "folder">(initial ? "folder" : "file");
+  const [folderFiles, setFolderFiles] = useState<File[]>(initial?.files ?? []);
+  const [folderName, setFolderName] = useState(initial ? "Dépôt depuis la GED" : "");
   const [currentFileIdx, setCurrentFileIdx] = useState(0);
   const folderInputRef = useRef<HTMLInputElement>(null);
   const filteredLots = buildingId ? lots.filter((l) => l.buildingId === buildingId) : lots;
   const totalFiles = mode === "folder" ? folderFiles.length : (file ? 1 : 0);
 
-  function handleFolderChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const files = Array.from(e.target.files ?? []).filter((f) => isAllowedDocumentMimeType(f.type));
-    if (files.length > 0) {
-      setFolderFiles(files);
-      const first = files[0] as File & { webkitRelativePath: string };
-      setFolderName(first.webkitRelativePath?.split("/")[0] ?? "Dossier");
+  function applySelection(result: FolderSelection) {
+    setIgnored(result.ignored);
+    setError(result.files.length ? "" : "Aucun fichier compatible. Essayez le sélecteur de dossier.");
+    if (!result.files.length) { setFile(null); setFolderFiles([]); setFolderName(""); return; }
+    if (result.files.length === 1 && !relativeName(result.files[0]).includes("/")) {
+      setMode("file");
+      setFile(result.files[0]);
+      setFolderFiles([]);
+      return;
     }
+    setMode("folder");
+    setFile(null);
+    setFolderFiles(result.files);
+    const roots = new Set(result.files.map(f => relativeName(f).split("/")[0]));
+    setFolderName(roots.size === 1 ? relativeName(result.files[0]).split("/")[0] : "Sélection multiple");
   }
+
+  async function handleDrop(e: React.DragEvent) {
+    e.preventDefault();
+    if (isLoading || scanning) return;
+    setScanning(true);
+    try { applySelection(await collectDrop(e.dataTransfer, false)); }
+    catch { setFile(null); setFolderFiles([]); setError("Dossier illisible. Utilisez le sélecteur."); }
+    finally { setScanning(false); }
+  }
+
   function extractErrorMsg(body: unknown): string {
     if (!body || typeof body !== "object") return "Erreur serveur";
     const obj = body as Record<string, unknown>;
@@ -66,12 +91,9 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
   }
 
   async function uploadOne(f: File, baseFolder: string) {
-    const relPath = (f as File & { webkitRelativePath: string }).webkitRelativePath;
-    let entityFolder = baseFolder;
-    if (relPath) {
-      const parts = relPath.split("/");
-      const subs = parts.slice(1, -1).map((p) => p.replace(/[^a-zA-Z0-9._-]/g, "_"));
-      if (subs.length > 0) entityFolder = baseFolder + "/" + subs.join("/");
+    const entityFolder = [baseFolder, encodeFolders(relativeName(f))].filter(Boolean).join("/");
+    if (entityFolder.length + societyId.length + f.name.length + 30 > 512) {
+      throw Error("Chemin trop long. Importez un sous-dossier.");
     }
 
     // Étape 1 : créer une session TUS sur Supabase (via serveur → pas de CORS)
@@ -125,16 +147,13 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
         leaseId: entityType === "lease" ? (leaseId || null) : null,
         tenantId: entityType === "tenant" ? (tenantId || null) : null,
       }),
-    });
+    }).catch(() => { throw new UncertainRegistration(); });
+    if (regRes.status >= 500) throw new UncertainRegistration();
     if (!regRes.ok) {
       const err = await regRes.json().catch(() => ({}));
       throw new Error("Enregistrement : " + extractErrorMsg(err));
     }
-    const regData = await regRes.json() as { document?: { id: string }; success?: boolean };
-    const docId = regData.document?.id;
-    if (docId) {
-      void fetch("/api/documents/" + docId + "/analyze", { method: "POST" }).catch(() => null);
-    }
+    // La route register déclenche déjà la lecture et l’indexation.
   }
 
   async function handleSubmit(e: React.SyntheticEvent<HTMLFormElement>) {
@@ -146,11 +165,28 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
       : entityType === "lot" && lotId ? "lots/" + lotId
       : entityType === "lease" && leaseId ? "leases/" + leaseId
       : entityType === "tenant" && tenantId ? "tenants/" + tenantId : "general";
+    const uncertain: string[] = [];
+    const failed: File[] = [];
+    const messages: string[] = [];
     try {
       for (let i = 0; i < filesToUpload.length; i++) {
         setCurrentFileIdx(i + 1);
         setUploadProgress(Math.round((i / filesToUpload.length) * 100));
-        await uploadOne(filesToUpload[i], baseFolder);
+        try { await uploadOne(filesToUpload[i], baseFolder); }
+        catch (err) {
+          if (err instanceof UncertainRegistration) { uncertain.push(relativeName(filesToUpload[i])); continue; }
+          failed.push(filesToUpload[i]);
+          messages.push(relativeName(filesToUpload[i]) + " · " + (err instanceof Error ? err.message : "Erreur de transfert"));
+        }
+      }
+      if (failed.length || uncertain.length) {
+        if (!failed.length) setFile(null);
+        if (mode === "folder") setFolderFiles(failed);
+        setError([
+          uncertain.length ? `Enregistrement incertain pour ${uncertain.length} fichier(s). Vérifiez la GED avant tout nouvel envoi de ${uncertain.join(", ")}.` : "",
+          failed.length ? `${failed.length} échec(s). Seuls les fichiers en échec restent sélectionnés. ${messages.slice(0, 3).join(" / ")}` : "",
+        ].join(" "));
+        return;
       }
       setUploadProgress(100);
       const params = new URLSearchParams({ uploaded: "1" });
@@ -181,7 +217,10 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
         </div>
       </div>
       {error && <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>}
-      <form onSubmit={handleSubmit} className="space-y-6">
+      {scanning && <p role="status">Lecture des sous-dossiers…</p>}
+      {ignored.length > 0 && <details className="text-sm"><summary>{ignored.length} élément(s) ignoré(s)</summary>
+        <ul className="max-h-40 overflow-auto">{ignored.map((name, i) => <li key={i}>{name}</li>)}</ul></details>}
+      <form onSubmit={handleSubmit}><fieldset disabled={scanning || isLoading} className="min-w-0 space-y-6">
         <div className="flex gap-2">
           <Button type="button" variant={mode === "file" ? "default" : "outline"} size="sm"
             onClick={() => { setMode("file"); setFolderFiles([]); setFolderName(""); }}>
@@ -194,16 +233,16 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
         </div>
         <Card>
           <CardHeader><CardTitle>{mode === "folder" ? "Dossier *" : "Fichier *"}</CardTitle></CardHeader>
-          <CardContent>
+          <CardContent onDragOver={e => e.preventDefault()} onDrop={handleDrop}>
             {mode === "file" && !file && (
               <div className="flex flex-col items-center justify-center rounded-lg border-2 border-dashed border-muted-foreground/25 px-6 py-8 text-center cursor-pointer hover:border-primary/40 hover:bg-accent/30 transition-colors"
                 onClick={() => fileInputRef.current?.click()}
                 onDragOver={(e) => e.preventDefault()}
-                onDrop={(e) => { e.preventDefault(); const f = e.dataTransfer.files[0]; if (f) setFile(f); }}
+
               >
                 <FileUp className="h-8 w-8 text-muted-foreground mb-2" />
-                <p className="text-sm font-medium">Déposez un fichier ici</p>
-                <p className="text-xs text-muted-foreground mt-1">PDF, image, Word — max 50 Mo</p>
+                <p className="text-sm font-medium">Déposez ici vos fichiers ou dossiers</p>
+                <p className="text-xs text-muted-foreground mt-1">PDF, image, Word — max 100 Mo</p>
                 <Button variant="outline" size="sm" className="mt-3" type="button">Choisir un fichier</Button>
                 <input ref={fileInputRef} type="file" accept=".pdf,.jpg,.jpeg,.png,.webp,.doc,.docx" className="hidden"
                   onChange={(e) => { const f = e.target.files?.[0]; if (f) setFile(f); }} />
@@ -227,12 +266,12 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
                 onClick={() => folderInputRef.current?.click()}
               >
                 <FolderOpen className="h-8 w-8 text-muted-foreground mb-2" />
-                <p className="text-sm font-medium">Cliquez pour sélectionner un dossier</p>
+                <p className="text-sm font-medium">Déposez un ou plusieurs dossiers ici</p>
                 <p className="text-xs text-muted-foreground mt-1">Tous les PDF, images et Word seront importés</p>
                 <Button variant="outline" size="sm" className="mt-3" type="button">Choisir un dossier</Button>
                 <input
                   ref={(el) => { if (el) { (folderInputRef as React.MutableRefObject<HTMLInputElement>).current = el; el.setAttribute("webkitdirectory", ""); } }}
-                  type="file" className="hidden" multiple onChange={handleFolderChange} />
+                  type="file" className="hidden" multiple onChange={e => applySelection(selectLocalFiles(Array.from(e.target.files ?? []), false))} />
               </div>
             )}
             {mode === "folder" && folderFiles.length > 0 && (
@@ -253,7 +292,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
                     <div key={i} className="flex items-center gap-2 text-xs py-0.5">
                       <FileIcon className="h-3 w-3 text-muted-foreground shrink-0" />
                       <span className="truncate text-muted-foreground">
-                        {(f as File & { webkitRelativePath: string }).webkitRelativePath || f.name}
+                        {relativeName(f)}
                       </span>
                       <span className="ml-auto text-muted-foreground shrink-0">{(f.size / 1024).toFixed(0)} Ko</span>
                     </div>
@@ -377,14 +416,14 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
         )}
         <div className="flex justify-end gap-3">
           <Button asChild variant="outline"><Link href="/documents">Annuler</Link></Button>
-          <Button type="submit" disabled={isLoading || totalFiles === 0}>
+          <Button type="submit" disabled={scanning || isLoading || totalFiles === 0}>
             {isLoading
               ? <><Loader2 className="h-4 w-4 animate-spin" />{mode === "folder" ? `${currentFileIdx}/${totalFiles}…` : "En cours…"}</>
               : <><Upload className="h-4 w-4" />{mode === "folder" && totalFiles > 0 ? `Importer ${totalFiles} fichier${totalFiles > 1 ? "s" : ""}` : "Enregistrer le document"}</>
             }
           </Button>
         </div>
-      </form>
+      </fieldset></form>
     </div>
   );
 }

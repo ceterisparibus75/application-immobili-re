@@ -6,7 +6,7 @@ import { requireSocietyAccess } from "@/lib/permissions";
 import { UploadDocumentForm } from "./_form";
 
 type NouveauDocumentPageProps = {
-  searchParams?: Promise<{ tenantId?: string }>;
+  searchParams?: Promise<{ tenantId?: string; drop?: string }>;
 };
 
 export default async function NouveauDocumentPage({ searchParams }: NouveauDocumentPageProps) {
@@ -87,6 +87,7 @@ export default async function NouveauDocumentPage({ searchParams }: NouveauDocum
       leases={leaseOptions}
       tenants={tenantOptions}
       initialTenantId={initialTenantId}
+      dropKey={params.drop}
     />
   );
 }

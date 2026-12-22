@@ -17,6 +17,7 @@ export default function DocumentsPage() {
       description="Stockez, organisez, partagez, prouvez vos envois et faites signer vos documents en toute sécurité."
     >
       <HelpSection id="stockage" title="Stockage sécurisé des documents">
+        <p>Dans Documents, utilisez l’arborescence par immeuble, le fil d’Ariane et les boutons Précédent, Suivant et Dossier parent. Une recherche ou une catégorie inclut les sous-dossiers. « Tous les fichiers » donne accès aux filtres transversaux. Déposez un dossier, vérifiez les fichiers retenus et choisissez le rattachement avant de confirmer. Les sous-dossiers contenant des fichiers importés sont conservés. Les dossiers vides et les fichiers cachés sont ignorés.</p>
         <p>Les preuves d’envoi, les résumés et les étiquettes générées par IA nécessitent au moins le rôle Gestionnaire. Le fichier JSON de preuve exclut le contenu HTML et les destinataires en copie cachée.</p>
         <p>Dans Factures fournisseurs, les pièces des expéditeurs inconnus attendent une décision administrative. Vérifiez l’origine par un autre canal avant d’autoriser une adresse. En cas de doute, refusez la pièce. Une autorisation permanente peut être retirée.</p>
         <p>Pour les téléchargements internes, le rôle Comptable suffit pour les factures et quittances. Les dossiers documentaires, baux, diagnostics et pièces du portail exigent le rôle Gestionnaire. Les pièces bancaires identifiées dans la GED restent réservées aux administrateurs. Les locataires utilisent leur portail dédié.</p>
@@ -87,6 +88,7 @@ export default function DocumentsPage() {
       </HelpSection>
 
       <HelpSection id="dataroom" title="Dataroom partagée">
+        <p>Le filtre des échéances proches couvre les sept prochains jours. Dans une dataroom, « À traiter » renvoie vers les actions en attente. Recherchez une pièce par nom ou numéro. L’index interne suit les sections. Chaque invité dispose d’un index par catégorie limité aux pièces autorisées. Les numéros peuvent différer entre les deux vues.</p>
         <p>
           La salle de données (module <strong>Dataroom</strong>) est un espace de partage sécurisé destiné à vos partenaires externes : banques, notaires, acquéreurs potentiels, experts-comptables.
         </p>
