@@ -1,0 +1,1 @@
+ALTER TABLE "ChargeYearReview" ADD COLUMN IF NOT EXISTS "targetDay" TEXT;

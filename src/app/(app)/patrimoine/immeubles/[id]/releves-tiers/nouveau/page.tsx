@@ -1,5 +1,6 @@
 "use client";
 
+import {statementSource} from "@/actions/third-party-statement-mutations";
 import { useState, useCallback } from "react";
 import { useRouter, useParams } from "next/navigation";
 import Link from "next/link";
@@ -92,9 +93,34 @@ export default function NouveauReleveTiersPage() {
   const [isExtracting, setIsExtracting] = useState(false);
   const [extractionConfidence, setExtractionConfidence] = useState<number | null>(null);
 
+  const [sourceId,setSourceId]=useState<string>();
+  const [sourceName,setSourceName]=useState("");
+  const [candidate]=useState(()=>typeof window!=="undefined"?new URLSearchParams(window.location.search).get("source"):null);
+
+  async function readGed(){
+    if(!candidate || !activeSociety)return;
+    setIsExtracting(true);
+    try{
+      const source=await statementSource(activeSociety.id,params.id,candidate);
+      if(!source)throw new Error();
+      const response=await fetch(source.url);
+      if(!response.ok)throw new Error();
+      const blob=await response.blob();
+      await extractFile(new File([blob],source.name,{type:blob.type}),candidate);
+    }catch{toast.error("Pièce non disponible ou déjà liée. Vérifiez la GED.")}
+    finally{setIsExtracting(false)}
+  }
+
   async function handleFileUpload(e: React.ChangeEvent<HTMLInputElement>) {
     const file = e.target.files?.[0];
     if (!file) return;
+    e.target.value="";
+    await extractFile(file);
+  }
+
+  async function extractFile(file:File,documentId?:string){
+    setSourceId(undefined);
+    setSourceName("");
 
     setIsExtracting(true);
     setExtractionConfidence(null);
@@ -124,13 +150,17 @@ export default function NouveauReleveTiersPage() {
         confidence: number;
       };
 
-      if (data.thirdPartyName) setThirdPartyName(data.thirdPartyName);
-      if (data.reference) setReference(data.reference);
-      if (data.periodStart) setPeriodStart(data.periodStart);
-      if (data.periodEnd) setPeriodEnd(data.periodEnd);
-      if (data.periodLabel) setPeriodLabel(data.periodLabel);
-      if (data.dueDate) setDueDate(data.dueDate);
+      setThirdPartyName(data.thirdPartyName??"");
+      setReference(data.reference??"");
+      setPeriodStart(data.periodStart??"");
+      setPeriodEnd(data.periodEnd??"");
+      setPeriodLabel(data.periodLabel??"");
+      setDueDate(data.dueDate??"");
 
+      setAmountTexts({});
+      setNotes("");
+      setReceivedDate("");
+      setLines([]);
       if (data.lines.length > 0) {
         setLines(data.lines.map((l) => ({
           id: generateLineId(),
@@ -139,17 +169,19 @@ export default function NouveauReleveTiersPage() {
           lineType: "CHARGE",
           nature: (["RECUPERABLE", "PROPRIETAIRE", "MIXTE"].includes(l.nature ?? "")
             ? l.nature!
-            : "RECUPERABLE"),
+            : ""),
         })));
       }
 
+      setSourceId(documentId);
+      setSourceName(documentId?file.name:"");
       setExtractionConfidence(data.confidence);
       toast.success("Extraction IA terminée — vérifiez les données extraites");
     } catch {
       toast.error("Erreur lors de l'extraction IA");
     } finally {
       setIsExtracting(false);
-      e.target.value = "";
+
     }
   }
 
@@ -202,6 +234,10 @@ export default function NouveauReleveTiersPage() {
     setError("");
     setErrorField(null);
 
+    if(lines.some(l=>!l.nature)){
+      setError("Précisez la nature des montants à qualifier avant d’enregistrer le relevé.");
+      return;
+    }
     // Montants saisis en texte (virgule acceptée) : contrôlés à l'envoi.
     const numberError = checkNumberFields(
       lines.map((l, i) => ({ id: `line-amount-${l.id}`, label: `Montant de la ligne ${i + 1}`, value: lineAmountText(l) })),
@@ -233,6 +269,7 @@ export default function NouveauReleveTiersPage() {
     const input: CreateStatementInput = {
       type,
       buildingId: params.id,
+      sourceDocumentId:type==="DECOMPTE_CHARGES"?sourceId:undefined,
       thirdPartyName: thirdPartyName.trim(),
       reference: reference.trim() || undefined,
       periodStart,
@@ -302,6 +339,11 @@ export default function NouveauReleveTiersPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
+          {type==="DECOMPTE_CHARGES"&&<p className="mb-3 text-sm">Ce relevé reste une pièce de contrôle. Ses lignes ne sont pas ajoutées automatiquement aux dépenses. Après enregistrement, <Link className="text-primary underline" href={"/charges?buildingId="+params.id}>vérifiez les charges et leur ventilation</Link> avant de saisir tout montant manquant. Écartez les appels déjà repris dans le décompte.</p>}
+          {candidate && type==="DECOMPTE_CHARGES" && <div className="mb-3">
+            <Button type="button" disabled={isExtracting||!activeSociety} onClick={readGed}>Lire la pièce GED avec l’IA</Button>
+            {sourceName&&<p>Original à rattacher au décompte · {sourceName}</p>}
+          </div>}
           <div className="flex items-center gap-4">
             <label
               className={`flex-1 flex items-center justify-center gap-3 px-4 py-6 rounded-lg border-2 border-dashed transition-colors cursor-pointer ${
@@ -363,6 +405,7 @@ export default function NouveauReleveTiersPage() {
             <div className="space-y-2">
               <Label>Type de relevé *</Label>
               <NativeSelect
+                disabled={isExtracting||!!sourceId}
                 value={type}
                 onChange={(e) =>
                   setType(
@@ -522,7 +565,7 @@ export default function NouveauReleveTiersPage() {
                         onChange={(e) =>
                           updateLine(line.id, "nature", e.target.value)
                         }
-                        options={NATURE_OPTIONS}
+                        options={[{value:"",label:"À qualifier"},...NATURE_OPTIONS]}
                         className="h-9"
                       />
                     </TableCell>
@@ -578,7 +621,7 @@ export default function NouveauReleveTiersPage() {
               Annuler
             </Link>
           </Button>
-          <Button type="submit" disabled={isLoading}>
+          <Button type="submit" disabled={isLoading||isExtracting}>
             {isLoading ? (
               <>
                 <Loader2 className="h-4 w-4 animate-spin" />

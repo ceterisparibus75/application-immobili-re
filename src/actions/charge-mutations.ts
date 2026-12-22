@@ -2,6 +2,7 @@
 
 import { checkChargeDuplicate, DuplicateCharge, type Duplicate } from "@/lib/charge-duplicate";
 
+import { annualCallsWhere } from "./charge-shared";
 import { isManualReview, reviewBlocked, matchesReviewYear } from "@/lib/charge-year";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -384,6 +385,13 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
         leaseId:report.leaseId,fiscalYear:report.fiscalYear
       }}});
       if (reviewBlocked(check)) return 0;
+      if (check) {
+        const snapshot=report.details as {reviewVersion?:number}|null;
+        if (!reviewed || snapshot?.reviewVersion!==check.version) return 0;
+        if (check.status==="IMPORTED" && await tx.invoice.findFirst({
+          where:annualCallsWhere(societyId,report.leaseId,report.fiscalYear),select:{id:true}
+        })) return 0;
+      }
     const { count } = await tx.chargeRegularization.updateMany({
       where: {
         id: regularizationId, societyId, isFinalized: false,
@@ -419,6 +427,7 @@ export async function autoRegularizeCharges(
   societyId: string,
   input: {
     buildingId: string;
+    onlyReviewed?: boolean;
     fiscalYear: number;
     periodStart: string;
     periodEnd: string;
@@ -438,7 +447,7 @@ export async function autoRegularizeCharges(
     if (!building) return { success: false, error: "Immeuble introuvable" };
 
     // Calcul unique partagé avec generateAnnualChargeReport (src/actions/charge-shared.ts).
-    const run = await runBuildingRegularization({ societyId, buildingId, fiscalYear, periodStart: start, periodEnd: end });
+    const run = await runBuildingRegularization({ societyId, buildingId, fiscalYear, onlyReviewed:input.onlyReviewed===true, periodStart: start, periodEnd: end });
     if (!run.ok) return { success: false, error: run.error };
     const { created: regularizationCount, totalBalance, warnings } = run;
 

@@ -1118,6 +1118,22 @@ describe("régularisation — implémentation unique pour l'écran et l'automati
     }))
   })
 
+  it("déduit une seule fois les provisions externes et ignore janvier suivant",async()=>{
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    setupBuilding()
+    prismaMock.lease.findMany.mockResolvedValue([{...makeLease(),lotId:"A",leaseLots:[{lotId:"P"}],
+      chargeYearReviews:[{status:"IMPORTED",calledCents:120001,version:2}]}] as never)
+    prismaMock.invoice.findMany.mockResolvedValue([makeCalledInvoice(200,"2025-01-01","2025-01-31")] as never)
+    await generateAnnualChargeReport(SOCIETY_ID,BUILDING_ID,2024)
+    expect(prismaMock.chargeRegularization.upsert).toHaveBeenCalledWith(expect.objectContaining({
+      update:expect.objectContaining({totalProvisions:1200.01,balance:299.99,details:expect.objectContaining({reviewVersion:2})})
+    }))
+    prismaMock.chargeRegularization.upsert.mockClear()
+    prismaMock.invoice.findMany.mockResolvedValue([makeCalledInvoice(200,"2024-01-01","2024-01-31")] as never)
+    await generateAnnualChargeReport(SOCIETY_ID,BUILDING_ID,2024)
+    expect(prismaMock.chargeRegularization.upsert).not.toHaveBeenCalled()
+  })
+
   it("autoRegularizeCharges donne exactement le même résultat", async () => {
     mockAuthSession(UserRole.COMPTABLE)
     setupBuilding()

@@ -64,9 +64,14 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
   });
   const checks = reports.length ? await prisma.chargeYearReview.findMany({
     where: {lease: {societyId}, leaseId:{in:[...new Set(reports.map(r=>r.leaseId))]}, fiscalYear: yearFilter},
-    select:{leaseId:true, fiscalYear:true, status:true}
+    select:{leaseId:true, fiscalYear:true, status:true,version:true}
   }) : [];
   const holds = new Set(checks.filter(reviewBlocked).map(r=>r.leaseId+"-"+r.fiscalYear));
+  for(const report of reports){
+    const key=report.leaseId+"-"+report.fiscalYear;
+    const review=checks.find(c=>c.leaseId===report.leaseId&&c.fiscalYear===report.fiscalYear);
+    if(review && review.version!==(report.details as {reviewVersion?:number}|null)?.reviewVersion)holds.add(key);
+  }
   const generate = <GenerateReportButton key={`${buildingId}-${yearFilter}`} societyId={societyId} initialBuilding={buildingId} initialYear={yearFilter} />;
 
   // Grouper par année
@@ -155,7 +160,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                         : null;
                       const latestDelivery = report.deliveries[0] ?? null;
                       return (
-                        <div key={report.id} className="py-4">
+                        <div id={"rapport-"+report.id} key={report.id} className="scroll-mt-32 py-4">
                           <div className="flex flex-col gap-3 lg:flex-row lg:justify-between">
                             <div className="min-w-0 flex-1">
                               <div className="flex flex-wrap items-center gap-2">
@@ -198,7 +203,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                                 </p>
                                 <p className="mt-1 text-xs text-muted-foreground">
                                   Charges : {formatCurrency(displayedCharges)}
-                                  {" · "}Provisions appelées : {formatCurrency(report.totalProvisions)}
+                                  {" · "}Provisions appelées : {formatCurrency(report.totalProvisions)} {(report.details as {provisionsSource?:string}|null)?.provisionsSource==="EXTERNES_HT"?" · Reprise externe HT":""}
                                 </p>
                               </div>
                               <Badge variant={report.isFinalized ? "success" : "secondary"}>

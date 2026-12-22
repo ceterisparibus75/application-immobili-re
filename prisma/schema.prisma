@@ -5329,6 +5329,7 @@ model ChargeYearReview {
   status          String   @default("CHECK")
   calledCents     Int?
   adjustmentCents Int?
+  targetDay       String?
   payment         String   @default("UNKNOWN")
   reference       String   @default("")
   note            String   @default("")

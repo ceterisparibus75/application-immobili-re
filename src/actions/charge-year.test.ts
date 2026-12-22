@@ -3,6 +3,8 @@ import {mockAuthSession} from "@/test/helpers";
 import {prismaMock} from "@/test/mocks/prisma";
 import {UserRole} from "@/generated/prisma/client";
 import {chargeReviewInput,matchesReviewYear,reviewBlocked} from "@/lib/charge-year";
+import {deleteDocument} from "./document";
+import {statementSource} from "./third-party-statement-mutations";
 import {saveChargeReview} from "./charge-year";
 import {finalizeChargeReport} from "./charge-mutations";
 vi.mock("next/cache",()=>({revalidatePath:vi.fn()}));
@@ -33,6 +35,29 @@ describe("Suivi annuel",()=>{
     prismaMock.chargeYearReview.findUnique.mockResolvedValue({status:"EXTERNAL"} as never);
     expect((await finalizeChargeReport("society-1","r")).success).toBe(false);
     expect(prismaMock.chargeRegularization.updateMany).not.toHaveBeenCalled();
+  });
+  it("récupère uniquement un original GED de la société et de l’immeuble sans doublon",async()=>{
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    for(const storagePath of ["documents/other/a.pdf","documents/society-1/iban.pdf","documents/society-1/charges/a.pdf"]){
+      prismaMock.document.findFirst.mockResolvedValueOnce({storagePath,fileName:"charges.pdf"} as never);
+      expect(!!await statementSource("society-1","b","d")).toBe(storagePath.endsWith("/charges/a.pdf"));
+    }
+    expect(prismaMock.document.findFirst).toHaveBeenCalledWith(expect.objectContaining({where:expect.objectContaining({societyId:"society-1",buildingId:"b",thirdPartyStatement:null,deletedAt:null})}));
+  });
+  it("refuse de finaliser après modification du contrôle",async()=>{
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const periodStart=new Date("2025-01-01"),periodEnd=new Date("2025-12-31"),details={reviewVersion:2};
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({leaseId:"l",fiscalYear:2025,periodStart,periodEnd,details} as never);
+    prismaMock.chargeYearReview.findUnique.mockResolvedValue({status:"READY",version:3} as never);
+    expect((await finalizeChargeReport("society-1","r",{details,periodStart,periodEnd,totalCharges:1,totalProvisions:1,balance:0})).success).toBe(false);
+    expect(prismaMock.chargeRegularization.updateMany).not.toHaveBeenCalled();
+  });
+  it("conserve un original justificatif de relevé",async()=>{
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.document.findFirst.mockResolvedValue({id:"d"} as never);
+    prismaMock.thirdPartyStatement.findFirst.mockResolvedValue({id:"statement"} as never);
+    expect((await deleteDocument("society-1","d")).error).toContain("relevé");
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
   });
   it("journalise la saisie sans produire de facture",async()=>{
     mockAuthSession(UserRole.GESTIONNAIRE);

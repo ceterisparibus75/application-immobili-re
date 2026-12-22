@@ -1423,7 +1423,8 @@ export async function reconcileWithJournalEntry(
 export async function reconcileWithInvoice(
   societyId: string,
   transactionId: string,
-  invoiceId: string
+  invoiceId: string,
+  expectedAmount?:number
 ): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, "COMPTABLE");
@@ -1487,6 +1488,8 @@ export async function reconcileWithInvoice(
         : fresh.totalTTC) - invoiceCreditedAmount(fresh);
       const invoiceUnpaid = Math.max(0, targetAmount - paidSoFar);
       if (invoiceUnpaid <= 0.01) throw new PaymentConflictError("Cette facture est déjà soldée");
+      if(expectedAmount!==undefined && (consumed!==0 || paidSoFar!==0 || txRemaining!==expectedAmount || round2(invoiceUnpaid)!==expectedAmount))
+        throw new PaymentConflictError("Le montant a changé. Actualisez le pointage avant de valider.");
       // On ne surpaye jamais la facture, on n'alloue jamais plus que ce qu'il reste sur la tx.
       const allocAmount = round2(Math.min(txRemaining, invoiceUnpaid));
       const status = paidSoFar + allocAmount >= targetAmount - 0.01 ? "PAYE" : "PARTIELLEMENT_PAYE";

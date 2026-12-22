@@ -1,3 +1,4 @@
+import { annualReminders } from "@/lib/charge-reminders";
 import { NOT_DEMO_SOCIETY } from "@/lib/demo-society";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -166,6 +167,10 @@ export async function GET(req: NextRequest) {
       if (created > 0) notificationsCreated++;
     }
 
+    let annualFailure=0;
+    try { notificationsCreated+=await annualReminders(now); }
+    catch { annualFailure=1; console.error("[lease-alerts] Échec des rappels de régularisation"); }
+
     // Signatures DocuSign : PDF signés non archivés et envois non rattachés.
     // Un échec ici ne compromet pas les alertes déjà créées.
     let signatures: Awaited<ReturnType<typeof retryPendingSignatureWork>> | { error: string };
@@ -188,7 +193,7 @@ export async function GET(req: NextRequest) {
       signatures,
     }, {
       succeeded: 1 + scheduledExits.finalized,
-      failed: scheduledExits.errors.length + ("error" in signatures ? 1 : 0),
+      failed: annualFailure + scheduledExits.errors.length + ("error" in signatures ? 1 : 0),
     });
   } catch (error) {
     console.error("[cron/lease-alerts]", error);

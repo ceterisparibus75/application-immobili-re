@@ -211,7 +211,7 @@ export async function getTenantChargeDetail(
           provisions: provisions[i] ?? 0,
           balance: reg ? roundMoney(c.amount - (provisions[i] ?? 0)) : 0,
         }));
-      } else if (reg?.isFinalized) {
+      } else if (reg && (reg.isFinalized || (reg.details as {provisionsSource?:string}|null)?.provisionsSource==="EXTERNES_HT")) {
         const charges = split(roundMoney(reg.totalCharges));
         const balances = split(roundMoney(reg.balance));
         parts = charges.map((c, i) => {

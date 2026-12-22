@@ -32,6 +32,7 @@ export type StatementLeaseInput = z.infer<typeof statementLeaseSchema>;
 
 const createStatementBaseSchema = z.object({
   type: z.enum(["APPEL_FONDS", "DECOMPTE_CHARGES", "DECOMPTE_GESTION"]),
+  sourceDocumentId:z.string().min(1).max(128).optional(),
   buildingId: z.string().cuid().optional(),
   leaseId: z.string().cuid().optional(),       // Bail principal (simple)
   leaseIds: boundedBatch(z.array(z.string().cuid())).optional(), // Multi-baux

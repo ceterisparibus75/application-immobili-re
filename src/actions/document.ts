@@ -260,6 +260,7 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
     // réécrit et la suppression est annoncée introuvable.
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${documentId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if (await tx.thirdPartyStatement.findFirst({where:{societyId,documentId},select:{id:true}}))return "statement" as const;
       if (await tx.charge.findFirst({ where: { societyId, OR: [{ invoiceUrl: "/documents?documentId=" + documentId }, { extraInvoiceUrls: { has: "/documents?documentId=" + documentId } }] }, select: { id: true } })) return "linked" as const;
       if (await hasUnconfirmedSignatureSend(tx, { documentId })) return "blocked" as const;
       const written = await tx.document.updateMany({
@@ -268,6 +269,7 @@ export async function deleteDocument(societyId: string, documentId: string): Pro
       });
       return written.count === 0 ? ("missing" as const) : ("deleted" as const);
     });
+    if (outcome === "statement") return {success:false,error:"Cette pièce justifie un relevé de tiers et doit être conservée."};
     if (outcome === "linked") return { success: false, error: "Cette facture originale est liée à des charges et doit être conservée." };
     if (outcome === "blocked") return { success: false, error: TRASH_BLOCKED_BY_SIGNATURE_MESSAGE };
     if (outcome === "missing") return { success: false, error: "Document introuvable" };

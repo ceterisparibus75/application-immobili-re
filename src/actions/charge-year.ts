@@ -4,11 +4,11 @@ import { revalidatePath } from "next/cache";
 import { requireSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { chargeReviewInput } from "@/lib/charge-year";
-import { leaseOccupancyInPeriod } from "./charge-shared";
+import { annualCallsWhere, leaseOccupancyInPeriod } from "./charge-shared";
 
 export async function saveChargeReview(societyId: string, input: unknown) {
   const parsed = chargeReviewInput.safeParse(input);
-  if (!parsed.success) return { error: "Vérifiez les montants et indiquez un justificatif ou une note. Pour un décompte déjà adressé, référence et régularisation sont obligatoires. Pour autoriser le calcul, retirez les montants externes et le pointage." };
+  if (!parsed.success) return { error: "Vérifiez la date et les montants. Pour calculer, documentez les contrôles en note. Les provisions externes exigent un montant HT, une référence et aucun écart en attente. Pour un décompte déjà adressé, référence et régularisation sont obligatoires. Pour autoriser le calcul, retirez les montants externes et le pointage." };
   const { leaseId, fiscalYear, version, ...data } = parsed.data;
   try {
     const { userId } = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
@@ -23,6 +23,9 @@ export async function saveChargeReview(societyId: string, input: unknown) {
       if (!lease || !leaseOccupancyInPeriod(lease, new Date(fiscalYear,0,1),new Date(fiscalYear,11,31)))
         return { error: "Bail indisponible sur cet exercice." };
       if (lease.chargeRegularizations.some(r => r.isFinalized)) return { error: "Décompte déjà finalisé." };
+      if(data.status==="IMPORTED" && await tx.invoice.findFirst({
+        where:annualCallsWhere(societyId,leaseId,fiscalYear),select:{id:true}
+      })) return {error:"Des appels internes existent. Vérifiez les factures avant de reprendre des provisions externes."};
       const prior = lease.chargeYearReviews[0];
       if ((prior?.version ?? 0) !== version) return { error: "Ce contrôle a changé. Rechargez la page." };
       if (prior?.status === "EXTERNAL" && data.status !== "EXTERNAL")

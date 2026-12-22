@@ -333,4 +333,4 @@ Upstash Redis utilise Londres (Royaume-Uni, AWS eu-west-2) comme région princip
 
 ### Suivi annuel des charges
 
-Dans Charges → Suivi annuel, vérifier chaque bail avant calcul et consigner les références des régularisations déjà adressées. La saisie est indépendante du journal de banque. Appliquer `scripts/20261222_charge_year_review.sql` avant la première livraison.
+Dans Charges → Suivi annuel, vérifier chaque bail avant calcul et consigner les références des régularisations déjà adressées. Le suivi repère des clauses dans le texte GED, les décomptes de syndic et les paiements associés aux appels. Le rapprochement exige une confirmation distincte. Les rappels internes se règlent par bail. Après contrôle, préparer les brouillons autorisés et ouvrir le décompte pour validation. Appliquer également `scripts/20261222_charge_target.sql` après la création du suivi annuel. Appliquer `scripts/20261222_charge_year_review.sql` avant la première livraison.

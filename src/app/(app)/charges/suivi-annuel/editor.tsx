@@ -5,7 +5,7 @@ import {Button} from "@/components/ui/button";
 import {saveChargeReview} from "@/actions/charge-year";
 import {reviewStates,paymentStates} from "@/lib/charge-year";
 
-type Check = {version:number; status:string; payment:string; reference:string; note:string; calledCents:number|null; adjustmentCents:number|null};
+type Check = {targetDay:string|null;version:number; status:string; payment:string; reference:string; note:string; calledCents:number|null; adjustmentCents:number|null};
 export function Editor({societyId,leaseId,year,review}:{societyId:string; leaseId:string; year:number; review:Check|null}) {
   const router=useRouter();
   const [busy,setBusy]=useState(false);
@@ -25,6 +25,7 @@ export function Editor({societyId,leaseId,year,review}:{societyId:string; leaseI
       }catch{setMessage("Enregistrement non confirmé. Actualisez la page avant de réessayer.")}
       finally{setBusy(false)}
     }}>
+      <label>Date de suivi<input type="date" name="targetDay" className={input} defaultValue={review?.targetDay??""}/><small>Vide · 30 septembre {year+1}</small></label>
       <label>Traitement<select className={input} name="status" defaultValue={review?.status??"CHECK"}>
         {Object.entries(reviewStates).map(([v,label])=><option key={v} value={v} disabled={review?.status==="EXTERNAL"&&v!=="EXTERNAL"}>{label}</option>)}
       </select></label>
@@ -35,7 +36,7 @@ export function Editor({societyId,leaseId,year,review}:{societyId:string; leaseI
       </select></label>
       <label className="sm:col-span-2">Factures, avoirs ou justificatifs<input name="reference" className={input} maxLength={500} defaultValue={review?.reference} placeholder="Références et dates"/></label>
       <label className="sm:col-span-2">Éléments vérifiés ou à obtenir<textarea name="note" className={input} rows={3} maxLength={2500} defaultValue={review?.note}/></label>
-      <p className="sm:col-span-2 lg:col-span-4 text-xs text-muted-foreground">« Déjà régularisé » empêche définitivement un nouveau calcul sur ce bail pour cet exercice. Les montants servent au contrôle uniquement. Pour reprendre un calcul à partir des données de MyGestia, choisissez « Calcul autorisé » sans montant externe ni pointage.</p>
+      <p className="sm:col-span-2 lg:col-span-4 text-xs text-muted-foreground">« Déjà régularisé » empêche définitivement un nouveau calcul sur ce bail pour cet exercice. Après vérification des clauses, de la répartition et du décompte définitif, consignez vos conclusions. Choisissez « Calcul autorisé » pour les appels internes seuls, sans montant externe ni pointage. En reprise externe, saisissez uniquement les provisions HT vérifiées de la période et leur référence. Un écart doit être résolu avant ce calcul.</p>
       <Button disabled={busy} type="submit">{busy?"Enregistrement…":"Enregistrer le contrôle"}</Button>
       <p role="status" className="sm:col-span-2">{message}</p>
     </form>

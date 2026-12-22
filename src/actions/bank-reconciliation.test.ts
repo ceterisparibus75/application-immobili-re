@@ -1086,6 +1086,13 @@ describe("reconcileWithInvoice", () => {
     expect(prismaMock.$transaction).not.toHaveBeenCalled();
   });
 
+  it("refuse un montant confirmé devenu différent sous verrou",async()=>{
+    const result=await reconcileWithInvoice(SOCIETY_ID,TX_ID,INVOICE_ID,501);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("montant a changé");
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
+  });
+
   it("ne lit les paiements que des factures de la société", async () => {
     await reconcileWithInvoice(SOCIETY_ID, TX_ID, INVOICE_ID);
     expect(prismaMock.payment.aggregate).toHaveBeenCalledWith(

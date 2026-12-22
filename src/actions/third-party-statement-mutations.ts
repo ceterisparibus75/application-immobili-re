@@ -1,5 +1,7 @@
 "use server";
 
+import {bankMetadata,isBankDocument} from "@/lib/bank-document";
+import {isSafeStoragePath} from "@/lib/storage-paths";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -35,6 +37,17 @@ import { JournalBalanceError } from "@/lib/journal-balance";
 import { lockBankTransaction, lockInvoices, PaymentConflictError } from "@/lib/payment-locks";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
+export async function statementSource(societyId:string,buildingId:string,id:string){
+  await requireSocietyActionContext(societyId,"GESTIONNAIRE");
+  if(!societyId || !buildingId || !id)return null;
+  const doc=await prisma.document.findFirst({
+    where:{id,societyId,buildingId,building:{societyId},deletedAt:null,leaseId:null,thirdPartyStatement:null},
+    select:{...bankMetadata,parentDocument:{select:bankMetadata},versions:{select:bankMetadata}}
+  });
+  if(!doc || isBankDocument(doc) || !isSafeStoragePath(doc.storagePath) || !doc.storagePath.startsWith("documents/"+societyId+"/"))return null;
+  return {url:"/api/storage/view?path="+encodeURIComponent(doc.storagePath),name:doc.fileName};
+}
+
 export async function createStatement(
   societyId: string,
   input: CreateStatementInput
@@ -51,6 +64,10 @@ export async function createStatement(
     }
 
     const data = parsed.data;
+
+    if(data.sourceDocumentId && (data.type!=="DECOMPTE_CHARGES" || !data.buildingId ||
+      !await statementSource(societyId,data.buildingId,data.sourceDocumentId)))
+      return {success:false,error:"Pièce GED indisponible ou déjà rattachée à un relevé."};
 
     // Vérifier l'immeuble si type syndic
     if (data.buildingId) {
@@ -93,9 +110,14 @@ export async function createStatement(
 
     // Transaction : créer le relevé + lignes + liaisons baux + éventuellement des charges
     const result = await prisma.$transaction(async (tx) => {
+      if(data.sourceDocumentId)await tx.$queryRaw`SELECT id FROM "Document" WHERE id = ${data.sourceDocumentId} AND "societyId" = ${societyId} FOR NO KEY UPDATE`;
+      if(data.sourceDocumentId && !await tx.document.findFirst({
+        where:{id:data.sourceDocumentId,buildingId:data.buildingId,societyId,deletedAt:null,thirdPartyStatement:null},select:{id:true}
+      }))throw new Error("Pièce indisponible");
       const statement = await tx.thirdPartyStatement.create({
         data: {
           societyId,
+          ...(data.sourceDocumentId?{documentId:data.sourceDocumentId}:{}),
           buildingId: data.buildingId ?? null,
           leaseId: data.leaseId ?? (allLeaseIds.length === 1 ? allLeaseIds[0] : null),
           type: data.type,

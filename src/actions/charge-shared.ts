@@ -5,7 +5,7 @@ import type { Prisma } from "@/generated/prisma/client";
 import { lotChargesAtCents, type LotCharge } from "@/lib/charge-lots";
 import { prisma } from "@/lib/prisma";
 import { holdersForPeriod, lotAmendmentsSelect, lotSegmentsForPeriod } from "@/lib/lease-state-at";
-import { addParisDays, toParisDay } from "@/lib/paris-date";
+import { addParisDays, toParisDay, parisMonthStart } from "@/lib/paris-date";
 import { computePeriodOccupancy, leaseOccupancyEnd, leaseOccupancyStart } from "@/lib/rent-period";
 import {
   CREDIT_NOTE_NOT_EMITTED_STATUSES,
@@ -619,6 +619,12 @@ export function isProvisionLine(label: string, provisionLabels: string[]): boole
  * brouillons et factures annulées) et avoirs qui les annulent. Partagé par
  * la régularisation, le détail par locataire et le budget des charges.
  */
+export function annualCallsWhere(societyId:string,leaseId:string,year:number){
+  const from=parisMonthStart(year,1),until=parisMonthStart(year+1,1);
+  return {...calledProvisionInvoicesWhere(societyId,[leaseId],from,until),
+    periodStart:{lt:until},periodEnd:{gte:from}};
+}
+
 export function calledProvisionInvoicesWhere(societyId: string, leaseIds: string[], periodStart: Date, periodEnd: Date) {
   return {
     societyId,
@@ -900,6 +906,7 @@ export function categoriesMissingKey(charges: RegularizationChargeRow[]): string
  * est conservé dans `details.buildings`.
  */
 export async function runBuildingRegularization(params: {
+  onlyReviewed?: boolean;
   societyId: string;
   buildingId: string;
   fiscalYear: number;
@@ -959,7 +966,7 @@ async function calculateLocked(tx: Prisma.TransactionClient, params: Parameters<
       leaseLots: { select: { lotId: true, lot: { select: { buildingId: true } } } },
       tenantId: true,
       tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
-      chargeYearReviews: { where: { fiscalYear }, select: { status: true } },
+      chargeYearReviews: { where: { fiscalYear }, select: { status: true, calledCents:true, version:true } },
       chargeRegularizations: { where: { fiscalYear, societyId }, select: { details: true } },
       chargeProvisions: { select: { label: true } },
       // Historiques (A89, A90) : titulaires de la période et lots en vigueur.
@@ -1039,11 +1046,11 @@ async function calculateLocked(tx: Prisma.TransactionClient, params: Parameters<
     leases: occupying.map((lease) =>
       toRegularizationLease(
         lease,
-        sumCalledProvisions(
+        lease.chargeYearReviews?.[0]?.status==="IMPORTED" ? (lease.chargeYearReviews[0].calledCents ?? 0)/100 : sumCalledProvisions(
           (invoices ?? []).filter((inv) => inv.leaseId === lease.id),
           (lease.chargeProvisions ?? []).map((p) => p.label),
-          periodStart,
-          periodEnd
+          leaseOccupancyInPeriod(lease,periodStart,periodEnd)!.start,
+          leaseOccupancyInPeriod(lease,periodStart,periodEnd)!.end
         )
       )
     ),
@@ -1112,6 +1119,17 @@ async function calculateLocked(tx: Prisma.TransactionClient, params: Parameters<
   let totalBalance = 0;
   for (const buildingResult of results) {
     const source = leaseById.get(buildingResult.leaseId);
+    const review = source?.chargeYearReviews?.[0];
+    if (params.onlyReviewed && !review) {
+      warnings.push("Contrôle à renseigner pour " + tenantNameOf(source!));
+      continue;
+    }
+    if (review?.status==="IMPORTED" && (review.calledCents===null || (invoices??[]).some(i=>i.leaseId===source!.id && i.periodStart && i.periodEnd && overlapDays(i.periodStart,i.periodEnd,periodStart,periodEnd)>0)
+        || new Set(holdersOf(source!,buildingResult.occupancyStart,buildingResult.occupancyEnd).map(h=>h.tenantId)).size>1
+        || dateOnlyIso(periodStart)!==fiscalYear+"-01-01" || dateOnlyIso(periodEnd)!==fiscalYear+"-12-31")) {
+      warnings.push("Provisions externes de " + tenantNameOf(source!) + " · exercice entier, titulaire unique et absence d’appel interne requis.");
+      continue;
+    }
     if (reviewBlocked(source?.chargeYearReviews?.[0]) || source?.chargeRegularizations?.some(r => isManualReview(r.details))) {
       warnings.push("Calcul ignoré pour " + tenantNameOf(source!) + " · contrôle annuel ou décompte historique protégé.");
       continue;
@@ -1148,7 +1166,8 @@ async function calculateLocked(tx: Prisma.TransactionClient, params: Parameters<
       lotShares: result.lotShares,
       lotCharges: result.lotCharges ?? [],
       totalShares: result.totalShares,
-      provisionsSource: "APPELS_VALIDES",
+      provisionsSource: review?.status==="IMPORTED" ? "EXTERNES_HT" : "APPELS_VALIDES",
+      ...(review ? {reviewVersion:review.version} : {}),
       categories: result.categories,
       totalRecoverableAllocated: result.totalCharges,
       ...(result.buildings ? { buildings: result.buildings } : {}),
