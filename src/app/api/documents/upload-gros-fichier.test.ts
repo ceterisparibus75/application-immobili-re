@@ -51,9 +51,13 @@ function mockActiveCookies(societyId = SOCIETY_ID) {
 }
 
 function mockSupabaseClient() {
-  vi.mocked(createClient).mockReturnValue({
+  vi.mocked(createClient).mockClear().mockReturnValue({
     storage: {
       from: vi.fn().mockReturnValue({
+        download: vi.fn().mockResolvedValue({
+          data: { size: FILE_12MB, arrayBuffer: async () => new ArrayBuffer(FILE_12MB) },
+          error: null,
+        }),
         createSignedUrl: vi.fn().mockResolvedValue({
           data: { signedUrl: SIGNED_URL },
           error: null,
@@ -86,7 +90,7 @@ function chunkRequest(offset: number, size: number): NextRequest {
 
 // ─────────────────────────────────────────────────────────────────────────────
 
-describe.skipIf(!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_SERVICE_ROLE_KEY)("Upload fichier 12 Mo dans la GED", () => {
+describe("Upload fichier 12 Mo dans la GED", () => {
   beforeEach(() => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co"
     process.env.SUPABASE_SERVICE_ROLE_KEY = "x".repeat(120)
@@ -367,6 +371,18 @@ describe.skipIf(!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_S
       expect(res.status).toBe(400)
     })
 
+    it("refuse une taille déclarée différente du dépôt sans créer de fiche", async () => {
+      mockAuthSession()
+      mockActiveCookies()
+      mockSupabaseClient()
+      const res = await registerDocument(jsonRequest("http://localhost/api/documents/register", {
+        fileName: "test-12mb.pdf", fileSize: FILE_12MB - 1,
+        mimeType: "application/pdf", storagePath: STORAGE_PATH,
+      }))
+      expect(res.status).toBe(409)
+      expect(prismaMock.document.create).not.toHaveBeenCalled()
+    })
+
     it("enregistre le document avec fileSize = 12 Mo et aiStatus = pending (PDF)", async () => {
       mockAuthSession()
       mockActiveCookies()
@@ -451,7 +467,7 @@ describe.skipIf(!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_S
       fetchSpy.mockRestore()
     })
 
-    it("génère une URL signée via Supabase Storage pour la consultation long-terme", async () => {
+    it("génère une URL signée via Supabase Storage pour la consultation pendant 24 heures", async () => {
       mockAuthSession()
       mockActiveCookies()
       mockSupabaseClient()
@@ -472,7 +488,7 @@ describe.skipIf(!process.env.NEXT_PUBLIC_SUPABASE_URL || !process.env.SUPABASE_S
         })
       )
 
-      // createSignedUrl appelé avec une validité d'un an (365 jours)
+      // createSignedUrl appelé avec une validité de 24 heures
       const supabaseInstance = vi.mocked(createClient).mock.results[0].value as {
         storage: { from: ReturnType<typeof vi.fn> }
       }
