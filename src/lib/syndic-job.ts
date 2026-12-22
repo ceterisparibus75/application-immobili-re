@@ -79,6 +79,10 @@ export async function claimCollection(request?:RequestRun){
         if(!saved.count)throw Error();
       },test,reason=>{warnings[reason]=(warnings[reason]??0)+1});
       if(test)return finish(true,"Connexion réussie · Menu Documents détecté");
+      if(warnings["Téléchargement impossible"]){
+        await prisma.syndicSource.updateMany({where,data:{page:source.page,position:source.position}});
+        return finish(false,"Téléchargement incomplet. Les originaux déjà archivés seront conservés à la reprise.");
+      }
       const warning=result.skipped?" · "+result.skipped+" PDF non lus ou sans référence confirmée":"";
       const message=(result.more?"Suite programmée":result.seen?"Passage terminé":"Aucune nouvelle ligne de charges reconnue")+
         " · "+imported+" ajout(s) · "+duplicates+" doublon(s)"+warning;

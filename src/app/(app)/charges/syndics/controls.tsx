@@ -4,6 +4,7 @@ import {useState,useTransition} from "react";
 import {useRouter} from "next/navigation";
 import {Button} from "@/components/ui/button";
 import {configureCollection,assignEvidence,savePortal} from "@/actions/syndic";
+import {matchesReference} from "@/lib/syndic-automatic";
 import {portals,suggestPortal,resolvePortal} from "@/lib/syndic-provider";
 
 type Context={societyId:string;buildingId:string};
@@ -17,7 +18,7 @@ function useTask(){
       try{
         const result=await action();
         set(result.error||success);
-        router.refresh();
+        if(!result.error)router.refresh();
       }catch{set("Résultat non confirmé. Actualisez avant de réessayer.")}
     });
   }
@@ -65,10 +66,11 @@ export function Assign({societyId,buildingId,documentId,version,kind,fiscalYear}
   </form>;
 }
 
-export function Automatic({societyId,buildingId,revision,enabled,label}:{revision:string;enabled:boolean;label:string}&Context){
+export function Automatic({societyId,buildingId,revision,enabled,label,address}:{address:string;revision:string;enabled:boolean;label:string}&Context){
   const confirm=useConfirm();
   const {busy,run,status}=useTask();
-  const target={societyId,buildingId,revision};
+  const target={buildingId,revision};
+  const [invalid,setInvalid]=useState(false);
   return <div className="mt-2 space-y-2">
     {enabled&&<Button variant="outline" disabled={busy} onClick={async()=>{
       if(await confirm({title:"Révoquer la collecte ?",description:"Les identifiants seront supprimés. Les PDF déjà archivés seront conservés."}))
@@ -80,19 +82,31 @@ export function Automatic({societyId,buildingId,revision,enabled,label}:{revisio
         e.preventDefault();
         const form=e.currentTarget;
         const data=new FormData(form);
-        form.reset();
-        run(()=>configureCollection(societyId,{...target,access:{
-          consent:data.has("consent"),login:data.get("login"),password:data.get("password"),reference:data.get("reference")
-        }}),"Contrôle programmé.");
+        const reference=String(data.get("reference")??"");
+        if(!matchesReference(reference,reference)){
+          setInvalid(true);
+          form.querySelector<HTMLInputElement>('[name="reference"]')?.focus();
+          return;
+        }
+        setInvalid(false);
+        run(async()=>{
+          const result=await configureCollection(societyId,{...target,access:{
+            consent:data.has("consent"),login:data.get("login"),password:data.get("password"),reference
+          }});
+          if(!result.error)form.reset();
+          return result;
+        },"Accès enregistré. Premier contrôle programmé.");
       }}>
         <p className="md:col-span-2">Accès à {label} chiffré sur le serveur. Utilisez un compte autorisé à consulter cette copropriété. Un code de sécurité ou un changement du portail peut suspendre la collecte.</p>
         <label>Identifiant du syndic<input className="mt-1 w-full rounded border bg-background p-2" name="login" required maxLength={254}/></label>
         <label>Mot de passe du syndic<input className="mt-1 w-full rounded border bg-background p-2" name="password" type="password" autoComplete="new-password" required maxLength={512}/></label>
         <label className="md:col-span-2">Référence unique de cet immeuble sur les PDF (au moins 6 caractères dont un chiffre)
-          <input className="mt-1 w-full rounded border bg-background p-2" name="reference" required minLength={6} maxLength={120} placeholder="Référence de copropriété ou adresse exacte avec numéro"/>
+          <input className="mt-1 w-full rounded border bg-background p-2" name="reference" defaultValue={matchesReference(address,address)?address:""} aria-invalid={invalid} onChange={()=>setInvalid(false)} maxLength={120} placeholder="Référence de copropriété ou adresse exacte avec numéro"/>
         </label>
+        <p className="md:col-span-2 text-muted-foreground">Vérifiez que cette adresse figure sur les PDF du syndic ou remplacez-la par la référence de copropriété.</p>
+        {invalid&&<p role="alert" className="md:col-span-2 text-destructive">La référence doit contenir au moins six lettres ou chiffres, dont un chiffre. Les espaces et la ponctuation ne comptent pas.</p>}
         <label className="md:col-span-2"><input name="consent" type="checkbox" required/> Je confirme que le syndic autorise la collecte automatisée et j’autorise MyGestia à conserver cet accès chiffré pour cet immeuble.</label>
-        <Button type="submit" disabled={busy}>Programmer le premier passage</Button>
+        <Button type="submit" disabled={busy}>{busy?"Enregistrement…":"Enregistrer et programmer le premier passage"}</Button>
       </form>
     </details>
     {status}

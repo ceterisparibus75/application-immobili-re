@@ -27,3 +27,9 @@ it("limite les liens personnalisés aux pages publiques HTTPS",()=>{
     expect(resolvePortal("custom",url)).toBeNull();
   expect(resolvePortal("custom","https://agence.fr/connexion")?.url).toBe("https://agence.fr/connexion");
 });
+
+it("distingue la répartition Foncia de la situation et exige un exercice entier",()=>{
+  expect(classify("BILAN-CHARGES-20250101-20251231.pdf",[])).toEqual({kind:"STATEMENT",fiscalYear:2025});
+  expect(classify("SITUATION-COMPTE-20250101-20251231.pdf",[])).toEqual({kind:"PROOF",fiscalYear:2025});
+  expect(classify("BILAN-CHARGES-20250101-20261231.pdf",[]).fiscalYear).toBeNull();
+});

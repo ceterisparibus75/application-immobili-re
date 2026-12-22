@@ -114,7 +114,9 @@ export function Direct({name,buildingId,societyId,url,revision,label}:{name:stri
       setStatus("Pièce "+(index+1)+" sur "+snapshot.length);
       try{
         const digest=await chargeFingerprint(row.file);
-        const result=await importSyndic(societyId,{buildingId,revision,fileName:row.file.name,digest,storagePath:await stage(row.file),channel:row.channel});
+        const pdf=/\.pdf$/i.test(row.file.name)&&row.file.size<=3*1024*1024?new FormData():undefined;
+        pdf?.set("file",row.file);
+        const result=await importSyndic(societyId,{buildingId,revision,fileName:row.file.name,digest,storagePath:pdf?"":await stage(row.file),channel:row.channel},pdf);
         if(result.error)throw new Error(result.error);
         if(result.duplicate)duplicates++;else added++;
         setRows(old=>old.filter(r=>r.key!==row.key));

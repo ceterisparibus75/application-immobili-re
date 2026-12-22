@@ -4,7 +4,8 @@ import {prismaMock} from "@/test/mocks/prisma";
 import {UserRole} from "@/generated/prisma/client";
 import {assignEvidence,savePortal,importSyndic} from "./syndic";
 import {archiveChargeOriginal} from "@/lib/charge-original";
-vi.mock("@/lib/charge-original",()=>({archiveChargeOriginal:vi.fn()}));
+vi.mock("@/lib/env",()=>({env:{ENCRYPTION_KEY:Buffer.alloc(32).toString("base64")}}));
+vi.mock("@/lib/charge-original",()=>({archiveChargeOriginal:vi.fn(),archiveSyndicPdf:vi.fn()}));
 vi.mock("next/cache",()=>({revalidatePath:vi.fn()}));
 
 it("n’autorise pas un gestionnaire à configurer les accès",async()=>{
@@ -54,8 +55,39 @@ it("réserve la collecte aux administrateurs et efface le secret à la révocati
   mockAuthSession(UserRole.ADMIN_SOCIETE);
   prismaMock.syndicSource.findFirst.mockResolvedValue({portalUrl:"https://myfoncia.com/"} as never);
   prismaMock.syndicSource.updateMany.mockResolvedValue({count:1});
+  prismaMock.syndicSource.count.mockResolvedValue(1);
   expect(await configureCollection("society-1",input)).toEqual({error:""});
   expect(prismaMock.syndicSource.updateMany).toHaveBeenCalledWith(expect.objectContaining({
     data:expect.objectContaining({account:null,secret:null,resume:""})
   }));
+});
+
+it("confirme chaque activation après relecture, sans divulguer la saisie",async()=>{
+  const {configureCollection}=await import("./syndic");
+  mockAuthSession(UserRole.ADMIN_SOCIETE);
+  const input={buildingId:"b",revision:"r",access:{consent:true,login:"exemple",password:"mot-fictif",reference:"13 bis route de Béthune"}};
+  prismaMock.syndicSource.findFirst.mockResolvedValue({portalUrl:"https://sqhndf.monespaceclient.immo/"} as never);
+  prismaMock.syndicSource.updateMany.mockResolvedValue({count:1});
+  prismaMock.syndicSource.count.mockResolvedValueOnce(0).mockResolvedValueOnce(1);
+  expect((await configureCollection("society-1",input)).error).toContain("non confirmé");
+  expect(await configureCollection("society-1",input)).toEqual({error:""});
+  expect(JSON.stringify(prismaMock.syndicSource.updateMany.mock.calls)).not.toContain("mot-fictif");
+  expect(JSON.stringify(prismaMock.auditLog.create.mock.calls)).not.toContain("mot-fictif");
+  input.access.reference="--12--";
+  expect((await configureCollection("society-1",input)).error).toContain("référence");
+  expect(prismaMock.syndicSource.updateMany).toHaveBeenCalledTimes(2);
+});
+
+it("archive le PDF direct avec sa destination et refuse un dépôt mixte",async()=>{
+  const {archiveSyndicPdf}=await import("@/lib/charge-original");
+  mockAuthSession(UserRole.GESTIONNAIRE);
+  prismaMock.syndicSource.findFirst.mockResolvedValue({portalUrl:"https://myfoncia.com/"} as never);
+  prismaMock.syndicSource.updateMany.mockResolvedValue({count:1});
+  prismaMock.syndicEvidence.findUnique.mockResolvedValue({documentId:"d"} as never);
+  vi.mocked(archiveSyndicPdf).mockResolvedValue({fields:{},discardIfUnlinked:async()=>{}} as never);
+  const data=new FormData();
+  data.set("file",new Blob(["%PDF"]));
+  expect((await importSyndic("society-1",file,data)).error).toBeTruthy();
+  expect(await importSyndic("society-1",{...file,storagePath:""},data)).toMatchObject({duplicate:true});
+  expect(archiveSyndicPdf).toHaveBeenCalledWith("society-1","b",file.fileName,expect.any(Blob),file.digest);
 });

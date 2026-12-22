@@ -6,7 +6,7 @@ import {z} from "zod";
 import {revalidatePath} from "next/cache";
 import {requireSocietyActionContext} from "@/lib/action-society";
 import {prisma} from "@/lib/prisma";
-import {archiveChargeOriginal} from "@/lib/charge-original";
+import {archiveChargeOriginal,archiveSyndicPdf} from "@/lib/charge-original";
 import {runAfterResponse} from "@/lib/after-response";
 import {extractAndStoreFullText} from "@/lib/document-fulltext";
 import {classify,resolvePortal} from "@/lib/syndic-provider";
@@ -47,7 +47,7 @@ const upload=z.object({
   channel:z.enum(["browser","folder","selection"])
 });
 
-export async function importSyndic(societyId:string,input:unknown){
+export async function importSyndic(societyId:string,input:unknown,pdf?:FormData){
   let archive:Awaited<ReturnType<typeof archiveChargeOriginal>>|undefined;
   try{
     const {userId}=await requireSocietyActionContext(societyId,"GESTIONNAIRE");
@@ -56,7 +56,11 @@ export async function importSyndic(societyId:string,input:unknown){
     const where={societyId,buildingId,revision,portalUrl:{not:null},building:{societyId,society:{isDemo:false}}};
     const source=await prisma.syndicSource.findFirst({where,select:{label:true,portalUrl:true}});
     if(!source?.portalUrl)return {error:"Actualisez l’immeuble et le syndic."};
-    archive=await archiveChargeOriginal(societyId,userId,{fileName,relativePath:"Syndic/"+fileName,storagePath},digest,buildingId);
+    if(pdf){
+      const file=pdf.get("file");
+      if(!(file instanceof Blob)||file.size>3*1024*1024||storagePath)return {error:"Dépôt PDF invalide."};
+      archive=await archiveSyndicPdf(societyId,buildingId,fileName,file,digest);
+    }else archive=await archiveChargeOriginal(societyId,userId,{fileName,relativePath:"Syndic/"+fileName,storagePath},digest,buildingId);
     const {fields}=archive;
     const {kind,fiscalYear}=classify(fileName,[]);
     const id=await prisma.$transaction(async tx=>{
@@ -100,18 +104,23 @@ export async function assignEvidence(societyId:string,input:unknown){
 }
 
 export async function configureCollection(societyId:string,input:unknown){
+  let failure="Session expirée ou droits insuffisants. Reconnectez-vous comme administrateur de cette société.";
   try{
     const {userId}=await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
+    failure="Vérifiez l’identifiant, le mot de passe, la référence et le consentement.";
     const {buildingId,revision,access}=z.object({
       buildingId:z.string().min(1),revision:z.string().min(1),
       access:z.object({consent:z.literal(true),login:z.string().trim().min(1).max(254),
         password:z.string().min(1).max(512),reference:z.string().trim().max(120).refine(v=>matchesReference(v,v))}).nullable()
     }).parse(input);
+    failure="Accès non confirmé. Consultez la fiche avant de réessayer.";
     const where={societyId,buildingId,revision,building:{societyId,society:{isDemo:false}}};
     const source=await prisma.syndicSource.findFirst({where,select:{portalUrl:true}});
     if(!source || (access&&!allowedOrigins(source.portalUrl??"").length))return {error:"Portail incompatible ou modifié."};
     const next=randomUUID();
+    failure="Chiffrement indisponible. Aucun accès modifié.";
     const secret=access?encrypt(JSON.stringify({...access,societyId,buildingId,revision:next,portalUrl:source.portalUrl})):null;
+    failure="Enregistrement non confirmé. Vérifiez le statut de la collecte avant de réessayer.";
     await prisma.$transaction(async tx=>{
       const result=await tx.syndicSource.updateMany({where,data:{
         account:access?directAccount:null,secret,revision:next,position:0,page:1,resume:"",
@@ -121,7 +130,10 @@ export async function configureCollection(societyId:string,input:unknown){
       await tx.auditLog.create({data:{societyId,userId,entity:"SyndicSource",entityId:buildingId,
         action:"UPDATE",details:{collection:access?"activation":"revocation"}}});
     });
+    const verified=await prisma.syndicSource.count({where:{societyId,buildingId,revision:next,
+      account:access?directAccount:null,secret:access?{not:null}:null}});
+    if(!verified)return {error:"Accès modifié ou enregistrement non confirmé. Actualisez la fiche."};
     refresh();
     return {error:""};
-  }catch{return {error:"Vérifiez vos droits et la référence de copropriété (6 caractères au minimum dont un chiffre), puis actualisez."}}
+  }catch(error){return {error:error instanceof Error&&error.message==="stale"?"Accès modifié entre-temps. Actualisez la fiche.":failure}}
 }

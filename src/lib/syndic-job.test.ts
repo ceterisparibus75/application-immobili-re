@@ -82,3 +82,13 @@ it("suspend un test expiré sans créer de second passage",async()=>{
   expect(browse).not.toHaveBeenCalled();
   expect(db.syndicSource.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({resume:"paused"})}));
 });
+it("reprend les téléchargements incomplets sans perdre les originaux",async()=>{
+  db.syndicSource.findFirst.mockResolvedValue({...source,page:2,position:3} as never);
+  vi.mocked(browse).mockImplementationOnce(async(_a,_p,_i,_c,_s,save,_test,skip)=>{
+    skip?.("Téléchargement impossible");
+    await save(2,4);
+    return {more:false,seen:1,skipped:1};
+  });
+  expect((await collectNext())?.ok).toBe(false);
+  expect(db.syndicSource.updateMany).toHaveBeenCalledWith(expect.objectContaining({data:{page:2,position:3}}));
+});
