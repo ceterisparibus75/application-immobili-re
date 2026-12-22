@@ -10,7 +10,7 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("teste sans tél�
   const browser=await chromium.launch({executablePath:chromium.executablePath(),headless:true});
   const context=await browser.newContext();
   const page=await context.newPage();
-  const home='<input type="email"><input type="password"><button type="submit" onclick="location.href=\'/menu\'">Connexion</button>';
+  const home='<input type="email" onblur="this.value=this.value.toLowerCase()" onpaste="event.preventDefault()" onkeydown="this.dataset.key=1" oninput="if(!this.dataset.key)this.value=String()"><input type="password" onkeydown="this.dataset.key=1" oninput="if(!this.dataset.key)this.value=String()"><button type="submit" onclick="if(document.querySelector(\'input[type=email]\').value===\'demo@example.org\'&&document.querySelector(\'input[type=password]\').value===\'Tést!42\')location.href=\'/menu\'">Connexion</button>';
   const routes:Record<string,string>={
     "/login":home,"/menu":'<a href="/docs">Mes documents</a>',
     "/docs":'<li><a href="/1.pdf">Décompte 2024</a></li><li><a href="/2.pdf">Facture eau</a></li><a href="/more">Suivant</a>',
@@ -24,7 +24,7 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("teste sans tél�
   vi.spyOn(context,"newPage").mockResolvedValue(page);
   const store=vi.fn(async()=>{});
   try{
-    const result=await browse({portalUrl:"https://myfoncia.com/",login:"demo@example.org",password:"test",reference:"123456"},
+    const result=await browse({portalUrl:"https://myfoncia.com/",login:"Demo@example.org",password:"Tést!42",reference:"123456"},
       1,0,async()=>{},store,async()=>{},testOnly);
     if(testOnly){
       expect(downloads).toBe(0);

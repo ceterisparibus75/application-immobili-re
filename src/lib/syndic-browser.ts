@@ -104,9 +104,18 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   await check();
   if(access.portalUrl===foncia&&await login.getAttribute("autocomplete")==="email"&&!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(access.login.trim()))
     throw new Pause("MyFoncia attend une adresse e-mail. Modifiez l’identifiant enregistré.");
-  await login.fill(access.login.trim());
+  const expected=access.login.trim();
+  if(!expected||/[\r\n\t]/.test(expected))throw new Pause("Identifiant vide ou mal formaté.");
+  const matchesLogin=(value:string)=>value===expected||
+    (expected.includes("@")&&value.toLowerCase()===expected.toLowerCase());
+  // Déclencher les événements clavier des formulaires contrôlés. Aucune nouvelle soumission.
+  await login.click();
+  await login.clear();
+  await check();
+  await login.pressSequentially(expected,{delay:25,timeout:15000});
   await login.blur();
-  if(await login.inputValue()!==access.login.trim())throw new Pause("L’identifiant n’a pas été conservé par le formulaire.");
+  const actual=await login.inputValue();
+  if(!matchesLogin(actual))throw new Pause(actual?"Le portail a modifié l’identifiant. Vérifiez le format demandé.":"Le champ identifiant est resté vide. Validation interrompue par MyGestia.");
   await check();
   const password=page.locator('input[type=password]:visible');
   if(!await password.count()){
@@ -136,11 +145,17 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   await check();
   await beforeLogin();
   await check();
-  await password.fill(access.password);
+  if(!access.password||/[\r\n\t]/.test(access.password))throw new Pause("Mot de passe absent ou mal formaté.");
+  await password.click();
+  await check();
+  await password.clear();
+  await password.pressSequentially(access.password,{delay:15,timeout:15000});
   await password.blur();
   await resolveCookies();
   await check();
-  if(await login.count()===1&&await login.inputValue()!==access.login.trim())
+  if(await password.inputValue()!==access.password)
+    throw new Pause("Le mot de passe n’a pas été saisi intégralement. Validation interrompue par MyGestia.");
+  if(await login.count()===1&&!matchesLogin(await login.inputValue()))
     throw new Pause("L’identifiant a changé avant validation.");
   await submission.begin();
   const submit=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion|valider|accéder à mon espace|s['’]identifier)$/i});
