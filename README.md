@@ -333,7 +333,7 @@ Upstash Redis utilise Londres (Royaume-Uni, AWS eu-west-2) comme région princip
 
 ### Extranets des syndics
 
-Dans Charges → Extranets des syndics, configurer par immeuble une source disponible chez GetMyInvoices et une étiquette dédiée si le compte couvre plusieurs immeubles. Une source fournisseur sans portail ne lit que les pièces déjà disponibles chez cet intermédiaire. Les PDF et images compatibles sont archivés dans la GED. La lecture quotidienne est reprise par `/api/cron/sync-syndics` toutes les quinze minutes. Installer `scripts/20261222_syndic_sync.sql` avant livraison. La connexion utilise ENCRYPTION_KEY, le stockage GED et CRON_SECRET. L’activation dépend du compte et des portails pris en charge.
+Dans Charges → Extranets des syndics, enregistrer le portail officiel de chaque immeuble puis ouvrir le site du syndic pour s’y identifier. Utiliser les fichiers téléchargés, un dossier local dédié ou l’extension facultative Chrome et Edge. L’extension transfère les liens PDF visibles de même origine choisis par l’utilisateur. Confirmer l’archivage des originaux puis qualifier les exercices ambigus. Pas de collecte hors navigateur. Appliquer `scripts/20261222_syndic_direct.sql` après `scripts/20261222_syndic_sync.sql`. Régénérer l’archive avec `node scripts/package-syndics.mjs` après modification de l’extension.
 
 ### Suivi annuel des charges
 

@@ -4,6 +4,7 @@ import {prisma} from "@/lib/prisma";
 import {getOptionalSocietyActionContext} from "@/lib/action-society";
 import {requirePageSocietyAccess} from "@/lib/active-society";
 import {ChargeSteps} from "../_components/charge-steps";
+import {Direct} from "./direct";
 import {Controls,Assign} from "./controls";
 import {syndicFiles} from "@/lib/syndic-links";
 
@@ -15,7 +16,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{year?:s
   const year=/^20\d{2}$/.test(params.year??"")?Number(params.year):new Date().getFullYear()-1;
   const admin=await getOptionalSocietyActionContext(societyId,"ADMIN_SOCIETE");
   const buildings=await prisma.building.findMany({where:{societyId},orderBy:{name:"asc"},select:{id:true,name:true,
-    syndicSource:{select:{label:true,revision:true,tag:true,message:true,checkedAt:true,societyId:true}},
+    syndicSource:{select:{label:true,revision:true,portalUrl:true,message:true,checkedAt:true,societyId:true}},
     charges:{where:{societyId,supplierName:{not:null},OR:[{description:{contains:"copropri",mode:"insensitive"}},{supplierName:{contains:"syndic",mode:"insensitive"}}]},orderBy:{date:"desc"},take:1,select:{supplierName:true}}
   }});
   const files=await syndicFiles(societyId);
@@ -23,9 +24,17 @@ export default async function Page({searchParams}:{searchParams:Promise<{year?:s
     <h1 className="text-2xl font-bold">Extranets des syndics</h1>
     <ChargeSteps active={5} year={year}/>
     <div className="space-y-2 rounded-xl border bg-card p-5 text-sm">
-      <h2 className="font-semibold">{buildings.filter(b=>b.syndicSource).length} / {buildings.length} immeubles configurés · {files.filter(f=>!f.fiscalYear&&f.kind!=="CALL").length} pièces à classer</h2>
-      <p>Activez le portail du syndic dans <a href="https://app.getmyinvoices.com/" target="_blank" rel="noreferrer" className="text-primary underline">GetMyInvoices</a>, puis sélectionnez ici la source correspondante. Ce service tiers nécessite un compte distinct. La couverture dépend du portail. Une source fournisseur reprend uniquement les fichiers déjà collectés par le service.</p>
-      <p>Lecture quotidienne des PDF, PNG et JPEG de 20 Mo maximum. Les lots suivants sont repris toutes les 15 minutes. Un exercice explicite ou une étiquette « Exercice-2025 » rattache la pièce aux décomptes de l’immeuble. Vérifiez les pièces ambiguës ci-dessous. Les appels de fonds restent séparés.</p>
+      <h2 className="font-semibold">{buildings.filter(b=>b.syndicSource?.portalUrl).length} / {buildings.length} immeubles configurés · {files.filter(f=>!f.fiscalYear&&f.kind!=="CALL").length} pièces à classer</h2>
+      <p>Ouvrez le site du syndic et identifiez-vous sur son espace officiel. MyGestia ne demande aucun mot de passe de copropriétaire.</p>
+      <p>Récupérez les documents avec l’extension gratuite ou sélectionnez vos téléchargements. Vérifiez la destination avant le dépôt. Les pièces sans exercice certain restent à classer.</p>
+      <details className="pt-1"><summary className="cursor-pointer font-medium text-primary">Transfert direct avec Chrome ou Edge</summary>
+        <ol className="ml-5 mt-2 list-decimal space-y-1">
+          <li><a href="/mygestia-syndics.zip" download className="text-primary underline">Télécharger l’extension MyGestia</a> et décompresser l’archive.</li>
+          <li>Dans chrome://extensions ou edge://extensions, activer le mode développeur puis charger le dossier décompressé. Respectez les règles de votre organisation.</li>
+          <li>Actualiser cette page, ouvrir l’extranet avec le bouton de l’immeuble et afficher ses documents. Cliquer sur l’extension dans la barre du navigateur, puis choisir les PDF à transférer.</li>
+        </ol>
+        <p className="mt-2">Le transfert détecte les liens PDF visibles hébergés par le portail. Pour les téléchargements générés par un bouton, utilisez le suivi d’un dossier dédié. Aucune collecte après fermeture de cet onglet.</p>
+      </details>
     </div>
     {buildings.map(({id,name,syndicSource,charges})=>{
       const source=syndicSource?.societyId===societyId?syndicSource:null;
@@ -33,9 +42,9 @@ export default async function Page({searchParams}:{searchParams:Promise<{year?:s
       return <section key={id} id={"immeuble-"+id} className="scroll-mt-32 rounded-xl border bg-card p-5 text-sm">
         <div className="flex flex-wrap items-center justify-between gap-2"><h2 className="font-semibold">{name}</h2>
           <Link className="text-primary underline" href={"/charges/suivi-annuel?year="+year+"&buildingId="+id}>Suivi {year}</Link></div>
-        <p className="my-2 text-muted-foreground">{source?source.label+(source.tag?" · "+source.tag:"")+" · "+source.message:"Non connecté"+(charges[0]?.supplierName?" · Fournisseur relevé sur les charges — "+charges[0].supplierName:"")}</p>
-        {source?.checkedAt&&<p className="mb-3">Dernière tentative le {source.checkedAt.toLocaleString("fr-FR",{timeZone:"Europe/Paris"})}</p>}
-        {admin?<Controls key={source?.revision??"new"} buildingId={id} societyId={societyId} revision={source?.revision}/>:<p>Configuration réservée aux administrateurs de la société.</p>}
+        {source?.portalUrl?<Direct key={id+source.revision} societyId={societyId} buildingId={id} name={name} url={source.portalUrl} revision={source.revision} label={source.label}/>:<p className="mt-2">Accès à configurer {charges[0]?.supplierName&&"· "+charges[0].supplierName}</p>}
+        {source?.checkedAt&&<p className="mt-2 text-muted-foreground">Dernier dépôt le {source.checkedAt.toLocaleString("fr-FR",{timeZone:"Europe/Paris"})}</p>}
+        {admin?<Controls key={source?.revision??"new"} buildingId={id} societyId={societyId} revision={source?.revision??""} url={source?.portalUrl??""} supplier={source?.label??charges[0]?.supplierName??""}/>:!source?.portalUrl&&<p>Configuration réservée aux administrateurs de la société.</p>}
         {!!list.length&&<details className="mt-4" open={list.some(f=>!f.fiscalYear&&f.kind!=="CALL")}>
           <summary className="cursor-pointer font-medium">{list.length} pièce(s) dans la GED · Tous exercices</summary>
           {list.map(f=><div key={f.documentId} className="flex flex-wrap items-center justify-between gap-2 border-t py-3">

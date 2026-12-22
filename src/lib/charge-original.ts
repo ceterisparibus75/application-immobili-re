@@ -10,11 +10,12 @@ import { documentFileHref } from "@/lib/document-current-version";
 export type StagedOriginal = { relativePath?: string; fileName: string; storagePath: string };
 
 export async function archiveChargeOriginal(
-  societyId: string, userId: string, original: StagedOriginal, fingerprint: string
+  societyId: string, userId: string, original: StagedOriginal, fingerprint: string, syndicBuilding?:string
 ) {
   const { storagePath: temp, fileName } = original;
   const root = `temp/${userId}/`;
-  if (!isSafeStoragePath(temp) || !temp.startsWith(root) || !/^\d+_charge-[a-f0-9-]{36}\.pdf$/.test(temp.slice(root.length))) {
+  const expected=syndicBuilding?/^\d+_syndic-[a-f0-9-]{36}\.(pdf|jpg|png)$/:/^\d+_charge-[a-f0-9-]{36}\.pdf$/;
+  if (!isSafeStoragePath(temp) || !temp.startsWith(root) || !expected.test(temp.slice(root.length))) {
     throw Error("Dépôt temporaire invalide");
   }
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw Error("Stockage indisponible");
@@ -29,9 +30,11 @@ export async function archiveChargeOriginal(
   try {
     const { data, error } = await bucket.download(temp);
     if (error || !data || data.size > 20 * 1024 * 1024) throw Error("Original indisponible");
-    const mimeType = "application/pdf";
+    const ext=temp.split(".").pop()!;
+    const mimeType = ext==="jpg"?"image/jpeg":ext==="png"?"image/png":"application/pdf";
     const folder = encodeFolders(original.relativePath ?? fileName);
-    const storagePath = [`documents/${societyId}/charges`, folder, randomUUID() + ".pdf"].filter(Boolean).join("/");
+    const base=syndicBuilding?`documents/${societyId}/buildings/${syndicBuilding}`:`documents/${societyId}/charges`;
+    const storagePath = [base, folder, randomUUID() + "."+ext].filter(Boolean).join("/");
     const check = validateDocumentUploadMetadata({ fileName, fileSize: data.size, mimeType, societyId, storagePath });
     if (!check.ok) throw Error(check.error);
     const bytes = Buffer.from(await data.arrayBuffer());

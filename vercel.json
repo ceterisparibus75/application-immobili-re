@@ -4,7 +4,6 @@
   "installCommand": "npm install --legacy-peer-deps",
   "buildCommand": "npm run build",
   "crons": [
-    { "path": "/api/cron/sync-syndics", "schedule": "*/15 * * * *" },
     { "path": "/api/cron/document-monitor", "schedule": "*/5 * * * *" },
     { "path": "/api/cron/security-monitor", "schedule": "*/5 * * * *" },
     {

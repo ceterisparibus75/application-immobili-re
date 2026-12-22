@@ -3,10 +3,9 @@ import {useConfirm} from "@/components/ui/confirm-dialog";
 import {useState,useTransition} from "react";
 import {useRouter} from "next/navigation";
 import {Button} from "@/components/ui/button";
-import {connectSyndic,inspectSources,manageSyndic,assignEvidence} from "@/actions/syndic";
+import {assignEvidence,savePortal} from "@/actions/syndic";
+import {portals,suggestPortal,resolvePortal} from "@/lib/syndic-provider";
 
-const style="block mt-1 rounded-md border bg-background px-3 py-2 w-full";
-type Option={id:number;name:string;portal:boolean;status:string};
 type Context={societyId:string;buildingId:string};
 function useTask(){
   const [busy,start]=useTransition();
@@ -22,48 +21,35 @@ function useTask(){
       }catch{set("Résultat non confirmé. Actualisez avant de réessayer.")}
     });
   }
-  return {busy,run,status:<p role="status" className="text-sm">{busy?"Lecture en cours…":message}</p>};
+  return {busy,run,status:<p role="status" className="text-sm">{busy?"Enregistrement…":message}</p>};
 }
 
-export function Controls({societyId,buildingId,revision}:{revision?:string}&Context){
-  const {busy,run,status}=useTask();
+export function Controls({societyId,buildingId,revision,url,supplier}:{revision:string;url:string;supplier:string}&Context){
   const confirm=useConfirm();
-  const [options,setOptions]=useState<Option[]>([]);
-  if(revision)return <div className="flex flex-wrap items-center gap-2">
-    <Button size="sm" disabled={busy} onClick={()=>run(()=>manageSyndic(societyId,buildingId,revision,"read"),"Lecture terminée.")}>Synchroniser maintenant</Button>
-    <Button size="sm" variant="outline" disabled={busy} onClick={async()=>{
-      if(await confirm({title:"Déconnecter cet immeuble et supprimer sa clé ?",description:"La collecte sera arrêtée. Les pièces restent dans la GED."}))
-        run(()=>manageSyndic(societyId,buildingId,revision,"disconnect"),"Connexion supprimée.");
-    }}>Déconnecter</Button>{status}</div>;
-  return <details>
-    <summary className="cursor-pointer font-semibold text-primary">Configurer la collecte</summary>
-    <form className="mt-4 grid gap-3 text-sm sm:grid-cols-2" autoComplete="off" onSubmit={async event=>{
-      event.preventDefault();
-      const values=Object.fromEntries(new FormData(event.currentTarget));
-      if(!options.length)run(async()=>{
-        const result=await inspectSources(societyId,buildingId,values);
-        setOptions(result.sources??[]);
-        return {error:result.error||(!result.sources?.length?"Aucune source active. Vérifiez le portail chez GetMyInvoices.":"")};
-      },"Sélectionnez la source dédiée à cet immeuble.");
-      else {
-        const chosen=options.find(s=>s.id===Number(values.company));
-        if(chosen && await confirm({title:"Activer la collecte de cet immeuble ?",description:"Importer les documents et annexes de "+chosen.name+(values.tag?" portant l’étiquette "+values.tag:" sans filtre supplémentaire")+". La clé API sera conservée chiffrée."}))
-          run(()=>connectSyndic(societyId,buildingId,{...values,company:chosen.id,name:chosen.name}),"Connecté.");
+  const {busy,run,status}=useTask();
+  const [provider,choose]=useState(()=>url?(portals.find(p=>p.url===url)?.id??portals.find(p=>p.name===supplier)?.id??"custom"):suggestPortal(supplier));
+  const choice=portals.find(p=>p.id===provider);
+  return <details className="mt-3" open={!url}>
+    <summary className="cursor-pointer text-primary">{url?"Modifier l’accès":"Associer le syndic"}</summary>
+    <form className="mt-3 grid gap-3 md:grid-cols-2" onSubmit={async e=>{
+      e.preventDefault();
+      if(Array.from(document.querySelectorAll<HTMLElement>("[data-syndic-pending]")).some(el=>el.dataset.syndicPending===buildingId)){
+        run(async()=>({error:"Arrêtez le suivi du dossier et archivez ou retirez les pièces en attente avant de changer de portail."}),"");
+        return;
       }
+      const value=String(new FormData(e.currentTarget).get("url")??"");
+      const next=resolvePortal(provider,value);
+      if(next && !await confirm({title:"Associer cet extranet à l’immeuble ?",description:next.url}))return;
+      run(()=>savePortal(societyId,{buildingId,revision,provider,url:value}),"Accès enregistré.");
     }}>
-      <label>Compte GetMyInvoices<input name="account" className={style} required placeholder="G-… " onChange={()=>setOptions([])}/></label>
-      <label>Clé API de lecture<input name="key" className={style} required type="password" autoComplete="new-password" onChange={()=>setOptions([])}/></label>
-      {options.length>0&&<>
-        <label>Source active<select className={style} name="company" required defaultValue=""><option value="">Choisir une source</option>
-          {options.map(o=><option key={o.id} value={o.id}>{o.name} · {o.portal?"Portail":"Fournisseur"} #{o.id} {o.status}</option>)}</select></label>
-        <label>Étiquette exacte de l’immeuble<input className={style} name="tag" placeholder="Facultative si la source est dédiée" maxLength={100}/></label>
-        <label className="sm:col-span-2"><input type="checkbox" required/> Je confirme que cette sélection ne contient que les documents de cet immeuble. Si la source est partagée, j’ai appliqué une étiquette distincte.</label>
-      </>}
-      <Button disabled={busy}>{options.length?"Activer la synchronisation":"Vérifier et lister les sources"}</Button>{status}
+      <label>Syndic<select required value={provider} onChange={e=>choose(e.target.value)} className="mt-1 block w-full rounded-md border bg-background p-2">
+        <option value="">Choisir un syndic</option>{portals.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
+      </select></label>
+      {choice&&(choice.url?<p className="self-end break-all py-2">{choice.url}</p>:<label>Adresse officielle de l’agence<input key={provider} type="url" required name="url" defaultValue={supplier===choice.name?url:""} placeholder="https://…" className="mt-1 block w-full rounded-md border bg-background p-2"/></label>)}
+      <Button disabled={busy||!choice}>Enregistrer l’accès</Button>{status}
     </form>
   </details>;
 }
-
 export function Assign({societyId,buildingId,documentId,version,kind,fiscalYear}:Context&{documentId:string;version:number;kind:string;fiscalYear:number|null}){
   const {busy,run,status}=useTask();
   return <form className="flex flex-wrap items-center gap-2" onSubmit={event=>{

@@ -1245,7 +1245,7 @@ MyGestia est une **Solution Compatible (SC)** — elle détient UN contrat PA co
 
 ### Collecte syndic
 
-Migration additive `scripts/20261222_syndic_sync.sql` avec migration Prisma correspondante avant livraison. L’administrateur de société autorise la lecture GetMyInvoices Accounts v3 par immeuble. Ne jamais exposer le secret chiffré de SyndicSource dans les lectures ou journaux. La tâche sync-syndics traite les sources dues hors démo, par pages de cinq, avec reprise sur annexe et verrou de version. Les appels de fonds sont isolés et les pièces sans exercice restent à qualifier. Les décomptes internes lisent les justificatifs via SyndicEvidence, par immeuble et exercice, sans modification de montant ni diffusion au portail. Les originaux liés restent protégés.
+Migration additive `scripts/20261222_syndic_direct.sql` après `scripts/20261222_syndic_sync.sql`. Accès directs par immeuble enregistrés par ADMIN_SOCIETE. Aucun mot de passe, clé ou cookie de syndic. Le retrait de la collecte par intermédiaire supprime la tâche sync-syndics. Extension facultative `extension/syndics` à empaqueter avec `node scripts/package-syndics.mjs`, vérifiée via syndic-archive.test.ts. Import depuis la sélection du navigateur ou un dossier local sous contrôle de GESTIONNAIRE, validation du digest, de l’immeuble et de la révision du portail dans le parcours de dépôt. Pièces internes par exercice sans création de dépense.
 
 ### Suivi annuel des refacturations
 

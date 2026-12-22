@@ -5346,11 +5346,12 @@ model SyndicSource {
   buildingId String @id
   building Building @relation(fields:[buildingId],references:[id],onDelete:Cascade)
   societyId String
-  account String
-  company Int
+  portalUrl String?
+  account String?
+  company Int?
   label String
-  tag String
-  secret String
+  tag String?
+  secret String?
   revision String
   resume String @default("")
   page Int @default(1)

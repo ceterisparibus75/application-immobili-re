@@ -4,68 +4,76 @@ import {z} from "zod";
 import {revalidatePath} from "next/cache";
 import {requireSocietyActionContext} from "@/lib/action-society";
 import {prisma} from "@/lib/prisma";
-import {encrypt} from "@/lib/encryption";
-import {access,listSources,listPage,SyncIssue} from "@/lib/syndic-provider";
-import {syncBuilding,syncMessage} from "@/lib/syndic-sync";
+import {archiveChargeOriginal} from "@/lib/charge-original";
+import {runAfterResponse} from "@/lib/after-response";
+import {extractAndStoreFullText} from "@/lib/document-fulltext";
+import {classify,resolvePortal} from "@/lib/syndic-provider";
+import {isBankDocument} from "@/lib/bank-document";
 
-async function admin(societyId:string,buildingId:string){
-  const context=await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
-  if(!buildingId || !await prisma.building.findFirst({where:{id:buildingId,societyId,society:{isDemo:false}},select:{id:true}}))
-    throw new SyncIssue("Immeuble indisponible.");
-  return context.userId;
-}
 function refresh(){
   for(const path of ["/charges/syndics","/charges/suivi-annuel","/charges/comptes-rendus","/documents"])revalidatePath(path);
 }
 
-export async function inspectSources(societyId:string,buildingId:string,input:unknown){
+export async function savePortal(societyId:string,input:unknown){
   try{
-    await admin(societyId,buildingId);
-    const auth=access.safeParse(input);
-    if(!auth.success)return {error:"Vérifiez l’identifiant G-… et la clé API."};
-    return {error:"",sources:await listSources(auth.data)};
-  }catch(e){return {error:syncMessage(e)}}
-}
-
-const setup=access.extend({company:z.number().int().positive(),tag:z.string().trim().max(100),name:z.string().min(1)});
-export async function connectSyndic(societyId:string,buildingId:string,input:unknown){
-  try{
-    const userId=await admin(societyId,buildingId);
-    const auth=setup.parse(input);
-    const {company,tag,account}=auth;
-    const source=(await listSources(auth)).find(s=>s.id===company && s.name===auth.name);
-    if(!source)throw new SyncIssue("Source indisponible.");
-    await listPage(auth,auth,1);
-    const secret=encrypt(auth.key);
-    await prisma.$transaction(async tx=>{
-      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"syndic:"+account+":"+company}))`;
-      if(await tx.syndicSource.findFirst({where:{OR:[{buildingId},{account,company,...(tag?{tag:{in:["",tag]}}:{})}]},select:{buildingId:true}}))
-        throw new SyncIssue("Connexion déjà configurée ou périmètre commun à deux immeubles. Utilisez des étiquettes distinctes.");
-      await tx.syndicSource.create({data:{buildingId,societyId,company,tag,account,secret,label:source.name,revision:randomUUID(),message:"Source vérifiée · première lecture programmée"}});
-      await tx.auditLog.create({data:{societyId,userId,entity:"SyndicSource",entityId:buildingId,action:"CREATE",details:{company}}});
+    const {userId}=await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
+    const {buildingId,revision,provider,url}=z.object({
+      buildingId:z.string().min(1),revision:z.string(),provider:z.string(),url:z.string().max(512)
+    }).parse(input);
+    const portal=resolvePortal(provider,url);
+    if(!portal)return {error:"Vérifiez l’adresse HTTPS du syndic. Utilisez la page d’accueil sans identifiant ni paramètres."};
+    const updated=await prisma.$transaction(async tx=>{
+      if(!await tx.building.findFirst({where:{id:buildingId,societyId,society:{isDemo:false}},select:{id:true}}))return false;
+      const data={label:portal.name,portalUrl:portal.url,revision:randomUUID(),checkedAt:null,message:"",account:null,company:null,tag:null,secret:null};
+      if(revision){
+        if(!(await tx.syndicSource.updateMany({where:{buildingId,societyId,revision},data})).count)return false;
+      }else await tx.syndicSource.create({data:{...data,societyId,buildingId}});
+      await tx.auditLog.create({data:{societyId,userId,entity:"SyndicSource",entityId:buildingId,
+        action:revision?"UPDATE":"CREATE",details:{domain:new URL(portal.url).hostname}}});
+      return true;
     });
+    if(!updated)return {error:"Immeuble ou accès modifié. Actualisez la page."};
     refresh();
     return {error:""};
-  }catch(e){return {error:syncMessage(e)}}
+  }catch{return {error:"Enregistrement refusé. Vérifiez vos droits et actualisez la page."}}
 }
 
-export async function manageSyndic(societyId:string,buildingId:string,revision:string,mode:"read"|"disconnect"){
+const upload=z.object({
+  buildingId:z.string().min(1),revision:z.string().min(1),
+  fileName:z.string().trim().min(1).max(240).regex(/^[^/\\]+\.(pdf|jpg|jpeg|png)$/i),
+  digest:z.string().regex(/^[a-f0-9]{64}$/),storagePath:z.string().max(512),
+  channel:z.enum(["browser","folder","selection"])
+});
+
+export async function importSyndic(societyId:string,input:unknown){
+  let archive:Awaited<ReturnType<typeof archiveChargeOriginal>>|undefined;
   try{
-    const userId=await admin(societyId,buildingId);
-    if(!revision)throw new SyncIssue("Actualisez les connexions.");
-    if(mode==="read"){
-      const result=await syncBuilding(societyId,buildingId,true);
-      refresh();
-      return result;
-    }
-    if(mode!=="disconnect")throw new SyncIssue("Action inconnue.");
-    await prisma.$transaction(async tx=>{
-      if(!(await tx.syndicSource.deleteMany({where:{societyId,buildingId,revision}})).count)throw new SyncIssue("Connexion modifiée. Actualisez la page.");
-      await tx.auditLog.create({data:{societyId,userId,entity:"SyndicSource",entityId:buildingId,action:"DELETE"}});
+    const {userId}=await requireSocietyActionContext(societyId,"GESTIONNAIRE");
+    const {buildingId,revision,fileName,digest,storagePath,channel}=upload.parse(input);
+    if(isBankDocument({fileName}))return {error:"Utilisez le circuit bancaire pour cette pièce."};
+    const where={societyId,buildingId,revision,portalUrl:{not:null},building:{societyId,society:{isDemo:false}}};
+    const source=await prisma.syndicSource.findFirst({where,select:{label:true,portalUrl:true}});
+    if(!source?.portalUrl)return {error:"Actualisez l’immeuble et le syndic."};
+    archive=await archiveChargeOriginal(societyId,userId,{fileName,relativePath:"Syndic/"+fileName,storagePath},digest,buildingId);
+    const {fields}=archive;
+    const {kind,fiscalYear}=classify(fileName,[]);
+    const id=await prisma.$transaction(async tx=>{
+      const changed=await tx.syndicSource.updateMany({where,data:{checkedAt:new Date(),message:"Dernier dépôt"}});
+      if(!changed.count)throw Error("stale");
+      if(await tx.syndicEvidence.findUnique({where:{buildingId_digest:{buildingId,digest}},select:{documentId:true}}))return null;
+      const doc=await tx.document.create({data:{...fields,societyId,buildingId,category:"autre",description:"Pièce du syndic · "+source.label,
+        userTags:["Syndic"],aiTags:[],syndicEvidence:{create:{societyId,buildingId,digest,kind,fiscalYear,
+          remote:channel+"/"+new URL(source.portalUrl!).hostname}}},select:{id:true}});
+      await tx.auditLog.create({data:{societyId,userId,entity:"Document",entityId:doc.id,action:"CREATE",
+        details:{source:"Syndic",channel,sha256:digest,buildingId,kind,fiscalYear}}});
+      return doc.id;
     });
-    refresh();
-    return {error:""};
-  }catch(e){return {error:syncMessage(e)}}
+    if(!id)return {error:"",duplicate:true};
+    archive=undefined;
+    if(fields.mimeType==="application/pdf")runAfterResponse("syndic.fulltext",()=>extractAndStoreFullText(id,fields.storagePath));
+    return {error:"",duplicate:false};
+  }catch{return {error:"Import non confirmé. Vérifiez la source et le fichier, puis réessayez."}}
+  finally{if(archive)await archive.discardIfUnlinked().catch(()=>console.error("[syndic] Nettoyage GED à reprendre"))}
 }
 
 export async function assignEvidence(societyId:string,input:unknown){
@@ -81,10 +89,10 @@ export async function assignEvidence(societyId:string,input:unknown){
       const changed=await tx.syndicEvidence.updateMany({
         where:{societyId,buildingId,documentId,version,document:{buildingId,societyId,deletedAt:null,building:{societyId},thirdPartyStatement:null}},
         data:{kind,fiscalYear:year,version:{increment:1}}});
-      if(!changed.count)throw new SyncIssue("Pièce modifiée ou déjà liée à un relevé.");
+      if(!changed.count)throw new Error("stale");
       await tx.auditLog.create({data:{societyId,userId,entity:"SyndicEvidence",entityId:documentId,action:"UPDATE",details:{buildingId,kind,fiscalYear:year,version}}});
     });
     refresh();
     return {error:""};
-  }catch(e){return {error:syncMessage(e)}}
+  }catch(e){return {error:e instanceof Error&&e.message==="stale"?"Pièce modifiée ou déjà liée à un relevé.":"Classement impossible."}}
 }

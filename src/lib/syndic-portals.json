@@ -1,0 +1,92 @@
+[
+  {
+    "id": "administra",
+    "name": "Administra",
+    "url": "https://administra-immo.crypto-extranet.com/connexion"
+  },
+  {
+    "id": "foncia",
+    "name": "Foncia · MyFoncia",
+    "url": "https://myfoncia.com/"
+  },
+  {
+    "id": "ndf",
+    "name": "Citya Nord de France · ex-Square Habitat",
+    "url": "https://sqhndf.monespaceclient.immo/"
+  },
+  {
+    "id": "citya",
+    "name": "Citya · MyCitya",
+    "url": "https://www.citya.com/mycitya"
+  },
+  {
+    "id": "lamy",
+    "name": "Lamy · ex-Nexity",
+    "url": "https://mon-espace-immo-particuliers.fr/"
+  },
+  {
+    "id": "matera",
+    "name": "Matera",
+    "url": "https://app.matera.eu/"
+  },
+  {
+    "id": "loiselet",
+    "name": "Loiselet & Daigremont",
+    "url": "https://www.lodaweb.fr/connexion"
+  },
+  {
+    "id": "one",
+    "name": "Sergic · Syndic One",
+    "url": "https://newespaceclient.syndic-one.com/connexion"
+  },
+  {
+    "id": "viva",
+    "name": "Sergic · Viva Syndic",
+    "url": "https://espaceclient.viva-syndic.com/connexion"
+  },
+  {
+    "id": "eseis",
+    "name": "Sergic · Éseis",
+    "url": "https://client.eseis-syndic.com/connexion"
+  },
+  {
+    "id": "devaux",
+    "name": "Sergic · Cabinet Devaux",
+    "url": "https://cabinetdevaux.crypto-extranet.com/connexion"
+  },
+  {
+    "id": "bellman",
+    "name": "Bellman",
+    "url": "https://app.bellman.immo/"
+  },
+  {
+    "id": "cotoit",
+    "name": "Cotoit",
+    "url": "https://coach.cotoit.fr/"
+  },
+  {
+    "id": "orpi",
+    "name": "Orpi · agence",
+    "url": ""
+  },
+  {
+    "id": "century",
+    "name": "Century 21 · agence",
+    "url": ""
+  },
+  {
+    "id": "idf",
+    "name": "Immo de France · agence",
+    "url": ""
+  },
+  {
+    "id": "square",
+    "name": "Square Habitat · agence",
+    "url": ""
+  },
+  {
+    "id": "custom",
+    "name": "Autre cabinet",
+    "url": ""
+  }
+]
