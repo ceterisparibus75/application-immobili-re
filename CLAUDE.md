@@ -1150,6 +1150,15 @@ Correctifs A01 à A11 et A20 de l'audit Codex (branche `chantier/paiements-concu
 
 ## Facturation électronique (Factur-X, Chorus Pro, plateforme agréée)
 
+### Contrôle des pièces et premier Factur-X (22/12/2026)
+
+Le cron Vercel `/api/cron/document-monitor` vérifie le secret habituel et passe toutes les cinq minutes, indépendamment de la supervision de sécurité. Un verrou de 90 secondes dans BankJobStatus limite les chevauchements. Les deux contrôles s’exécutent indépendamment. Leurs états sont dans AppSetting sous le préfixe `document-monitor:v1:`. Aucune migration. Le rôle serveur doit pouvoir lire les métadonnées storage.objects. Aucun fichier déplacé, réécrit ou supprimé par ce contrôle.
+
+- **Premier PDF réel.** La première trace GENERATE_PDF de facture hors démonstration portant un chemin Factur-X depuis le 22/12/2026 à 16 h UTC reste la cible jusqu’à validation, même après un incident. Comparer la société et la facture, accepter un flux électronique transmis ou une version ultérieure tracée. Relire le fichier d’origine et vérifier son empreinte, le PDF, la pièce factur-x.xml, la structure CII et le numéro. Cette vérification ne certifie pas la conformité fiscale. Une confirmation acceptée par la messagerie permet de marquer le contrôle terminé. Aucune facture créée ou envoyée.
+- **Inventaire.** Au premier passage puis après 24 h, comparer les objets du bucket configuré aux références applicatives et aux traces de génération disponibles. Attendre 24 h après la création ou modification de chaque objet. Conserver le dernier inventaire sous la clé inventory avec le nombre, le volume en octets, les temporaires et les identifiants techniques. La détection est indicative. Vérifier les archives, liens externes et règles de conservation avant toute décision humaine. Au-delà de 50 000 objets ou 100 000 références distinctes, ou en cas de lecture vide, signaler un incident sans produire de bilan incomplet.
+- **Alertes.** La boîte de contact MyGestia reçoit les évolutions de la liste et les incidents, sans pièce ni nom client. Nouvel essai au passage suivant en cas de refus. Rappel après six heures si le même incident persiste. Un arrêt complet du planificateur ou de la messagerie demande une supervision externe.
+- **Revue interne.** Exécuter uniquement en administration la requête en lecture seule `scripts/controle-documents.sql`. Les identifiants affichés permettent de retrouver les objets dans Storage. La clé first désigne la trace retenue, verified atteste le succès et incident indique une erreur active le cas échéant. Ne pas réinitialiser les indicateurs pour tester en production.
+
 ### Factur-X / CII XML (`src/lib/einvoice-generator.ts`)
 
 Génère des factures électroniques conformes EN 16931 (norme européenne) via **node-zugferd** (profil BASIC) :
