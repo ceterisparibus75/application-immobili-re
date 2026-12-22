@@ -221,15 +221,23 @@ export function InvoiceMoreActionsMenu(props: InvoiceMoreActionsProps) {
         <DropdownMenuContent align="end" className="w-72 max-w-[calc(100vw-2rem)]">
           {hasDocumentGroup && <DropdownMenuLabel>Documents</DropdownMenuLabel>}
           {props.showFacturX && (
-            <DropdownMenuItem asChild>
-              <a
-                href={`/api/invoices/${invoiceId}/facturx`}
-                download
-                title="Télécharger au format Factur-X (PDF/A-3b + XML CII, conforme facturation électronique B2B)"
-              >
-                <FileCode2 />
-                Télécharger en Factur-X
-              </a>
+            <DropdownMenuItem
+              disabled={busy !== null}
+              onSelect={() => run("facturx", async () => {
+                const response = await fetch(`/api/invoices/${invoiceId}/facturx`, { cache: "no-store" });
+                if (!response.ok || response.headers.get("content-type")?.split(";")[0] !== "application/pdf") {
+                  throw new Error("Enregistrement du PDF Factur-X non confirmé. Réessayez.");
+                }
+                const url = URL.createObjectURL(await response.blob());
+                const link = document.createElement("a");
+                link.href = url;
+                link.download = response.headers.get("content-disposition")?.match(/filename="([A-Za-z0-9_-]+\.pdf)"/)?.[1] ?? "factur-x.pdf";
+                link.click();
+                setTimeout(() => URL.revokeObjectURL(url), 30000);
+              })}
+            >
+              <FileCode2 />
+              Télécharger en Factur-X
             </DropdownMenuItem>
           )}
           {einvoice && einvoiceState === "success" && (

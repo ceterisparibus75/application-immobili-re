@@ -22,7 +22,7 @@ import { InvoicePdf } from "@/lib/invoice-pdf";
 import { generateFacturX } from "@/lib/einvoice-generator";
 import { buildEInvoiceExtras, tenantSiren } from "@/lib/einvoicing-data";
 import { createClient } from "@supabase/supabase-js";
-import { createAuditLog } from "@/lib/audit";
+import { createHash, randomUUID } from "node:crypto";
 import * as nodePath from "path";
 import { env } from "@/lib/env";
 import React from "react";
@@ -233,49 +233,53 @@ export async function GET(
       ...eInvoiceExtras,
     });
 
-    // 11. Stockage dans Supabase (optionnel)
-    const sanitize = (s: string) =>
-      s
-        .replace(/[^a-zA-Z0-9àâäéèêëïîôùûüçÀÂÄÉÈÊËÏÎÔÙÛÜÇ _-]/g, "")
-        .replace(/\s+/g, "_")
-        .slice(0, 60);
-    const lotAddr = lot?.building?.addressLine1 ?? "";
-    const fileNameBase = [sanitize(invoice.invoiceNumber), sanitize(lotAddr), sanitize(tenantName)]
-      .filter(Boolean)
-      .join("_");
-    const year = new Date(invoice.issueDate).getFullYear();
-    const facturxPath = `invoices/${context.societyId}/${year}/${fileNameBase}_facturx.pdf`;
-
-    if (supabase) {
-      try {
-        await supabase.storage.from(STORAGE_BUCKET).upload(facturxPath, facturXBuffer, {
-          contentType: "application/pdf",
-          upsert: true,
-        });
-        await prisma.invoice.update({
-          where: { id },
-          data: {
-            einvoiceXmlUrl: facturxPath,
-            einvoiceGeneratedAt: new Date(),
-          },
-        });
-      } catch (uploadError) {
-        console.error("[facturx] Échec upload Supabase:", uploadError);
-      }
+    // Le nom lisible reste réservé au téléchargement. La clé de stockage est
+    // unique, ASCII et indépendante des noms, adresses et numéros de facture.
+    if (!facturXBuffer.subarray(0, 5).equals(Buffer.from("%PDF-")) || !facturXBuffer.includes("factur-x.xml")) {
+      throw new Error("Document Factur-X incomplet");
+    }
+    const year = invoice.issueDate.getUTCFullYear();
+    const path = `invoices/${context.societyId}/${year}/${randomUUID()}_facturx.pdf`;
+    const sha256 = createHash("sha256").update(facturXBuffer).digest("hex");
+    try {
+      if (!supabase) throw new Error();
+      const storage = supabase.storage.from(bucket);
+      const upload = await storage.upload(path, facturXBuffer, {
+        contentType: "application/pdf",
+        upsert: false,
+      });
+      if (upload.error || upload.data?.path !== path) throw new Error();
+      const copy = await storage.download(path);
+      if (copy.error || !copy.data || copy.data.size !== facturXBuffer.length ||
+          !facturXBuffer.equals(Buffer.from(await copy.data.arrayBuffer()))) throw new Error();
+    } catch {
+      console.error("[facturx] Échec du dépôt ou de la vérification");
+      return NextResponse.json(
+        { error: { code: "FACTURX_STORAGE", message: "Enregistrement du PDF Factur-X non confirmé. Réessayez." } },
+        { status: 503 },
+      );
     }
 
-    // 12. Audit log
-    await createAuditLog({
-      societyId: context.societyId,
-      userId: context.userId,
-      action: "GENERATE_PDF",
-      entity: "Invoice",
-      entityId: id,
-      details: { invoiceNumber: invoice.invoiceNumber, format: "facturx-basic" },
+    // Le même champ sert aussi aux flux PA et Chorus Pro. Un téléchargement
+    // ne doit ni écraser un flux ni annuler une transmission concurrente.
+    await prisma.$transaction(async (tx) => {
+      if (!invoice.einvoiceXmlUrl || invoice.einvoiceXmlUrl.startsWith("invoices/")) {
+        const updated = await tx.invoice.updateMany({
+          where: { id, societyId: context.societyId, updatedAt: invoice.updatedAt, einvoiceXmlUrl: invoice.einvoiceXmlUrl },
+          data: { einvoiceXmlUrl: path, einvoiceGeneratedAt: new Date() },
+        });
+        if (updated.count !== 1) throw new Error("Facture modifiée");
+      }
+      await tx.auditLog.create({
+        data: {
+          societyId: context.societyId, userId: context.userId, action: "GENERATE_PDF",
+          entity: "Invoice", entityId: id,
+          details: { invoiceNumber: invoice.invoiceNumber, format: "facturx-basic", sha256, storagePath: path },
+        },
+      });
     });
 
-    // 13. Réponse
-    const downloadFilename = `${fileNameBase}_facturx.pdf`;
+    const downloadFilename = invoice.invoiceNumber.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 80) + "_facturx.pdf";
     return new NextResponse(new Uint8Array(facturXBuffer), {
       headers: {
         "Content-Type": "application/pdf",
@@ -284,8 +288,8 @@ export async function GET(
         "Cache-Control": "private, max-age=0, no-store",
       },
     });
-  } catch (error) {
-    console.error("[facturx]", error);
+  } catch {
+    console.error("[facturx] Échec de génération ou de validation en base");
     return NextResponse.json(
       {
         error: {
