@@ -1,0 +1,28 @@
+import portals from "./syndic-portals.json";
+
+export const directAccount="direct-v1";
+export function allowedOrigins(portal:string){
+  if(!portal || !portals.some(p=>p.url===portal))return [];
+  const origin=new URL(portal).origin;
+  return origin==="https://myfoncia.com"?[origin,"https://my-foncia.fonciamillenium.net"]:[origin];
+}
+
+export function acceptsUrl(url:string,origins:string[]){
+  try{
+    const u=new URL(url);
+    return u.protocol==="https:"&&!u.username&&!u.password&&origins.includes(u.origin);
+  }catch{return false}
+}
+
+export function normalize(value:string){
+  return value.normalize("NFD").replace(/[\u0300-\u036f]/g,"").toLowerCase().replace(/[^a-z0-9]+/g," ").trim();
+}
+
+export function matchesReference(text:string,reference:string){
+  const key=normalize(reference);
+  return key.replaceAll(" ","").length>=6 && /\d/.test(key) && (" "+normalize(text)+" ").includes(" "+key+" ");
+}
+
+export function relevant(label:string){
+  return /\b(decomptes?|repartitions?|regularisations?|justificatifs?|factures?|charges|depenses|appels? de fonds|appels? de provisions)\b/.test(normalize(label));
+}

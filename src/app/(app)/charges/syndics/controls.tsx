@@ -3,7 +3,7 @@ import {useConfirm} from "@/components/ui/confirm-dialog";
 import {useState,useTransition} from "react";
 import {useRouter} from "next/navigation";
 import {Button} from "@/components/ui/button";
-import {assignEvidence,savePortal} from "@/actions/syndic";
+import {configureCollection,assignEvidence,savePortal} from "@/actions/syndic";
 import {portals,suggestPortal,resolvePortal} from "@/lib/syndic-provider";
 
 type Context={societyId:string;buildingId:string};
@@ -39,7 +39,7 @@ export function Controls({societyId,buildingId,revision,url,supplier}:{revision:
       }
       const value=String(new FormData(e.currentTarget).get("url")??"");
       const next=resolvePortal(provider,value);
-      if(next && !await confirm({title:"Associer cet extranet à l’immeuble ?",description:next.url}))return;
+      if(next && !await confirm({title:"Associer cet extranet à l’immeuble ?",description:next.url+" · Tout accès automatique existant sera révoqué."}))return;
       run(()=>savePortal(societyId,{buildingId,revision,provider,url:value}),"Accès enregistré.");
     }}>
       <label>Syndic<select required value={provider} onChange={e=>choose(e.target.value)} className="mt-1 block w-full rounded-md border bg-background p-2">
@@ -63,4 +63,38 @@ export function Assign({societyId,buildingId,documentId,version,kind,fiscalYear}
     <input type="number" aria-label="Exercice" className="w-28 rounded border bg-background p-2" placeholder="Exercice" min="2000" max="2099" name="year" defaultValue={fiscalYear??""}/>
     <Button size="sm" variant="outline" disabled={busy}>Classer</Button>{status}
   </form>;
+}
+
+export function Automatic({societyId,buildingId,revision,enabled,label}:{revision:string;enabled:boolean;label:string}&Context){
+  const confirm=useConfirm();
+  const {busy,run,status}=useTask();
+  const target={societyId,buildingId,revision};
+  return <div className="mt-2 space-y-2">
+    {enabled&&<Button variant="outline" disabled={busy} onClick={async()=>{
+      if(await confirm({title:"Révoquer la collecte ?",description:"Les identifiants seront supprimés. Les PDF déjà archivés seront conservés."}))
+        run(()=>configureCollection(societyId,{...target,access:null}),"Accès supprimé.");
+    }}>Révoquer l’accès</Button>}
+    <details>
+      <summary className="cursor-pointer font-medium text-primary">{enabled?"Remplacer l’accès et relancer":"Activer la collecte automatique"}</summary>
+      <form className="mt-3 grid gap-3 md:grid-cols-2" autoComplete="off" onSubmit={e=>{
+        e.preventDefault();
+        const form=e.currentTarget;
+        const data=new FormData(form);
+        form.reset();
+        run(()=>configureCollection(societyId,{...target,access:{
+          consent:data.has("consent"),login:data.get("login"),password:data.get("password"),reference:data.get("reference")
+        }}),"Contrôle programmé.");
+      }}>
+        <p className="md:col-span-2">Accès à {label} chiffré sur le serveur. Utilisez un compte autorisé à consulter cette copropriété. Un code de sécurité ou un changement du portail peut suspendre la collecte.</p>
+        <label>Identifiant du syndic<input className="mt-1 w-full rounded border bg-background p-2" name="login" required maxLength={254}/></label>
+        <label>Mot de passe du syndic<input className="mt-1 w-full rounded border bg-background p-2" name="password" type="password" autoComplete="new-password" required maxLength={512}/></label>
+        <label className="md:col-span-2">Référence unique de cet immeuble sur les PDF (au moins 6 caractères dont un chiffre)
+          <input className="mt-1 w-full rounded border bg-background p-2" name="reference" required minLength={6} maxLength={120} placeholder="Référence de copropriété ou adresse exacte avec numéro"/>
+        </label>
+        <label className="md:col-span-2"><input name="consent" type="checkbox" required/> Je confirme que le syndic autorise la collecte automatisée et j’autorise MyGestia à conserver cet accès chiffré pour cet immeuble.</label>
+        <Button type="submit" disabled={busy}>Programmer le premier passage</Button>
+      </form>
+    </details>
+    {status}
+  </div>;
 }

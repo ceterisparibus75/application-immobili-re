@@ -83,7 +83,7 @@ export async function mergeBuildings(
       // aussi les conflits concurrents et annulent toute la transaction.
       const syndicMove = { where: { societyId, buildingId: sourceId }, data: { buildingId: targetId } };
       try {
-        await tx.syndicSource.updateMany(syndicMove);
+        await tx.syndicSource.updateMany({...syndicMove,data:{buildingId:targetId,account:null,secret:null,resume:"",message:"",checkedAt:null,revision:crypto.randomUUID()}});
         await tx.syndicEvidence.updateMany(syndicMove);
       } catch (error) {
         if (error instanceof Error && "code" in error && error.code === "P2002") {

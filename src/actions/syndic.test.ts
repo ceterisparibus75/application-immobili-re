@@ -45,3 +45,17 @@ it("contrôle la version sous verrou et élimine les doubles dépôts",async()=>
   expect(prismaMock.document.create).toHaveBeenCalledTimes(1);
   expect(prismaMock.document.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({buildingId:"b",societyId:"society-1",syndicEvidence:{create:expect.objectContaining({fiscalYear:2025,kind:"STATEMENT"})}})}));
 });
+
+it("réserve la collecte aux administrateurs et efface le secret à la révocation",async()=>{
+  const {configureCollection}=await import("./syndic");
+  const input={buildingId:"b",revision:"r",access:null};
+  mockAuthSession(UserRole.GESTIONNAIRE);
+  expect((await configureCollection("society-1",input)).error).toBeTruthy();
+  mockAuthSession(UserRole.ADMIN_SOCIETE);
+  prismaMock.syndicSource.findFirst.mockResolvedValue({portalUrl:"https://myfoncia.com/"} as never);
+  prismaMock.syndicSource.updateMany.mockResolvedValue({count:1});
+  expect(await configureCollection("society-1",input)).toEqual({error:""});
+  expect(prismaMock.syndicSource.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+    data:expect.objectContaining({account:null,secret:null,resume:""})
+  }));
+});

@@ -18,6 +18,18 @@ export async function archiveChargeOriginal(
   if (!isSafeStoragePath(temp) || !temp.startsWith(root) || !expected.test(temp.slice(root.length))) {
     throw Error("Dépôt temporaire invalide");
   }
+  const {bucket,remove}=originalStorage();
+  try {
+    const { data, error } = await bucket.download(temp);
+    if (error || !data || data.size > 20 * 1024 * 1024) throw Error("Original indisponible");
+    const ext=temp.split(".").pop()!;
+    return await persistOriginal(societyId,fileName,data,ext,fingerprint,original.relativePath,syndicBuilding);
+  } finally {
+    await remove(temp);
+  }
+}
+
+function originalStorage(){
   if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) throw Error("Stockage indisponible");
   const bucket = createClient(env.NEXT_PUBLIC_SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY)
     .storage.from(env.SUPABASE_STORAGE_BUCKET ?? "documents");
@@ -27,12 +39,18 @@ export async function archiveChargeOriginal(
       if (error) console.error("[charge-original] Nettoyage à reprendre", path);
     } catch { console.error("[charge-original] Stockage indisponible", path); }
   }
-  try {
-    const { data, error } = await bucket.download(temp);
-    if (error || !data || data.size > 20 * 1024 * 1024) throw Error("Original indisponible");
-    const ext=temp.split(".").pop()!;
+  return {bucket,remove};
+}
+
+export function archiveSyndicPdf(societyId:string,buildingId:string,fileName:string,data:Blob,digest:string){
+  if (!buildingId || data.size>20*1024*1024 || !/^[^/\\]+\.pdf$/i.test(fileName)) throw Error("PDF invalide");
+  return persistOriginal(societyId,fileName,data,"pdf",digest,"Syndic/"+fileName,buildingId);
+}
+
+async function persistOriginal(societyId:string,fileName:string,data:Blob,ext:string,fingerprint:string,relativePath?:string,syndicBuilding?:string){
+    const {bucket,remove}=originalStorage();
     const mimeType = ext==="jpg"?"image/jpeg":ext==="png"?"image/png":"application/pdf";
-    const folder = encodeFolders(original.relativePath ?? fileName);
+    const folder = encodeFolders(relativePath ?? fileName);
     const base=syndicBuilding?`documents/${societyId}/buildings/${syndicBuilding}`:`documents/${societyId}/charges`;
     const storagePath = [base, folder, randomUUID() + "."+ext].filter(Boolean).join("/");
     const check = validateDocumentUploadMetadata({ fileName, fileSize: data.size, mimeType, societyId, storagePath });
@@ -59,7 +77,4 @@ export async function archiveChargeOriginal(
         if (!linked) await remove(storagePath);
       },
     };
-  } finally {
-    await remove(temp);
-  }
 }

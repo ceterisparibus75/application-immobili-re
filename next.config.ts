@@ -49,17 +49,19 @@ const nextConfig: NextConfig = {
   // unzipper (dépendance d'exceljs, forcé en 0.12.5 pour la faille Zip Slip) contient un
   // require facultatif de « @aws-sdk/client-s3 » que Turbopack ne sait pas résoudre :
   // chargé par Node à l'exécution plutôt qu'empaqueté.
-  serverExternalPackages: ["unzipper"],
+  serverExternalPackages: ["unzipper","playwright-core","@sparticuz/chromium"],
   // Analyse des PDF dans un worker_threads (src/lib/pdf-text-worker.mjs, lancé par
   // readPdfText de src/lib/document-fulltext.ts) : le fichier est chargé par Node à
   // l'exécution, pas par le bundler, donc ni lui ni ses dépendances ne sont tracés
   // d'office. Ajoutés au paquet des routes qui extraient le texte des PDF.
-  outputFileTracingIncludes: Object.fromEntries(
+  outputFileTracingIncludes: {
+    "/api/cron/syndic-collect":[...PDF_TEXT_WORKER_FILES,"./node_modules/@sparticuz/chromium/bin/**"],
+    ...Object.fromEntries(
     ["/api/documents/register", "/api/documents/upload-version", "/api/cron/extract-document-text"].map((route) => [
       route,
       PDF_TEXT_WORKER_FILES,
     ]),
-  ),
+  )},
   images: {
     formats: ["image/avif", "image/webp"],
     remotePatterns: [

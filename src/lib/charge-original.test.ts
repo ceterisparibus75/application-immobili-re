@@ -38,3 +38,13 @@ it("ne conserve pas une pièce différente du PDF contrôlé", async () => {
   expect(bucket.upload).not.toHaveBeenCalled();
   expect(bucket.remove).toHaveBeenCalledWith([original.storagePath]);
 });
+
+it("archive un PDF serveur dans le seul immeuble choisi et refuse une page de connexion",async()=>{
+  const {archiveSyndicPdf}=await import("./charge-original");
+  const result=await archiveSyndicPdf("soc","bat","Décompte.pdf",new Blob([bytes]),hash);
+  expect(result.fields.storagePath).toMatch(/^documents\/soc\/buildings\/bat\//);
+  expect(bucket.download).not.toHaveBeenCalled();
+  const html=new Blob(["<html>Connexion</html>"]);
+  await expect(archiveSyndicPdf("soc","bat","Décompte.pdf",html,hash)).rejects.toThrow();
+  expect(bucket.upload).toHaveBeenCalledTimes(1);
+});

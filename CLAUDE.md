@@ -1742,3 +1742,6 @@ En production hors Vercel, configurer TRUSTED_IP_HEADER uniquement derrière un 
 ### Régions de stockage vérifiées le 21 décembre 2026
 
 Upstash Redis utilise Londres (Royaume-Uni, AWS eu-west-2) comme région principale. Sentry utilise la région Union européenne pour le stockage des événements. À chaque changement, comparer la configuration de production aux consoles des prestataires puis actualiser /dpa, /aide/securite et docs/dpa-registry.md. Distinguer stockage principal, réplication et traitements annexes. Ne jamais publier les identifiants de connexion.
+
+### Collecte des syndics (22/12/2026)
+Bêta opt-in ADMIN_SOCIETE par immeuble. SyndicSource.account=direct-v1, secret chiffré lié à société/immeuble/portail/révision, supprimé au changement de portail, à la fusion ou à la révocation. Aucun cookie conservé. /api/cron/syndic-collect toutes les 5 minutes, une source échue, verrou nextAt 6 min, 15 lectures/passage, jusqu’à 100 pages, reprise page/position, contrôle quotidien. Échec de connexion ou challenge suspend la source. PDF de 20 Mo maximum, référence exacte normalisée dans le texte extrait, SHA-256 par immeuble, aucune écriture de charge. Contrôler en production la compatibilité des espaces privés. Test Chromium hors ligne avec SYNDIC_BROWSER_TEST=1 et un navigateur Playwright local.

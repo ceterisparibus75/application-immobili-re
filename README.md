@@ -344,3 +344,6 @@ Dans Charges → Suivi annuel, vérifier chaque bail avant calcul et consigner l
 La fiche facture présente l’historique des empreintes et indique leur correspondance avec les preuves de messagerie. Un envoi prépare une nouvelle archive privée. La consultation conserve le lien existant. Les quittances automatiques sont archivées même sans adresse électronique. La GED signale les empreintes déjà enregistrées par une importation de la même société et conserve les copies.
 
 Le contrôle documentaire quotidien distingue les objets examinés des nouveaux écarts et recherche les baux actifs et quittances sans PDF permanent. L’équipe habilitée peut consulter les identifiants avec `scripts/controle-documents.sql`. Aucune suppression automatique.
+
+### Collecte des syndics en arrière-plan (bêta)
+Dans Charges → Extranets des syndics, l’administrateur active chaque immeuble avec un compte autorisé et une référence unique imprimée sur les pièces. Le serveur tente une première lecture, puis un passage quotidien sur les portails compatibles. Vérifier le résultat sur chaque espace privé. Si une vérification interactive est demandée, la collecte est suspendue. La révocation supprime les identifiants conservés dans MyGestia et conserve les originaux. Le dépôt manuel reste disponible.

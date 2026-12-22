@@ -1,4 +1,6 @@
 "use server";
+import {encrypt} from "@/lib/encryption";
+import {directAccount,allowedOrigins,matchesReference} from "@/lib/syndic-automatic";
 import {randomUUID} from "node:crypto";
 import {z} from "zod";
 import {revalidatePath} from "next/cache";
@@ -24,7 +26,7 @@ export async function savePortal(societyId:string,input:unknown){
     if(!portal)return {error:"Vérifiez l’adresse HTTPS du syndic. Utilisez la page d’accueil sans identifiant ni paramètres."};
     const updated=await prisma.$transaction(async tx=>{
       if(!await tx.building.findFirst({where:{id:buildingId,societyId,society:{isDemo:false}},select:{id:true}}))return false;
-      const data={label:portal.name,portalUrl:portal.url,revision:randomUUID(),checkedAt:null,message:"",account:null,company:null,tag:null,secret:null};
+      const data={label:portal.name,portalUrl:portal.url,revision:randomUUID(),checkedAt:null,message:"",resume:"",position:0,page:1,account:null,company:null,tag:null,secret:null};
       if(revision){
         if(!(await tx.syndicSource.updateMany({where:{buildingId,societyId,revision},data})).count)return false;
       }else await tx.syndicSource.create({data:{...data,societyId,buildingId}});
@@ -58,7 +60,7 @@ export async function importSyndic(societyId:string,input:unknown){
     const {fields}=archive;
     const {kind,fiscalYear}=classify(fileName,[]);
     const id=await prisma.$transaction(async tx=>{
-      const changed=await tx.syndicSource.updateMany({where,data:{checkedAt:new Date(),message:"Dernier dépôt"}});
+      const changed=await tx.syndicSource.updateMany({where,data:{revision}});
       if(!changed.count)throw Error("stale");
       if(await tx.syndicEvidence.findUnique({where:{buildingId_digest:{buildingId,digest}},select:{documentId:true}}))return null;
       const doc=await tx.document.create({data:{...fields,societyId,buildingId,category:"autre",description:"Pièce du syndic · "+source.label,
@@ -95,4 +97,31 @@ export async function assignEvidence(societyId:string,input:unknown){
     refresh();
     return {error:""};
   }catch(e){return {error:e instanceof Error&&e.message==="stale"?"Pièce modifiée ou déjà liée à un relevé.":"Classement impossible."}}
+}
+
+export async function configureCollection(societyId:string,input:unknown){
+  try{
+    const {userId}=await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
+    const {buildingId,revision,access}=z.object({
+      buildingId:z.string().min(1),revision:z.string().min(1),
+      access:z.object({consent:z.literal(true),login:z.string().trim().min(1).max(254),
+        password:z.string().min(1).max(512),reference:z.string().trim().max(120).refine(v=>matchesReference(v,v))}).nullable()
+    }).parse(input);
+    const where={societyId,buildingId,revision,building:{societyId,society:{isDemo:false}}};
+    const source=await prisma.syndicSource.findFirst({where,select:{portalUrl:true}});
+    if(!source || (access&&!allowedOrigins(source.portalUrl??"").length))return {error:"Portail incompatible ou modifié."};
+    const next=randomUUID();
+    const secret=access?encrypt(JSON.stringify({...access,societyId,buildingId,revision:next,portalUrl:source.portalUrl})):null;
+    await prisma.$transaction(async tx=>{
+      const result=await tx.syndicSource.updateMany({where,data:{
+        account:access?directAccount:null,secret,revision:next,position:0,page:1,resume:"",
+        nextAt:new Date(),checkedAt:null,message:access?"Premier contrôle en attente":""
+      }});
+      if(!result.count)throw Error("stale");
+      await tx.auditLog.create({data:{societyId,userId,entity:"SyndicSource",entityId:buildingId,
+        action:"UPDATE",details:{collection:access?"activation":"revocation"}}});
+    });
+    refresh();
+    return {error:""};
+  }catch{return {error:"Vérifiez vos droits et la référence de copropriété (6 caractères au minimum dont un chiffre), puis actualisez."}}
 }
