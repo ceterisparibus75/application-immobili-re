@@ -1,6 +1,6 @@
 import {observeSubmission} from "./syndic-form";
 import chromium from "@sparticuz/chromium";
-import {chromium as engine,type Page} from "playwright-core";
+import {chromium as engine,type Page,type ElementHandle} from "playwright-core";
 import {readPdfText} from "./document-fulltext";
 import {allowsPortalApi,allowedOrigins,acceptsUrl,matchesReference,relevant} from "./syndic-automatic";
 import {isBankDocument} from "./bank-document";
@@ -33,6 +33,27 @@ async function selectPowimo(page:Page,reference:string,beforeLogin:()=>Promise<v
 
 const section=/^(?:mes |les |vos )?(?:documents(?: privés| personnels| comptables| de la copropriété)?|décomptes|charges|justificatifs|appels de fonds)$/i;
 const challenge=/captcha|code (?:de |à )?(?:sécurité|vérification|usage unique)|authentification (?:à deux|forte)|confirmez votre identité/i;
+
+// En environnement serveur, Chromium peut ne pas distribuer les frappes à
+// la fenêtre. Ne compléter que le même champ vide, modifiable et autorisé.
+async function completeEmptyInput(field:ElementHandle,value:string,secret:boolean,origins:string[]){
+  if(await field.inputValue()!=="")return;
+  await field.evaluate((node,{value,secret,origins})=>{
+    const invalid=()=>!origins.includes(location.origin)||window!==window.top||!(node instanceof HTMLInputElement)||
+      !node.isConnected||node.disabled||node.readOnly||node.value!==""||!node.getClientRects().length||
+      (secret?node.type!=="password":!["email","text"].includes(node.type))||
+      (node.maxLength>=0&&value.length>node.maxLength);
+    if(invalid()||!(node instanceof HTMLInputElement))return;
+    const setter=Object.getOwnPropertyDescriptor(HTMLInputElement.prototype,"value")?.set;
+    if(!setter)return;
+    node.focus();
+    if(document.activeElement!==node||invalid())return;
+    setter.call(node,value);
+    node.dispatchEvent(new Event("input",{bubbles:true}));
+    node.dispatchEvent(new Event("change",{bubbles:true}));
+    node.blur();
+  },{value,secret,origins});
+}
 
 async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   const origins=allowedOrigins(access.portalUrl);
@@ -109,11 +130,16 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   const matchesLogin=(value:string)=>value===expected||
     (expected.includes("@")&&value.toLowerCase()===expected.toLowerCase());
   // Déclencher les événements clavier des formulaires contrôlés. Aucune nouvelle soumission.
+  await page.bringToFront();
+  const loginField=await login.elementHandle();
+  if(!loginField)throw new Pause("Champ identifiant indisponible.");
   await login.click();
   await login.clear();
   await check();
   await login.pressSequentially(expected,{delay:25,timeout:15000});
   await login.blur();
+  await check();
+  await completeEmptyInput(loginField,expected,false,origins);
   const actual=await login.inputValue();
   if(!matchesLogin(actual))throw new Pause(actual?"Le portail a modifié l’identifiant. Vérifiez le format demandé.":"Le champ identifiant est resté vide. Validation interrompue par MyGestia.");
   await check();
@@ -146,11 +172,16 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   await beforeLogin();
   await check();
   if(!access.password||/[\r\n\t]/.test(access.password))throw new Pause("Mot de passe absent ou mal formaté.");
+  await page.bringToFront();
+  const passwordField=await password.elementHandle();
+  if(!passwordField)throw new Pause("Champ mot de passe indisponible.");
   await password.click();
   await check();
   await password.clear();
   await password.pressSequentially(access.password,{delay:15,timeout:15000});
   await password.blur();
+  await check();
+  await completeEmptyInput(passwordField,access.password,true,origins);
   await resolveCookies();
   await check();
   if(await password.inputValue()!==access.password)
@@ -282,7 +313,7 @@ export async function browse(access:Access,start:number,position:number,beforeLo
   const origins=allowedOrigins(access.portalUrl);
   if(!origins.length)throw new Pause("Portail non pris en charge.");
   const browser=await engine.launch({executablePath:await chromium.executablePath(),
-    args:chromium.args.filter(a=>!a.includes("disable-web-security")&&!a.includes("ignore-certificate")&&!a.includes("disable-site-isolation")),
+    args:chromium.args.filter(a=>!a.includes("disable-web-security")&&!a.includes("ignore-certificate")&&!a.includes("disable-site-isolation")&&!a.includes("allow-running-insecure-content")),
     headless:true,env:{HOME:"/tmp",TMPDIR:"/tmp",LD_LIBRARY_PATH:process.env.LD_LIBRARY_PATH??""}});
   const stop=setTimeout(()=>void browser.close().catch(()=>{}),195000);
   const deadline=Date.now()+150000;

@@ -371,3 +371,5 @@ L’historique des collectes distingue les refus du portail, les validations de 
 Administra ouvre les années de publication du dossier Appels de Fonds. Les apurements sont classés selon leur exercice. Les appels trimestriels restent hors du montant à régulariser.
 
 La collecte vérifie la saisie avant soumission et suspend le passage si les champs sont incomplets. Une adresse électronique peut être normalisée en minuscules par le formulaire.
+
+Si la fenêtre de collecte ne reçoit pas les frappes, MyGestia complète uniquement un champ visible, vide et modifiable du portail autorisé avant sa validation normale.
