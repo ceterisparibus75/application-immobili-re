@@ -1565,7 +1565,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
           {browse && !search && category === "all" && current.children.size > 0 && <div className={viewMode === "grid" ? "grid gap-2 border-b p-3 sm:grid-cols-2 xl:grid-cols-3" : "divide-y border-b"}>
             {childrenOf(current).map(child => (
               <button key={child.path} className="flex w-full min-w-0 items-center gap-3 px-4 py-2.5 text-left text-sm hover:bg-primary/5" onClick={() => go(child.path)}>
-                <FolderOpen className="h-5 w-5 shrink-0 fill-amber-200 text-amber-600" />
+                <FolderOpen className="h-5 w-5 shrink-0 fill-warning-soft text-warning" />
                 <span className="flex-1 truncate font-medium">{child.label}</span>
                 <span className="text-xs text-muted-foreground">{child.count} fichier{child.count > 1 ? "s" : ""}</span>
               </button>

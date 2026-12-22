@@ -46,7 +46,7 @@ export function FolderTree({ node, active, go }: { node: Branch; active: string;
         <ChevronRight className={cn("h-3 w-3", open && "rotate-90")} /></button> : <span className="w-5" />}
       <button className="flex min-w-0 flex-1 items-center gap-2 py-1.5 pr-2 text-left" title={node.label}
         aria-current={active === node.path ? "location" : undefined} onClick={() => { setExpanded(true); go(node.path); }}>
-        {open ? <FolderOpen className="h-4 w-4 shrink-0 text-amber-600" /> : <Folder className="h-4 w-4 shrink-0 fill-amber-200 text-amber-600" />}
+        {open ? <FolderOpen className="h-4 w-4 shrink-0 text-warning" /> : <Folder className="h-4 w-4 shrink-0 fill-warning-soft text-warning" />}
         <span className="flex-1 truncate">{node.label}</span><span className="text-xs text-muted-foreground">{node.count}</span>
       </button>
     </div>
