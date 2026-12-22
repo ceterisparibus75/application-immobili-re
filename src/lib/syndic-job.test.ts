@@ -109,3 +109,13 @@ it("réserve les passerelles MyFoncia aux requêtes applicatives",()=>{
   expect(allowsPortalApi(portal,api,"script")).toBe(false);
   expect(allowsPortalApi("https://sqhndf.monespaceclient.immo/",api,"xhr")).toBe(false);
 });
+
+import {checkNotices} from "./syndic-powimo";
+it("compare deux identifiants extranet sans les restituer",()=>{
+  const text="Réf. S.0000.1\nIdentifiant extranet : ABC000123\n";
+  expect(checkNotices([text,text],"ABC000123")).toContain("conforme");
+  expect(checkNotices([text,text],"ABC00012")).toContain("différent");
+  expect(checkNotices([text,text],"autre")).not.toContain("ABC000123");
+  expect(checkNotices([text,""],"ABC000123")).toContain("indisponible");
+  expect(checkNotices([text,text+" "].map((s,i)=>i?s.replace("123","124"):s),"ABC000123")).toContain("différents");
+});

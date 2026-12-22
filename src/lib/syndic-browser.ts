@@ -39,6 +39,19 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
       await page.locator('input[id*="captcha" i]:visible,iframe[src*="captcha"]:visible,input[autocomplete="one-time-code"]:visible').count())
       throw new Pause("Vérification demandée par le syndic ou redirection non reconnue.");
   };
+  let scriptFailed=false,appError=false,apiFailed=false;
+  if(access.portalUrl===foncia){
+    page.on("pageerror",()=>{appError=true});
+    page.on("requestfailed",req=>{
+      if(req.resourceType()==="script"&&acceptsUrl(req.url(),origins))scriptFailed=true;
+      if(allowsPortalApi(foncia,req.url(),req.resourceType()))apiFailed=true;
+    });
+    page.on("response",res=>{
+      if(res.status()<400)return;
+      if(res.request().resourceType()==="script"&&acceptsUrl(res.url(),origins))scriptFailed=true;
+      if(allowsPortalApi(foncia,res.url(),res.request().resourceType()))apiFailed=true;
+    });
+  }
   const start=access.portalUrl===foncia?"https://my-foncia.fonciamillenium.net/login":access.portalUrl;
   if(!acceptsUrl(start,origins))throw new Pause("Adresse de connexion non reconnue.");
   const response=await page.goto(start,{waitUntil:"domcontentloaded"}).catch(()=>{throw new Pause("Portail inaccessible ou redirection non reconnue. Vérifiez le site du syndic.")});
@@ -50,7 +63,10 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   };
   const entry=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion)$/i})
     .or(page.getByRole("link",{name:/^(?:me connecter|je me connecte|se connecter|connexion)$/i})).first();
-  const login=page.locator('input:is([type=email],[autocomplete=username],[type=text],:not([type])):visible');
+  const login=access.portalUrl===foncia?
+    page.getByPlaceholder("Votre adresse e-mail").or(page.getByRole("textbox",{name:/e-mail|identifiant/i}))
+      .or(page.locator('input:is([type=email],[autocomplete=username],[autocomplete=email],[type=text],:not([type]))')).filter({visible:true}):
+    page.locator('input:is([type=email],[autocomplete=username],[type=text],:not([type])):visible');
   await login.first().or(entry).first().waitFor({timeout:15000}).catch(()=>{});
   await check();
   if(access.portalUrl===foncia){
@@ -59,11 +75,30 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   }
   if(!await login.count()&&await entry.isVisible())await entry.click();
   await check();
-  await login.first().waitFor({timeout:7000}).catch(()=>{throw new Pause("Champ identifiant introuvable. Vérifiez le formulaire du portail.")});
+  if(access.portalUrl===foncia&&!await login.count()&&!await page.locator("body").innerText().then(s=>s.trim())){
+    // Une seule reprise sur page vide, avant toute saisie.
+    await check();
+    await page.goto(foncia,{waitUntil:"domcontentloaded",timeout:18000});
+    await login.first().or(entry).first().waitFor({timeout:15000}).catch(()=>{});
+    await check();
+    await resolveCookies();
+    if(!await login.count()&&await entry.isVisible())await entry.click();
+  }
+  await login.first().waitFor({timeout:10000}).catch(async()=>{
+    await check();
+    if(access.portalUrl===foncia){
+      const reason=scriptFailed?"script MyFoncia non chargé":apiFailed?"service client indisponible":
+        appError?"erreur de démarrage de l’application":await page.locator("iframe:visible").count()?"formulaire intégré non reconnu":
+        (await page.locator("body").innerText()).trim()?"page affichée sans champ e-mail":"page vide";
+      throw new Pause("MyFoncia · "+reason+". Aucun identifiant envoyé.");
+    }
+    throw new Pause("Champ identifiant introuvable. Vérifiez le formulaire du portail.");
+  });
   await check();
   if(await login.count()!==1)throw new Pause("Formulaire de connexion non reconnu.");
   await resolveCookies();
   await beforeLogin();
+  await check();
   await login.fill(access.login);
   const password=page.locator('input[type=password]:visible');
   if(!await password.count()){

@@ -1,3 +1,4 @@
+import {comparePowimo} from "./syndic-powimo";
 import {randomUUID} from "node:crypto";
 import {prisma} from "./prisma";
 import {decrypt} from "./encryption";
@@ -47,9 +48,11 @@ export async function claimCollection(request?:RequestRun){
   });
   if(!claimed)return null;
   const where={...scope,nextAt:lease};
+  let comparison="";
   let imported=0,duplicates=0;
   const warnings:Record<string,number>={};
   async function finish(ok:boolean,message:string,more=false){
+    if(comparison)message=comparison+" "+message;
     return prisma.$transaction(async tx=>{
       const paused=test&&source.resume==="paused";
       const data=!ok?{checkedAt:new Date(),resume:"paused",message:"Suspendue · "+message}:
@@ -69,6 +72,9 @@ export async function claimCollection(request?:RequestRun){
     try{
       const access=JSON.parse(decrypt(secret));
       if(Object.entries(target).some(([k,v])=>access[k]!==v))throw new Pause("Accès à renouveler.");
+      if(portalUrl==="https://sqhndf.monespaceclient.immo/"&&mode!=="scheduled"){
+        comparison=await comparePowimo(societyId,buildingId,access.login).catch(()=>"Lecture des appels indisponible.");
+      }
       phase="Le navigateur de collecte n’a pas pu ouvrir le portail.";
       const result=await browse(access,source.page,source.position,async()=>{
         if(!await prisma.syndicSource.count({where}))throw Error();
