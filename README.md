@@ -360,4 +360,4 @@ Pour chaque syndic, vérifier la référence proposée sur les PDF et attendre l
 
 Sur Citya Nord de France, si le portail propose plusieurs comptes, MyGestia vérifie la référence et la qualité de copropriétaire avant de sélectionner la fiche. Une liste vide ou ambiguë suspend le passage. Sur MyFoncia, la collecte examine le bilan annuel et le relevé général des dépenses. Les PDF sans référence confirmée restent exclus.
 
-La collecte Foncia utilise directement le formulaire MyFoncia. Pour Lens, vérifier que le compte copropriétaire est visible dans Powimo avant de relancer la collecte.
+La collecte Foncia utilise directement le formulaire MyFoncia et ses deux passerelles client. Pour Lens, vérifier que le compte copropriétaire est visible dans Powimo avant de relancer la collecte.

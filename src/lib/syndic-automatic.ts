@@ -5,7 +5,7 @@ export function allowedOrigins(portal:string){
   if(!portal || !portals.some(p=>p.url===portal))return [];
   const origin=new URL(portal).origin;
   if(origin==="https://sqhndf.monespaceclient.immo")return [origin,"https://auth.monespaceclient.immo"];
-  return origin==="https://myfoncia.com"?[origin,"https://my-foncia.fonciamillenium.net"]:[origin];
+  return origin==="https://myfoncia.com"?[origin,"https://my-foncia.fonciamillenium.net","https://login.my-foncia.fonciamillenium.net"]:[origin];
 }
 
 export function acceptsUrl(url:string,origins:string[]){
@@ -13,6 +13,14 @@ export function acceptsUrl(url:string,origins:string[]){
     const u=new URL(url);
     return u.protocol==="https:"&&!u.username&&!u.password&&origins.includes(u.origin);
   }catch{return false}
+}
+
+const fonciaApi=[
+  "https://customer-portal-gateway.prod.fonciamillenium.net",
+  "https://ms-gateway-customer-portal.prod.fonciamillenium.net",
+];
+export function allowsPortalApi(portal:string,url:string,type:string){
+  return portal==="https://myfoncia.com/"&&(type==="fetch"||type==="xhr")&&acceptsUrl(url,fonciaApi);
 }
 
 export function normalize(value:string){

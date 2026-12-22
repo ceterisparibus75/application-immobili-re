@@ -4,7 +4,7 @@ import {prismaMock as db} from "@/test/mocks/prisma";
 import {claimCollection,collectNext} from "./syndic-job";
 import {browse,Pause} from "./syndic-browser";
 import {decrypt} from "./encryption";
-import {allowedOrigins,acceptsUrl,matchesReference,relevant} from "./syndic-automatic";
+import {allowsPortalApi,allowedOrigins,acceptsUrl,matchesReference,relevant} from "./syndic-automatic";
 vi.mock("./syndic-browser",()=>({browse:vi.fn(),Pause:class extends Error{}}));
 vi.mock("./encryption",()=>({decrypt:vi.fn()}));
 const target={buildingId:"b",societyId:"s",portalUrl:"https://myfoncia.com/",revision:"v1"};
@@ -97,4 +97,15 @@ it("réserve la connexion Powimo au portail Nord de France et à son authentific
   expect(acceptsUrl("https://auth.monespaceclient.immo/",origins)).toBe(true);
   expect(acceptsUrl("https://autre.monespaceclient.immo/",origins)).toBe(false);
   expect(acceptsUrl("https://auth.monespaceclient.immo/",allowedOrigins("https://myfoncia.com/"))).toBe(false);
+});
+
+it("réserve les passerelles MyFoncia aux requêtes applicatives",()=>{
+  const portal="https://myfoncia.com/";
+  const api="https://customer-portal-gateway.prod.fonciamillenium.net/";
+  expect(acceptsUrl("https://login.my-foncia.fonciamillenium.net/",allowedOrigins(portal))).toBe(true);
+  expect(acceptsUrl(api,allowedOrigins(portal))).toBe(false);
+  expect(allowsPortalApi(portal,api,"fetch")).toBe(true);
+  expect(allowsPortalApi(portal,api,"document")).toBe(false);
+  expect(allowsPortalApi(portal,api,"script")).toBe(false);
+  expect(allowsPortalApi("https://sqhndf.monespaceclient.immo/",api,"xhr")).toBe(false);
 });

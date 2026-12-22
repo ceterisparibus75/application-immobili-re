@@ -1,7 +1,7 @@
 import chromium from "@sparticuz/chromium";
 import {chromium as engine,type Page} from "playwright-core";
 import {readPdfText} from "./document-fulltext";
-import {allowedOrigins,acceptsUrl,matchesReference,relevant} from "./syndic-automatic";
+import {allowsPortalApi,allowedOrigins,acceptsUrl,matchesReference,relevant} from "./syndic-automatic";
 import {isBankDocument} from "./bank-document";
 
 export class Pause extends Error {}
@@ -183,7 +183,8 @@ export async function browse(access:Access,start:number,position:number,beforeLo
       const req=route.request();
       const pdf=access.portalUrl==="https://myfoncia.com/"&&req.method()==="GET"&&
         req.isNavigationRequest()&&acceptsUrl(req.url(),[fonciaPdfs]);
-      return pdf||acceptsUrl(req.url(),origins)?route.continue():route.abort();
+      const api=!req.isNavigationRequest()&&allowsPortalApi(access.portalUrl,req.url(),req.resourceType());
+      return pdf||api||acceptsUrl(req.url(),origins)?route.continue():route.abort();
     });
     await context.routeWebSocket("**/*",socket=>socket.close());
     const page=await context.newPage();
