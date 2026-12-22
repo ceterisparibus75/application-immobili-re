@@ -2,6 +2,7 @@
 
 import { checkChargeDuplicate, DuplicateCharge, type Duplicate } from "@/lib/charge-duplicate";
 
+import { isManualReview, reviewBlocked, matchesReviewYear } from "@/lib/charge-year";
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
@@ -373,7 +374,17 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
 ): Promise<ActionResult> {
   try {
     await requireSocietyActionContext(societyId, "GESTIONNAIRE");
-    const { count } = await prisma.chargeRegularization.updateMany({
+    const count = await prisma.$transaction(async tx => {
+      await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"charge-reports:" + societyId}))`;
+      const report = await tx.chargeRegularization.findFirst({
+        where: { id: regularizationId, societyId }, select: { leaseId: true, fiscalYear: true, periodStart:true, periodEnd:true, details: true }
+      });
+      if (!report || isManualReview(report.details) || !matchesReviewYear(report.fiscalYear,report.periodStart,report.periodEnd)) return 0;
+      const check = await tx.chargeYearReview.findUnique({where:{leaseId_fiscalYear:{
+        leaseId:report.leaseId,fiscalYear:report.fiscalYear
+      }}});
+      if (reviewBlocked(check)) return 0;
+    const { count } = await tx.chargeRegularization.updateMany({
       where: {
         id: regularizationId, societyId, isFinalized: false,
         ...(reviewed && {
@@ -384,6 +395,8 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
       },
       data: { isFinalized: true, finalizedAt: new Date() },
     });
+      return count;
+    }, {isolationLevel:"ReadCommitted"});
     if (count === 0) return { success: false, error: reviewed
       ? "Décompte modifié, déjà finalisé ou indisponible. Actualisez la page avant de continuer."
       : "Régularisation introuvable" };

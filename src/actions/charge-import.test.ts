@@ -90,6 +90,7 @@ describe("Import de factures de charges", () => {
 
   it("ne finalise que les montants contrôlés", async () => {
     const reviewed = { details: { categories: ["Eau"] }, totalCharges: 100, totalProvisions: 80, balance: 20, periodStart: new Date(), periodEnd: new Date() };
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({...reviewed,leaseId:"lease-1",fiscalYear:reviewed.periodStart.getFullYear()} as never);
     prismaMock.chargeRegularization.updateMany.mockResolvedValue({ count: 0 });
     expect((await finalizeChargeReport("society-1", "reg", reviewed)).success).toBe(false);
     expect(prismaMock.chargeRegularization.updateMany.mock.calls[0][0].where).toMatchObject({ ...reviewed, details: { equals: reviewed.details }, isFinalized: false });

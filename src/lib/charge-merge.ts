@@ -1,3 +1,4 @@
+import { isManualReview } from "@/lib/charge-year";
 import { createHash } from "node:crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { startOfAccountingDay, startOfNextAccountingDay } from "./accounting-dates";
@@ -44,7 +45,7 @@ export async function reviewMerge(db: Prisma.TransactionClient, societyId: strin
       lease: { societyId, OR: [{ lot: { buildingId: a.buildingId } }, { leaseLots: { some: { lot: { buildingId: a.buildingId } } } }] },
       OR: rows.map(r => ({ periodStart: { lt: startOfNextAccountingDay(r.periodEnd) }, periodEnd: { gte: startOfAccountingDay(r.periodStart) } })),
     },
-    select: { id: true, isFinalized: true, statementFileUrl: true, sourceStatementId: true, _count: { select: { deliveries: true } } },
+    select: { id: true, details: true, isFinalized: true, statementFileUrl: true, sourceStatementId: true, _count: { select: { deliveries: true } } },
     orderBy: { id: "asc" },
   });
   let blocked = "";
@@ -57,7 +58,7 @@ export async function reviewMerge(db: Prisma.TransactionClient, societyId: strin
     blocked = "La facture fournisseur ne correspond plus au montant ou à l’immeuble.";
   else if (rows.every(r => r.periodStart > r.periodEnd || r.category.buildingId !== r.buildingId))
     blocked = "Corrigez la période ou la catégorie avant la fusion.";
-  else if (reports.some(r => r.isFinalized || r.statementFileUrl || r.sourceStatementId || r._count.deliveries))
+  else if (reports.some(r => isManualReview(r.details) || r.isFinalized || r.statementFileUrl || r.sourceStatementId || r._count.deliveries))
     blocked = "Un décompte finalisé, transmis ou lié à un relevé couvre cette période. La fusion est bloquée.";
   const token = createHash("sha256").update(JSON.stringify([societyId, rows, reports])).digest("hex");
   return { rows, paid, urls, blocked, token, reports };

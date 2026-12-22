@@ -1382,6 +1382,7 @@ model Lease {
   balanceAdjustments        TenantBalanceAdjustment[]
   chargeProvisions          ChargeProvision[]
   chargeRegularizations     ChargeRegularization[]
+  chargeYearReviews         ChargeYearReview[]
   documents                 Document[]
   reminders                 Reminder[]
   depositMovements          DepositMovement[]
@@ -5320,4 +5321,20 @@ model StripeFollowUp {
   disconnectId String?
   connected Boolean
   retryAt DateTime @default(now())
+}
+
+model ChargeYearReview {
+  leaseId         String
+  fiscalYear      Int
+  status          String   @default("CHECK")
+  calledCents     Int?
+  adjustmentCents Int?
+  payment         String   @default("UNKNOWN")
+  reference       String   @default("")
+  note            String   @default("")
+  version         Int      @default(1)
+  updatedAt       DateTime @default(now()) @updatedAt
+  lease           Lease    @relation(fields: [leaseId], references: [id], onDelete: Cascade)
+
+  @@id([leaseId, fiscalYear])
 }

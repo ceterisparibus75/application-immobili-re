@@ -330,3 +330,7 @@ En production hors Vercel, configurer TRUSTED_IP_HEADER uniquement derrière un 
 ### Régions de stockage vérifiées le 21 décembre 2026
 
 Upstash Redis utilise Londres (Royaume-Uni, AWS eu-west-2) comme région principale. Sentry utilise la région Union européenne pour le stockage des événements. À chaque changement, comparer la configuration de production aux consoles des prestataires puis actualiser /dpa, /aide/securite et docs/dpa-registry.md. Distinguer stockage principal, réplication et traitements annexes. Ne jamais publier les identifiants de connexion.
+
+### Suivi annuel des charges
+
+Dans Charges → Suivi annuel, vérifier chaque bail avant calcul et consigner les références des régularisations déjà adressées. La saisie est indépendante du journal de banque. Appliquer `scripts/20261222_charge_year_review.sql` avant la première livraison.

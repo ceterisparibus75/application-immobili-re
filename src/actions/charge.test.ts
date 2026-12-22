@@ -737,6 +737,7 @@ describe("finalizeChargeReport", () => {
 
   it("finalise le rapport avec succès", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({leaseId:"lease-1", fiscalYear:2025,periodStart:new Date("2025-01-01"),periodEnd:new Date("2025-12-31")} as never)
     prismaMock.chargeRegularization.updateMany.mockResolvedValue({ count: 1 } as never)
     const r = await finalizeChargeReport(SOCIETY_ID, "reg-1")
     expect(r.success).toBe(true)
@@ -757,7 +758,7 @@ describe("finalizeChargeReport", () => {
 
   it("retourne une erreur générique si la BDD échoue dans finalizeChargeReport", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
-    prismaMock.chargeRegularization.updateMany.mockRejectedValue(new Error("DB error"))
+    prismaMock.chargeRegularization.findFirst.mockRejectedValue(new Error("DB error"))
     const r = await finalizeChargeReport(SOCIETY_ID, "reg-1")
     expect(r).toEqual({ success: false, error: "Erreur lors de la finalisation" })
   })

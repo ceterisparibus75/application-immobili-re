@@ -1232,6 +1232,11 @@ MyGestia est une **Solution Compatible (SC)** — elle détient UN contrat PA co
 
 ## Charges et régularisations
 
+### Suivi annuel des refacturations
+
+Migration additive `scripts/20261222_charge_year_review.sql` avant livraison. `ChargeYearReview` est isolé par le bail et l’exercice civil. Les écritures exigent le rôle GESTIONNAIRE, un numéro de version et le même verrou de société que le calcul et la finalisation. Aucun bilan bancaire ni aucune facture ne sont modifiés. Les montants externes sont des centimes signés et ne remplacent pas les appels issus du logiciel. EXTERNAL ne peut pas être rouvert. CHECK et HOLD suspendent le calcul. READY ne permet de repartir que sans pointage ni montant externe. Un exercice non renseigné conserve le comportement initial. Les décomptes historiques avec details.reviewRequired restent protégés contre la fusion destructive, la finalisation et le recalcul.
+
+
 ### Contrôle et rapprochement des charges
 
 MIGRATION-GATED. Appliquer `scripts/20261222_charge_bank.sql` avant mise en production. La migration idempotente `20261222180000_charge_bank` ajoute la référence facultative et indexée `Charge.bankTransactionId`. Aucun paiement existant ne change.

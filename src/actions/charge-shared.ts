@@ -1,3 +1,4 @@
+import { isManualReview, reviewBlocked, matchesReviewYear } from "@/lib/charge-year";
 import type { Prisma } from "@/generated/prisma/client";
 // Helpers de calcul + types — pas de "use server".
 
@@ -914,6 +915,8 @@ export async function runBuildingRegularization(params: {
 async function calculateLocked(tx: Prisma.TransactionClient, params: Parameters<typeof runBuildingRegularization>[0]): Promise<RunBuildingRegularizationResult> {
   const { societyId, buildingId, fiscalYear, periodStart, periodEnd } = params;
 
+  if (!matchesReviewYear(fiscalYear,periodStart,periodEnd))
+    return {ok:false,error:"Les dates doivent appartenir à l’exercice sélectionné."};
   const charges = await regularizationChargesQuery(societyId, buildingId, periodStart, periodEnd, tx);
 
   if (charges.length === 0) {
@@ -956,6 +959,8 @@ async function calculateLocked(tx: Prisma.TransactionClient, params: Parameters<
       leaseLots: { select: { lotId: true, lot: { select: { buildingId: true } } } },
       tenantId: true,
       tenant: { select: { firstName: true, lastName: true, companyName: true, entityType: true } },
+      chargeYearReviews: { where: { fiscalYear }, select: { status: true } },
+      chargeRegularizations: { where: { fiscalYear, societyId }, select: { details: true } },
       chargeProvisions: { select: { label: true } },
       // Historiques (A89, A90) : titulaires de la période et lots en vigueur.
       tenantHistories: {
@@ -1106,6 +1111,11 @@ async function calculateLocked(tx: Prisma.TransactionClient, params: Parameters<
   let created = 0;
   let totalBalance = 0;
   for (const buildingResult of results) {
+    const source = leaseById.get(buildingResult.leaseId);
+    if (reviewBlocked(source?.chargeYearReviews?.[0]) || source?.chargeRegularizations?.some(r => isManualReview(r.details))) {
+      warnings.push("Calcul ignoré pour " + tenantNameOf(source!) + " · contrôle annuel ou décompte historique protégé.");
+      continue;
+    }
     if (protectedLeases.has(buildingResult.leaseId)) {
       warnings.push("Décompte déjà finalisé et conservé pour " + tenantNameOf(leaseById.get(buildingResult.leaseId)!) + ".");
       continue;

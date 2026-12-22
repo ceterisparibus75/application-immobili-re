@@ -1,4 +1,5 @@
-﻿import { canShareFullStatement } from "@/lib/regularization-holders";
+﻿import { isManualReview, reviewBlocked } from "@/lib/charge-year";
+import { canShareFullStatement } from "@/lib/regularization-holders";
 import { regularizationAmounts } from "@/actions/charge-shared";
 import { prisma } from "@/lib/prisma";
 import { ChargeSteps } from "../_components/charge-steps";
@@ -61,6 +62,11 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
     return [name, tenant.companyName, tenant.firstName, tenant.lastName, lot.number, ...leaseLots.map(l => l.lot.number)]
       .join(" ").toLocaleLowerCase("fr").includes(q.toLocaleLowerCase("fr"));
   });
+  const checks = reports.length ? await prisma.chargeYearReview.findMany({
+    where: {lease: {societyId}, leaseId:{in:[...new Set(reports.map(r=>r.leaseId))]}, fiscalYear: yearFilter},
+    select:{leaseId:true, fiscalYear:true, status:true}
+  }) : [];
+  const holds = new Set(checks.filter(reviewBlocked).map(r=>r.leaseId+"-"+r.fiscalYear));
   const generate = <GenerateReportButton key={`${buildingId}-${yearFilter}`} societyId={societyId} initialBuilding={buildingId} initialYear={yearFilter} />;
 
   // Grouper par année
@@ -214,7 +220,9 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                               )}
                               {report.isFinalized && canShare && !report.lease.tenant.email && <MissingTenantEmailBadge />}
                               {!canShare && <p className="text-xs text-warning">Changement de titulaire · portail et envoi désactivés pour ce décompte.</p>}
-                              {!report.isFinalized && <FinalizeButton societyId={societyId} id={report.id}
+                              {!report.isFinalized && (isManualReview(details) || holds.has(report.leaseId+"-"+year)) ?
+                                <Link className="text-sm font-semibold text-primary underline" href={`/charges/suivi-annuel?buildingId=${report.lease.lot.building.id}&year=${year}`}>Contrôle interne · finalisation bloquée</Link> :
+                                !report.isFinalized && <FinalizeButton societyId={societyId} id={report.id}
                                 label={`${tenantName} · ${buildingName} · Lot ${report.lease.lot.number} · ${year}`}
                                 reviewed={{ details: report.details, totalCharges: report.totalCharges, totalProvisions: report.totalProvisions, balance: report.balance, periodStart: report.periodStart, periodEnd: report.periodEnd }} />}
                               {documents.map((doc, index) => (
