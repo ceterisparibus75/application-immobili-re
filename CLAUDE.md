@@ -1792,3 +1792,4 @@ La ventilation bancaire recalcule le disponible sous verrou au centime et vérif
 La collecte MyFoncia accepte des lots de deux ou trois PDF vérifiés par nom, puis reprend individuellement si nécessaire. Administra prend en charge les espaces ouverts dans un nouvel onglet du portail.
 
 L’historique MyFoncia indique le type et l’exercice des pièces écartées quand le nom est reconnu.
+La collecte PDF distingue les boutons de sélection groupée et les exports de tableurs des téléchargements individuels.

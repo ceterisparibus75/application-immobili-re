@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {it,expect,vi} from "vitest";
 import {chromium} from "playwright-core";
-import {browse,fonciaWarning,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
+import {browse,isFonciaGroup,fonciaWarning,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
 vi.mock("@sparticuz/chromium",()=>({default:{args:[],executablePath:async()=>""}}));
 vi.mock("./document-fulltext",()=>({readPdfText:async(b:Buffer)=>b.toString()}));
 
@@ -89,7 +89,8 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("Administra ouvre
   const page=await context.newPage();
   const routes:Record<string,string>={
     "/connexion":`<input type="text"><input type="password"><button onclick="${popup?"window.open('/xnet')":"location.href='/xnet'"}">S'identifier</button>`,
-    "/xnet":popup?`<button aria-label="Ouvrir le menu" onclick="document.querySelector('nav').hidden=false">☰</button>
+    "/xnet":'<a href="/space">Mon espace copropriétaire</a>',
+    "/space":popup?`<button aria-label="Ouvrir le menu" onclick="document.querySelector('nav').hidden=false">☰</button>
     <nav hidden><button onclick="document.querySelector('a').hidden=false">Mes documents</button>
     <a hidden href="/docs">Appels de fonds (2)</a></nav>`:`<p>DOCUMENTS</p><div onclick="location.href='/docs'">Appels de Fonds</div>`,
     "/docs":`<button onclick="document.querySelector('section').hidden=false">2026</button>
@@ -144,4 +145,10 @@ it("limite le diagnostic Foncia au type et à l’exercice",()=>{
   expect(fonciaWarning("Télécharger en PDF - RGDD_TRAVAUX_20250101-20251231_FAÇADE.pdf")).toBe(" · travaux 2025");
   expect(fonciaWarning("Télécharger en PDF - BILAN-CHARGES-20240101-20241231.pdf")).toBe(" · bilan 2024");
   expect(fonciaWarning("données privées")).toBe(" · format non reconnu");
+});
+
+it("distingue la sélection des PDF individuels et reconnaît les suffixes Foncia",()=>{
+  expect(isFonciaGroup("Télécharger les 4 documents")).toBe(true);
+  expect(isFonciaGroup("Télécharger en PDF - BILAN-CHARGES-20240101-20241231.pdf")).toBe(false);
+  expect(fonciaWarning("Télécharger en PDF - BILAN-CHARGES-20240101-20241231_BAT-A.pdf")).toBe(" · bilan 2024");
 });

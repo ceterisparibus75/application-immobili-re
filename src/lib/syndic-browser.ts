@@ -56,17 +56,35 @@ async function completeEmptyInput(field:ElementHandle,value:string,secret:boolea
   },{value,secret,origins});
 }
 
-const adminFolder=/^appels?\s+de\s+fonds(?:\s*\(\d+\))?$/i;
+const adminFolder=/^\s*appels?\s+de\s+fonds(?:\s*\(\d+\))?\s*$/i;
+async function adminState(page:Page){
+  if(await page.locator("input[type=password]:visible").count())return "formulaire toujours affiché";
+  const text=(await page.locator("body").innerText()).trim();
+  if(/choisi(?:r|ssez)|sélectionne(?:r|z)/i.test(text)&&/profil|compte|espace|immeuble/i.test(text))return "choix de compte ou d’espace requis";
+  if(await page.locator("dialog:visible,[role=dialog]:visible,.modal:visible").count())return "fenêtre de dialogue à vérifier sur le portail";
+  if(await page.locator("iframe:visible").count())return "espace intégré non reconnu";
+  if(!text)return "page vide après connexion";
+  if(/documents/i.test(text))return "rubrique Documents présente sans dossier reconnu";
+  if(/erreur|indisponible/i.test(text))return "erreur affichée par le portail";
+  return new URL(page.url()).pathname.startsWith("/xnet")?"accueil sans rubrique Documents":"accueil non atteint";
+}
 async function revealAdministra(page:Page,check:()=>Promise<void>){
   const folder=page.getByText(adminFolder).filter({visible:true}).first();
+  const space=page.getByRole("link",{name:/^(?:mon )?espace copropriétaire$/i}).or(page.getByRole("button",{name:/^(?:mon )?espace copropriétaire$/i}));
   const documents=page.getByText(/^(?:(?:mes|vos|les)\s+)?documents(?:\s+(?:privés|personnels|comptables|de la copropriété))?$/i)
     .filter({visible:true}).first();
   const toggle=page.locator('button[aria-label],button[title],[role=button][aria-label]').and(
     page.getByRole("button",{name:/^(?:ouvrir (?:le )?)?menu(?: principal| de navigation)?$/i})
   ).or(page.locator("button:has(.fa-bars)")).filter({visible:true});
-  await folder.or(documents).or(toggle).first().waitFor({timeout:8000}).catch(()=>{});
+  await folder.or(documents).or(toggle).or(space).first().waitFor({timeout:8000}).catch(()=>{});
   await check();
   if(await folder.isVisible()||await page.locator("input[type=password]:visible").count())return;
+  if(!await documents.isVisible()&&await space.count()===1&&await space.isVisible()){
+    await space.click();
+    await folder.or(documents).or(toggle).first().waitFor({timeout:5000}).catch(()=>{});
+    await check();
+    if(await folder.isVisible())return;
+  }
   if(!await documents.isVisible()&&await toggle.count()===1&&await toggle.getAttribute("aria-expanded")!=="true"){
     await toggle.click();
     await folder.or(documents).first().waitFor({timeout:5000}).catch(()=>{});
@@ -238,8 +256,7 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
     if(access.portalUrl===administra){
       if(await page.getByText(/espace copropri[eé]taire/i).filter({visible:true}).count())
         throw new Pause("Administra · Compte ouvert, dossier Appels de Fonds indisponible.");
-      const state=await page.locator("input[type=password]:visible").count()?"formulaire toujours affiché":
-        new URL(page.url()).pathname.startsWith("/xnet")?"accueil sans dossier visible":"accueil non atteint";
+      const state=await adminState(page);
       throw new Pause("Administra · "+state+". "+await submission.reason());
     }
     throw new Pause("Connexion ou espace documents non confirmé. Vérifiez le portail et les éventuels codes demandés.")});
@@ -259,14 +276,24 @@ export function fonciaFileName(header:string){
   const match=/(?:^|;)\s*filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(header);
   return (match?.[1]??match?.[2])?.trim();
 }
+// La barre d’actions ne correspond à aucun original individuel.
+export function isFonciaGroup(label:string){
+  return /^télécharger (?:tout|la sélection|(?:tous )?les (?:\d+ )?(?:documents|fichiers)(?: sélectionnés)?)(?: en zip)?$/i.test(label.trim());
+}
 export function fonciaWarning(label:string){
   const name=fonciaName(label);
-  if(!name)return " · format non reconnu";
+  if(!name){
+    const type=/^Télécharger en PDF/i.test(label)?"PDF":/excel|xlsx?/i.test(label)?"tableur":"format";
+    const year=label.match(/(?:^|\D)(20\d{2})(?:\d{4})?(?!\d)/)?.[1];
+    return " · "+type+" non reconnu"+(year?" "+year:"");
+  }
   const kind=name.startsWith("BILAN")?"bilan":name.startsWith("SITUATION")?"situation de compte":
     name.startsWith("RGDD_N_")?"dépenses":"travaux";
-  return " · "+kind+" "+name.match(/(\d{4})\d{4}-\d{8}/)?.[1];
+  return " · "+kind+" "+name.match(/(20\d{2})\d{4}/)?.[1];
 }
 function fonciaName(label:string){
+  const exact=/^Télécharger en PDF - ((?:RGDD[_-](?:N|TRAVAUX)[_-]|BILAN-CHARGES-|SITUATION-COMPTE-)[^/\\\x00-\x1f]{1,200})\.pdf$/i.exec(label)?.[1];
+  if(exact&&/20\d{6}-20\d{6}/.test(exact)&&!isBankDocument({fileName:exact}))return exact;
   label=label.replace(/\.pdf$/i,"").replace(/^Télécharger en PDF - RGDD_(N|TRAVAUX)_(\d{8}-\d{8})(_?)/i,
     (_,kind,dates,suffix)=>"Télécharger en PDF - RGDD "+kind+" "+dates+(suffix?" ":""));
   const name=/^Télécharger en PDF - ((?:BILAN-CHARGES|SITUATION-COMPTE)-\d{8}-\d{8}|RGDD (?:N|TRAVAUX) \d{8}-\d{8}(?: [^/\\]+)?)$/i.exec(label)?.[1];
@@ -312,7 +339,7 @@ async function documents(page:Page){
     const labels=[e.getAttribute("aria-label"),e.getAttribute("title"),e.textContent].map(l=>l?.trim()??"");
     const checkbox=row?.querySelector('input[type="checkbox"][aria-label]')?.getAttribute("aria-label")??"";
     const file=/^S[ée]lectionner le document - ((?:BILAN-CHARGES|SITUATION-COMPTE|RGDD)[^/\\]+)\.pdf$/i.exec(checkbox)?.[1];
-    const label=file&&labels.some(l=>/^Télécharger en PDF/i.test(l))?"Télécharger en PDF - "+file.replace(/^RGDD_(N|TRAVAUX)_(\d{8}-\d{8})_?/i,(_,kind,dates)=>"RGDD "+kind+" "+dates+" ").trim():labels.find(l=>/^Télécharger en PDF - /i.test(l))??
+    const label=file&&labels.some(l=>/^Télécharger en PDF/i.test(l))?"Télécharger en PDF - "+file+".pdf":labels.find(l=>/^Télécharger en PDF - /i.test(l))??
       labels.find(l=>/télécharger|telecharger|download/i.test(l))??labels.join(" ");
     return {i,label,title:(row?.textContent??label).replace(/\s+/g," ").trim().slice(0,200),
       href:e instanceof HTMLAnchorElement?e.href:""};
@@ -500,8 +527,18 @@ export async function browse(access:Access,start:number,position:number,beforeLo
           if(Date.now()>deadline||read>=15)return {more:true,skipped,seen};
           const item=items[i]!;
           const annualName=access.portalUrl===foncia?fonciaName(item.label):undefined;
+          if(access.portalUrl===foncia&&isFonciaGroup(item.label)){
+            await advance(n,i+1);
+            continue;
+          }
           if((annualName||relevant(item.title))&&!isBankDocument({fileName:item.title})){
             seen++;
+            if(access.portalUrl===foncia&&!annualName&&/^Télécharger en (?:Excel|XLSX?|CSV)\b/i.test(item.label)){
+              skipped++;
+              onSkip?.("Tableur hors collecte PDF");
+              await advance(n,i+1);
+              continue;
+            }
             if(JSON.stringify((await documents(page))[i])!==JSON.stringify(item))throw new Pause("La liste du syndic a changé.");
             read++;
             if(annualName&&i>=attemptedUntil){
