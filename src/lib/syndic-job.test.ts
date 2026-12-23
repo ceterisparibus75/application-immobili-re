@@ -124,3 +124,15 @@ it("compare deux identifiants extranet sans les restituer",()=>{
   expect(checkNotices([text,""],"ABC000123")).toContain("indisponible");
   expect(checkNotices([text,text+" "].map((s,i)=>i?s.replace("123","124"):s),"ABC000123")).toContain("différents");
 });
+
+it("conserve l’alerte sur les formats inconnus sans suspendre les autres exercices",async()=>{
+  db.syndicSource.findFirst.mockResolvedValue(source as never);
+  vi.mocked(browse).mockImplementationOnce(async(_a,_p,_i,_c,_s,_save,_test,skip)=>{
+    skip?.("À vérifier sur MyFoncia · PDF non reconnu 2019");
+    return {more:false,seen:2,skipped:1};
+  });
+  expect((await collectNext())?.ok).toBe(true);
+  expect(db.auditLog.create).toHaveBeenCalledWith(expect.objectContaining({data:expect.objectContaining({
+    entity:"SyndicRunResult",details:expect.objectContaining({warnings:{"À vérifier sur MyFoncia · PDF non reconnu 2019":1}})
+  })}));
+});

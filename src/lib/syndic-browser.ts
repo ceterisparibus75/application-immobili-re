@@ -290,6 +290,9 @@ export function fonciaFileName(header:string){
 export function isFonciaGroup(label:string){
   return /^télécharger (?:tout|la sélection|(?:tous )?les (?:\d+ )?(?:documents|fichiers)(?: sélectionnés)?)(?: en zip)?$/i.test(label.trim());
 }
+export function unsupportedFonciaPdf(label:string,href:string){
+  return !href&&/^Télécharger en PDF/i.test(label)&&!fonciaName(label);
+}
 export function fonciaWarning(label:string){
   const name=fonciaName(label);
   if(!name){
@@ -551,6 +554,14 @@ export async function browse(access:Access,start:number,position:number,beforeLo
           }
           if((annualName||relevant(item.title))&&!isBankDocument({fileName:item.title})){
             seen++;
+            // Sans nom vérifiable ni lien direct, le bouton ne peut pas être associé
+            // à un original. Signaler chaque ligne, puis poursuivre les autres exercices.
+            if(access.portalUrl===foncia&&unsupportedFonciaPdf(item.label,item.href)){
+              skipped++;
+              onSkip?.("À vérifier sur MyFoncia"+fonciaWarning(item.label));
+              await advance(n,i+1);
+              continue;
+            }
             if(access.portalUrl===foncia&&!annualName&&/^Télécharger en (?:Excel|XLSX?|CSV)\b/i.test(item.label)){
               skipped++;
               onSkip?.("Tableur hors collecte PDF");

@@ -1801,3 +1801,4 @@ La collecte PDF distingue les boutons de sélection groupée et les exports de t
 La fiche bail et la facturation partagent le calcul des dates inclusives dans `src/lib/provision-dates.ts`. Les composants client importent directement ce module pour éviter de charger Prisma dans le navigateur.
 
 MyGestia reconnaît les anciens libellés de bilans Foncia. Si l’accueil Administra reste vide, il tente une seule nouvelle lecture de cette page sans renvoyer le formulaire.
+Les boutons PDF MyFoncia sans nom reconnu ni lien direct restent signalés dans l’historique à chaque passage. Un échec de téléchargement d’un PDF reconnu suspend toujours la collecte.

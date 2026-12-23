@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {it,expect,vi} from "vitest";
 import {chromium} from "playwright-core";
-import {browse,isFonciaGroup,fonciaWarning,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
+import {browse,unsupportedFonciaPdf,isFonciaGroup,fonciaWarning,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
 vi.mock("@sparticuz/chromium",()=>({default:{args:[],executablePath:async()=>""}}));
 vi.mock("./document-fulltext",()=>({readPdfText:async(b:Buffer)=>b.toString()}));
 
@@ -162,4 +162,11 @@ it("reconnaît les anciens bilans sans étendre les noms aux autres fichiers",()
   expect(fonciaWarning("Télécharger en PDF - Bilan des charges 2019.pdf")).toBe(" · archive 2019");
   expect(fonciaWarning("Télécharger en PDF - divers 2019.pdf")).toBe(" · PDF non reconnu 2019");
   expect(fonciaWarning("Télécharger en PDF - ../charges 2021.pdf")).toBe(" · PDF non reconnu 2021");
+});
+
+it("distingue un format non pris en charge d’un PDF téléchargeable",()=>{
+  expect(unsupportedFonciaPdf("Télécharger en PDF - divers 2019","")).toBe(true);
+  expect(unsupportedFonciaPdf("Télécharger en PDF - divers 2019","/2019.pdf")).toBe(false);
+  expect(unsupportedFonciaPdf("Télécharger en PDF - Bilan des charges 2019","")).toBe(false);
+  expect(unsupportedFonciaPdf("Télécharger en PDF - BILAN-CHARGES-20250101-20251231","")).toBe(false);
 });
