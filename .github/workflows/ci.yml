@@ -109,6 +109,18 @@ jobs:
       - run: npm ci --legacy-peer-deps
       - run: npx prisma generate
       - run: sudo apt-get update && sudo apt-get install -y libxml2-utils
+      - name: Vérifier les 16 scénarios d’isolation entre sociétés
+        run: |
+          npx vitest run src/test/society-isolation-postgres.test.ts \
+            --reporter=default --reporter=json --outputFile.json="$RUNNER_TEMP/isolation.json"
+          node - <<'NODE'
+          const report = require(process.env.RUNNER_TEMP + "/isolation.json");
+          const tests = report.testResults.flatMap(suite => suite.assertionResults);
+          if (tests.length < 16 || tests.some(test => test.status !== "passed")) {
+            throw new Error("Au moins 16 scénarios sont requis, sans échec ni test ignoré.");
+          }
+          console.log(tests.length + " scénarios validés.");
+          NODE
       - run: npm run test:coverage
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://example.invalid

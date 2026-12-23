@@ -2,20 +2,27 @@
 
 ## Relancer les scénarios
 
-Depuis le dossier du projet, exécuter les quatre suites avec les dépendances de développement installées.
+Depuis le dossier du projet, exécuter les cinq suites avec les dépendances de développement installées.
 
 ```sh
-npx vitest run src/test/property-workflows-postgres.test.ts src/test/empty-company-postgres.test.ts src/test/service-workflows-postgres.test.ts src/test/route-adapters.test.ts
+npx vitest run src/test/property-workflows-postgres.test.ts src/test/empty-company-postgres.test.ts src/test/service-workflows-postgres.test.ts src/test/route-adapters.test.ts src/test/society-isolation-postgres.test.ts
 ```
 
-Chaque suite PostgreSQL démarre une base PGlite en mémoire et utilise le client Prisma du projet sur un port local. Les migrations sont appliquées avant les données fictives. Les trois nouvelles suites réactivent les clés étrangères avec `SET session_replication_role = origin` avant la création des données. Les tests simulent les sessions, les courriels et les services tiers. Ils ne nécessitent ni identifiants réels ni base distante.
+Chaque suite PostgreSQL démarre une base PGlite en mémoire et utilise le client Prisma du projet sur un port local. Les migrations sont appliquées avant les données fictives. Les quatre suites PostgreSQL réactivent les clés étrangères avec `SET session_replication_role = origin` avant la création des données. Les tests simulent les sessions, les courriels et les services tiers. Ils ne nécessitent ni identifiants réels ni base distante.
 
 | Suite | Cas | Résultats attendus représentatifs |
 |---|---:|---|
 | [Gestion immobilière](../src/test/property-workflows-postgres.test.ts) | 160 | Chaque société retrouve ses propres lots de même numéro. Un ajustement de 10,50 € plus 20 % de TVA et une remise de 2,50 € donnent 10,10 €. Après import le solde atteint 20,20 €, puis revient à 10,10 € après annulation. Le relevé et le calcul du solde concordent. |
 | [Société neuve](../src/test/empty-company-postgres.test.ts) | 50 | Les listes sont vides, les compteurs de synchronisation sont à zéro et les opérations sur des fiches absentes renvoient le résultat métier attendu. Les intégrations non configurées restent locales. |
 | [Routes et services](../src/test/service-workflows-postgres.test.ts) | 30 | Création et relecture d’un compte, prérequis SIRET des exports FEC, génération du PDF du tableau de bord, états de tâches planifiées et agrégation des réponses fictives. |
+| [Isolation entre sociétés](../src/test/society-isolation-postgres.test.ts) | 16 | Un refus laisse le règlement et le budget inchangés. Aucun lien n’est signé pour une pièce bloquée. Un refus intervient avant tout appel à PISTE. |
 | [Délégation et texte public](../src/test/route-adapters.test.ts) | 3 | GET et POST sont transmis aux gestionnaires NextAuth simulés. Les deux versions du texte public sont cohérentes. |
+
+## Vérifier les droits entre sociétés
+
+Lancer séparément les 16 scénarios avec `npx vitest run src/test/society-isolation-postgres.test.ts`. GitHub Actions les vérifie dans « Unit Tests » sur les demandes de fusion et les envois vers `main`. L’étape échoue si moins de 16 cas sont présents ou si un cas est ignoré. La suite participe aussi à la mesure de couverture générale.
+
+Deux SCI fictives partagent quatre profils de test, dont un utilisateur sans rattachement. Les scénarios vérifient la révocation puis le rétablissement des droits de banque et de contacts, les règlements et les budgets dans les deux sociétés, ainsi que le filtrage des relations historiques incohérentes. Une dataroom de quatre pièces vérifie les autorisations globales et individuelles. Le stockage et PISTE sont simulés. Les tests vérifient les appels effectués et les réponses en cas de refus, de succès ou de panne.
 
 ## Interpréter la couverture
 
