@@ -52,7 +52,6 @@ type LeaseOption = {
 // ── Constantes ────────────────────────────────────────────────────────────
 
 const INVOICE_TYPES = [
-  { value: "REGULARISATION_CHARGES", label: "Régularisation de charges" },
   { value: "DEPOT_DE_GARANTIE", label: "Dépôt de garantie" },
   { value: "REFACTURATION", label: "Refacturation" },
   { value: "AVOIR", label: "Avoir" },
@@ -138,7 +137,7 @@ export default function NouvelleFacturePage() {
     setSelectedTenantId(d.tenantId);
     setSelectedLeaseId(d.leaseId);
     setLeaseTouched(Boolean(d.leaseId));
-    setInvoiceType(d.invoiceType);
+    setInvoiceType(d.invoiceType === "REGULARISATION_CHARGES" ? "" : d.invoiceType);
     setDueDate(d.dueDate);
     setPeriodStart(d.periodStart);
     setPeriodEnd(d.periodEnd);
@@ -213,7 +212,7 @@ export default function NouvelleFacturePage() {
     const result = await createInvoice(activeSociety.id, {
       tenantId: data.tenantId!,
       leaseId: data.leaseId || null,
-      invoiceType: data.invoiceType as "REGULARISATION_CHARGES" | "REFACTURATION" | "AVOIR" | "DEPOT_DE_GARANTIE",
+      invoiceType: data.invoiceType as "REFACTURATION" | "AVOIR" | "DEPOT_DE_GARANTIE",
       dueDate: data.dueDate!,
       periodStart: data.periodStart || null,
       periodEnd: data.periodEnd || null,
@@ -292,11 +291,14 @@ export default function NouvelleFacturePage() {
                   <NativeSelect
                     id="invoiceType"
                     name="invoiceType"
-                    options={INVOICE_TYPES}
+                    options={invoiceType ? INVOICE_TYPES : [{ value: "", label: "Choisir un type de facture" }, ...INVOICE_TYPES]}
                     value={invoiceType}
                     onChange={(e) => setInvoiceType(e.target.value)}
                     required
                   />
+                  <Link href="/charges/comptes-rendus" className="text-sm underline">
+                    Générer une régularisation depuis un décompte de charges
+                  </Link>
                 </div>
               </div>
 

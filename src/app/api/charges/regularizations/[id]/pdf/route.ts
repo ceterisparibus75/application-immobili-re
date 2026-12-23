@@ -1,6 +1,9 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
+import { chargeRefusal } from "@/lib/charge-preflight";
+import { mobilityWarning } from "@/lib/charge-statement-rules";
+import { toParisDayKey } from "@/lib/paris-date";
 import { generateChargeStatementPdfBuffer } from "@/lib/charge-statement-pdf";
 import { buildStorageFileName } from "@/lib/storage-path";
 
@@ -22,27 +25,6 @@ type ChargeStatementDetails = {
   }>;
 };
 
-function dayStart(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function dateOnlyIso(date: Date): string {
-  const normalized = dayStart(date);
-  const month = String(normalized.getMonth() + 1).padStart(2, "0");
-  const day = String(normalized.getDate()).padStart(2, "0");
-  return `${normalized.getFullYear()}-${month}-${day}`;
-}
-
-function clampOccupancyStart(periodStart: Date, leaseStart?: Date | null): string {
-  const rawStart = leaseStart ?? periodStart;
-  return dateOnlyIso(new Date(Math.max(dayStart(periodStart).getTime(), dayStart(rawStart).getTime())));
-}
-
-function clampOccupancyEnd(periodEnd: Date, leaseEnd?: Date | null): string {
-  const rawEnd = leaseEnd ?? periodEnd;
-  return dateOnlyIso(new Date(Math.min(dayStart(periodEnd).getTime(), dayStart(rawEnd).getTime())));
-}
-
 function tenantName(tenant: {
   entityType: string;
   firstName: string | null;
@@ -59,7 +41,7 @@ function normalizeCategories(details: ChargeStatementDetails | null) {
     nature: category.nature ?? "RECUPERABLE",
     totalAmount: category.totalAmount ?? 0,
     recoverableAmount: category.recoverableAmount ?? 0,
-    allocationMethod: category.allocationMethod ?? "PERSONNALISE",
+    allocationMethod: category.allocationMethod ?? "",
     allocationRate: category.allocationRate ?? 0,
     tenantShare: category.tenantShare ?? 0,
   }));
@@ -95,7 +77,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
             },
             lot: {
               include: {
-                building: { select: { name: true } },
+                building: { select: { id: true, name: true } },
               },
             },
           },
@@ -107,15 +89,24 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: { code: "NOT_FOUND", message: "Décompte de charges introuvable" } }, { status: 404 });
     }
 
+    if (regularization.lease.leaseType === "MOBILITE") {
+      return NextResponse.json({ error: { code: "CONFLICT", message: mobilityWarning } }, { status: 409 });
+    }
+    if (regularization.isFinalized) {
+      const refusal = await chargeRefusal(prisma, routeContext.societyId, regularization, false);
+      if (refusal) return NextResponse.json({ error: { code: "CONFLICT", message: refusal } }, { status: 409 });
+    }
     const details = regularization.details as ChargeStatementDetails | null;
     // Titulaire(s) de la période régularisée (A89), enregistrés au calcul.
     const name = details?.holders && details.tenantName ? details.tenantName : tenantName(regularization.lease.tenant);
     const pdfBuffer = await generateChargeStatementPdfBuffer({
+      leaseType: regularization.lease.leaseType,
+      finalized: regularization.isFinalized,
       fiscalYear: regularization.fiscalYear,
-      periodStart: regularization.periodStart.toISOString(),
-      periodEnd: regularization.periodEnd.toISOString(),
-      occupancyStart: details?.occupancyStart ?? clampOccupancyStart(regularization.periodStart, regularization.lease.startDate),
-      occupancyEnd: details?.occupancyEnd ?? clampOccupancyEnd(regularization.periodEnd, regularization.lease.endDate),
+      periodStart: toParisDayKey(regularization.periodStart),
+      periodEnd: toParisDayKey(regularization.periodEnd),
+      occupancyStart: details?.occupancyStart ?? toParisDayKey(new Date(Math.max(regularization.periodStart.getTime(), (regularization.lease.startDate ?? regularization.periodStart).getTime()))),
+      occupancyEnd: details?.occupancyEnd ?? toParisDayKey(new Date(Math.min(regularization.periodEnd.getTime(), (regularization.lease.endDate ?? regularization.periodEnd).getTime()))),
       tenantName: name,
       periodHolderLabel: details?.periodHolderLabel ?? null,
       lotNumber: regularization.lease.lot.number,
@@ -124,7 +115,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       totalProvisions: regularization.totalProvisions,
       balance: regularization.balance,
       categories: normalizeCategories(details),
-      prorataDays: details?.prorataDays ?? 365,
+      prorataDays: details?.prorataDays,
       society: regularization.society,
     });
 

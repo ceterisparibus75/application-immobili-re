@@ -5,6 +5,7 @@ import { ChargeStatementPdf, type ChargeStatementPdfData } from "./charge-statem
 
 function chargeStatementData(overrides: Partial<ChargeStatementPdfData> = {}): ChargeStatementPdfData {
   return {
+    leaseType: "HABITATION",
     fiscalYear: 2024,
     periodStart: "2024-01-01T00:00:00.000Z",
     periodEnd: "2024-12-31T23:59:59.000Z",
@@ -84,11 +85,23 @@ describe("ChargeStatementPdf", () => {
     expect(text).toContain("Détail des charges récupérables");
     expect(text).toContain("Récupér.");
     expect(text).toContain("Récapitulatif");
-    expect(text).toContain("Provisions versées");
-    expect(text).toContain("Complément à payer");
+    expect(text).toContain("Provisions appelées");
+    expect(text).toContain("Complément calculé");
     expect(text).toContain("ont été calculées au prorata de votre présence");
-    expect(text).toContain("délai légal");
-    expect(text).toContain("clés de répartition");
+    expect(text).toContain("Compteur");
+    expect(text).toContain("un mois avant");
+    expect(text).toContain("six mois à compter");
+    expect(text).toContain("par douzièmes");
+  });
+
+  it("distingue le brouillon commercial et les droits en habitation", () => {
+    const text = normalizeText(collectText(ChargeStatementPdf({ data: chargeStatementData({
+      finalized: false, leaseType: "COMMERCIAL_369", balance: -45,
+    }) })));
+    expect(text).toContain("BROUILLON");
+    expect(text).toContain("Solde en votre faveur");
+    expect(text).toContain("R. 145-36");
+    expect(text).not.toContain("six mois");
   });
 
   it("produit un vrai PDF exploitable", async () => {

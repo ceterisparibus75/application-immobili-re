@@ -81,6 +81,15 @@ beforeEach(() => {
 // ── createInvoice ─────────────────────────────────────────────────
 
 describe("createInvoice", () => {
+  it("réserve la régularisation au décompte finalisé", async () => {
+    const result = await createInvoice(SOCIETY_ID, {
+      tenantId: TENANT_ID, invoiceType: "REGULARISATION_CHARGES", dueDate: "2035-01-31",
+      lines: [{ label: "Charges", quantity: 1, unitPrice: 50, vatRate: 0 }],
+    });
+    expect(result.error).toContain("Comptes rendus");
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
   it("retourne une erreur si non authentifié", async () => {
     mockUnauthenticated();
     const result = await createInvoice(SOCIETY_ID, {

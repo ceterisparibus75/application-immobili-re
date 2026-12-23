@@ -389,3 +389,27 @@ it("ventile le bail entre ses lots, sans répéter ses provisions", () => {
   expect(r.lotCharges).toEqual([{ lotId: "A", amount: 100 }, { lotId: "B", amount: 200 }]);
   expect(r.balance).toBe(180);
 });
+
+describe("Contrôles du décompte annuel", () => {
+  it("écarte le bail mobilité sans répartir sa quote-part entre les voisins", () => {
+    const { results, warnings } = computeBuildingRegularization({
+      periodStart: Y_START, periodEnd: Y_END, buildingLots: LOTS,
+      charges: [charge(1000)],
+      leases: [lease(), lease({ id: "mobile", leaseType: "MOBILITE", lotIds: ["B"], calledProvisions: 120 })],
+    });
+    expect(results).toHaveLength(1);
+    expect(results[0].totalCharges).toBe(100);
+    expect(warnings.join(" ")).toContain("25-18");
+  });
+
+  it("exclut la rubrique fiscale mixte et enregistre la clé réellement appliquée", () => {
+    const { results, warnings } = computeBuildingRegularization({
+      periodStart: Y_START, periodEnd: Y_END, buildingLots: LOTS.map(l => ({ ...l, commonShares: 0 })),
+      charges: [charge(1000, { name: "Taxe foncière + TEOM" }), charge(200, { name: "TEOM" })],
+      leases: [lease({ leaseType: "HABITATION" })],
+    });
+    expect(results[0].totalCharges).toBe(40);
+    expect(results[0].categories[1]).toMatchObject({ allocationMethod: "SURFACE", allocationRate: 20 });
+    expect(warnings.join(" ")).toContain("remplacement");
+  });
+});

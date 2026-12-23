@@ -1,4 +1,5 @@
 ﻿"use server";
+import { ChargeIssueError, checkChargeDraft } from "@/lib/charge-preflight";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 
 
@@ -529,8 +530,13 @@ async function transitionBrouillonVersValidee(
   societyId: string,
   invoiceId: string,
   validatedAt: Date,
-  invoiceType: string,
+  draft: { invoiceType: string; note: string | null; creditNoteForId: string | null; lines: { label: string }[] },
 ): Promise<string> {
+  const { invoiceType } = draft;
+  if (invoiceType === "REGULARISATION_CHARGES" || (invoiceType === "AVOIR" && !draft.creditNoteForId &&
+      (draft.note?.startsWith("Régularisation des charges") || draft.lines?.some(l => l.label.startsWith("Régularisation de charges"))))) {
+    await checkChargeDraft(tx, societyId, invoiceId);
+  }
   if (invoiceType === "APPEL_LOYER") {
     const error = await invoiceRentRefusal(tx, societyId, invoiceId, true);
     if (error) throw new RentIssueError(error);
@@ -547,7 +553,7 @@ async function transitionBrouillonVersValidee(
 
 /** Message d'une validation refusée pour une raison comptable, sinon null. */
 function motifRefusComptable(error: unknown): string | null {
-  if (error instanceof InvoiceJournalEntryError) return error.message;
+  if (error instanceof ChargeIssueError || error instanceof InvoiceJournalEntryError) return error.message;
   if (error instanceof JournalBalanceError) {
     return `Validation annulée : l'écriture de vente n'a pas pu être créée (${error.message})`;
   }
@@ -585,7 +591,7 @@ export async function validateInvoice(
     }
 
     const { invoiceNumber, lettrage } = await prisma.$transaction(async (tx) => {
-      const number = await transitionBrouillonVersValidee(tx, societyId, invoiceId, new Date(), invoice.invoiceType);
+      const number = await transitionBrouillonVersValidee(tx, societyId, invoiceId, new Date(), invoice);
       const lettrage = await lettrerAvoirSurOrigine(tx, societyId, invoice);
       return { invoiceNumber: number, lettrage };
     });
@@ -740,7 +746,7 @@ export async function validateBatchInvoices(
       for (const draft of aValider) {
         try {
           const lettrage = await prisma.$transaction(async (tx) => {
-            await transitionBrouillonVersValidee(tx, societyId, draft.id, validatedAt, draft.invoiceType);
+            await transitionBrouillonVersValidee(tx, societyId, draft.id, validatedAt, draft);
             return lettrerAvoirSurOrigine(tx, societyId, draft);
           });
           validated++;

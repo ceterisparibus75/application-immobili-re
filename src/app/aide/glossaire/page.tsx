@@ -54,7 +54,7 @@ export default function GlossairePage() {
               {
                 term: "Appel de charges",
                 definition:
-                  "Montant provisionnel demandé au locataire chaque mois pour couvrir les charges récupérables (eau, entretien parties communes, etc.). Une régularisation annuelle compare les provisions versées aux charges réelles.",
+                  "Montant provisionnel demandé au locataire chaque mois pour couvrir les charges récupérables (eau, entretien parties communes, etc.). Une régularisation annuelle compare les provisions appelées aux charges réelles.",
               },
               {
                 term: "Assurance loyers impayés (GLI / ALI)",

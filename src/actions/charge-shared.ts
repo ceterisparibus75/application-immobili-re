@@ -1,3 +1,4 @@
+import { allocationLabels, isResidentialLease, mobilityWarning } from "@/lib/charge-statement-rules";
 import { isManualReview, reviewBlocked, matchesReviewYear } from "@/lib/charge-year";
 import type { Prisma } from "@/generated/prisma/client";
 // Helpers de calcul + types — pas de "use server".
@@ -160,14 +161,7 @@ export function regularizationAmounts(balanceHT: number, lease: { vatApplicable:
 
 // ─── Taxe foncière et baux d'habitation (B15) ─────────────────────────────────
 
-/** Types de bail soumis à la loi n° 89-462 du 6 juillet 1989 (habitation). */
-const RESIDENTIAL_LEASE_TYPES: ReadonlySet<string> = new Set([
-  "HABITATION", "MEUBLE", "ETUDIANT", "MOBILITE", "COLOCATION", "ANAH", "GLISSANT", "MIXTE",
-]);
-
-export function isResidentialLease(leaseType: string | null | undefined): boolean {
-  return !!leaseType && RESIDENTIAL_LEASE_TYPES.has(leaseType);
-}
+export { isResidentialLease };
 
 function normalizeLabel(value: string): string {
   return value.normalize("NFD").replace(/[̀-ͯ]/g, "").toLowerCase();
@@ -181,8 +175,9 @@ function normalizeLabel(value: string): string {
 export function isTaxeFonciereCategory(name: string | null | undefined): boolean {
   if (!name) return false;
   const n = normalizeLabel(name);
-  if (n.includes("teom") || n.includes("ordures")) return false;
-  return n.includes("taxe fonciere") || /\btfpb\b/.test(n);
+  // Une mention de TEOM ne suffit pas à isoler sa part dans un poste mixte.
+  if (/\bpart\s+(?:teom|ordures menageres)\s*$/.test(n) && !/[+&]|\bet\b/.test(n)) return false;
+  return /\btaxes?\s+foncieres?\b|\b(?:tfpb|tf)\b/.test(n);
 }
 
 export function taxeFonciereHabitationWarning(categoryName: string, tenantLabel: string): string {
@@ -201,6 +196,7 @@ export type RegularizationCategory = {
 };
 
 export type RegularizationCharge = ChargePeriodLike & {
+  id?: string;
   categoryId?: string;
   category: RegularizationCategory;
 };
@@ -229,6 +225,7 @@ export type RegularizationLease = {
 };
 
 export type RegularizationCategoryDetail = {
+  sourceIds?: string[];
   categoryName: string;
   nature: string;
   totalAmount: number;
@@ -271,24 +268,29 @@ export function buildingTotals(lots: RegularizationLot[]): BuildingTotals {
  * les lots de l'immeuble (ou de la clé) : la part des lots vacants reste à la
  * charge du bailleur.
  */
+function effectiveMethod(category: AllocationCategoryLike, totals: BuildingTotals) {
+  const method = category.allocationMethod;
+  if ((method === "PERSONNALISE" || method === "COMPTEUR") && category.allocationKeys?.length) return method;
+  if (method === "NB_LOTS") return method;
+  if (method !== "SURFACE" && totals.totalTantiemes > 0) return "TANTIEME";
+  return totals.totalSurface > 0 ? "SURFACE" : "NB_LOTS";
+}
+
 export function lotAllocationRate(
   category: Pick<RegularizationCategory, "allocationMethod" | "allocationKeys">,
   lot: RegularizationLot,
   totals: BuildingTotals
 ): number {
   const keys = category.allocationKeys ?? [];
-  if ((category.allocationMethod === "PERSONNALISE" || category.allocationMethod === "COMPTEUR") && keys.length > 0) {
+  const method = effectiveMethod(category, totals);
+  if (method === "PERSONNALISE" || method === "COMPTEUR") {
     // Parts normalisées à 100 % (A95) : une clé à 50,2 % + 50,2 % ne répartit
     // pas 100,4 % de la charge.
     return normalizedKeyShare(keys[0]!.entries, lot.id);
   }
-  const byShares = () => (totals.totalTantiemes > 0 ? (lot.commonShares ?? 0) / totals.totalTantiemes : null);
-  const bySurface = () => (totals.totalSurface > 0 ? (lot.area ?? 0) / totals.totalSurface : null);
-  const byCount = () => (totals.nbLots > 0 ? 1 / totals.nbLots : 0);
-
-  if (category.allocationMethod === "SURFACE") return bySurface() ?? byCount();
-  if (category.allocationMethod === "NB_LOTS") return byCount();
-  return byShares() ?? bySurface() ?? byCount();
+  if (method === "SURFACE") return (lot.area ?? 0) / totals.totalSurface;
+  if (method === "TANTIEME") return (lot.commonShares ?? 0) / totals.totalTantiemes;
+  return totals.nbLots > 0 ? 1 / totals.nbLots : 0;
 }
 
 /**
@@ -378,6 +380,11 @@ export function computeBuildingRegularization(input: {
     const occupancy = leaseOccupancyInPeriod(lease, periodStart, periodEnd);
     if (!occupancy) continue;
 
+    if (lease.leaseType === "MOBILITE") {
+      warnings.push((lease.tenantLabel ?? lease.id) + " · " + mobilityWarning);
+      continue;
+    }
+
     const lotsOf = (ids: string[]) => [...new Set(ids)]
       .map((id) => lotsById.get(id))
       .filter((lot): lot is RegularizationLot => !!lot);
@@ -441,12 +448,18 @@ export function computeBuildingRegularization(input: {
         : (segments[segments.length - 1]?.lots ?? leaseLots).reduce((s, lot) => s + lotAllocationRate(category, lot, totals), 0);
       totalTenantShare += tenantShare;
 
+      const method = effectiveMethod(category, totals);
+      if (method !== category.allocationMethod && recoverableRate > 0) {
+        leaseWarnings.push(`${category.name} · clé ${allocationLabels[category.allocationMethod] ?? category.allocationMethod} indisponible. Vérifiez la répartition de remplacement (${allocationLabels[method]}) avant finalisation.`);
+      }
+      const sourceIds = catCharges.filter(c => c.id && chargeAmountForPeriod(c, periodStart, periodEnd) !== 0).map(c => c.id!);
       categories.push({
+        ...(sourceIds.length ? { sourceIds } : {}),
         categoryName: category.name,
         nature: category.nature,
         totalAmount: roundMoney(totalAmount),
         recoverableAmount: roundMoney(totalAmount * recoverableRate),
-        allocationMethod: category.allocationMethod,
+        allocationMethod: method,
         allocationRate: Math.round(allocationRate * 10000) / 100,
         tenantShare: roundMoney(tenantShare),
         ...(excludedReason ? { excludedReason } : {}),

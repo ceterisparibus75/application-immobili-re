@@ -737,13 +737,22 @@ describe("finalizeChargeReport", () => {
 
   it("finalise le rapport avec succès", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
-    prismaMock.chargeRegularization.findFirst.mockResolvedValue({leaseId:"lease-1", fiscalYear:2025,periodStart:new Date("2025-01-01"),periodEnd:new Date("2025-12-31")} as never)
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({
+      id: "reg-1", leaseId: "lease-1", fiscalYear: 2025, totalCharges: 0, balance: 0,
+      periodStart: new Date("2025-01-01"), periodEnd: new Date("2025-12-31"),
+      details: { categories: [] }, lease: { leaseType: "HABITATION", lot: { building: { id: "b" } } },
+    } as never)
+    prismaMock.building.findMany.mockResolvedValue([{ id: "b", name: "B" }] as never)
+    prismaMock.charge.findMany.mockResolvedValue([])
+    prismaMock.chargeStatementDelivery.findMany.mockResolvedValue([])
+    prismaMock.leaseAmendment.findMany.mockResolvedValue([])
+    prismaMock.document.findMany.mockResolvedValue([])
     prismaMock.chargeRegularization.updateMany.mockResolvedValue({ count: 1 } as never)
     const r = await finalizeChargeReport(SOCIETY_ID, "reg-1")
     expect(r.success).toBe(true)
     expect(prismaMock.chargeRegularization.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "reg-1", societyId: SOCIETY_ID, isFinalized: false },
+        where: { id: "reg-1", societyId: SOCIETY_ID, isFinalized: false, lease: { leaseType: { not: "MOBILITE" } } },
         data: expect.objectContaining({ isFinalized: true }),
       })
     )

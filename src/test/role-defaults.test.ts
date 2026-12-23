@@ -2,7 +2,7 @@
 import { updateModulePermissionsSchema } from "@/validations/user";
 import { beforeEach, describe, expect, it } from "vitest";
 import {
-  getEffectivePermissions, hasMinRole, hasModulePermission, MODULES, ForbiddenError, requireSocietyAccess,
+  canManageModule, getDefaultPermissions, getEffectivePermissions, hasMinRole, hasModulePermission, MODULES, ForbiddenError, requireSocietyAccess,
   type Module, type Permission,
 } from "@/lib/permissions";
 import { buildMembership } from "./factories";
@@ -124,6 +124,41 @@ describe.each(MODULES)("Personnalisation du module %s", module => {
           : key === module ? selected : [];
         expect(local?.permissions[key], key).toEqual(expected);
         expect(other?.permissions[key], key).toEqual(rights.slice(0, defaults[key][roles.indexOf("COMPTABLE")]));
+      }
+    }
+  });
+});
+
+describe.each(roles)("Édition locale de la grille du rôle %s", role => {
+  it.each(MODULES)("isole la modification de %s des autres modules et dossiers", module => {
+    const atlas = getDefaultPermissions(role);
+    const boreal = getDefaultPermissions(role);
+    const original = structuredClone(boreal);
+    const selected = rights.filter(right => !original[module].includes(right));
+    // Le formulaire modifie sa copie en place, puis l'utilisateur annule la saisie.
+    atlas[module].splice(0, atlas[module].length, ...selected);
+    expect(atlas).toEqual({ ...original, [module]: selected });
+    expect(boreal).toEqual(original);
+    expect(getDefaultPermissions(role)).toEqual(original);
+    for (const other of roles) {
+      expect(getDefaultPermissions(other)[module]).toEqual(rights.slice(0, defaults[module][roles.indexOf(other)]));
+    }
+  });
+});
+
+describe.each(roles)("Affichage des commandes de gestion pour %s", role => {
+  it.each(MODULES)("distingue modification et suppression dans %s", module => {
+    const standard = rights.slice(0, defaults[module][roles.indexOf(role)]);
+    const atlas = buildMembership(role, { societyId: "Atlas", modulePermissions: null });
+    const manager = role === "GESTIONNAIRE" || role === "ADMIN_SOCIETE" || role === "SUPER_ADMIN";
+    for (let mask = 0; mask < 2 ** rights.length; mask++) {
+      const selected = rights.filter((_, bit) => mask & (1 << bit));
+      const boreal = buildMembership(role, { societyId: "Boreal", modulePermissions: { [module]: selected } });
+      for (const [member, granted] of [[atlas, standard], [boreal, selected]] as const) {
+        const label = member.societyId + " " + granted.join("+");
+        expect(canManageModule(member, module), label).toBe(manager && granted.includes("write"));
+        expect(canManageModule(member, module, "write"), label).toBe(manager && granted.includes("write"));
+        expect(canManageModule(member, module, "delete"), label).toBe(manager && granted.includes("delete"));
       }
     }
   });

@@ -76,6 +76,10 @@ export async function createInvoice(
       };
     }
 
+    if (parsed.data.invoiceType === "REGULARISATION_CHARGES") {
+      return { success: false, error: "Générez la régularisation depuis Charges → Comptes rendus." };
+    }
+
     const tenant = await prisma.tenant.findFirst({
       where: { id: parsed.data.tenantId, societyId, isActive: true },
     });

@@ -1,4 +1,8 @@
-﻿import { isManualReview, reviewBlocked } from "@/lib/charge-year";
+﻿import { ChargeControlForm } from "./_components/charge-control-form";
+import { checkCharges } from "@/lib/charge-preflight";
+import { getOptionalSocietyActionContext } from "@/lib/action-society";
+import { allocationLabels, statementChecklist } from "@/lib/charge-statement-rules";
+import { isManualReview, reviewBlocked } from "@/lib/charge-year";
 import {reportBuildings,syndicFiles} from "@/lib/syndic-links";
 import { canShareFullStatement } from "@/lib/regularization-holders";
 import { regularizationAmounts } from "@/actions/charge-shared";
@@ -34,13 +38,6 @@ const NATURE_LABELS: Record<string, string> = {
   MIXTE: "Mixte",
 };
 
-const ALLOCATION_LABELS: Record<string, string> = {
-  TANTIEME: "Tantièmes",
-  SURFACE: "Surface",
-  NB_LOTS: "Nombre de lots",
-  COMPTEUR: "Compteur",
-  PERSONNALISE: "Personnalisée",
-};
 
 export default async function ComptesRendusPage({ searchParams }: { searchParams: Promise<{ buildingId?: string; year?: string; q?: string }> }) {
   const h = await headers();
@@ -63,6 +60,11 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
     return [name, tenant.companyName, tenant.firstName, tenant.lastName, lot.number, ...leaseLots.map(l => l.lot.number)]
       .join(" ").toLocaleLowerCase("fr").includes(q.toLocaleLowerCase("fr"));
   });
+  const [controls, canWrite, canReadDocs] = await Promise.all([
+    checkCharges(prisma, societyId, reports),
+    getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" }),
+    getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "read" }),
+  ]);
   const files=reports.length?await syndicFiles(societyId,[...new Set(reports.map(r=>r.fiscalYear))]):[];
   const checks = reports.length ? await prisma.chargeYearReview.findMany({
     where: {lease: {societyId}, leaseId:{in:[...new Set(reports.map(r=>r.leaseId))]}, fiscalYear: yearFilter},
@@ -149,6 +151,9 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                       const details = report.details && typeof report.details === "object" && !Array.isArray(report.details) ? report.details : {};
                       const scope=reportBuildings(details,report.lease.lot.building.id);
                       const evidence=files.filter(f=>f.fiscalYear===year&&scope.has(f.buildingId));
+                      const control = controls.get(report.id)!;
+                      const blocked = control.errors.length > 0;
+                      const mobility = report.lease.leaseType === "MOBILITE";
                       const canShare = canShareFullStatement(report, report.lease.tenantId);
                       const amounts = regularizationAmounts(report.balance, report.lease);
                       const documents = report.lease.invoices.filter(i => i.periodStart?.getTime() === report.periodStart.getTime() && i.periodEnd?.getTime() === report.periodEnd.getTime());
@@ -224,19 +229,19 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                               </Badge>
                               {latestDelivery && <DeliveryProofBadge sentAt={latestDelivery.createdAt} status={latestDelivery.status} errorMessage={latestDelivery.errorMessage} />}
                               {latestDelivery && <DeliveryProofPdfButton deliveryId={latestDelivery.id} />}
-                              <ChargeStatementPdfButton regularizationId={report.id} />
-                              {report.isFinalized && canShare && report.lease.tenant.email && (
-                                <SendStatementButton
+                              {!mobility && (!blocked || !report.isFinalized) && <ChargeStatementPdfButton regularizationId={report.id} />}
+                              {!mobility && report.isFinalized && canShare && report.lease.tenant.email && (
+                                <SendStatementButton disabled={blocked}
                                   societyId={societyId}
                                   regularizationId={report.id}
                                   tenantEmail={report.lease.tenant.email}
                                 />
                               )}
-                              {report.isFinalized && canShare && !report.lease.tenant.email && <MissingTenantEmailBadge />}
+                              {!mobility && report.isFinalized && canShare && !report.lease.tenant.email && <MissingTenantEmailBadge />}
                               {!canShare && <p className="text-xs text-warning">Changement de titulaire · portail et envoi désactivés pour ce décompte.</p>}
-                              {!report.isFinalized && (isManualReview(details) || holds.has(report.leaseId+"-"+year)) ?
+                              {!mobility && !report.isFinalized && (isManualReview(details) || holds.has(report.leaseId+"-"+year)) ?
                                 <Link className="text-sm font-semibold text-primary underline" href={`/charges/suivi-annuel?buildingId=${report.lease.lot.building.id}&year=${year}`}>Contrôle interne · finalisation bloquée</Link> :
-                                !report.isFinalized && <FinalizeButton societyId={societyId} id={report.id}
+                                !blocked && !mobility && !report.isFinalized && <FinalizeButton societyId={societyId} id={report.id}
                                 label={`${tenantName} · ${buildingName} · Lot ${report.lease.lot.number} · ${year}`}
                                 reviewed={{ details: report.details, totalCharges: report.totalCharges, totalProvisions: report.totalProvisions, balance: report.balance, periodStart: report.periodStart, periodEnd: report.periodEnd }} />}
                               {documents.map((doc, index) => (
@@ -244,12 +249,26 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                                   <Link href={`/facturation/${doc.id}`}>{doc.invoiceType === "AVOIR" ? "Avoir" : "Facture"}{documents.length > 1 ? " " + (index + 1) : ""}{doc.status === "BROUILLON" ? " · Brouillon" : " · Ouvrir"}</Link>
                                 </Button>
                               ))}
-                              {report.isFinalized && !documents.length && Math.abs(report.balance) >= 0.01 && (
+                              {!blocked && !control.hold && !mobility && report.isFinalized && !documents.length && Math.abs(report.balance) >= 0.01 && (
                                 <GenerateInvoiceButton regularizationId={report.id} balance={report.balance} />
                               )}
                             </div>
                           </div>
 
+                          {!mobility && <div className="mt-3 space-y-1 rounded-lg border bg-muted/30 p-3 text-sm">
+                            <p className="font-medium">{blocked ? (report.isFinalized ? "Envoi et facturation bloqués" : "Pièces à vérifier avant finalisation") : "Contrôle des pièces"} · {control.checked} dépense(s) examinée(s)</p>
+                            {control.errors.map((error, i) => <p key={i} className="text-destructive">{error}</p>)}
+                            {control.alerts.map((alert, i) => <p key={i} className="text-warning">{alert}</p>)}
+                            {control.notices.map((notice, i) => <p key={i}>{notice}</p>)}
+                            {control.hold && report.balance !== 0 && !documents.some(doc => doc.status !== "BROUILLON") && <p className="font-medium">{control.hold}</p>}
+                            {canWrite && canReadDocs && <ChargeControlForm key={control.control?.version ?? 0}
+                              id={report.id} societyId={societyId} finalized={report.isFinalized}
+                              version={control.control?.version ?? 0} expenses={control.editable}
+                              content={control.content} contracts={control.contracts}
+                              buildings={report.lease.leaseType === "COMMERCIAL_369" ? control.buildings : []}
+                              external={control.control?.external} />}
+                          </div>}
+                          <p className="mt-2 text-xs text-muted-foreground">{statementChecklist(report.lease.leaseType, report.fiscalYear)}</p>
                           {Array.isArray(details.warnings) && details.warnings.map((w, i) => typeof w === "string" && <p key={i} className="mt-2 text-sm text-warning">{w}</p>)}
                           {presentation.categories.length > 0 && (
                             <details className="group mt-3 rounded-md border bg-muted/20">
@@ -279,7 +298,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                                         <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(category.totalAmount)}</td>
                                         <td className="px-3 py-2 text-right tabular-nums">{formatCurrency(category.recoverableAmount)}</td>
                                         <td className="px-3 py-2 text-right text-muted-foreground">
-                                          {(ALLOCATION_LABELS[category.allocationMethod] ?? category.allocationMethod)}
+                                          {(allocationLabels[category.allocationMethod] ?? category.allocationMethod)}
                                           {category.allocationRate > 0 && (
                                             <span className="tabular-nums"> · {category.allocationRate.toLocaleString("fr-FR")} %</span>
                                           )}

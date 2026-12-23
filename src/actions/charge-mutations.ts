@@ -1,5 +1,6 @@
 "use server";
 
+import { chargeRefusal, ChargeIssueError } from "@/lib/charge-preflight";
 import { checkChargeDuplicate, DuplicateCharge, type Duplicate } from "@/lib/charge-duplicate";
 
 import { annualCallsWhere } from "./charge-shared";
@@ -378,7 +379,8 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
     const count = await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"charge-reports:" + societyId}))`;
       const report = await tx.chargeRegularization.findFirst({
-        where: { id: regularizationId, societyId }, select: { leaseId: true, fiscalYear: true, periodStart:true, periodEnd:true, details: true }
+        where: { id: regularizationId, societyId, lease: { societyId, deletedAt: null } },
+        include: { lease: { select: { leaseType: true, tenantId: true, lot: { select: { building: { select: { id: true } } } } } } }
       });
       if (!report || isManualReview(report.details) || !matchesReviewYear(report.fiscalYear,report.periodStart,report.periodEnd)) return 0;
       const check = await tx.chargeYearReview.findUnique({where:{leaseId_fiscalYear:{
@@ -394,7 +396,7 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
       }
     const { count } = await tx.chargeRegularization.updateMany({
       where: {
-        id: regularizationId, societyId, isFinalized: false,
+        id: regularizationId, societyId, isFinalized: false, lease: { leaseType: { not: "MOBILITE" } },
         ...(reviewed && {
           details: { equals: reviewed.details ?? Prisma.DbNull },
           totalCharges: reviewed.totalCharges, totalProvisions: reviewed.totalProvisions, balance: reviewed.balance,
@@ -403,6 +405,11 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
       },
       data: { isFinalized: true, finalizedAt: new Date() },
     });
+      if (count) {
+        // Le refus annule la transition et conserve le brouillon.
+        const refusal = await chargeRefusal(tx, societyId, report, false);
+        if (refusal) throw new ChargeIssueError(refusal);
+      }
       return count;
     }, {isolationLevel:"ReadCommitted"});
     if (count === 0) return { success: false, error: reviewed
@@ -413,6 +420,7 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof ChargeIssueError) return { success: false, error: error.message };
     return { success: false, error: "Erreur lors de la finalisation" };
   }
 }
@@ -421,7 +429,7 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
 
 /**
  * Régularisation annuelle automatique des charges.
- * Compare les provisions versées aux charges réelles et calcule le solde par bail.
+ * Compare les provisions appelées aux charges réelles et calcule le solde par bail.
  */
 export async function autoRegularizeCharges(
   societyId: string,

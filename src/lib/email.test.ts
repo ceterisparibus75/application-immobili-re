@@ -608,8 +608,8 @@ describe("sendChargeStatementEmail", () => {
     expect(html).toContain("Décompte de charges 2026");
     expect(html).toContain("Votre décompte annuel de charges pour l'exercice");
     expect(html).toContain("pièce jointe");
-    expect(html).toContain("Vous avez un complément à régler");
-    expect(html).toContain("Le détail des charges récupérables et des provisions versées");
+    expect(html).toContain("Complément calculé");
+    expect(html).toContain("Le détail des charges récupérables et des provisions appelées");
     expect(html).not.toContain("&apos;");
   });
 });

@@ -1,3 +1,5 @@
+import { checkCharges } from "@/lib/charge-preflight";
+import { allocationLabels, statementNotice } from "@/lib/charge-statement-rules";
 import { tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { canShareFullStatement } from "@/lib/regularization-holders";
 import { requirePortalAuth } from "@/lib/portal-auth";
@@ -42,7 +44,7 @@ export default async function PortalChargesPage() {
           tenantHistories: tenantHistoriesSelect,
           lot: {
             include: {
-              building: { select: { name: true, addressLine1: true, city: true } },
+              building: { select: { id: true, name: true, addressLine1: true, city: true } },
             },
           },
           society: { select: { name: true } },
@@ -52,7 +54,9 @@ export default async function PortalChargesPage() {
     orderBy: [{ fiscalYear: "desc" }],
   });
 
-  const regularizations = candidates.filter(r => canShareFullStatement(r, portal.tenantId));
+  const authorized = candidates.filter(r => r.lease.leaseType !== "MOBILITE" && canShareFullStatement(r, portal.tenantId));
+  const checks = await checkCharges(prisma, portal.societyId, authorized);
+  const regularizations = authorized.filter(r => checks.get(r.id)?.errors.length === 0);
   const byYear = regularizations.reduce(
     (acc, r) => {
       const y = r.fiscalYear;
@@ -95,6 +99,7 @@ export default async function PortalChargesPage() {
                   const categories =
                     (details?.categories as Array<{
                       categoryName: string;
+                      allocationMethod: string;
                       allocationRate: number;
                       tenantShare: number;
                       recoverableAmount: number;
@@ -131,26 +136,20 @@ export default async function PortalChargesPage() {
                               </p>
                             </div>
                             <p className="text-xs text-muted-foreground">
-                              {balancePositive ? "Complément à payer" : "Remboursement à venir"}
+                              {report.balance === 0 ? "Solde nul" : balancePositive ? "Complément calculé" : "Solde en votre faveur"}
                             </p>
                           </div>
                         </div>
                       </CardHeader>
                       <CardContent className="space-y-4">
                         {/* Résumé */}
-                        <div className="grid grid-cols-3 gap-3 rounded-lg bg-muted/50 p-3">
+                        <div className="grid grid-cols-2 gap-3 rounded-lg bg-muted/50 p-3">
                           <div className="text-center">
-                            <p className="text-xs text-muted-foreground">Charges totales</p>
+                            <p className="text-xs text-muted-foreground">Votre part</p>
                             <p className="text-sm font-semibold">{formatCurrency(report.totalCharges)}</p>
                           </div>
-                          <div className="text-center border-x border-border">
-                            <p className="text-xs text-muted-foreground">Votre part</p>
-                            <p className="text-sm font-semibold">
-                              {formatCurrency((details?.totalRecoverableAllocated as number | undefined) ?? 0)}
-                            </p>
-                          </div>
                           <div className="text-center">
-                            <p className="text-xs text-muted-foreground">Provisions versées</p>
+                            <p className="text-xs text-muted-foreground">Provisions appelées</p>
                             <p className="text-sm font-semibold">{formatCurrency(report.totalProvisions)}</p>
                           </div>
                         </div>
@@ -167,7 +166,7 @@ export default async function PortalChargesPage() {
                                   <div>
                                     <span className="font-medium">{cat.categoryName}</span>
                                     <span className="text-muted-foreground ml-2 text-xs">
-                                      ({cat.allocationRate}%)
+                                      ({allocationLabels[cat.allocationMethod] ?? "Clé non renseignée"} · {cat.allocationRate} %)
                                     </span>
                                   </div>
                                   <span className="tabular-nums font-medium">
@@ -195,11 +194,10 @@ export default async function PortalChargesPage() {
                                 : "text-success"
                             }`}
                           >
-                            {balancePositive
-                              ? `${formatCurrency(report.balance)} à payer`
-                              : `${formatCurrency(Math.abs(report.balance))} à rembourser`}
+                            {formatCurrency(report.balance)}
                           </span>
                         </div>
+                        <p className="text-xs text-muted-foreground">Solde avant TVA éventuelle, hors suivi des règlements. {statementNotice(report.lease.leaseType)}</p>
                       </CardContent>
                     </Card>
                   );

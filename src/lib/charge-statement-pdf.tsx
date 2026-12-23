@@ -1,4 +1,5 @@
 import { Document, Page, View, Text, StyleSheet } from "@react-pdf/renderer";
+import { allocationLabels, statementNotice } from "./charge-statement-rules";
 import React from "react";
 
 export type ChargeCategory = {
@@ -26,7 +27,9 @@ export type ChargeStatementPdfData = {
   totalProvisions: number;
   balance: number;
   categories: ChargeCategory[];
-  prorataDays: number;
+  prorataDays?: number;
+  leaseType?: string;
+  finalized?: boolean;
   society: {
     name: string;
     addressLine1?: string | null;
@@ -66,7 +69,7 @@ function dateOnly(iso: string) {
 function inclusivePeriodDays(startIso: string, endIso: string) {
   const start = dateOnly(startIso);
   const end = dateOnly(endIso);
-  return Math.max(1, Math.floor((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1);
+  return Math.max(1, Math.round((end.getTime() - start.getTime()) / (1000 * 60 * 60 * 24)) + 1);
 }
 
 const NATURE_LABELS: Record<string, string> = {
@@ -175,9 +178,10 @@ export function ChargeStatementPdf({ data }: { data: ChargeStatementPdfData }) {
   const isDebt = data.balance > 0;
   const isZeroBalance = Math.abs(data.balance) < 0.01;
   const balanceColor = isZeroBalance ? DARK : isDebt ? NEGATIVE : POSITIVE;
-  const balanceLabel = isZeroBalance ? "Solde nul" : isDebt ? "Complément à payer" : "Avoir à rembourser";
+  const balanceLabel = isZeroBalance ? "Solde nul" : isDebt ? "Complément calculé" : "Solde en votre faveur";
   const periodDays = inclusivePeriodDays(data.periodStart, data.periodEnd);
-  const hasProrata = data.prorataDays > 0 && data.prorataDays < periodDays;
+  const days = data.prorataDays ?? inclusivePeriodDays(data.occupancyStart ?? data.periodStart, data.occupancyEnd ?? data.periodEnd);
+  const hasProrata = days > 0 && days < periodDays;
   const occupancyStart = data.occupancyStart ?? data.periodStart;
   const occupancyEnd = data.occupancyEnd ?? data.periodEnd;
   const hasCustomOccupancy =
@@ -201,6 +205,7 @@ export function ChargeStatementPdf({ data }: { data: ChargeStatementPdfData }) {
           </View>
           <View style={s.titleBlock}>
             <Text style={s.title}>Décompte annuel{"\n"}de charges</Text>
+            {data.finalized === false && <Text style={s.titleYear}>BROUILLON</Text>}
             <Text style={s.titleYear}>Exercice {data.fiscalYear}</Text>
           </View>
         </View>
@@ -232,7 +237,7 @@ export function ChargeStatementPdf({ data }: { data: ChargeStatementPdfData }) {
           <>
             <Text style={s.sectionTitle}>Détail des charges récupérables</Text>
             <View style={s.tableHeader}>
-              <View style={s.colCat}><Text style={s.thText}>Categorie</Text></View>
+              <View style={s.colCat}><Text style={s.thText}>Catégorie</Text></View>
               <View style={s.colNat}><Text style={s.thText}>Nature</Text></View>
               <View style={s.colAmt}><Text style={s.thText}>Total</Text></View>
               <View style={s.colRecov}><Text style={s.thText}>Récupér.</Text></View>
@@ -240,8 +245,9 @@ export function ChargeStatementPdf({ data }: { data: ChargeStatementPdfData }) {
               <View style={s.colShare}><Text style={s.thText}>Votre part</Text></View>
             </View>
             {data.categories.map((cat, i) => (
-              <View key={i} style={i % 2 === 0 ? s.tableRow : s.tableRowAlt}>
-                <View style={s.colCat}><Text style={s.tdText}>{cat.categoryName}</Text></View>
+              <View key={i} wrap={false} style={i % 2 === 0 ? s.tableRow : s.tableRowAlt}>
+                <View style={s.colCat}><Text style={s.tdText}>{cat.categoryName}</Text>
+                  <Text style={s.infoSubValue}>{allocationLabels[cat.allocationMethod] ?? "Clé non renseignée"}</Text></View>
                 <View style={s.colNat}><Text style={s.tdText}>{NATURE_LABELS[cat.nature] ?? cat.nature}</Text></View>
                 <View style={s.colAmt}><Text style={s.tdText}>{fmt(cat.totalAmount)}</Text></View>
                 <View style={s.colRecov}><Text style={s.tdText}>{fmt(cat.recoverableAmount)}</Text></View>
@@ -259,7 +265,7 @@ export function ChargeStatementPdf({ data }: { data: ChargeStatementPdfData }) {
           <Text style={s.sumValue}>{fmt(data.totalCharges)}</Text>
         </View>
         <View style={s.summaryRow}>
-          <Text style={s.sumLabel}>Provisions versées</Text>
+          <Text style={s.sumLabel}>Provisions appelées</Text>
           <Text style={s.sumValue}>{fmt(data.totalProvisions)}</Text>
         </View>
         <View style={s.summaryRow}>
@@ -273,14 +279,17 @@ export function ChargeStatementPdf({ data }: { data: ChargeStatementPdfData }) {
         {hasProrata && (
           <View style={s.noteBox}>
             <Text style={s.noteText}>
-              Note : votre occupation couvre {data.prorataDays} jours sur {periodDays} (prorata {Math.round((data.prorataDays / periodDays) * 100)} %). Les charges ont été calculées au prorata de votre présence.
+              Note : votre occupation couvre {days} jours sur {periodDays} (prorata {Math.round((days / periodDays) * 100)} %). Les charges ont été calculées au prorata de votre présence.
             </Text>
           </View>
         )}
 
         <View style={s.noteBox}>
           <Text style={s.noteText}>
-            Les justificatifs de charges sont tenus à votre disposition pendant le délai légal de consultation. Les montants présentés correspondent aux charges récupérables et aux clés de répartition applicables à votre lot.
+            Solde avant TVA éventuelle, hors suivi des règlements. Ce décompte ne vaut pas demande de paiement.
+          </Text>
+          <Text style={s.noteText}>
+            {statementNotice(data.leaseType)}
           </Text>
         </View>
 

@@ -364,7 +364,7 @@ export default function FacturationPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment régulariser les charges en fin d'année ?</p>
-            <p>Comparez les provisions versées par le locataire avec les charges réellement engagées, puis créez une facture de régularisation. Si le locataire a trop payé, émettez un avoir pour le montant excédentaire.</p>
+            <p>Depuis Charges → Comptes rendus, générez la facture ou l’avoir à partir du décompte finalisé. Comparez les provisions appelées aux charges récupérables justifiées. Le contrôle des pièces, des clauses du bail et du délai résidentiel est répété à la validation unitaire ou en lot. Consultez le compte rendu pour compléter les justificatifs ou enregistrer une preuve externe. Vérifiez séparément les encaissements.</p>
           </div>
         </div>
       </HelpSection>

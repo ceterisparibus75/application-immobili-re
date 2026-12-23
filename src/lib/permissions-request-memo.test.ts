@@ -199,3 +199,68 @@ describe.each(MODULES)("Cycle d’adhésion pour %s", module => {
     }
   })
 })
+
+describe.each(["direct", "fiche propriétaire"])("Transfert de propriété par %s", source => {
+  it.each(MODULES)("réattribue les droits du propriétaire sur %s à la requête suivante", async module => {
+    const people = ["Lou", "Camille"]
+    for (const owner of people) {
+      requestStore = new Map()
+      prismaMock.society.findUnique.mockImplementation((async ({ where }: { where: { id: string } }) => {
+        if (where.id === "Boreal") return { ownerId: "Lou", proprietaire: null }
+        return source === "direct"
+          ? { ownerId: owner, proprietaire: null }
+          : { ownerId: null, proprietaire: { userId: owner } }
+      }) as never)
+      prismaMock.userSociety.findUnique.mockImplementation((async ({ where }: {
+        where: { userId_societyId: { userId: string; societyId: string } }
+      }) => buildMembership(UserRole.LECTURE, {
+        ...where.userId_societyId, modulePermissions: { [module]: ["read"] },
+      })) as never)
+
+      for (const userId of people) {
+        for (const [societyId, localOwner] of [["Atlas", owner], ["Boreal", "Lou"]] as const) {
+          const role = userId === localOwner ? UserRole.ADMIN_SOCIETE : UserRole.LECTURE
+          for (const permission of ["read", "write", "delete"] as const) {
+            const result = requireSocietyAccess(userId, societyId, { module, permission })
+            const label = [owner, userId, societyId, permission].join(" / ")
+            if (userId === localOwner || permission === "read") {
+              await expect(result, label).resolves.toMatchObject({ userId, societyId, role })
+            } else {
+              await expect(result, label).rejects.toThrow(ForbiddenError)
+            }
+          }
+        }
+      }
+    }
+  })
+})
+
+describe.each(MODULES)("Reprise après indisponibilité temporaire pour %s", module => {
+  it.each(["read", "write", "delete"] as const)("relit uniquement l’adhésion interrompue pour %s", async permission => {
+    const calls: string[] = []
+    const outage = new Error("Lecture temporairement indisponible")
+    prismaMock.society.findUnique.mockResolvedValue(null)
+    prismaMock.userSociety.findUnique.mockImplementation((async ({ where }: {
+      where: { userId_societyId: { userId: string; societyId: string } }
+    }) => {
+      const key = where.userId_societyId
+      const firstAttempt = !calls.includes(key.societyId)
+      calls.push(key.societyId)
+      if (key.societyId === "Atlas" && firstAttempt) throw outage
+      return buildMembership(UserRole.GESTIONNAIRE, {
+        ...key, modulePermissions: { [module]: key.societyId === "Atlas" ? [permission] : [] },
+      })
+    }) as never)
+    const decide = (societyId: string) => requireSocietyAccess("Lou", societyId, { module, permission })
+    await Promise.all([
+      expect(decide("Atlas")).rejects.toBe(outage),
+      expect(decide("Boreal")).rejects.toThrow(ForbiddenError),
+      expect(decide("Atlas")).rejects.toBe(outage),
+    ])
+    await Promise.all([
+      expect(decide("Atlas")).resolves.toMatchObject({ societyId: "Atlas", userId: "Lou" }),
+      expect(decide("Boreal")).rejects.toThrow(ForbiddenError),
+    ])
+    expect(calls.sort()).toEqual(["Atlas", "Atlas", "Boreal"])
+  })
+})

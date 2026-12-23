@@ -71,9 +71,9 @@ describe("A89 — régularisation 2025 après un changement de locataire en mars
       id: "reg-1", societyId: SOCIETY_ID, leaseId: LEASE_ID, fiscalYear: 2025,
       periodStart: d(2025, 1, 1), periodEnd: d(2025, 12, 31),
       totalCharges: 900, totalProvisions: 1200, balance: -300, isFinalized: true,
-      details: { occupancyStart: "2025-01-01", occupancyEnd: "2025-12-31" },
+      details: { occupancyStart: "2025-01-01", occupancyEnd: "2025-12-31", categories: [{ categoryName: "Eau", tenantShare: 900, totalAmount: 900 }] },
       lease: {
-        id: LEASE_ID, tenantId: "nouveau", vatApplicable: false, vatRate: 0,
+        id: LEASE_ID, tenantId: "nouveau", leaseType: "COMMERCIAL_369", vatApplicable: false, vatRate: 0,
         startDate: d(2020, 1, 1), entryDate: null, endDate: d(2029, 1, 1), exitDate: null, status: "EN_COURS",
         tenantHistories: [
           { tenantId: "ancien", startDate: d(2020, 1, 1), endDate: d(2026, 3, 1), tenant: { entityType: "PERSONNE_MORALE", companyName: "Ancien SARL", firstName: null, lastName: null } },
@@ -85,6 +85,17 @@ describe("A89 — régularisation 2025 après un changement de locataire en mars
     prismaMock.invoice.findFirst.mockResolvedValue(null);
     prismaMock.invoice.create.mockResolvedValue({ id: "avoir-1" } as never);
 
+    prismaMock.building.findMany.mockResolvedValue([{ id: "b-1", name: "B" }] as never);
+    prismaMock.chargeStatementDelivery.findMany.mockResolvedValue([]);
+    prismaMock.leaseAmendment.findMany.mockResolvedValue([]);
+    prismaMock.document.findMany.mockResolvedValue([
+      { id: "lease", leaseId: LEASE_ID, category: "bail", versions: [], storagePath: "documents/" + SOCIETY_ID + "/bail.pdf", fullText: "Le preneur supporte les frais d’eau." },
+      { id: "water", buildingId: "b-1", versions: [], storagePath: "documents/" + SOCIETY_ID + "/eau.pdf", fullText: "Facture eau du 01/01/2025 au 31/12/2025. Total TTC 900,00 €" },
+    ] as never);
+    prismaMock.charge.findMany.mockResolvedValue([{
+      buildingId: "b-1", category: { name: "Eau" }, amount: 900, date: d(2025, 1, 1),
+      invoiceUrl: "/documents?documentId=water", extraInvoiceUrls: [], periodStart: d(2025,1,1), periodEnd: d(2025,12,31),
+    }] as never);
     const r = await generateInvoiceFromRegularization(SOCIETY_ID, "reg-1");
 
     expect(r).toMatchObject({ success: true, data: { invoiceType: "AVOIR" } });

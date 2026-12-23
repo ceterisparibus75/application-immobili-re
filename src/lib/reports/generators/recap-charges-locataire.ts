@@ -58,7 +58,7 @@ export async function generateRecapChargesLocataire(opts: ReportOptions): Promis
           ],
         },
       },
-      chargeRegularizations: { where: { fiscalYear: year } },
+      chargeRegularizations: { where: { societyId, fiscalYear: year, isFinalized: true, lease: { leaseType: { not: "MOBILITE" } } } },
       invoices: {
         where: {
           issueDate: { gte: from, lte: to },

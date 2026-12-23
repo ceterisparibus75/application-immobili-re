@@ -182,6 +182,9 @@ describe("generateRecapChargesLocataire", () => {
         ]),
       }),
       include: expect.objectContaining({
+        chargeRegularizations: { where: {
+          societyId: "society-1", fiscalYear: 2026, isFinalized: true, lease: { leaseType: { not: "MOBILITE" } },
+        } },
         chargeProvisions: expect.objectContaining({
           where: expect.objectContaining({
             isActive: true,

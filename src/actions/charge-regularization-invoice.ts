@@ -1,5 +1,8 @@
 "use server";
 
+import { chargeRefusal } from "@/lib/charge-preflight";
+import { mobilityWarning } from "@/lib/charge-statement-rules";
+
 import { prisma } from "@/lib/prisma";
 import { revalidatePath } from "next/cache";
 import { createAuditLog } from "@/lib/audit";
@@ -33,6 +36,7 @@ export async function generateInvoiceFromRegularization(
           select: {
             id: true,
             tenantId: true,
+            leaseType: true,
             vatApplicable: true,
             vatRate: true,
             startDate: true,
@@ -58,6 +62,7 @@ export async function generateInvoiceFromRegularization(
     });
 
     if (!reg) return { success: false, error: "Régularisation introuvable" };
+    if (reg.lease.leaseType === "MOBILITE") return { success: false, error: mobilityWarning };
     if (!reg.isFinalized) return { success: false, error: "La régularisation doit être finalisée avant de générer une facture" };
     if (roundMoney(reg.balance) === 0) return { success: false, error: "Le solde est nul : aucun document à générer" };
 
@@ -105,6 +110,15 @@ export async function generateInvoiceFromRegularization(
       });
       if (existing) return { existing };
 
+      // La preuve externe peut avoir été retirée pendant l’attente du verrou.
+      const current = await tx.chargeRegularization.findFirst({
+        where: { id: reg.id, societyId, isFinalized: true },
+        select: { details: true, lease: { select: { leaseType: true, tenantId: true } } },
+      });
+      if (!current || current.lease.leaseType !== reg.lease.leaseType || current.lease.tenantId !== reg.lease.tenantId)
+        return { refusal: "Décompte ou bail modifié. Actualisez la page." };
+      const refusal = await chargeRefusal(tx, societyId, { ...reg, details: current.details }, true);
+      if (refusal) return { refusal };
       const createdIds: string[] = [];
       for (const { share, amounts } of prepared) {
         const holderNote = shares.length > 1 || share.tenantId !== reg.lease.tenantId
@@ -150,6 +164,7 @@ export async function generateInvoiceFromRegularization(
       return { createdIds };
     });
 
+    if (outcome.refusal) return { success: false, error: outcome.refusal };
     if ("existing" in outcome && outcome.existing) {
       const existing = outcome.existing;
       const existingType = existing.invoiceType === "AVOIR" ? "AVOIR" : "REGULARISATION_CHARGES";

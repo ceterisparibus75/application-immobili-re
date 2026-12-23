@@ -82,6 +82,19 @@ describe("validation et écriture de vente obligatoire (A274)", () => {
     routeInvoiceFindFirst();
   });
 
+  it("refuse une régularisation sans décompte final en validation unitaire et en lot avant numérotation", async () => {
+    const draft = { ...draftHeader(BAD_ID), invoiceType: "REGULARISATION_CHARGES", leaseId: "lease",
+      periodStart: new Date("2025-01-01"), periodEnd: new Date("2025-12-31") };
+    prismaMock.invoice.findFirst.mockResolvedValue(draft as never);
+    prismaMock.invoice.findMany.mockResolvedValue([draft] as never);
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue(null);
+    expect((await validateInvoice(SOCIETY_ID, BAD_ID)).error).toContain("Décompte finalisé");
+    const result = await validateBatchInvoices(SOCIETY_ID, [BAD_ID]);
+    expect(result.data?.ecartes[0].motif).toContain("Décompte finalisé");
+    expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
   it("validation unitaire d'une facture avec remise : écriture équilibrée à 900 € créée", async () => {
     const result = await validateInvoice(SOCIETY_ID, GOOD_ID);
     expect(result.success).toBe(true);

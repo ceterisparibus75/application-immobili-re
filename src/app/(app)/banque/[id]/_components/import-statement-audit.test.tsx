@@ -14,6 +14,8 @@ vi.mock("@/actions/bank", () => ({
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: { error: vi.fn(), success: vi.fn() } }));
 
+// Charger le vrai parseur et ExcelJS avant le début des attentes liées au rendu.
+import "@/lib/import-parser";
 import ImportStatement from "./import-statement";
 
 const NBSP = " ";
@@ -30,20 +32,23 @@ const CSV = [
   "05-02-2026;CB;–10,00;R8", // 10 : JJ-MM-AAAA, tiret U+2013
 ].join("\n");
 
-async function envoyerFichier(contenu: string, nom = "releve.csv") {
+async function envoyerFichier(contenu: string, erreurs = true) {
   render(<ImportStatement bankAccountId="ba1" societyId="s1" />);
   const input = document.getElementById("csv-upload") as HTMLInputElement;
-  const file = new File([contenu], nom, { type: "text/csv" });
+  const file = new File([contenu], "releve.csv", { type: "text/csv" });
   fireEvent.change(input, { target: { files: [file] } });
   // La lecture du fichier (FileReader) dépasse parfois la seconde par défaut sous charge.
   fireEvent.click(await screen.findByText("Vérifier et continuer", undefined, { timeout: 10000 }));
-  // Le fichier contient des lignes en erreur : l'import attend la confirmation (dernier lot).
-  // Attendre la case (rendu asynchrone) : un queryByRole immédiat la manquait sous charge.
-  const confirmation = await screen
-    .findByRole("checkbox", { name: /Importer sans les/ }, { timeout: 3000 })
-    .catch(() => null);
-  if (confirmation) fireEvent.click(confirmation);
-  fireEvent.click(await screen.findByRole("button", { name: /^Importer/ }, { timeout: 10000 }));
+  const submit = await screen.findByRole("button", { name: /^Importer/ }, { timeout: 10000 });
+  if (erreurs) {
+    const confirmation = await screen.findByRole("checkbox", { name: /Importer sans les/ });
+    expect((submit as HTMLButtonElement).disabled).toBe(true);
+    fireEvent.click(confirmation);
+  } else {
+    expect(screen.queryByRole("checkbox", { name: /Importer sans les/ })).toBeNull();
+  }
+  expect((submit as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.click(submit);
   await waitFor(() => expect(importBankStatement).toHaveBeenCalledTimes(1), { timeout: 10000 });
   return importBankStatement.mock.calls[0][2] as Array<{
     transactionDate: string;
@@ -59,6 +64,16 @@ describe("ImportStatement — lecture du fichier (A235, A236, A237, A241)", { ti
   beforeEach(() => {
     importBankStatement.mockReset();
     importBankStatement.mockResolvedValue({ success: false, error: "test" });
+  });
+
+  it.each([
+    { date: "29/02/2028", iso: "2028-02-29", value: "1 000,15", expected: 1000.15 },
+    { date: "2026-12-31", iso: "2026-12-31", value: "-72,05", expected: -72.05 },
+    { date: "01-01-2027", iso: "2027-01-01", value: "0,01", expected: 0.01 },
+  ])("transmet le relevé valide du $date sans confirmation d'erreur", async ({ date, iso, value, expected }) => {
+    const rows = await envoyerFichier(`Date;Libellé;Montant;Référence\r\n${date};Loyer;${value};R1`, false);
+    expect(importBankStatement.mock.calls[0].slice(0, 2)).toEqual(["s1", "ba1"]);
+    expect(rows).toMatchObject([{ transactionDate: iso, amount: expected, label: "Loyer", line: 2 }]);
   });
 
   it("envoie chaque ligne du fichier, avec son numéro d'origine, montants signés et dates ISO", async () => {

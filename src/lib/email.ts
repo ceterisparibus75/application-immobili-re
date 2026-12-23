@@ -2311,7 +2311,7 @@ interface ChargeStatementEmailParams {
 export async function sendChargeStatementEmail(params: ChargeStatementEmailParams): Promise<EmailResult> {
   const { to, tenantName, societyName, fiscalYear, balance, pdfBuffer } = params;
   const isDebt = balance > 0;
-  const balanceLabel = isDebt ? "un complément à régler" : "un avoir à rembourser";
+  const balanceLabel = isDebt ? "Complément calculé" : "Solde en votre faveur";
   const balanceColor = isDebt ? "#DC2626" : "#059669";
 
   const content = `
@@ -2321,9 +2321,9 @@ export async function sendChargeStatementEmail(params: ChargeStatementEmailParam
     ${infoTable([
       { label: "Exercice", value: String(fiscalYear) },
       { label: "Solde", value: `<span style="color:${balanceColor};font-weight:700;">${isDebt ? "+" : ""}${new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" }).format(Math.abs(balance))}</span>`, bold: true, html: true },
-      { label: "Statut", value: balance === 0 ? "Solde nul" : `Vous avez ${balanceLabel}` },
+      { label: "Statut", value: balance === 0 ? "Solde nul" : balanceLabel },
     ])}
-    ${infoBox("Le détail des charges récupérables et des provisions versées figure dans le document joint.", "info")}
+    ${infoBox("Le détail des charges récupérables et des provisions appelées figure dans le document joint. Ce solde est indiqué avant TVA éventuelle et ne vaut pas demande de paiement.", "info")}
     ${signature(societyName)}
   `;
 

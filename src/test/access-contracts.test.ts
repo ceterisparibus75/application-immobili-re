@@ -1,4 +1,5 @@
 /// @vitest-environment node
+import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { buildMembership } from "./factories";
@@ -236,4 +237,17 @@ it("GET society-charge-categories/[id] recherche le détail exclusivement dans A
   db.societyChargeCategory.findFirst.mockResolvedValue(null);
   expect((await http["GET society-charge-categories/[id]"]()).status).toBe(404);
   expect(db.societyChargeCategory.findFirst).toHaveBeenCalledWith({ where: { id: "c", societyId: "A" } });
+});
+
+describe.each(MODULES)("Sélection de société pour %s", module => {
+  it.each(rights)("actualise le contexte facultatif pour %s à chaque sélection", async permission => {
+    const policy = { module, permission };
+    memberships({ [module]: [permission] }, { [module]: rights.filter(p => p !== permission) });
+    for (const [selection, expected] of [
+      ["", null], ["A", "A"], ["B", null], ["A", "A"], ["", null],
+    ] as const) {
+      state.active = selection;
+      expect(await getOptionalAccessibleActiveSocietyId(actor.userId, policy)).toBe(expected);
+    }
+  });
 });

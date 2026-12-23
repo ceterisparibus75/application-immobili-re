@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
+import { chargeRefusal } from "@/lib/charge-preflight";
+vi.mock("@/lib/charge-preflight", () => ({ chargeRefusal: vi.fn().mockResolvedValue("") }));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 
@@ -89,6 +91,26 @@ describe("sendChargeRegularization", () => {
     prismaMock.society.findUnique.mockResolvedValue(baseSociety as never);
     prismaMock.chargeStatementDelivery.create.mockResolvedValue({ id: "delivery-1" } as never);
     prismaMock.chargeStatementDelivery.updateMany.mockResolvedValue({ count: 1 } as never);
+  });
+
+  it("applique le refus avant tout effet externe", async () => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue(baseRegularization as never);
+    prismaMock.invoice.findFirst.mockResolvedValue(null);
+    vi.mocked(chargeRefusal).mockResolvedValueOnce("Justificatif absent");
+    const result = await sendChargeRegularization("soc-1", "reg-1");
+    expect(result.error).toBe("Justificatif absent");
+    expect(prismaMock.chargeStatementDelivery.create).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+  });
+
+  it("bloque une ancienne régularisation de bail mobilité", async () => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({
+      ...baseRegularization, lease: { ...baseRegularization.lease, leaseType: "MOBILITE" },
+    } as never);
+    const result = await sendChargeRegularization("soc-1", "reg-1");
+    expect(result.error).toContain("25-18");
+    expect(prismaMock.chargeStatementDelivery.create).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur si l'auth echoue", async () => {

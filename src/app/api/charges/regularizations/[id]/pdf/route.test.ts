@@ -57,6 +57,37 @@ describe("GET /api/charges/regularizations/[id]/pdf", () => {
     prismaMock.chargeRegularization.findFirst.mockResolvedValue(regularization as never);
   });
 
+  it("interdit un PDF final sans justificatif tout en laissant les brouillons consultables", async () => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({ ...regularization, isFinalized: true } as never);
+    prismaMock.building.findMany.mockResolvedValue([]);
+    prismaMock.charge.findMany.mockResolvedValue([]);
+    prismaMock.chargeStatementDelivery.findMany.mockResolvedValue([]);
+    prismaMock.leaseAmendment.findMany.mockResolvedValue([]);
+    prismaMock.document.findMany.mockResolvedValue([]);
+    const response = await GET(new NextRequest("http://localhost/"), { params: Promise.resolve({ id: "reg-1" }) });
+    expect(response.status).toBe(409);
+    expect(generateChargeStatementPdfBuffer).not.toHaveBeenCalled();
+  });
+
+  it("bloque le téléchargement pour un bail mobilité", async () => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({
+      ...regularization, lease: { ...regularization.lease, leaseType: "MOBILITE" },
+    } as never);
+    const response = await GET(new NextRequest("http://localhost/"), { params: Promise.resolve({ id: "reg-1" }) });
+    expect(response.status).toBe(409);
+    expect(generateChargeStatementPdfBuffer).not.toHaveBeenCalled();
+  });
+
+  it("utilise le jour parisien et ne suppose pas une clé personnalisée", async () => {
+    prismaMock.chargeRegularization.findFirst.mockResolvedValue({
+      ...regularization, periodStart: new Date("2025-12-31T23:00:00Z"),
+    } as never);
+    await GET(new NextRequest("http://localhost/"), { params: Promise.resolve({ id: "reg-1" }) });
+    expect(generateChargeStatementPdfBuffer).toHaveBeenCalledWith(expect.objectContaining({
+      periodStart: "2026-01-01", categories: [expect.objectContaining({ allocationMethod: "" })],
+    }));
+  });
+
   it("génère le PDF d'un décompte de charges de la société active", async () => {
     const response = await GET(
       new NextRequest("http://localhost/api/charges/regularizations/reg-1/pdf"),

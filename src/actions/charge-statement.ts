@@ -1,5 +1,8 @@
 "use server";
 
+import { chargeRefusal } from "@/lib/charge-preflight";
+import { mobilityWarning } from "@/lib/charge-statement-rules";
+
 import { tenantHistoriesSelect } from "@/lib/lease-state-at";
 import { canShareFullStatement } from "@/lib/regularization-holders";
 import { createHash } from "crypto";
@@ -11,6 +14,7 @@ import type { ActionResult } from "@/actions/society";
 import { requireSocietyActionContext, UnauthenticatedActionError } from "@/lib/action-society";
 import { ForbiddenError } from "@/lib/permissions";
 import { sendChargeStatementEmail } from "@/lib/email";
+import { toParisDayKey } from "@/lib/paris-date";
 import { generateChargeStatementPdfBuffer } from "@/lib/charge-statement-pdf";
 import { consumeEmailQuota } from "@/lib/email-quota";
 
@@ -36,27 +40,6 @@ type ChargeStatementDetails = {
   categories?: ChargeCategory[];
   totalRecoverableAllocated?: number;
 };
-
-function dayStart(date: Date): Date {
-  return new Date(date.getFullYear(), date.getMonth(), date.getDate());
-}
-
-function dateOnlyIso(date: Date): string {
-  const normalized = dayStart(date);
-  const month = String(normalized.getMonth() + 1).padStart(2, "0");
-  const day = String(normalized.getDate()).padStart(2, "0");
-  return `${normalized.getFullYear()}-${month}-${day}`;
-}
-
-function clampOccupancyStart(periodStart: Date, leaseStart?: Date | null): string {
-  const rawStart = leaseStart ?? periodStart;
-  return dateOnlyIso(new Date(Math.max(dayStart(periodStart).getTime(), dayStart(rawStart).getTime())));
-}
-
-function clampOccupancyEnd(periodEnd: Date, leaseEnd?: Date | null): string {
-  const rawEnd = leaseEnd ?? periodEnd;
-  return dateOnlyIso(new Date(Math.min(dayStart(periodEnd).getTime(), dayStart(rawEnd).getTime())));
-}
 
 export async function sendChargeRegularization(
   societyId: string,
@@ -94,6 +77,7 @@ export async function sendChargeRegularization(
     if (!reg) return { success: false, error: "Regularisation introuvable" };
 
     const { tenant } = reg.lease;
+    if (reg.lease.leaseType === "MOBILITE") return { success: false, error: mobilityWarning };
     if (!reg.isFinalized) return { success: false, error: "Finalisez d’abord le décompte." };
     if (!canShareFullStatement(reg, tenant.id)) return { success: false, error: "Le titulaire actuel ne couvre pas seul toute la période." };
     if (!tenant.email) return { success: false, error: "Le locataire n'a pas d'email" };
@@ -120,11 +104,13 @@ export async function sendChargeRegularization(
     const details = reg.details as ChargeStatementDetails | null;
 
     const pdfBuffer = await generateChargeStatementPdfBuffer({
+      leaseType: reg.lease.leaseType,
+      finalized: reg.isFinalized,
       fiscalYear: reg.fiscalYear,
-      periodStart: reg.periodStart.toISOString(),
-      periodEnd: reg.periodEnd.toISOString(),
-      occupancyStart: details?.occupancyStart ?? clampOccupancyStart(reg.periodStart, reg.lease.startDate),
-      occupancyEnd: details?.occupancyEnd ?? clampOccupancyEnd(reg.periodEnd, reg.lease.endDate),
+      periodStart: toParisDayKey(reg.periodStart),
+      periodEnd: toParisDayKey(reg.periodEnd),
+      occupancyStart: details?.occupancyStart ?? toParisDayKey(new Date(Math.max(reg.periodStart.getTime(), (reg.lease.startDate ?? reg.periodStart).getTime()))),
+      occupancyEnd: details?.occupancyEnd ?? toParisDayKey(new Date(Math.min(reg.periodEnd.getTime(), (reg.lease.endDate ?? reg.periodEnd).getTime()))),
       // Titulaire(s) de la période régularisée (A89), enregistrés au calcul.
       tenantName: details?.holders && details.tenantName ? details.tenantName : tenantName,
       periodHolderLabel: details?.periodHolderLabel ?? null,
@@ -134,7 +120,7 @@ export async function sendChargeRegularization(
       totalProvisions: reg.totalProvisions,
       balance: reg.balance,
       categories: details?.categories ?? [],
-      prorataDays: details?.prorataDays ?? 365,
+      prorataDays: details?.prorataDays,
       society: society
         ? {
             name: society.name,
@@ -145,6 +131,9 @@ export async function sendChargeRegularization(
           }
         : null,
     });
+
+    const refusal = await chargeRefusal(prisma, societyId, reg, false);
+    if (refusal) return { success: false, error: refusal };
 
     const emailQuotaError = await consumeEmailQuota(societyId);
     if (emailQuotaError) return { success: false, error: emailQuotaError };

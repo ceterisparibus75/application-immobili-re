@@ -1,0 +1,40 @@
+# Vérifier un décompte annuel de charges en France
+
+## Avant le calcul
+
+- Lire la clause de charges et déterminer le régime du bail sur la période. Le bail mobilité est exclu des régularisations, y compris pour la diffusion des anciens décomptes ([article 25-18](https://www.legifrance.gouv.fr/loda/article_lc/LEGIARTI000037649100)). Pour les autres forfaits, suspendre le calcul dans le suivi annuel. Le type du bail seul ne suffit pas à les identifier.
+- En habitation, rapprocher chaque poste de la [liste du décret 87-713](https://www.legifrance.gouv.fr/loda/id/JORFTEXT000000333863). Isoler la taxe d’enlèvement des ordures ménagères sur justificatif. Le contrôle automatique repose sur le nom de la catégorie. Il exclut notamment « Taxe foncière + TEOM » sans en estimer la part récupérable.
+- En bail commercial, vérifier la date de conclusion ou de renouvellement, l’inventaire contractuel et les [exclusions de l’article R. 145-35](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000029704677). Contrôler notamment les grosses réparations, la gestion des loyers et les parts des locaux vacants. Une catégorie marquée récupérable ne prouve pas l’imputabilité.
+
+## Avant la transmission
+
+Contrôler les dépenses définitives, la période d’occupation, les clés appliquées et les provisions appelées, y compris les reprises externes. Rapprocher séparément les paiements. Vérifier les anciens décomptes avant tout nouvel envoi. Ils conservent leurs données historiques et les clés de remplacement peuvent y être absentes.
+
+- [Article 23 de la loi du 6 juillet 1989](https://www.legifrance.gouv.fr/loda/article_lc/LEGIARTI000041587263). Pour les provisions concernées, communiquer le détail par nature et la répartition en collectif un mois avant régularisation. Fournir selon les équipements la note sur le chauffage et l’eau chaude collectifs, y compris les consommations individuelles. Conserver les pièces accessibles six mois après l’envoi. Transmettre sur demande le récapitulatif par courrier ou voie électronique. Si la régularisation intervient après la fin de l’année suivant celle de l’exigibilité, prévoir sur demande le paiement par douzièmes.
+- [Article R. 145-36 du code de commerce](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000029704640). Pour les baux concernés, communiquer l’état annuel incluant liquidation et régularisation au plus tard le 30 septembre de l’année suivante hors copropriété. En copropriété, compter trois mois depuis la reddition annuelle des charges. Communiquer les justificatifs sur demande.
+
+## Contrôles dans MyGestia
+
+Dans **Charges → Comptes rendus**, ouvrez **Vérifier les clauses, les justificatifs et les dates**. Le gestionnaire doit pouvoir écrire dans Charges et lire les documents. Le contrôle date les opérations en heure de Paris et ne modifie aucun montant.
+
+1. Pour chaque rubrique imputée, le logiciel rapproche l’immeuble, la catégorie, le total de l’exercice et, pour les nouveaux calculs, les identifiants des dépenses. Un écart impose de vérifier les sources. Un brouillon recalculé remplace ses compléments de contrôle. Les décomptes finalisés ne sont pas recalculés.
+2. Chaque dépense doit avoir une référence exploitable dans la GED active, un chemin interne de la société, une facture fournisseur validée ou payée avec chemin interne, ou un décompte de syndic justifié hors brouillon et litige. Une URL externe seule ne suffit pas. Pour compléter une dépense, déposer le dossier dans la GED de l’immeuble et renseigner son lien. Après fusion, vérifier que le dossier couvre tous les originaux.
+3. En cas de pièce manquante ou de rapprochement impossible, la finalisation, le PDF final, le portail, l’envoi et la création de facture ou d’avoir sont bloqués. La validation unitaire et en lot revérifie les pièces et les dates avant attribution du numéro. Les PDF de travail restent accessibles au gestionnaire. Les pièces ne sont pas transmises automatiquement.
+4. En habitation, MyGestia prend par précaution la première livraison confirmée du décompte comme point de départ du mois civil. Un envoi en attente, rejeté ou échoué et la seule mise à disposition dans le portail ne suffisent pas. Pour une communication extérieure, renseigner la date et la référence GED d’une preuve rattachée au bail couvrant tous les titulaires. La date doit se situer entre finalisation et aujourd’hui. Pour plusieurs destinataires, retenir la dernière communication. Une preuve retirée cesse de compter. Le délai de consultation affiché court depuis le dernier envoi confirmé ou, par prudence, la date externe saisie.
+5. Pour un bail commercial, vérifier le régime et le statut de chaque immeuble. La copropriété liée ou une source syndic signale qu’il faut renseigner la date de reddition. À défaut de ces indices, la date hors copropriété est proposée sous réserve de confirmation. Une date saisie active le calcul à trois mois. Une échéance dépassée ou incertaine déclenche une alerte sans empêcher la régularisation tardive.
+
+## Vérification du contenu et des clauses
+
+Classer le contrat dans la catégorie **Bail / Contrat de location** et les avenants dans **Avenant au bail**, en les rattachant au bail concerné. Le logiciel lit le texte extrait de la version active la plus récente. Il tient compte des avenants enregistrés avec leur date d’effet et écarte ceux postérieurs à l’exercice. Une modification en cours de période appelle une vérification des dates. Le contrôle ne lit pas les documents d’un autre bail du même immeuble.
+
+Pour chaque dépense imputée, le logiciel compare le montant avant répartition, la période de prestation, la rubrique et le fournisseur renseigné. Il recherche des totaux TTC en euros et des périodes explicites du type « du 01/01/2025 au 31/12/2025 ». Pour une facture fournisseur validée ou payée, il exploite aussi les données structurées. Il recherche la partie qui doit payer, les exclusions, les forfaits, les plafonds et les clés ou pourcentages identifiables. Vérifier en particulier l’[inventaire commercial](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000029103688) et le [forfait en meublé](https://www.legifrance.gouv.fr/loda/article_lc/LEGIARTI000028779195).
+
+- **Correction nécessaire** — bail absent, exclusion explicite reconnue, forfait détecté sans provisions, incohérence de facture fournisseur structurée ou pièce source non définitive. Vérifier les originaux et corriger le classement ou la dépense. Une note seule ne lève pas ce blocage.
+- **À relire** — texte manquant, facture ventilée, clause conditionnelle ou ambiguë, clé différente ou justificatif utilisé sur plusieurs lignes. Enregistrer d’abord les changements de pièces. Vérifier ensuite les originaux et motiver séparément chaque ligne justifiée avec la clause, la page et le calcul. Ne pas recopier de données bancaires ou personnelles. La décision et son auteur sont journalisés. Si les sources changent, l’ancienne décision ne vaut plus pour le nouveau contenu.
+- **Aucun écart détecté** — les règles appliquées ne relèvent pas d’écart. Elles ne certifient ni la validité juridique du bail ni l’authenticité des documents. La lecture par motifs peut manquer une négation, un tableau, un renvoi, un plafond ou une exception. La recherche porte sur le texte déjà indexé, dans les limites de l’extraction GED. Les scans sans texte nécessitent une relecture. Le logiciel ne retélécharge pas chaque fichier et ne contrôle pas sa présence physique dans le stockage distant.
+
+Une rubrique de chauffage ou d’eau chaude déclenche un rappel en habitation. Transmettre séparément la note réglementaire si nécessaire et en conserver la preuve.
+
+### Facturation des régularisations
+
+Depuis Charges → Comptes rendus, générez la facture ou l’avoir à partir du décompte finalisé. La saisie manuelle ne propose plus la régularisation. La validation vérifie le titulaire de la période, le type de document et les montants HT, TVA et TTC. Le contrôle des contrats reconnaît également les PDF déposés depuis la fiche du bail.
