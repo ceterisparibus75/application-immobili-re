@@ -1,3 +1,4 @@
+import {downloadAnnualGroup} from "./syndic-archive";
 import {observeSubmission} from "./syndic-form";
 import chromium from "@sparticuz/chromium";
 import {chromium as engine,type Page,type ElementHandle,type Download,type Route} from "playwright-core";
@@ -189,9 +190,24 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   if(await login.count()===1&&!matchesLogin(await login.inputValue()))
     throw new Pause("L’identifiant a changé avant validation.");
   await submission.begin();
+  const newWindow=access.portalUrl===administra?page.waitForEvent("popup",{timeout:12000}).catch(()=>null):null;
   const submit=page.getByRole("button",{name:/^(?:me connecter|je me connecte|se connecter|connexion|valider|accéder à mon espace|s['’]identifier)$/i});
   if(await submit.count()===1)await submit.click();
   else await page.locator('input[type=submit]:visible,button[type=submit]:visible').click();
+  if(newWindow){
+    const popup=await newWindow;
+    if(popup){
+      await popup.waitForLoadState("domcontentloaded");
+      page=popup;
+      await check();
+    }
+    const folder=page.getByText(/^appels de fonds$/i).filter({visible:true}).first();
+    const documentsTab=page.getByText(/^documents$/i).filter({visible:true}).first();
+    await folder.or(documentsTab).first().waitFor({timeout:12000}).catch(()=>{});
+    await check();
+    if(!await folder.isVisible()&&await documentsTab.isVisible()&&!await page.locator("input[type=password]:visible").count())
+      await documentsTab.click();
+  }
   const menu=page.getByText(access.portalUrl===administra?/^appels de fonds$/i:section,{exact:true}).filter({visible:true}).first();
   if(access.portalUrl===powimo){
     const prompt=page.getByText(accounts).filter({visible:true}).first();
@@ -201,19 +217,22 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   }
   await menu.waitFor({timeout:20000}).catch(async()=>{
     await check();
-    if(await password.count())throw new Pause((access.portalUrl===powimo?"Powimo · ":"")+await submission.reason());
+    if(!newWindow&&await password.count())throw new Pause((access.portalUrl===powimo?"Powimo · ":"")+await submission.reason());
     if(access.portalUrl===powimo&&await page.getByText(/aucun compte|aucun espace|sélectionnez (?:un|votre) compte/i).filter({visible:true}).count())
       throw new Pause("Powimo ne propose pas de compte exploitable. Vérifiez le rattachement auprès de Citya Nord de France.");
     if(access.portalUrl===administra){
       if(await page.getByText(/espace copropri[eé]taire/i).filter({visible:true}).count())
         throw new Pause("Administra · Compte ouvert, dossier Appels de Fonds indisponible.");
-      throw new Pause("Administra · "+await submission.reason());
+      const state=await page.locator("input[type=password]:visible").count()?"formulaire toujours affiché":
+        new URL(page.url()).pathname.startsWith("/xnet")?"accueil sans dossier visible":"accueil non atteint";
+      throw new Pause("Administra · "+state+". "+await submission.reason());
     }
     throw new Pause("Connexion ou espace documents non confirmé. Vérifiez le portail et les éventuels codes demandés.")});
   await check();
-  if(await password.count())throw new Pause("Connexion non confirmée.");
+  if(await page.locator("input[type=password]:visible").count())throw new Pause("Connexion non confirmée.");
   await resolveCookies();
   if(access.portalUrl!==administra)await menu.click();
+  return page;
 }
 
 const fonciaPdfs="https://fon-mil-prod-plato-prv.s3.eu-west-3.amazonaws.com";
@@ -267,7 +286,9 @@ async function documents(page:Page){
   return page.locator(rows).evaluateAll(elements=>elements.map((e,i)=>{
     const row=e.closest('tr,li,[role=row],article')??e.parentElement;
     const labels=[e.getAttribute("aria-label"),e.getAttribute("title"),e.textContent].map(l=>l?.trim()??"");
-    const label=labels.find(l=>/^Télécharger en PDF - /i.test(l))??
+    const checkbox=row?.querySelector('input[type="checkbox"][aria-label]')?.getAttribute("aria-label")??"";
+    const file=/^S[ée]lectionner le document - ((?:BILAN-CHARGES|SITUATION-COMPTE|RGDD)[^/\\]+)\.pdf$/i.exec(checkbox)?.[1];
+    const label=file&&labels.some(l=>/^Télécharger en PDF/i.test(l))?"Télécharger en PDF - "+file.replace(/^RGDD_(N|TRAVAUX)_(\d{8}-\d{8})_?/i,(_,kind,dates)=>"RGDD "+kind+" "+dates+" ").trim():labels.find(l=>/^Télécharger en PDF - /i.test(l))??
       labels.find(l=>/télécharger|telecharger|download/i.test(l))??labels.join(" ");
     return {i,label,title:(row?.textContent??label).replace(/\s+/g," ").trim().slice(0,200),
       href:e instanceof HTMLAnchorElement?e.href:""};
@@ -373,7 +394,7 @@ export async function browse(access:Access,start:number,position:number,beforeLo
   const stop=setTimeout(()=>void browser.close().catch(()=>{}),195000);
   const deadline=Date.now()+150000;
   try{
-    const context=await browser.newContext({serviceWorkers:"block",locale:"fr-FR"});
+    const context=await browser.newContext({viewport:{width:1600,height:1000},serviceWorkers:"block",locale:"fr-FR"});
     await context.route("**/*",route=>{
       const req=route.request();
       const pdf=access.portalUrl==="https://myfoncia.com/"&&req.method()==="GET"&&
@@ -382,9 +403,9 @@ export async function browse(access:Access,start:number,position:number,beforeLo
       return pdf||api||acceptsUrl(req.url(),origins)?route.continue():route.abort();
     });
     await context.routeWebSocket("**/*",socket=>socket.close());
-    const page=await context.newPage();
+    let page=await context.newPage();
     page.setDefaultTimeout(10000);
-    await connect(page,access,beforeLogin).catch(error=>{
+    page=await connect(page,access,beforeLogin).catch(error=>{
       if(error instanceof Pause)throw error;
       throw new Pause("Connexion interrompue au niveau du formulaire du syndic. Vérifiez les étapes de connexion.");
     });
@@ -449,6 +470,8 @@ export async function browse(access:Access,start:number,position:number,beforeLo
       }
       if(!items.length)throw new Pause("Aucune liste de PDF reconnue. Vérifiez la rubrique Documents du portail.");
       if(n>=start){
+        let batch=new Map<string,Buffer>();
+        let attemptedUntil=-1;
         for(let i=n===start?position:0;i<items.length;i++){
           if(Date.now()>deadline||read>=15)return {more:true,skipped,seen};
           const item=items[i]!;
@@ -457,7 +480,21 @@ export async function browse(access:Access,start:number,position:number,beforeLo
             seen++;
             if(JSON.stringify((await documents(page))[i])!==JSON.stringify(item))throw new Pause("La liste du syndic a changé.");
             read++;
-            const bytes=await download(page,item,origins).catch(()=>null);
+            if(annualName&&i>=attemptedUntil){
+              batch.clear();
+              const group=items.slice(i,i+Math.min(5,16-read)).map(row=>fonciaName(row.label));
+              const names:string[]=[];
+              for(const name of group){
+                if(!name)break;
+                names.push(name+".pdf");
+              }
+              attemptedUntil=i+names.length;
+              if(names.length>=2){
+                batch=await downloadAnnualGroup(page,names).catch(()=>new Map<string,Buffer>());
+                if(JSON.stringify((await documents(page))[i])!==JSON.stringify(item))throw new Pause("La liste du syndic a changé.");
+              }
+            }
+            const bytes=(annualName?batch.get(annualName+".pdf"):undefined)??await download(page,item,origins).catch(()=>null);
             if(!acceptsUrl(page.url(),origins)||await page.locator("input[type=password]:visible").count())
               throw new Pause("Connexion interrompue.");
             const text=bytes?.subarray(0,5).toString()==="%PDF-"?await readPdfText(bytes,{timeoutMs:10000}).catch(()=>""):"";

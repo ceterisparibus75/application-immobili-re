@@ -1784,3 +1784,5 @@ MyFoncia accepte les PDF en téléchargement direct ou dans une fenêtre de lect
 La validation verrouille le bail puis relit son historique avec la proposition. Une échéance ou un même indice trimestriel déjà utilisé sur ce bail bloque la validation. Le contrôle quotidien examine les appels mensuels émis avec une seule ligne de loyer, sur des mois complets terminant entre J−366 et J+93. Il signale un ancien loyer ou une possible double application, sans réémettre la facture. Vérifier les paliers, le prorata, les formalités du bail et les avoirs avant toute correction.
 
 La ventilation bancaire recalcule le disponible sous verrou au centime et vérifie le locataire. Un reliquat déjà intégré au compte ne doit pas créer une seconde reprise de solde. Une écriture bancaire en brouillon reste à valider en comptabilité.
+
+La collecte MyFoncia accepte des lots de deux à cinq PDF vérifiés par nom, puis reprend individuellement si nécessaire. Administra prend en charge les espaces ouverts dans un nouvel onglet du portail.

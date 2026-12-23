@@ -83,12 +83,12 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each(["interne","option","invalide",
   }finally{vi.restoreAllMocks();await browser.close()}
 },45000);
 
-it.skipIf(!process.env.SYNDIC_BROWSER_TEST)("Administra ouvre les publications 2026 pour trouver un apurement 2025",async()=>{
+it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("Administra ouvre les publications 2026 pour trouver un apurement 2025 (nouvel onglet %s)",async(popup)=>{
   const browser=await chromium.launch({executablePath:chromium.executablePath(),headless:true});
   const context=await browser.newContext();
   const page=await context.newPage();
   const routes:Record<string,string>={
-    "/connexion":`<input type="text"><input type="password"><button onclick="location.href='/xnet'">S'identifier</button>`,
+    "/connexion":`<input type="text"><input type="password"><button onclick="${popup?"window.open('/xnet')":"location.href='/xnet'"}">S'identifier</button>`,
     "/xnet":`<p>DOCUMENTS</p><div onclick="location.href='/docs'">Appels de Fonds</div>`,
     "/docs":`<button onclick="document.querySelector('section').hidden=false">2026</button>
     <section aria-label="2026" hidden><div class="row mat-mdc-tooltip-trigger"><div>Apurement de Charges 2025</div><div>30/07/2026</div>
@@ -97,10 +97,12 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST)("Administra ouvre les publications 2
     <section id="older" aria-label="2025" hidden><div class="row mat-mdc-tooltip-trigger"><div>Ch3t2025</div><div>13/06/2025</div>
     <a download="Ch3t2025.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="fa-download">PDF</i></a></div></section>`
   };
-  await page.route("**/*",route=>{
+  const registration=await context.route("**/*",route=>{
     const path=new URL(route.request().url()).pathname;
+    if(!routes[path])return route.abort();
     return route.fulfill({contentType:"text/html; charset=utf-8",body:routes[path]??""});
   });
+  vi.spyOn(context,"route").mockResolvedValue(registration);
   vi.spyOn(chromium,"launch").mockResolvedValue(browser);
   vi.spyOn(browser,"newContext").mockResolvedValue(context);
   vi.spyOn(context,"newPage").mockResolvedValue(page);
@@ -120,4 +122,18 @@ it("reconnaît exactement le fichier annoncé par Foncia",()=>{
   expect(fonciaFileName("attachment; filename*=UTF-8''RGDD%20N.pdf")).toBe("RGDD N.pdf");
   expect(fonciaFileName("attachment; filename*=UTF-8''%ZZ")).toBeUndefined();
   expect(fonciaFileName('inline; filename="autre.pdf"')).not.toBe("BILAN-CHARGES-20250101-20251231.pdf");
+});
+
+import JSZip from "jszip";
+import {annualPdfs} from "./syndic-archive";
+it("vérifie chaque PDF Foncia indépendamment de l’ordre du ZIP",async()=>{
+  const names=["BILAN-CHARGES-20250101-20251231.pdf","SITUATION-COMPTE-20250101-20251231.pdf"];
+  const zip=new JSZip();
+  for(const name of names)zip.file(name,"%PDF-1.7 "+name);
+  const bytes=await zip.generateAsync({type:"nodebuffer"});
+  const result=await annualPdfs(bytes,[...names].reverse());
+  for(const name of names)expect(result.get(name)?.toString()).toBe("%PDF-1.7 "+name);
+  await expect(annualPdfs(bytes,[names[0]!])).rejects.toThrow();
+  zip.file(names[1]!,"HTML");
+  await expect(annualPdfs(await zip.generateAsync({type:"nodebuffer"}),names)).rejects.toThrow();
 });
