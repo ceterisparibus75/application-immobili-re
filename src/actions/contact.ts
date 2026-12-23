@@ -1,4 +1,5 @@
 "use server";
+import { utilisateursVisiblesPourAdmin } from "@/lib/admin-user-visibility";
 import { adminGrantError } from "@/lib/admin-grant";
 
 import { prisma } from "@/lib/prisma";
@@ -207,6 +208,13 @@ export async function inviteContactAsUser(
       select: { id: true, lastLoginAt: true },
     });
 
+    if (existing) {
+      const visibles = await utilisateursVisiblesPourAdmin(context.userId);
+      if (visibles !== "tous" && !visibles.has(existing.id)) {
+        return { success: false, error: "Utilisateur introuvable" };
+      }
+    }
+
     // Compte déjà actif (déjà connecté) : simple rattachement, sans identifiants à envoyer.
     if (existing && !invitationNeedsEmail(existing)) {
       const membership = await prisma.userSociety.findUnique({
@@ -289,7 +297,11 @@ export async function inviteContactAsUser(
         // Nouvelle place recomptée sous le verrou `user-limit:<société>` (18/12/2026).
         await reserveSeatUnderLock(tx, { societyId, userId: existing?.id ?? null, seatLimit });
         const user = existing
-          ? await tx.user.update({ where: { id: existing.id }, data: { passwordHash }, select: { id: true } })
+          ? await tx.user.update({
+              where: { id: existing.id, email, lastLoginAt: null },
+              data: { passwordHash },
+              select: { id: true },
+            })
           : await tx.user.create({ data: { email, name: contact.name, passwordHash }, select: { id: true } });
         await tx.userSociety.upsert({
           where: { userId_societyId: { userId: user.id, societyId } },
@@ -300,6 +312,9 @@ export async function inviteContactAsUser(
       });
     } catch (error) {
       if (error instanceof SeatLimitError) return { success: false, error: error.message };
+      if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+        return { success: false, error: "Le compte a changé. Actualisez la fiche avant de réessayer." };
+      }
       if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2002") {
         return {
           success: false,

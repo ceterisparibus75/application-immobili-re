@@ -255,6 +255,9 @@ describe("inviteContactAsUser", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
+    prismaMock.userSociety.findMany
+      .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }] as never)
+      .mockResolvedValueOnce([{ userId: "existing-user-id" }] as never);
     prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id", lastLoginAt: new Date("2026-10-01") } as never);
     prismaMock.userSociety.findUnique.mockResolvedValue(null);
     prismaMock.userSociety.createMany.mockResolvedValue({ count: 1 } as never);
@@ -315,6 +318,9 @@ describe("inviteContactAsUser", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
+    prismaMock.userSociety.findMany
+      .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }] as never)
+      .mockResolvedValueOnce([{ userId: "existing-user-id" }] as never);
     prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id", lastLoginAt: new Date("2026-10-01") } as never);
     prismaMock.userSociety.findUnique.mockResolvedValue(null);
     prismaMock.userSociety.createMany.mockResolvedValue({ count: 1 } as never);
@@ -329,6 +335,9 @@ describe("inviteContactAsUser", () => {
     mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never);
     prismaMock.contact.findFirst.mockResolvedValue(buildContact() as never);
+    prismaMock.userSociety.findMany
+      .mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }] as never)
+      .mockResolvedValueOnce([{ userId: "existing-user-id" }] as never);
     prismaMock.user.findUnique.mockResolvedValue({ id: "existing-user-id", lastLoginAt: new Date("2026-10-01") } as never);
     prismaMock.userSociety.findUnique.mockResolvedValue({ id: "membership-1" } as never);
 

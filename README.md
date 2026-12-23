@@ -352,6 +352,8 @@ Dans chaque fiche activée, **Tester la connexion** vérifie l’accès sans imp
 
 ### Accès aux documents et nettoyage des liens
 
+Les invitations depuis les contacts suivent le même périmètre que la création d’utilisateurs. Les dépôts et reclassements GED vérifient la catégorie côté serveur. Les exports CSV de la GED, des relevés locatifs, du grand livre et des révisions neutralisent les formules dans les champs de texte.
+
 Les nouveaux dépôts GED, baux, diagnostics et courriers utilisent un chemin stable ou un lien interne. Après mise à jour des instances, sauvegarder la base puis exécuter [le nettoyage des liens Supabase](scripts/20261222_purge_liens_signes.sql). Vérifier les trois compteurs restants et rapprocher les pièces sans chemin fiable avant toute correction manuelle. Cette opération ne révoque pas les liens déjà diffusés.
 
 En cas de secret versionné, révoquer les accès concernés chez le fournisseur, remplacer les valeurs dans les environnements utilisés, contrôler les journaux d’utilisation et coordonner le nettoyage des copies et de l’historique partagé. Ne jamais joindre les valeurs aux tickets. Les anciens journaux Powens peuvent contenir des codes de connexion.

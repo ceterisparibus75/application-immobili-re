@@ -82,3 +82,8 @@ export const DOCUMENT_CATEGORIES: ReadonlyArray<{ readonly value: DocumentCatego
     },
     [],
   );
+
+/** La fiche immeuble dispose aussi de sa propre catégorie de dépôt. */
+export function isDocumentCategory(value: unknown): boolean {
+  return value === "document_immeuble" || DOCUMENT_CATEGORIES.some(item => item.value === value);
+}

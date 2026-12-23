@@ -14,6 +14,7 @@
  * Dates : jours calendaires Europe/Paris (M3, src/lib/paris-date.ts).
  */
 
+import { neutralizeCsvFormula } from "@/lib/export-csv";
 import type { IndexationRegime } from "@/generated/prisma/client";
 import {
   applyContractualIndexationClauses,
@@ -756,7 +757,7 @@ export function buildRevisionCalendar(
 // ── Export CSV ───────────────────────────────────────────────────────────
 
 function csvCell(value: string | number | null | undefined): string {
-  const s = value == null ? "" : String(value);
+  const s = value == null ? "" : neutralizeCsvFormula(String(value));
   return /[";\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
 

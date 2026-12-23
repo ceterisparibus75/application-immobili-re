@@ -26,6 +26,11 @@ export function neutralizeCsvFormula(str: string): string {
   return `'${str}`;
 }
 
+/** Cellule toujours entre guillemets, quel que soit le séparateur. */
+export function quotedCsvText(value: string): string {
+  return `"${neutralizeCsvFormula(value).replace(/"/g, '""')}"`;
+}
+
 /** Échappe une valeur CSV (formules, guillemets, points-virgules, retours à la ligne) */
 function escapeCsv(value: string | number | null | undefined): string {
   if (value === null || value === undefined) return "";

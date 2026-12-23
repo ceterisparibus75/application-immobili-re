@@ -22,7 +22,7 @@ export default function DocumentsPage() {
         <p>Dans Factures fournisseurs, les pièces des expéditeurs inconnus attendent une décision administrative. Vérifiez l’origine par un autre canal avant d’autoriser une adresse. En cas de doute, refusez la pièce. Une autorisation permanente peut être retirée.</p>
         <p>Pour les téléchargements internes, le rôle Comptable suffit pour les factures et quittances. Les dossiers documentaires, baux, diagnostics et pièces du portail exigent le rôle Gestionnaire. Les pièces bancaires identifiées dans la GED restent réservées aux administrateurs. Les locataires utilisent leur portail dédié.</p>
         <p>
-          {APP_NAME} offre un espace de stockage sécurisé pour tous vos documents immobiliers. Les fichiers sont hébergés sur Supabase Storage (infrastructure européenne) et leur ouverture depuis la GED passe par un contrôle de vos droits. Seuls les administrateurs peuvent attribuer ou retirer la catégorie RIB. Cette restriction couvre aussi les versions du document.
+          {APP_NAME} offre un espace de stockage sécurisé pour tous vos documents immobiliers. Les fichiers sont hébergés sur Supabase Storage (infrastructure européenne) et leur ouverture depuis la GED passe par un contrôle de vos droits. Seuls les administrateurs peuvent attribuer ou retirer la catégorie RIB. Cette restriction couvre aussi les versions du document. Choisissez une catégorie dans la liste. Pour une pièce bancaire, utilisez la catégorie RIB même si le nom du fichier est neutre.
         </p>
         <p>
           Les documents peuvent être rattachés à différentes entités : immeuble, lot, bail, locataire ou société. Ils sont automatiquement classés par catégorie.

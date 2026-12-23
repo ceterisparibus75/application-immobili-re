@@ -53,6 +53,12 @@ describe("grand-livre export", () => {
     ]);
   });
 
+  it("neutralise les libellés avant échappement sans modifier le solde négatif", () => {
+    const csv = grandLivreRowsToDelimited([{ ...rows[0], label: " =A1;test", solde: -12.5 }], ";");
+    expect(csv).toContain(`"'=A1;test"`);
+    expect(csv).toContain(";-12,50;");
+  });
+
   it("exporte les mêmes colonnes que le grand livre affiché en CSV", () => {
     const csv = grandLivreRowsToDelimited(rows, ";");
 

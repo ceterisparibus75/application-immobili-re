@@ -1,3 +1,4 @@
+import { neutralizeCsvFormula } from "@/lib/export-csv";
 import { formatAccountingDate, getAccountingDateParts } from "@/lib/accounting-dates";
 
 export type GrandLivreExportRow = {
@@ -144,7 +145,7 @@ function padAccountingText(value: string, width: number): string {
 }
 
 function escapeDelimited(value: string, separator: string): string {
-  const clean = value.replace(/\r?\n|\r/g, " ").trim();
+  const clean = neutralizeCsvFormula(value.replace(/\r?\n|\r/g, " ").trim());
   if (!clean.includes(separator) && !clean.includes('"')) return clean;
   return `"${clean.replace(/"/g, '""')}"`;
 }

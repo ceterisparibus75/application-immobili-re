@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { generateCsv, downloadCsv, neutralizeCsvFormula, type CsvColumn } from "./export-csv";
+import { quotedCsvText, generateCsv, downloadCsv, neutralizeCsvFormula, type CsvColumn } from "./export-csv";
 
 // ──────────────────────────────────────────────────────────────────────────────
 // generateCsv
@@ -151,6 +151,11 @@ describe("neutralizeCsvFormula", () => {
     expect(neutralizeCsvFormula("+3")).toBe("+3");
     expect(neutralizeCsvFormula("-1 200.00")).toBe("-1 200.00");
   });
+});
+
+it("neutralise et dédouble les guillemets des libellés de relevé et de GED", () => {
+  expect(quotedCsvText('=A1;"test",suite')).toBe(`"'=A1;""test"",suite"`);
+  expect(quotedCsvText("-12,50")).toBe('"-12,50"');
 });
 
 describe("generateCsv — injection de formule", () => {

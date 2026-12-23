@@ -1,5 +1,7 @@
 "use client";
 
+import { quotedCsvText } from "@/lib/export-csv";
+
 function PlainArea({ children }: { children: React.ReactNode }) { return <>{children}</>; }
 import { documentFolders } from "@/lib/document-folders";
 import { buildFolders, childrenOf, ExplorerDrop, FolderBar, FolderTree } from "./folder-browser";
@@ -1466,7 +1468,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
       new Date(d.createdAt).toLocaleDateString("fr-FR"),
       (d.userTags ?? []).join(", "),
     ]);
-    const csv = [header, ...rows].map(r => r.map(c => `"${String(c ?? "").replace(/"/g, '""')}"`).join(",")).join("\n");
+    const csv = [header, ...rows].map(r => r.map(c => quotedCsvText(String(c ?? ""))).join(",")).join("\n");
     const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
     const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
     a.download = "documents.csv"; a.click();

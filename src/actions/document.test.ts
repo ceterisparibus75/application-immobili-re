@@ -467,6 +467,25 @@ describe("revue R15 — updateDocument partiel sous valeurs attendues", () => {
 });
 
 describe("Confidentialité des pièces bancaires", () => {
+  it.each(["R.I.B", "mouvements bancaires"])("protège aussi les catégories historiques %s", async category => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const doc = buildDocument({ category });
+    prismaMock.document.findMany.mockResolvedValue([doc] as never);
+    prismaMock.document.findFirst.mockResolvedValue(doc as never);
+    expect(await getDocuments(SOCIETY_ID)).toEqual([]);
+    expect((await updateDocument(SOCIETY_ID, DOC_ID, { category: "autre" })).success).toBe(false);
+    expect((await bulkUpdateCategory(SOCIETY_ID, [DOC_ID], "autre")).success).toBe(false);
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuse une catégorie libre à la saisie individuelle et groupée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const category = "hors-catalogue";
+    expect((await updateDocument(SOCIETY_ID, DOC_ID, { category })).error).toContain("Catégorie inconnue");
+    expect((await bulkUpdateCategory(SOCIETY_ID, [DOC_ID], category)).error).toBe("Catégorie inconnue");
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
   it("réserve le classement rib et le déclassement groupé aux administrateurs", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.document.findFirst.mockResolvedValue(buildDocument() as never);

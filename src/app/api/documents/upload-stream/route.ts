@@ -1,3 +1,4 @@
+import { isDocumentCategory } from "@/lib/document-categories";
 import { isBankDocument } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
@@ -36,6 +37,9 @@ export async function POST(req: NextRequest) {
     const fileSize  = parseInt(req.headers.get("x-filesize") ?? "0", 10);
     const mimeType  = req.headers.get("content-type") ?? "application/octet-stream";
     const category  = req.headers.get("x-category") || "autre";
+    if (category != null && !isDocumentCategory(category)) {
+      return NextResponse.json({ error: "Catégorie inconnue" }, { status: 400 });
+    }
     if (isBankDocument({ category })) {
       const admin = await requireActiveSocietyRouteContext({ societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
       if (admin instanceof NextResponse) return admin;

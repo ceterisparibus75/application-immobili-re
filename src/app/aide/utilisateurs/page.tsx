@@ -135,7 +135,7 @@ export default function UtilisateursPage() {
 
       <HelpSection id="inviter-contact" title="Inviter un contact comme utilisateur">
         <p>
-          Depuis la fiche d&apos;un contact (<strong>Locatif &gt; Contacts</strong>), le bouton <strong>Inviter comme utilisateur</strong> crée son compte, le rattache à la société avec le rôle choisi et lui envoie par courriel un mot de passe temporaire. Si le contact a déjà un compte actif sur MyGestia, il est seulement rattaché à la société, sans nouveau mot de passe.
+          Depuis la fiche d&apos;un contact (<strong>Locatif &gt; Contacts</strong>), le bouton <strong>Inviter comme utilisateur</strong> crée son compte, le rattache à la société avec le rôle choisi et lui envoie par courriel un mot de passe temporaire. Pour inviter un contact qui possède déjà un compte, vous devez administrer une société dont il est membre. Si son compte est actif, il est rattaché sans nouveau mot de passe. Seul un super-administrateur peut reprendre un compte sans société.
         </p>
         <p>
           L&apos;invitation n&apos;est annoncée réussie que si la messagerie a accepté le courriel. En cas d&apos;échec, un message l&apos;indique avec le motif : le compte reste rattaché, la fiche affiche « Invitation à renvoyer » et le bouton devient <strong>Renvoyer l&apos;invitation</strong> (nouveau mot de passe temporaire, rôle conservé). Tant que le contact ne s&apos;est pas connecté, vous pouvez renvoyer l&apos;invitation ; la fiche indique la date du dernier envoi réussi.

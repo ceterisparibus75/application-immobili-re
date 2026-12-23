@@ -1,5 +1,7 @@
 "use client";
 
+import { quotedCsvText } from "@/lib/export-csv";
+
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -657,7 +659,7 @@ export function TenantAccount({
     const rows = movements.map((m) =>
       [
         formatDate(m.date),
-        `"${m.label}"`,
+        quotedCsvText(m.label),
         m.type === "debit" ? formatCurrency(m.amount) : "",
         m.type === "credit" ? formatCurrency(m.amount) : "",
         formatCurrency(m.balance),

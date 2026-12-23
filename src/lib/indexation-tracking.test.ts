@@ -451,6 +451,11 @@ describe("buildRevisionCalendar", () => {
 });
 
 describe("revisionCalendarToCsv", () => {
+  it("neutralise un nom de locataire interprétable comme formule", () => {
+    const cal = buildRevisionCalendar([calendarInput({ tenantName: "@test;locataire" })], { now: d(2026, 12, 8) });
+    expect(revisionCalendarToCsv(cal)).toContain(`"'@test;locataire"`);
+  });
+
   it("produit un CSV « ; » avec BOM, montants à virgule et échappement", () => {
     const cal = buildRevisionCalendar([calendarInput({ tenantName: 'SARL "Le Bon; Coin"' })], { now: d(2026, 12, 8) });
     const csv = revisionCalendarToCsv(cal);

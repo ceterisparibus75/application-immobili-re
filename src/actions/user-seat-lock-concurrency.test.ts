@@ -202,6 +202,10 @@ describe("limite d'utilisateurs — ajouts simultanés sous verrou (18/12/2026)"
 
   it("inviteContactAsUser (comptes déjà actifs) : rattachements simultanés, une seule place prise", async () => {
     const store = setupStore({
+      members: [
+        { userId: USER_A, societyId: OTHER_SOCIETY, role: "LECTURE" },
+        { userId: USER_B, societyId: OTHER_SOCIETY, role: "LECTURE" },
+      ],
       accounts: [
         { id: USER_A, email: "alice@exemple.fr", name: "Alice", lastLoginAt: new Date("2026-12-01") },
         { id: USER_B, email: "bruno@exemple.fr", name: "Bruno", lastLoginAt: new Date("2026-12-01") },

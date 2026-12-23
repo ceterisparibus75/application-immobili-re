@@ -2,6 +2,7 @@
 
 import { documentLink } from "@/lib/society-storage";
 
+import { isDocumentCategory } from "@/lib/document-categories";
 import { isBankDocument, bankRelations, bankSelection } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
 import { hasUnconfirmedSignatureSend, TRASH_BLOCKED_BY_SIGNATURE_MESSAGE } from "@/lib/signature-transitions";
@@ -20,7 +21,7 @@ import { aiReadingResetData } from "@/lib/document-ai-retry";
 import { DOCUMENT_AI_READING_FAILED, runDocumentAiReading } from "@/lib/document-ai-reading";
 
 const documentEditFieldsSchema = z.object({
-  category: z.string().min(1, "Catégorie requise").optional(),
+  category: z.string().min(1, "Catégorie requise").refine(isDocumentCategory, "Catégorie inconnue").optional(),
   description: z.string().max(500, "Description trop longue").optional().nullable(),
   expiresAt: z.string().optional().nullable(),
   userTags: z.array(z.string().max(50)).max(20).optional(),
@@ -363,6 +364,7 @@ export async function bulkUpdateCategory(
     if (!documentIds.length) return { success: false, error: "Aucun document sélectionné" };
     if (!category) return { success: false, error: "Catégorie requise" };
 
+    if (!isDocumentCategory(category)) return { success: false, error: "Catégorie inconnue" };
     const where = { id: { in: documentIds }, societyId, deletedAt: null };
     const documents = await prisma.document.findMany({ where, select: bankSelection });
     if (isBankDocument({ category }) || documents.some(isBankDocument)) {

@@ -2,6 +2,7 @@
 import { NextRequest } from "next/server";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
+import { POST as register } from "./register/route";
 import { POST as upload } from "./upload/route";
 import { POST as stream } from "./upload-stream/route";
 import { POST as leasePdf } from "../leases/upload-pdf/route";
@@ -27,10 +28,28 @@ beforeEach(() => {
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
+it.each(["upload", "upload-stream", "register"])("%s refuse une catégorie libre avant le dépôt", async mode => {
+  const form = new FormData();
+  const category = "hors-catalogue";
+  form.set("category", category);
+  const request = new NextRequest("http://localhost/api/documents/" + mode, {
+    method: "POST",
+    headers: mode === "upload-stream" ? { "x-category": category } : {},
+    body: mode === "register" ? JSON.stringify({ category }) : form,
+  });
+  const handler = mode === "upload" ? upload : mode === "register" ? register : stream;
+  const response = await handler(request);
+  expect(response.status).toBe(400);
+  expect(await response.json()).toEqual({ error: "Catégorie inconnue" });
+  expect(store.upload).not.toHaveBeenCalled();
+  expect(prismaMock.document.create).not.toHaveBeenCalled();
+});
+
 it.each(["upload", "upload-stream", "bail"])("%s conserve uniquement le chemin ou le lien interne du fichier déposé", async mode => {
   const file = new File(["%PDF-1.7\ncontenu"], "piece.pdf", { type: "application/pdf" });
   const form = new FormData();
   form.set("file", file);
+  if (mode === "upload") form.set("category", "document_immeuble");
   if (mode === "bail") form.set("leaseId", "lease-1");
   const route = mode === "bail" ? "leases/upload-pdf" : "documents/" + mode;
   const request = new NextRequest("http://localhost/api/" + route, {

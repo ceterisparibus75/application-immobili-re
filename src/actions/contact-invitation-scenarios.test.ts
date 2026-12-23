@@ -8,6 +8,7 @@ vi.mock("@/lib/email", () => ({ sendNewUserEmail: vi.fn() }));
 vi.mock("@/lib/env", () => ({ env: { AUTH_URL: "https://app.example.com" } }));
 vi.mock("@/lib/non-blocking-log", () => ({ reportError: vi.fn() }));
 
+import { Prisma } from "@/generated/prisma/client";
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockAuthSession } from "@/test/helpers";
 import { sendNewUserEmail } from "@/lib/email";
@@ -26,6 +27,21 @@ function fakeStore() {
   const users: FakeUser[] = [];
   const memberships: FakeMembership[] = [];
   let failMembership = false;
+  prismaMock.$transaction.mockImplementation((async (run: (tx: typeof prismaMock) => Promise<unknown>) => {
+    const savedUsers = structuredClone(users);
+    const savedMemberships = structuredClone(memberships);
+    try {
+      return await run(prismaMock);
+    } catch (error) {
+      users.splice(0, users.length, ...savedUsers);
+      memberships.splice(0, memberships.length, ...savedMemberships);
+      throw error;
+    }
+  }) as never);
+  prismaMock.userSociety.findMany.mockImplementation((async ({ where }: { where: { userId?: string; societyId?: { in: string[] } } }) =>
+    where.userId
+      ? [{ societyId: SOCIETY_ID, role: "ADMIN_SOCIETE" }]
+      : memberships.filter(m => where.societyId?.in.includes(m.societyId))) as never);
 
   prismaMock.user.findUnique.mockImplementation(((args: { where: { email: string } }) =>
     Promise.resolve(users.find((u) => u.email === args.where.email) ?? null)) as never);
@@ -77,6 +93,45 @@ beforeEach(() => {
   vi.mocked(sendNewUserEmail).mockReset();
 });
 
+describe("Visibilité des comptes invités depuis un contact", () => {
+  it("annule le renvoi si la première connexion a eu lieu avant la mise à jour", async () => {
+    const store = fakeStore();
+    store.users.push({ id: "membre", email: EMAIL, lastLoginAt: null, passwordHash: "initial" });
+    store.memberships.push({ userId: "membre", societyId: SOCIETY_ID, role: "LECTURE", invitationSentAt: null, invitationError: null });
+    prismaMock.user.update.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError("Compte modifié", {
+      code: "P2025", clientVersion: "test",
+    }));
+    const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID);
+    expect(result.success).toBe(false);
+    expect(result.error).toContain("Le compte a changé");
+    expect(prismaMock.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "membre", email: EMAIL, lastLoginAt: null },
+    }));
+    expect(prismaMock.userSociety.upsert).not.toHaveBeenCalled();
+    expect(sendNewUserEmail).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { état: "actif", lastLoginAt: new Date("2026-11-01"), société: "autre-client" },
+    { état: "en attente", lastLoginAt: null, société: "autre-client" },
+    { état: "sans société", lastLoginAt: null, société: null },
+  ])("refuse un compte $état hors périmètre avant toute écriture", async ({ lastLoginAt, société }) => {
+    const store = fakeStore();
+    store.users.push({ id: "tiers", email: EMAIL, lastLoginAt, passwordHash: "inchangé" });
+    if (société) store.memberships.push({
+      userId: "tiers", societyId: société, role: "LECTURE", invitationSentAt: null, invitationError: null,
+    });
+    const before = structuredClone(store.memberships);
+    expect(await inviteContactAsUser(SOCIETY_ID, CONTACT_ID)).toEqual({ success: false, error: "Utilisateur introuvable" });
+    expect(store.users[0].passwordHash).toBe("inchangé");
+    expect(store.memberships).toEqual(before);
+    expect(prismaMock.user.update).not.toHaveBeenCalled();
+    expect(prismaMock.userSociety.createMany).not.toHaveBeenCalled();
+    expect(prismaMock.userSociety.upsert).not.toHaveBeenCalled();
+    expect(sendNewUserEmail).not.toHaveBeenCalled();
+  });
+});
+
 describe("A165 — une invitation refusée par la messagerie n'est pas annoncée réussie", () => {
   it("refus de la messagerie : erreur claire, invitation « à renvoyer », puis renvoi possible", async () => {
     const store = fakeStore();
@@ -117,8 +172,10 @@ describe("A165 — une invitation refusée par la messagerie n'est pas annoncée
 });
 
 describe("A166 — une panne entre la création du compte et son rattachement se reprend proprement", () => {
-  it("compte créé sans rattachement (panne passée) : la tentative suivante rattache ET envoie l'invitation", async () => {
+  it("le super-administrateur peut reprendre un compte sans rattachement", async () => {
     const store = fakeStore();
+    mockAuthSession("SUPER_ADMIN", SOCIETY_ID);
+    prismaMock.userSociety.findMany.mockResolvedValueOnce([{ societyId: SOCIETY_ID, role: "SUPER_ADMIN" }] as never);
     // État laissé par l'ancienne version : compte créé, jamais connecté, sans société.
     store.users.push({ id: "user-orphelin", email: EMAIL, lastLoginAt: null, passwordHash: "ancien" });
     vi.mocked(sendNewUserEmail).mockResolvedValueOnce({ success: true, emailId: "email-1" });
@@ -130,6 +187,9 @@ describe("A166 — une panne entre la création du compte et son rattachement se
       expect.objectContaining({ userId: "user-orphelin", societyId: SOCIETY_ID, role: "COMPTABLE" }),
     ]);
     expect(sendNewUserEmail).toHaveBeenCalledTimes(1);
+    expect(prismaMock.user.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "user-orphelin", email: EMAIL, lastLoginAt: null },
+    }));
     // Nouveaux identifiants : le mot de passe envoyé est celui enregistré.
     expect(store.users[0].passwordHash).toBe("hashed-password");
     expect(store.memberships[0].invitationSentAt).toBeInstanceOf(Date);
@@ -145,7 +205,8 @@ describe("A166 — une panne entre la création du compte et son rattachement se
     expect(sendNewUserEmail).not.toHaveBeenCalled();
     expect(prismaMock.$transaction).toHaveBeenCalledTimes(1);
 
-    // En base réelle la transaction annule la création ; la reprise fonctionne dans les deux cas.
+    expect(store.users).toHaveLength(0);
+    expect(store.memberships).toHaveLength(0);
     store.restore();
     vi.mocked(sendNewUserEmail).mockResolvedValueOnce({ success: true, emailId: "email-1" });
     const retried = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
@@ -190,6 +251,8 @@ describe("Limite d'utilisateurs de l'offre (même contrôle que assignUserToSoci
   it("limite atteinte : un compte actif d'une autre société n'est pas rattaché", async () => {
     const store = fakeStore();
     store.users.push({ id: "user-actif", email: EMAIL, lastLoginAt: new Date("2026-11-01"), passwordHash: "x" });
+    prismaMock.userSociety.findMany.mockResolvedValueOnce([{ societyId: "autre-societe", role: "ADMIN_SOCIETE" }] as never);
+    store.memberships.push({ userId: "user-actif", societyId: "autre-societe", role: "LECTURE", invitationSentAt: null, invitationError: null });
     vi.mocked(checkUserLimit).mockResolvedValueOnce({ allowed: false, message: LIMIT_MESSAGE });
 
     const result = await inviteContactAsUser(SOCIETY_ID, CONTACT_ID, "LECTURE");
