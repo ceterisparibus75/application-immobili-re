@@ -1,10 +1,8 @@
+import { requirePageSocietyContext } from "@/lib/active-society";
+import { canManageModule, hasMinRole, requireSuperAdmin } from "@/lib/permissions";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import Link from "next/link";
 import { AlertTriangle, DatabaseZap, TrendingUp } from "lucide-react";
-import { getFullSession } from "@/lib/auth-session";
-import { hasMinRole, requireSocietyAccess, requireSuperAdmin } from "@/lib/permissions";
-import { requirePageSocietyAccess } from "@/lib/active-society";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { loadIndexationDashboard } from "@/lib/indexation-dashboard";
 import { categoryFromSlug } from "@/lib/indexation-labels";
@@ -48,13 +46,8 @@ export default async function RevisionsPage({
   searchParams: Promise<Record<string, string | string[] | undefined>>;
 }) {
   const headersList = await headers();
-  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
-  if (!societyId) redirect("/societes");
-
-  const session = await getFullSession();
-  if (!session?.user?.id) redirect("/login");
-  const access = await requireSocietyAccess(session.user.id, societyId);
-  const canEdit = hasMinRole(access.role, "GESTIONNAIRE");
+  const { societyId, userId, access } = await requirePageSocietyContext(headersList.get("x-society-id"), { module: "baux", permission: "read" });
+  const canEdit = canManageModule(access, "baux");
   // ADMIN_SOCIETE / SUPER_ADMIN : anomalies de synchro INSEE visibles.
   const isAdmin = hasMinRole(access.role, "ADMIN_SOCIETE");
 
@@ -90,7 +83,7 @@ export default async function RevisionsPage({
       ) : (
         <IndexationTabs
           societyId={societyId}
-          userId={session.user.id}
+          userId={userId}
           tab={tab}
           canEdit={canEdit}
           isAdmin={isAdmin}

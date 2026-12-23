@@ -63,7 +63,7 @@ describe("configureSenderDomain", () => {
 
 describe("removeSenderDomain", () => {
   it("passe par releaseResendDomain (qui ne supprime pas un domaine partagé)", async () => {
-    mockAuthSession(UserRole.ADMIN_SOCIETE, SID)
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SID, { parametres: ["delete"] })
     prismaMock.society.findUnique.mockResolvedValue({ resendDomainId: "dom-1" } as never)
     const r = await removeSenderDomain(SID)
     expect(resend.releaseResendDomain).toHaveBeenCalledWith("dom-1", { societyId: SID }, "removeSenderDomain")

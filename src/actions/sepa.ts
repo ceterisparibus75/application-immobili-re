@@ -24,7 +24,7 @@ export async function createSepaMandate(
   input: unknown
 ): Promise<ActionResult<{ id: string; mandateReference: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const parsed = createSepaMandateSchema.safeParse(input);
     if (!parsed.success)
@@ -86,7 +86,7 @@ export async function triggerSepaPayment(
   input: unknown
 ): Promise<ActionResult<{ paymentId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const parsed = createSepaPaymentSchema.safeParse(input);
     if (!parsed.success)
@@ -191,7 +191,7 @@ export async function cancelSepaMandate(
   mandateId: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const mandate = await prisma.sepaMandate.findFirst({
       where: { id: mandateId, societyId },
@@ -230,7 +230,7 @@ export async function getSepaMandates(
   societyId: string,
   tenantId: string
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return null;
 
   return prisma.sepaMandate.findMany({

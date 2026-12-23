@@ -18,7 +18,7 @@ export default async function NouveauDocumentPage({ searchParams }: NouveauDocum
   if (!societyId) redirect("/dashboard");
 
   // Vérification des droits AVANT de charger quoi que ce soit
-  await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
+  await requireSocietyAccess(session.user.id, societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
   // Toutes les données chargées côté serveur, scopées à la société active
   const [buildings, lots, leases, tenants] = await Promise.all([

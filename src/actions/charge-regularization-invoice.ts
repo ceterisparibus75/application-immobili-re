@@ -24,7 +24,7 @@ export async function generateInvoiceFromRegularization(
   regularizationId: string
 ): Promise<ActionResult<{ invoiceId: string; invoiceType: "REGULARISATION_CHARGES" | "AVOIR"; alreadyExists?: boolean }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const reg = await prisma.chargeRegularization.findFirst({
       where: { id: regularizationId, societyId },

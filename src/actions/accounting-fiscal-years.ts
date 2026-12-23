@@ -68,7 +68,7 @@ const EXISTING_OPENING_ENTRIES_SHOWN = 10;
 
 export async function getFiscalYears(societyId: string): Promise<ActionResult<FiscalYearRow[]>> {
   try {
-    await requireSocietyActionContext(societyId);
+    await requireSocietyActionContext(societyId, { module: "comptabilite", permission: "read" });
 
     const rows = await prisma.fiscalYear.findMany({
       where: { societyId },
@@ -108,7 +108,7 @@ export async function createFiscalYear(
   input: { year: number; startDate: string; endDate: string }
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = createFiscalYearSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -176,7 +176,7 @@ export async function createFiscalYear(
  */
 export async function closeFiscalYear(societyId: string, fiscalYearId: string): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "comptabilite", permission: "write" });
 
     const checklist = await buildFiscalYearCloseChecklist(societyId, fiscalYearId);
     if (!checklist) return { success: false, error: "Exercice introuvable" };
@@ -250,7 +250,7 @@ export async function resumeFiscalYearClose(
   fiscalYearId: string
 ): Promise<ActionResult<FiscalYearFinalization>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "comptabilite", permission: "write" });
     const result = await resumeClose(societyId, fiscalYearId, context.userId);
     if (!result.success) return result;
     return { success: true, data: result.data };
@@ -306,7 +306,7 @@ export async function getFiscalYearCloseChecklist(
   fiscalYearId: string
 ): Promise<ActionResult<FiscalYearCloseChecklist>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const checklist = await buildFiscalYearCloseChecklist(societyId, fiscalYearId);
     if (!checklist) return { success: false, error: "Exercice introuvable" };
@@ -325,7 +325,7 @@ export async function generateOpeningEntries(
   sourceFiscalYearId: string
 ): Promise<ActionResult<{ id: string; alreadyExists: boolean }> & { existingOpeningEntries?: ExistingOpeningEntry[] }> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "comptabilite", permission: "write" });
 
     const source = await prisma.fiscalYear.findFirst({
       where: { id: sourceFiscalYearId, societyId },

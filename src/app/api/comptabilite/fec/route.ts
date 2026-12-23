@@ -13,7 +13,7 @@ function parseJournalType(value: unknown): JournalType | undefined {
 
 // GET - Telechargement du fichier FEC
 export async function GET(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+  const context = await requireActiveSocietyRouteContext({ access: { module: "comptabilite", permission: "read" }, minRole: "COMPTABLE" });
   if (context instanceof NextResponse) return context;
 
   const p = req.nextUrl.searchParams;
@@ -87,7 +87,7 @@ export async function GET(req: NextRequest) {
 
 // POST - Validation sans telechargement
 export async function POST(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+  const context = await requireActiveSocietyRouteContext({ access: { module: "comptabilite", permission: "write" }, minRole: "COMPTABLE" });
   if (context instanceof NextResponse) return context;
 
   const body = await req.json().catch(() => ({}));

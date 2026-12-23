@@ -154,9 +154,9 @@ const readOnlyKey = generateApiKey();
 
 function wireKeys() {
   db.apiKey = [
-    { id: "k-a", societyId: SOC_A, prefix: keyA.prefix, keyHash: keyA.keyHash, revokedAt: null, lastUsedAt: null },
-    { id: "k-b", societyId: SOC_B, prefix: keyB.prefix, keyHash: keyB.keyHash, revokedAt: null, lastUsedAt: new Date() },
-    { id: "k-r", societyId: SOC_A, prefix: revokedKey.prefix, keyHash: revokedKey.keyHash, revokedAt: d("2026-06-01"), lastUsedAt: null },
+    { id: "k-a", societyId: SOC_A, readOnly: false, prefix: keyA.prefix, keyHash: keyA.keyHash, revokedAt: null, lastUsedAt: null },
+    { id: "k-b", societyId: SOC_B, readOnly: false, prefix: keyB.prefix, keyHash: keyB.keyHash, revokedAt: null, lastUsedAt: new Date() },
+    { id: "k-r", societyId: SOC_A, readOnly: false, prefix: revokedKey.prefix, keyHash: revokedKey.keyHash, revokedAt: d("2026-06-01"), lastUsedAt: null },
     { id: "k-ro", societyId: SOC_A, prefix: readOnlyKey.prefix, keyHash: readOnlyKey.keyHash, revokedAt: null, lastUsedAt: new Date(), readOnly: true },
   ];
   prismaMock.apiKey.findUnique.mockImplementation((async (args: { where: { prefix: string } }) =>
@@ -216,6 +216,12 @@ const ROUTES: RouteCase[] = [
 describe.each(ROUTES)("$name — authentification et offre", (route) => {
   const send = (opts: Parameters<typeof call>[2] = {}) =>
     call(route.handler, route.path, { method: route.method, id: route.id, body: route.body, ...opts });
+
+  it.each([{ societyId: " " }, { readOnly: undefined }])("refuse une clé au périmètre incomplet %o", async invalid => {
+    Object.assign(db.apiKey[0], invalid);
+    expect((await send()).status).toBe(401);
+    expect(prismaMock.apiKey.updateMany).not.toHaveBeenCalled();
+  });
 
   it("sans clé : 401 UNAUTHENTICATED, au format d'erreur uniforme, aucune donnée lue", async () => {
     const res = await send({ key: null });

@@ -51,7 +51,7 @@ export async function getPendingRevisions(
   >
 > {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "read" });
 
     const revisions = await prisma.rentRevision.findMany({
       where: {
@@ -210,7 +210,7 @@ export async function getLeaseIndexationOverview(
   leaseId: string
 ): Promise<ActionResult<LeaseIndexationOverview>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "baux", permission: "read" });
 
     const now = new Date();
     const loaded = await loadLeaseRevisionProposal(prisma, societyId, leaseId, { now });

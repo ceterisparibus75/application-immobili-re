@@ -77,7 +77,7 @@ export async function recordLeaseNotice(
   input: RecordLeaseNoticeInput,
 ): Promise<ActionResult<{ eventId: string; exitDate: string | null; warnings: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const parsed = recordLeaseNoticeSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     const data = parsed.data;
@@ -249,7 +249,7 @@ export async function previewLeaseExit(
   exitDateIso: string,
 ): Promise<LeaseExitPreview | null> {
   try {
-    const context = await getOptionalSocietyActionContext(societyId);
+    const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
     if (!context) return null;
     const exitDate = toUtcDay(new Date(exitDateIso));
     if (Number.isNaN(exitDate.getTime())) return null;
@@ -305,7 +305,7 @@ export async function recordLeaseExit(
   warnings: string[];
 }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const parsed = recordLeaseExitSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     const data = parsed.data;
@@ -595,7 +595,7 @@ export async function addDepositRetention(
   input: AddDepositRetentionInput,
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const parsed = addDepositRetentionSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
@@ -629,7 +629,7 @@ export async function addDepositRetention(
 
 export async function deleteDepositMovement(societyId: string, movementId: string): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "delete" });
     if (typeof movementId !== "string" || movementId.length === 0) return { success: false, error: "Mouvement introuvable" };
 
     // Anti-IDOR : le mouvement doit appartenir à un bail de la société.
@@ -772,7 +772,7 @@ export async function recordDepositRefund(
   input: RecordDepositRefundInput,
 ): Promise<ActionResult<{ id: string; latePenalty: number }> & { depassementRestitution?: DepassementRestitution }> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const parsed = recordDepositRefundSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
@@ -941,7 +941,7 @@ async function loadExitSummary(societyId: string, leaseId: string, now: Date): P
 
 export async function getLeaseExitSummary(societyId: string, leaseId: string): Promise<LeaseExitSummary | null> {
   try {
-    const context = await getOptionalSocietyActionContext(societyId);
+    const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
     if (!context) return null;
     return await loadExitSummary(societyId, leaseId, new Date());
   } catch (error) {

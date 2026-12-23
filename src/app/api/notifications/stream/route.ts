@@ -18,7 +18,7 @@ const POLL_MS = 30_000;
 const POLL_BATCH = 10;
 
 export async function GET(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "dashboard", permission: "read" } });
   if (context instanceof NextResponse) return context;
 
   const { societyId, userId } = context;

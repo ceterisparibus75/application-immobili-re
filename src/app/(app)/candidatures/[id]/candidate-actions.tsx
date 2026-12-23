@@ -123,7 +123,7 @@ export function CandidateActions({
           <p role="status" className="rounded-md border border-border bg-muted px-3 py-2 text-sm text-foreground">
             {CLOSED_EXPLANATION[closedStatus]} : le dossier est clos et sorti du suivi actif.
             Rouvrez le dossier avant de créer le locataire.
-            {canEdit ? "" : " Seul un gestionnaire de la société peut le rouvrir."}
+            {canEdit ? "" : " Seul un gestionnaire disposant du droit d’écriture dans Locataires peut le rouvrir."}
           </p>
           {canEdit && (
             <Button type="button" variant="outline" onClick={handleReopen} disabled={isPending} className="w-full gap-2">
@@ -132,6 +132,8 @@ export function CandidateActions({
             </Button>
           )}
         </div>
+      ) : !canEdit ? (
+        <p role="status">Dossier en lecture seule. La création exige le droit d’écriture dans Locataires.</p>
       ) : (
         <Button
           type="button"
@@ -144,7 +146,7 @@ export function CandidateActions({
           {!isPending && <ArrowRight className="h-4 w-4" />}
         </Button>
       )}
-      {!convertedTenantId && !convertedTenantArchived && !convertedTenantMissing && !closedStatus && missingEmail && (
+      {canEdit && !convertedTenantId && !convertedTenantArchived && !convertedTenantMissing && !closedStatus && missingEmail && (
         <p className="text-xs text-muted-foreground">
           Le courriel du candidat manque : complétez-le avec « Modifier les coordonnées » avant de créer le locataire.
         </p>

@@ -28,7 +28,7 @@ export async function sendPortalMagicLink(
   input: z.input<typeof inputSchema>
 ): Promise<ActionResult<{ email: string; expiresAt: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const parsed = inputSchema.safeParse(input);
     if (!parsed.success) {

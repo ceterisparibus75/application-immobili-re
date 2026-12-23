@@ -117,7 +117,7 @@ describe("createLoan", () => {
 
   // --- AMORTISSABLE success ---
   it("creates AMORTISSABLE loan with correct amortization lines", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const createdLoan = { id: "loan-1", label: validLoanInput.label }
     prismaMock.loan.create.mockResolvedValue(createdLoan as never)
 
@@ -146,7 +146,7 @@ describe("createLoan", () => {
 
   // --- AMORTISSABLE with 0% interest ---
   it("creates AMORTISSABLE loan with zero interest rate (even split)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.create.mockResolvedValue({ id: "loan-2" } as never)
 
     const { createLoan } = await importActions()
@@ -168,7 +168,7 @@ describe("createLoan", () => {
 
   // --- AMORTISSABLE: PMT formula verification ---
   it("creates AMORTISSABLE loan with correct PMT calculation", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.create.mockResolvedValue({ id: "loan-pmt" } as never)
 
     const { createLoan } = await importActions()
@@ -199,7 +199,7 @@ describe("createLoan", () => {
 
   // --- IN_FINE success ---
   it("creates IN_FINE loan (interest-only + bullet principal at end)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.create.mockResolvedValue({ id: "loan-3" } as never)
 
     const { createLoan } = await importActions()
@@ -227,7 +227,7 @@ describe("createLoan", () => {
 
   // --- IN_FINE with insurance ---
   it("creates IN_FINE loan with insurance included each month", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.create.mockResolvedValue({ id: "loan-inf-ins" } as never)
 
     const { createLoan } = await importActions()
@@ -250,7 +250,7 @@ describe("createLoan", () => {
 
   // --- BULLET success ---
   it("creates BULLET loan (single payment at maturity)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.create.mockResolvedValue({ id: "loan-4" } as never)
 
     const { createLoan } = await importActions()
@@ -276,7 +276,7 @@ describe("createLoan", () => {
 
   // --- AMORTISSABLE: last period adjusts for rounding ---
   it("creates AMORTISSABLE loan where last period soldes remaining balance", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.create.mockResolvedValue({ id: "loan-round" } as never)
 
     const { createLoan } = await importActions()
@@ -377,7 +377,7 @@ describe("markAmortizationLinePaid", () => {
   })
 
   it("returns error when line not found", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loanAmortizationLine.findFirst.mockResolvedValue(null)
 
     const { markAmortizationLinePaid } = await importActions()
@@ -386,7 +386,7 @@ describe("markAmortizationLinePaid", () => {
   })
 
   it("sets isPaid=true and paidAt when marking paid", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({ id: "line-1", loanId: "loan-1" } as never)
     prismaMock.loanAmortizationLine.update.mockResolvedValue({} as never)
 
@@ -405,7 +405,7 @@ describe("markAmortizationLinePaid", () => {
   })
 
   it("sets isPaid=false and paidAt=null when unmarking", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({ id: "line-1", loanId: "loan-1" } as never)
     prismaMock.loanAmortizationLine.update.mockResolvedValue({} as never)
 
@@ -439,7 +439,7 @@ describe("deleteLoan", () => {
   })
 
   it("returns error when loan not found", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write","delete"] })
     prismaMock.loan.findFirst.mockResolvedValue(null)
 
     const { deleteLoan } = await importActions()
@@ -448,7 +448,7 @@ describe("deleteLoan", () => {
   })
 
   it("deletes loan with cascade on success", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write","delete"] })
     prismaMock.loan.findFirst.mockResolvedValue({ id: "loan-1", label: "Test" } as never)
     prismaMock.loan.delete.mockResolvedValue({} as never)
 
@@ -478,7 +478,7 @@ describe("regenerateAmortizationTable", () => {
   })
 
   it("returns error when loan not found", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.findFirst.mockResolvedValue(null)
 
     const { regenerateAmortizationTable } = await importActions()
@@ -487,7 +487,7 @@ describe("regenerateAmortizationTable", () => {
   })
 
   it("regenerates table and preserves paid status", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const loan = {
       id: "loan-1",
       amount: 12000,
@@ -535,7 +535,7 @@ describe("regenerateAmortizationTable", () => {
   })
 
   it("regenerates IN_FINE table correctly", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const loan = {
       id: "loan-inf",
       amount: 50000,
@@ -709,7 +709,7 @@ describe("createLoanFromPdf", () => {
   })
 
   it("crée un emprunt depuis le tableau PDF avec succès (lignes 200-247)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoanFromPdf } = await importActions()
     prismaMock.loan.create.mockResolvedValue({ id: "loan-pdf-1", label: "Emprunt PDF" } as never)
     const r = await createLoanFromPdf("society-1", validPdfLoanInput)
@@ -723,7 +723,7 @@ describe("createLoanFromPdf", () => {
   })
 
   it("relance l'erreur si la BDD échoue (ligne 251)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoanFromPdf } = await importActions()
     prismaMock.loan.create.mockRejectedValue(new Error("DB error"))
     await expect(createLoanFromPdf("society-1", validPdfLoanInput)).rejects.toThrow("DB error")
@@ -734,7 +734,7 @@ describe("createLoanFromPdf", () => {
 
 describe("createLoan — types OBLIGATION et COMPTE_COURANT", () => {
   it("crée un emprunt OBLIGATION avec les champs spécifiques (lignes 298-301)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoan } = await importActions()
     prismaMock.loan.create.mockResolvedValue({ id: "loan-oblig" } as never)
     const input = {
@@ -758,7 +758,7 @@ describe("createLoan — types OBLIGATION et COMPTE_COURANT", () => {
   })
 
   it("crée un emprunt COMPTE_COURANT sans tableau d'amortissement (lignes 64, 306-329)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoan } = await importActions()
     prismaMock.loan.create.mockResolvedValue({ id: "loan-cc" } as never)
     const input = {
@@ -784,7 +784,7 @@ describe("createLoan — types OBLIGATION et COMPTE_COURANT", () => {
   })
 
   it("COMPTE_COURANT sans partnerName/partnerShare/maxAmount/conventionDate — branches ?? null et false (lignes 306-309)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoan } = await importActions()
     prismaMock.loan.create.mockResolvedValue({ id: "loan-cc2" } as never)
     const input = {
@@ -802,7 +802,7 @@ describe("createLoan — types OBLIGATION et COMPTE_COURANT", () => {
   })
 
   it("crée un emprunt sans buildingId → null (B16 arm1 L291)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoan } = await importActions()
     prismaMock.loan.create.mockResolvedValue({ id: "loan-no-bld" } as never)
     const { buildingId: _omit, ...inputNoBuildingId } = validLoanInput
@@ -813,7 +813,7 @@ describe("createLoan — types OBLIGATION et COMPTE_COURANT", () => {
   })
 
   it("OBLIGATION sans champs optionnels → null (B20-B23 arm1 L298-301)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoan } = await importActions()
     prismaMock.loan.create.mockResolvedValue({ id: "loan-oblig-min" } as never)
     const r = await createLoan("society-1", {
@@ -832,7 +832,7 @@ describe("createLoan — types OBLIGATION et COMPTE_COURANT", () => {
   })
 
   it("relance l'erreur si la BDD échoue dans createLoan (ligne 349)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoan } = await importActions()
     prismaMock.loan.create.mockRejectedValue(new Error("DB unexpected"))
     await expect(createLoan("society-1", validLoanInput)).rejects.toThrow("DB unexpected")
@@ -843,7 +843,7 @@ describe("createLoan — types OBLIGATION et COMPTE_COURANT", () => {
 
 describe("markAmortizationLinePaid — DB error", () => {
   it("relance l'erreur si la BDD échoue (ligne 419)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { markAmortizationLinePaid } = await importActions()
     prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({ id: "line-1", loanId: "loan-1" } as never)
     prismaMock.loanAmortizationLine.update.mockRejectedValue(new Error("DB unexpected"))
@@ -884,7 +884,7 @@ describe("updateAmortizationLine", () => {
   })
 
   it("retourne une erreur si la ligne est introuvable (ligne 440)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { updateAmortizationLine } = await importActions()
     prismaMock.loanAmortizationLine.findFirst.mockResolvedValue(null)
     const r = await updateAmortizationLine("society-1", "line-1", validLineData)
@@ -892,7 +892,7 @@ describe("updateAmortizationLine", () => {
   })
 
   it("met à jour la ligne avec succès (lignes 442-457)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { updateAmortizationLine } = await importActions()
     prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({ id: "line-1", loanId: "loan-1" } as never)
     prismaMock.loanAmortizationLine.update.mockResolvedValue({} as never)
@@ -904,7 +904,7 @@ describe("updateAmortizationLine", () => {
   })
 
   it("relance l'erreur si la BDD échoue (ligne 461)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { updateAmortizationLine } = await importActions()
     prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({ id: "line-1", loanId: "loan-1" } as never)
     prismaMock.loanAmortizationLine.update.mockRejectedValue(new Error("DB unexpected"))
@@ -916,7 +916,7 @@ describe("updateAmortizationLine", () => {
 
 describe("deleteLoan — DB error", () => {
   it("relance l'erreur si la BDD échoue (ligne 492)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write","delete"] })
     const { deleteLoan } = await importActions()
     prismaMock.loan.findFirst.mockResolvedValue({ id: "loan-1", label: "Test" } as never)
     prismaMock.loan.delete.mockRejectedValue(new Error("DB unexpected"))
@@ -928,7 +928,7 @@ describe("deleteLoan — DB error", () => {
 
 describe("regenerateAmortizationTable — DB error", () => {
   it("relance l'erreur si la BDD échoue (ligne 567)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { regenerateAmortizationTable } = await importActions()
     const loan = {
       id: "loan-1", amount: 10000, interestRate: 3, insuranceRate: 0,
@@ -959,7 +959,7 @@ describe("emprunts — cloisonnement (anti-IDOR)", () => {
   }
 
   it("createLoan refuse un immeuble d'une autre société", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.building.count.mockResolvedValue(0 as never)
     const { createLoan } = await importActions()
     const r = await createLoan("society-1", { ...validLoanInput, buildingId: FOREIGN_BUILDING })
@@ -969,7 +969,7 @@ describe("emprunts — cloisonnement (anti-IDOR)", () => {
   })
 
   it("createLoanFromPdf refuse un immeuble d'une autre société", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.building.count.mockResolvedValue(0 as never)
     const { createLoanFromPdf } = await importActions()
     const r = await createLoanFromPdf("society-1", { ...pdfInput, buildingId: FOREIGN_BUILDING })
@@ -978,7 +978,7 @@ describe("emprunts — cloisonnement (anti-IDOR)", () => {
   })
 
   it("createLoanFromPdf refuse un PDF stocké dans l'espace d'une autre société", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     const { createLoanFromPdf } = await importActions()
     const r = await createLoanFromPdf("society-1", pdfInput, {
       fileName: "x.pdf",
@@ -1049,7 +1049,7 @@ function existingRows(paidFirst: boolean) {
 
 describe("A21 — régénération : paiement repris seulement si l'échéance est inchangée", () => {
   it("refuse de déplacer une échéance payée et rapprochée (12 000 € → 24 000 €, 03/03 → 15/05)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
     const tx = useSeparateTransactionClient()
     tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(true) as never)
@@ -1065,7 +1065,7 @@ describe("A21 — régénération : paiement repris seulement si l'échéance es
   })
 
   it("régénère librement un échéancier sans échéance payée", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
     const tx = useSeparateTransactionClient()
     tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)
@@ -1079,7 +1079,7 @@ describe("A21 — régénération : paiement repris seulement si l'échéance es
   })
 
   it("reprend le rapprochement quand la régénération laisse l'échéance identique", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
     const tx = useSeparateTransactionClient()
     tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(true) as never)
@@ -1096,7 +1096,7 @@ describe("A21 — régénération : paiement repris seulement si l'échéance es
 
 describe("A22 — modification d'emprunt atomique", () => {
   it("met à jour l'emprunt et remplace l'échéancier dans une seule transaction", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
     const tx = useSeparateTransactionClient()
     tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)
@@ -1115,7 +1115,7 @@ describe("A22 — modification d'emprunt atomique", () => {
   })
 
   it("si la création des échéances échoue, l'erreur annule la transaction", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
     const tx = useSeparateTransactionClient()
     tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)
@@ -1132,7 +1132,7 @@ describe("A22 — modification d'emprunt atomique", () => {
   })
 
   it("refuse un échéancier régénéré vide (garde : jamais 0 échéance)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
     const tx = useSeparateTransactionClient()
     tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)

@@ -414,7 +414,7 @@ export async function createSignatureRequest(
   input: unknown
 ): Promise<ActionResult<{ id: string; signingUrl?: string; alreadyPending?: boolean; message?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     // Verifier que le plan autorise la signature electronique
     const featureCheck = await checkSignatureFeature(societyId);
@@ -561,7 +561,7 @@ export async function createSignatureRequestFromUrl(
   }
 ): Promise<ActionResult<{ id: string; alreadyPending?: boolean; message?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     // Verifier que le plan autorise la signature electronique
     const featureCheck = await checkSignatureFeature(societyId);
@@ -712,7 +712,7 @@ export async function getSignatureRequests(
   societyId: string,
   filters?: { documentType?: string; status?: string }
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "documents", permission: "read" });
   if (!context) return null;
 
   return prisma.signatureRequest.findMany({
@@ -733,7 +733,7 @@ export async function getEmbeddedSigningUrlForRequest(
   returnUrl: string
 ): Promise<ActionResult<{ signingUrl: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "read" });
 
     const safeReturnUrl = resolveSameOriginReturnUrl(returnUrl);
     if (!safeReturnUrl) return { success: false, error: "URL de retour non autorisée" };
@@ -773,7 +773,7 @@ export async function cancelSignatureRequest(
   reason: string = "Annulee par le gestionnaire"
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     const record = await prisma.signatureRequest.findFirst({
       where: { id: signatureRequestId, societyId },
@@ -844,7 +844,7 @@ export async function syncSignatureStatus(
   try {
     // Écrit FAILED et archive le PDF signé : même rôle que
     // retrieveSignedDocument (relecture adverse A432).
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     const record = await prisma.signatureRequest.findFirst({
       where: { id: signatureRequestId, societyId },
@@ -935,7 +935,7 @@ export async function retrieveSignedDocument(
   signatureRequestId: string
 ): Promise<ActionResult<{ documentId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "read" });
 
     const record = await prisma.signatureRequest.findFirst({
       where: { id: signatureRequestId, societyId },

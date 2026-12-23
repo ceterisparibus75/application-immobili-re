@@ -172,6 +172,18 @@ describe("updateTenant", () => {
     expect(prismaMock.tenant.update).not.toHaveBeenCalled();
   });
 
+  it("respecte les droits personnalisés avant lecture et écriture", async () => {
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    prismaMock.userSociety.findUnique.mockResolvedValue({
+      role: "GESTIONNAIRE", modulePermissions: { locataires: [] },
+    } as never);
+    expect(await getTenantById(SOCIETY_ID, TENANT_ID)).toBeNull();
+    expect((await updateTenant(SOCIETY_ID, validInput)).success).toBe(false);
+    expect(prismaMock.tenant.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.tenant.update).not.toHaveBeenCalled();
+    expect(prismaMock.contact.updateMany).not.toHaveBeenCalled();
+  });
+
   it("met à jour le locataire avec succès", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_ID } as never);
     prismaMock.tenant.update.mockResolvedValue({ id: TENANT_ID } as never);
@@ -190,7 +202,12 @@ describe("updateTenant", () => {
 
     const result = await updateTenant(SOCIETY_ID, validInput);
     expect(result.success).toBe(true);
-    expect(prismaMock.tenant.update).toHaveBeenCalledOnce();
+    expect(prismaMock.tenant.update).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: TENANT_ID, societyId: SOCIETY_ID, deletedAt: null },
+    }));
+    expect(prismaMock.contact.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: { tenantId: TENANT_ID, societyId: SOCIETY_ID },
+    }));
   });
 });
 
@@ -322,7 +339,15 @@ describe("createTenantContact", () => {
 
 // ── deleteTenant ──────────────────────────────────────────────────
 
+it("refuse la suppression au gestionnaire sans permission de suppression", async () => {
+  const result = await deleteTenant(SOCIETY_ID, TENANT_ID);
+  expect(result.success).toBe(false);
+  expect(prismaMock.tenant.findFirst).not.toHaveBeenCalled();
+  expect(prismaMock.tenant.update).not.toHaveBeenCalled();
+});
+
 describe("deleteTenant", () => {
+  beforeEach(() => { mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { locataires: ["delete"] }); });
   it("retourne une erreur si non authentifié", async () => {
     mockUnauthenticated();
     const result = await deleteTenant(SOCIETY_ID, TENANT_ID);
@@ -581,6 +606,7 @@ describe("updateTenantContact", () => {
 // ── deleteTenantContact ───────────────────────────────────────────
 
 describe("deleteTenantContact", () => {
+  beforeEach(() => { mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { locataires: ["delete"] }); });
   it("retourne une erreur si non authentifié", async () => {
     mockUnauthenticated();
     const result = await deleteTenantContact(SOCIETY_ID, CONTACT_ID);
@@ -1181,6 +1207,7 @@ describe("deleteTenant — ForbiddenError (ligne 715)", () => {
 // --- deleteTenant — erreur generique BDD (lignes 716-717) ---
 
 describe("deleteTenant — erreur generique BDD (lignes 716-717)", () => {
+  beforeEach(() => { mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { locataires: ["delete"] }); });
   it("retourne une erreur generique si la BDD echoue", async () => {
     prismaMock.tenant.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await deleteTenant(SOCIETY_ID, TENANT_ID);
@@ -1202,6 +1229,7 @@ describe("deleteTenantContact — ForbiddenError (ligne 748)", () => {
 // --- deleteTenantContact — erreur generique BDD (lignes 749-750) ---
 
 describe("deleteTenantContact — erreur generique BDD (lignes 749-750)", () => {
+  beforeEach(() => { mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { locataires: ["delete"] }); });
   it("retourne une erreur generique si la BDD echoue", async () => {
     prismaMock.tenantContact.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await deleteTenantContact(SOCIETY_ID, CONTACT_ID);

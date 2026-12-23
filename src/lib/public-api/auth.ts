@@ -95,6 +95,7 @@ export async function authenticatePublicApiRequest(
   });
   if (!apiKey || !apiKeyMatchesHash(key, apiKey.keyHash)) return invalid();
 
+  if (!apiKey.societyId?.trim() || typeof apiKey.readOnly !== "boolean") return invalid();
   if (apiKey.revokedAt) {
     return authFailure(
       req,

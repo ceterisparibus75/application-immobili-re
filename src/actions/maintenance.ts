@@ -36,7 +36,7 @@ export async function createMaintenance(
   input: CreateMaintenanceInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createMaintenanceSchema.safeParse(input);
     if (!parsed.success) {
@@ -106,7 +106,7 @@ export async function updateMaintenance(
   input: UpdateMaintenanceInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateMaintenanceSchema.safeParse(input);
     if (!parsed.success) {
@@ -172,7 +172,7 @@ export async function deleteMaintenance(
   maintenanceId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "delete" });
 
     const existing = await prisma.maintenance.findFirst({
       where: { id: maintenanceId, building: { societyId } },

@@ -26,7 +26,7 @@ export async function addTicketMessageFromManager(
   input: CreateTicketMessageInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createTicketMessageSchema.safeParse(input);
     if (!parsed.success) {
@@ -97,7 +97,7 @@ export async function updateTicket(
   input: UpdateTicketInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateTicketSchema.safeParse(input);
     if (!parsed.success) {
@@ -161,7 +161,7 @@ export async function updateTicket(
 }
 
 export async function getTickets(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return [];
 
   return prisma.ticket.findMany({
@@ -184,7 +184,7 @@ export async function getTickets(societyId: string) {
 }
 
 export async function getTicketById(societyId: string, ticketId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return null;
 
   return prisma.ticket.findFirst({

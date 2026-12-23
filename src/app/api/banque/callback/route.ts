@@ -40,7 +40,7 @@ export async function GET(request: NextRequest) {
 
   let authorized = true;
   try {
-    await requireSocietyAccess(context.userId, bankConnection.societyId, "GESTIONNAIRE");
+    await requireSocietyAccess(context.userId, bankConnection.societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "read" });
   } catch {
     authorized = false;
   }

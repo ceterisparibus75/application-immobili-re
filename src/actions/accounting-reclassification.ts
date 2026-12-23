@@ -42,10 +42,10 @@ export type RevenueReclassificationResult = {
 const ALLOWED_ROLES: UserRole[] = ["SUPER_ADMIN", "ADMIN_SOCIETE", "COMPTABLE"];
 
 /** Administrateur ou comptable de la société (pas un gestionnaire). */
-async function requireAccountingAdmin(societyId: string): Promise<{ userId: string }> {
+async function requireAccountingAdmin(societyId: string, permission: "read" | "write"): Promise<{ userId: string }> {
   const session = await getFullSession();
   if (!session?.user?.id) throw new Error("Non authentifié");
-  const access = await requireSocietyAccess(session.user.id, societyId, "COMPTABLE");
+  const access = await requireSocietyAccess(session.user.id, societyId, { minRole: "COMPTABLE", module: "comptabilite", permission });
   if (!ALLOWED_ROLES.includes(access.role)) {
     throw new Error("Réservé à l'administrateur ou au comptable de la société");
   }
@@ -61,7 +61,7 @@ export async function previewRevenueReclassification(
   societyId: string
 ): Promise<ActionResult<RevenueReclassificationPreview>> {
   try {
-    await requireAccountingAdmin(societyId);
+    await requireAccountingAdmin(societyId, "read");
     const existing = await prisma.journalEntry.findFirst({
       where: { societyId, reference: reclassificationReference(societyId) },
       select: { id: true, entryDate: true },
@@ -95,7 +95,7 @@ export async function createRevenueReclassification(
   societyId: string
 ): Promise<ActionResult<RevenueReclassificationResult>> {
   try {
-    const { userId } = await requireAccountingAdmin(societyId);
+    const { userId } = await requireAccountingAdmin(societyId, "write");
     const reference = reclassificationReference(societyId);
     const odDate = new Date();
 

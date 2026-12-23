@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 
 export async function GET() {
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "dashboard", permission: "read" } });
 
   if (context instanceof NextResponse) {
     if (context.status !== 400) return context;

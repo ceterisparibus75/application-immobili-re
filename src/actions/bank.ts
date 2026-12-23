@@ -71,7 +71,7 @@ export async function createBankAccount(
   input: CreateBankAccountInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const parsed = createBankAccountSchema.safeParse(input);
     if (!parsed.success) {
@@ -119,7 +119,7 @@ export async function updateBankAccount(
   input: UpdateBankAccountInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const parsed = updateBankAccountSchema.safeParse(input);
     if (!parsed.success) {
@@ -140,7 +140,7 @@ export async function updateBankAccount(
     // archiveBankAccount et setBankAccountActive) : un COMPTABLE ne peut pas
     // contourner cette règle en passant isActive ici.
     if (data.isActive !== undefined && data.isActive !== existing.isActive) {
-      await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+      await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
     }
 
     await prisma.bankAccount.update({ where: { id: existing.id }, data });
@@ -176,7 +176,7 @@ export async function archiveBankAccount(
   bankAccountId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const existing = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
@@ -226,7 +226,7 @@ export async function deleteBankAccount(
   bankAccountId: string
 ): Promise<ActionResult<{ transactionsDeleted: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "delete" });
 
     const existing = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
@@ -280,7 +280,7 @@ export async function setBankAccountActive(
   isActive: boolean
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const existing = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
@@ -310,7 +310,7 @@ export async function setBankAccountActive(
 }
 
 export async function getBankAccounts(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return [];
 
   const accounts = await prisma.bankAccount.findMany({
@@ -348,7 +348,7 @@ export async function getBankAccountById(
   accountId: string,
   filters?: { dateFrom?: string; dateTo?: string; category?: string; direction?: string; period?: string; month?: string }
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return null;
 
   const transactionDate = buildBankTransactionDateFilter(filters);
@@ -407,7 +407,7 @@ export async function getBankAccountById(
 }
 
 export async function getBankAccountSummaryById(societyId: string, accountId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return null;
 
   return prisma.bankAccount.findFirst({
@@ -427,7 +427,7 @@ export async function createBankTransaction(
   input: CreateBankTransactionInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const parsed = createBankTransactionSchema.safeParse(input);
     if (!parsed.success) {
@@ -492,7 +492,7 @@ export async function recalculateBankBalance(
   bankAccountId: string
 ): Promise<ActionResult<{ newBalance: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const account = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
@@ -542,7 +542,7 @@ export async function correctBankBalance(
   correctBalance: number
 ): Promise<ActionResult<{ newBalance: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "write" });
 
     const account = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
@@ -660,7 +660,7 @@ export async function importBankStatement(
   rows: ImportRow[]
 ): Promise<ActionResult<ImportBankStatementResult>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     if (rows.length === 0) return { success: false, error: "Aucune ligne à importer" };
     if (rows.length > 2000) return { success: false, error: "Maximum 2000 lignes par import" };

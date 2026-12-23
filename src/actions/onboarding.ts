@@ -54,7 +54,7 @@ export async function getOnboardingProgress(
   societyId: string
 ): Promise<ActionResult<OnboardingProgress>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "dashboard", permission: "read" });
 
     const [society, activeLeaseCount, bankAccountCount, connectedBankAccountCount, sentInvoiceCount] = await Promise.all([
       prisma.society.findUnique({

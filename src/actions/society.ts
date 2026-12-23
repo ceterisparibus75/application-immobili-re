@@ -258,7 +258,7 @@ export async function updateSociety(
 
     const { id, iban, bic, currentPassword, ...data } = parsed.data;
 
-    const context = await requireSocietyActionContext(id, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(id, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     if (data.logoUrl) {
       const existing = await prisma.society.findUnique({where:{id},select:{logoUrl:true}});
@@ -470,7 +470,7 @@ export async function getSocieties() {
 }
 
 export async function getSocietyById(id: string) {
-  if (!(await getOptionalSocietyActionContext(id))) return null;
+  if (!(await getOptionalSocietyActionContext(id, { module: "dashboard", permission: "read" }))) return null;
 
   const society = await prisma.society.findUnique({
     where: { id },
@@ -536,7 +536,7 @@ export async function getSocietyById(id: string) {
  */
 export async function cancelPendingSocietyBankChange(id: string): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(id, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(id, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "write" });
     const current = await prisma.society.findUnique({
       where: { id },
       select: { name: true, ibanEncrypted: true, pendingIbanEncrypted: true, pendingBankEffectiveAt: true },
@@ -576,7 +576,7 @@ export async function cancelPendingSocietyBankChange(id: string): Promise<Action
 
 export async function deleteSociety(id: string): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(id, "SUPER_ADMIN");
+    const context = await requireSocietyActionContext(id, { minRole: "SUPER_ADMIN", module: "administration", permission: "delete" });
 
     // Vérifier qu'il n'y a pas de baux actifs
     const activeLeases = await prisma.lease.count({

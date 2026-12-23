@@ -60,7 +60,7 @@ export async function recordPayment(
   input: RecordPaymentInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const parsed = recordPaymentSchema.safeParse(input);
     if (!parsed.success) {
@@ -198,7 +198,7 @@ export async function generateQuittanceForPaidInvoice(
   invoiceId: string
 ): Promise<ActionResult<{ quittanceId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -253,7 +253,7 @@ export async function generateMissingQuittances(
   societyId: string
 ): Promise<ActionResult<{ generated: number; failed: number; remaining: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const [paidRentCalls, quittances] = await Promise.all([
       prisma.invoice.findMany({
@@ -332,7 +332,7 @@ export async function sendInvoiceToTenant(
   invoiceId: string
 ): Promise<ActionResult<{ sent: true }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -562,7 +562,7 @@ export async function validateInvoice(
   options: { confirmerSurplusAvoir?: boolean } = {}
 ): Promise<ActionResult<{ id: string; invoiceNumber: string }> & { surplusAvoir?: AvoirSurplusWarning }> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId, status: "BROUILLON" },
@@ -628,7 +628,7 @@ export async function duplicateInvoiceAsDraft(
   invoiceId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -704,7 +704,7 @@ export async function validateBatchInvoices(
   invoiceIds: string[]
 ): Promise<ActionResult<{ validated: number; ecartes: { id: string; motif: string }[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const drafts = await prisma.invoice.findMany({
       where: { id: { in: invoiceIds }, societyId, status: "BROUILLON" },
@@ -800,7 +800,7 @@ export async function cancelInvoice(
   reason?: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -863,7 +863,7 @@ export async function settleAvoir(
   invoiceId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId, invoiceType: "AVOIR" },
@@ -935,7 +935,7 @@ export async function markAsLitigious(
   invoiceId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: {
@@ -980,7 +980,7 @@ export async function markAsIrrecoverable(
   invoiceId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: {
@@ -1027,7 +1027,7 @@ export async function linkInvoiceToBuilding(
   buildingId: string | null,
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -1074,7 +1074,7 @@ export async function updateInvoiceNote(
   note: string | null
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const parsed = updateInvoiceNoteSchema.safeParse({ invoiceId, note });
     if (!parsed.success) {
@@ -1130,7 +1130,7 @@ export async function deleteDraftInvoice(
   invoiceId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "delete" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -1235,7 +1235,7 @@ export async function updateDraftInvoice(
   input: UpdateDraftInvoiceInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -1306,7 +1306,7 @@ export async function updateDraftDates(
   input: { issueDate: string; dueDate: string; periodStart?: string | null; periodEnd?: string | null }
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -1351,7 +1351,7 @@ export async function updateDraftLines(
   lines: Array<{ label: string; quantity: number; unitPrice: number; vatRate: number }>
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },

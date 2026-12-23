@@ -18,7 +18,7 @@ export async function GET(request: NextRequest) {
   // en passant un societyId arbitraire. Sans accès → réponse neutre (pas 403
   // pour ne pas fuiter l'existence de la société).
   try {
-    await requireSocietyAccess(context.userId, societyId);
+    await requireSocietyAccess(context.userId, societyId, { module: "parametres", permission: "read" });
   } catch (error) {
     if (error instanceof ForbiddenError) {
       return NextResponse.json({ type: null, message: "" });

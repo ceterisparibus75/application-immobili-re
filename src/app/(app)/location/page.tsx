@@ -32,7 +32,7 @@ export default async function LocationPage() {
   if (!societyId) redirect("/societes");
   if (!session?.user?.id) redirect("/login");
 
-  await requireSocietyAccess(session.user.id, societyId);
+  await requireSocietyAccess(session.user.id, societyId, { module: "baux", permission: "read" });
 
   const [activeLeases, activeTenants, lateInvoices, openTickets, rentLeases, futureRevisions] = await Promise.all([
     prisma.lease.count({ where: { societyId, status: "EN_COURS" } }),

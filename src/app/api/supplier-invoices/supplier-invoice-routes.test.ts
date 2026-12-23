@@ -93,7 +93,7 @@ describe("supplier invoice routes", () => {
     );
 
     expect(response.status).toBe(503);
-    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "GESTIONNAIRE" });
+    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "GESTIONNAIRE", access: { module: "charges", permission: "write" } });
   });
 
   it("ne cherche la facture que dans la société active : 404 identique pour une autre société (revue du 20/12/2026)", async () => {

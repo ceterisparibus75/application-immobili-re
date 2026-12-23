@@ -20,7 +20,7 @@ describe("GET /api/tenants/[id] — revue de sécurité du 20/12/2026", () => {
     requireActiveSocietyRouteContext.mockResolvedValue(NextResponse.json({}, { status: 403 }));
     const res = await call();
     expect(res.status).toBe(403);
-    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "GESTIONNAIRE" });
+    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "GESTIONNAIRE", access: { module: "locataires", permission: "read" } });
     expect(prismaMock.tenant.findFirst).not.toHaveBeenCalled();
   });
 

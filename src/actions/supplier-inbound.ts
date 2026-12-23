@@ -19,7 +19,7 @@ export async function retrySupplierInboundAttachment(
   attachmentId: string,
 ): Promise<ActionResult<{ status: string; invoiceId?: string | null }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const attachment = await prisma.supplierInboundAttachment.findFirst({
       where: { id: attachmentId, societyId },

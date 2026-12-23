@@ -250,7 +250,7 @@ export async function attachOrphansToFiscalYear(
   fiscalYearId: string,
 ): Promise<ActionResult<{ updated: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "comptabilite", permission: "write" });
 
     const fy = await prisma.fiscalYear.findFirst({
       where: { id: fiscalYearId, societyId },
@@ -358,7 +358,7 @@ export async function createCoveringFiscalYearAndAttach(
   expected: OrphanPerimeter,
 ): Promise<ActionResult<{ fiscalYearId: string; year: number; attached: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "comptabilite", permission: "write" });
 
     const perimeter = parsePerimeter(expected);
     if (!perimeter) {
@@ -463,7 +463,7 @@ export async function listOpenFiscalYears(
   societyId: string,
 ): Promise<ActionResult<Array<{ id: string; year: number; startDate: Date; endDate: Date }>>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "comptabilite", permission: "read" });
 
     const years = await prisma.fiscalYear.findMany({
       where: { societyId, isClosed: false },

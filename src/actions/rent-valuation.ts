@@ -35,7 +35,7 @@ export async function createRentValuation(
   input: CreateRentValuationInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -94,7 +94,7 @@ export async function runRentAiAnalysis(
   input: RunRentAiAnalysisInput
 ): Promise<ActionResult<{ analysisCount: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = runRentAiAnalysisSchema.safeParse(input);
     if (!parsed.success) {
@@ -222,7 +222,7 @@ export async function searchComparableRents(
   input: SearchComparableRentsInput
 ): Promise<ActionResult<{ count: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "read" });
 
     const parsed = searchComparableRentsSchema.safeParse(input);
     if (!parsed.success) {
@@ -312,7 +312,7 @@ export async function searchComparableRents(
 // ============================================================
 
 export async function getRentValuation(societyId: string, rentValuationId: string) {
-  if (!(await getOptionalSocietyActionContext(societyId))) return null;
+  if (!(await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" }))) return null;
 
   return prisma.rentValuation.findFirst({
     where: { id: rentValuationId, societyId },
@@ -335,7 +335,7 @@ export async function getRentValuation(societyId: string, rentValuationId: strin
 }
 
 export async function getRentValuations(societyId: string, leaseId: string) {
-  if (!(await getOptionalSocietyActionContext(societyId))) return [];
+  if (!(await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" }))) return [];
 
   return prisma.rentValuation.findMany({
     where: { societyId, leaseId },
@@ -355,7 +355,7 @@ export async function deleteRentValuation(
   rentValuationId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "delete" });
 
     const valuation = await prisma.rentValuation.findFirst({
       where: { id: rentValuationId, societyId },
@@ -391,7 +391,7 @@ export async function batchCreateRentValuations(
   leaseIds: string[]
 ): Promise<ActionResult<{ created: number; errors: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };

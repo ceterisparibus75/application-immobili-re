@@ -134,7 +134,7 @@ export async function createFixedAsset(
   input: CreateFixedAssetInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = createFixedAssetSchema.safeParse(input);
     if (!parsed.success) {
@@ -405,7 +405,7 @@ export async function postFixedAssetDepreciation(
   input: PostFixedAssetDepreciationInput
 ): Promise<ActionResult<{ journalEntryIds: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = postFixedAssetDepreciationSchema.safeParse(input);
     if (!parsed.success) {

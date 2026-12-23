@@ -168,7 +168,7 @@ export async function getSubscription(
   isDemo: boolean;
 }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "LECTURE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "dashboard", permission: "read" });
 
     const exempt = await isSocietyBillingExempt(societyId);
 
@@ -634,7 +634,7 @@ export async function previewPlanChange(
   planId: PlanId
 ): Promise<ActionResult<PlanChangeImpact>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "read" });
     if (await isSocietyBillingExempt(societyId)) {
       return { success: false, error: "Cette société fait partie du groupe mandataire et n'est pas soumise à la facturation du site." };
     }
@@ -668,7 +668,7 @@ export async function changeSubscriptionPlan(
 ): Promise<ActionResult<PlanChangeOutcome>> {
   try {
     // Souscrire ou changer d'offre engage la société : réservé aux administrateurs.
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     if (await isSocietyBillingExempt(societyId)) {
       return { success: false, error: "Cette société fait partie du groupe mandataire et n'est pas soumise à la facturation du site." };
@@ -882,7 +882,7 @@ export async function forceSyncSubscription(
   societyId: string
 ): Promise<ActionResult<{ status: string; planId: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     const subscription = await prisma.subscription.findUnique({ where: { societyId } });
     if (!subscription) return { success: false, error: "Aucun abonnement trouvé" };
@@ -948,7 +948,7 @@ export async function syncCheckoutSession(
   sessionId: string
 ): Promise<ActionResult<{ status: string; planId: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
     if (!/^cs_[A-Za-z0-9_]+$/.test(sessionId)) {
       return { success: false, error: "Session de paiement invalide." };
     }
@@ -980,7 +980,7 @@ export async function openBillingPortal(
   societyId: string
 ): Promise<ActionResult<{ url: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     const subscription = await prisma.subscription.findUnique({
       where: { societyId },
@@ -1126,7 +1126,7 @@ export async function syncAllAdminSubscriptions(): Promise<ActionResult<{ synced
  */
 export async function previewCancellation(societyId: string): Promise<ActionResult<PlanChangeImpact>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "read" });
     const subscription = await prisma.subscription.findUnique({ where: { societyId } });
     if (!subscription?.stripeSubscriptionId) return { success: false, error: "Aucun abonnement actif" };
     const impact = await computePlanChangeImpact(societyId, null, context.userId);
@@ -1144,7 +1144,7 @@ export async function cancelCurrentSubscription(
   societyId: string
 ): Promise<ActionResult> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     const subscription = await prisma.subscription.findUnique({
       where: { societyId },

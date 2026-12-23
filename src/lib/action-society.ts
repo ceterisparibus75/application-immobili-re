@@ -1,6 +1,5 @@
-import { UserRole } from "@/generated/prisma/client";
 import { getFullSession } from "@/lib/auth-session";
-import { requireSocietyAccess } from "@/lib/permissions";
+import { requireSocietyAccess, type SocietyPolicy } from "@/lib/permissions";
 
 export class UnauthenticatedActionError extends Error {
   constructor(message = "Non authentifié") {
@@ -20,7 +19,7 @@ export type SocietyActionContext = {
  */
 export async function requireSocietyActionContext(
   societyId: string,
-  minRole?: UserRole
+  requirement: SocietyPolicy
 ): Promise<SocietyActionContext> {
   // Session à moitié ouverte (2FA en attente) = non authentifiée.
   const session = await getFullSession();
@@ -28,7 +27,7 @@ export async function requireSocietyActionContext(
     throw new UnauthenticatedActionError();
   }
 
-  await requireSocietyAccess(session.user.id, societyId, minRole);
+  await requireSocietyAccess(session.user.id, societyId, requirement);
 
   return {
     userId: session.user.id,
@@ -38,7 +37,7 @@ export async function requireSocietyActionContext(
 
 export async function getOptionalSocietyActionContext(
   societyId: string,
-  minRole?: UserRole
+  requirement: SocietyPolicy
 ): Promise<SocietyActionContext | null> {
   // Session à moitié ouverte (2FA en attente) = non authentifiée.
   const session = await getFullSession();
@@ -47,7 +46,7 @@ export async function getOptionalSocietyActionContext(
   }
 
   try {
-    await requireSocietyAccess(session.user.id, societyId, minRole);
+    await requireSocietyAccess(session.user.id, societyId, requirement);
   } catch {
     return null;
   }

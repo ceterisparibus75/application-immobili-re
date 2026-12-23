@@ -15,7 +15,7 @@ function mockLink(overrides: Record<string, unknown> = {}) {
     mandataireId: null,
     usedAt: null,
     expiresAt: new Date(Date.now() + 60_000),
-    tenant: { id: "t-1", email: "loc@test.fr", isActive: true, deletedAt: null },
+    tenant: { id: "t-1", societyId: "s-1", email: "loc@test.fr", isActive: true, deletedAt: null },
     mandataire: null,
     ...overrides,
   } as never);
@@ -44,13 +44,19 @@ describe("consumePortalMagicLink", () => {
     mockLink();
     const identity = await consumePortalMagicLink(TOKEN, { ipAddress: "1.2.3.4" });
 
-    expect(identity).toEqual({ tenantId: "t-1", tenantEmail: "loc@test.fr", mandataireId: null, mandataireEmail: null });
+    expect(identity).toEqual({ societyId: "s-1", tenantId: "t-1", tenantEmail: "loc@test.fr", mandataireId: null, mandataireEmail: null });
     expect(prismaMock.portalMagicLink.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { token: hashPortalMagicToken(TOKEN) } })
     );
     expect(prismaMock.portalMagicLink.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: expect.objectContaining({ id: "ml-1", usedAt: null }) })
+      expect.objectContaining({ where: expect.objectContaining({ id: "ml-1", usedAt: null, tenant: expect.objectContaining({ societyId: "s-1" }) }) })
     );
+  });
+
+  it("refuse un mandataire rattaché à un autre locataire", async () => {
+    mockLink({ mandataireId: "m", mandataire: { id: "m", tenantId: "t-2", canAccessPortal: true } });
+    expect(await consumePortalMagicLink(TOKEN, {})).toBeNull();
+    expect(prismaMock.portalMagicLink.updateMany).not.toHaveBeenCalled();
   });
 
   it("refuse le second clic simultané (lien consommé entre-temps)", async () => {

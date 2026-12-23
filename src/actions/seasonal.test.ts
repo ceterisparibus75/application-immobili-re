@@ -249,7 +249,7 @@ describe("createPricing", () => {
 
 describe("deletePricing", () => {
   it("supprime le tarif", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { baux: ["delete"] });
     prismaMock.seasonalPricing.findFirst.mockResolvedValue({ id: PRICING_ID } as never);
     prismaMock.seasonalPricing.delete.mockResolvedValue({} as never);
 
@@ -265,7 +265,7 @@ describe("deletePricing", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { baux: ["delete"] });
     prismaMock.seasonalPricing.findFirst.mockResolvedValue({ id: PRICING_ID } as never);
     prismaMock.seasonalPricing.delete.mockRejectedValue(new Error("DB error"));
     const r = await deletePricing(SOCIETY_ID, PRICING_ID);

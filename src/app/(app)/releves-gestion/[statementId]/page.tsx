@@ -46,7 +46,7 @@ export default async function DecompteGestionDetailPage({ params }: Props) {
   const societyId = cookieStore.get("active-society-id")?.value;
   if (!societyId) redirect("/societes");
 
-  await requireSocietyAccess(session.user.id, societyId);
+  await requireSocietyAccess(session.user.id, societyId, { module: "facturation", permission: "read" });
 
   const result = await getStatementById(societyId, statementId);
   if (!result.success || !result.data) notFound();

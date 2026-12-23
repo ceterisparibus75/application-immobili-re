@@ -9,7 +9,7 @@ const VALID_TYPES: Set<string> = new Set([
 
 export async function GET(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext();
+    const context = await requireActiveSocietyRouteContext({ access: { module: "contacts", permission: "read" } });
     if (context instanceof NextResponse) return context;
 
     const typeParam = req.nextUrl.searchParams.get("type");

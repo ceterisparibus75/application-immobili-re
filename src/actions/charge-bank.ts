@@ -74,7 +74,7 @@ async function entryChoice(db:Prisma.TransactionClient,societyId:string,bank:Ban
 }
 
 export async function searchChargeBank(societyId:string,id:string) {
-  await requireSocietyActionContext(societyId,"COMPTABLE");
+  await requireSocietyActionContext(societyId,{ minRole: "COMPTABLE", module: "charges", permission: "read" });
   const g=await group(prisma,societyId,id);
   if (!g) throw Error("Charge introuvable");
   const {first,rows,amount,bill}=g;
@@ -114,7 +114,7 @@ export async function searchChargeBank(societyId:string,id:string) {
 const inputSchema=z.object({id:z.string().min(1),transactionId:z.string().min(1),token:z.string().length(64),confirmed:z.literal(true)});
 class Changed extends Error {}
 export async function confirmChargeBank(societyId:string,input:z.input<typeof inputSchema>) {
-  const {userId}=await requireSocietyActionContext(societyId,"COMPTABLE");
+  const {userId}=await requireSocietyActionContext(societyId,{ minRole: "COMPTABLE", module: "charges", permission: "write" });
   const parsed=inputSchema.safeParse(input);
   if (!parsed.success) return {error:"Confirmation requise."};
   const {id,transactionId}=parsed.data;

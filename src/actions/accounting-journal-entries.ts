@@ -122,7 +122,7 @@ export async function createJournalEntry(
   }
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = createJournalEntrySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -216,7 +216,7 @@ export async function updateJournalEntry(
   }
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const existing = await prisma.journalEntry.findFirst({
       where: { id: entryId, societyId },
@@ -358,7 +358,7 @@ export async function linkJournalEntryDocument(
   documentId: string | null
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const entry = await prisma.journalEntry.findFirst({
       where: { id: entryId, societyId },
@@ -430,7 +430,7 @@ export async function deleteJournalEntry(
   entryId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "delete" });
 
     const entry = await prisma.journalEntry.findFirst({
       where: { id: entryId, societyId },
@@ -515,7 +515,7 @@ export async function validateJournalEntry(
   entryId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const outcome = await prisma.$transaction(async (tx) => {
       await tx.$queryRaw`
@@ -583,7 +583,7 @@ export async function validateJournalEntries(
   entryIds: string[]
 ): Promise<ActionResult<{ validated: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = validateJournalEntriesSchema.safeParse({ entryIds });
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };

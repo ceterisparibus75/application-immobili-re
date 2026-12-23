@@ -35,7 +35,7 @@ describe("GET /api/tenants/[id]/insurance-file", () => {
     expect(response.status).toBe(200);
     expect(response.headers.get("content-type")).toBe("application/pdf");
     expect(await response.text()).toBe("%PDF-1.7");
-    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "GESTIONNAIRE" });
+    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "GESTIONNAIRE", access: { module: "locataires", permission: "read" } });
     expect(prismaMock.tenant.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: { id: "t-1", societyId: "soc-1", deletedAt: null } })
     );

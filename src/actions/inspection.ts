@@ -23,7 +23,7 @@ export async function createInspection(
   input: CreateInspectionInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = createInspectionSchema.safeParse(input);
     if (!parsed.success) {
@@ -80,7 +80,7 @@ export async function updateInspection(
   input: UpdateInspectionInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = updateInspectionSchema.safeParse(input);
     if (!parsed.success) {
@@ -121,7 +121,7 @@ export async function updateInspection(
 }
 
 export async function getInspectionsByLease(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   return prisma.inspection.findMany({
@@ -152,7 +152,7 @@ const INSPECTION_LOT_SELECT = {
  * (`tenantAtDate`, `lotAtDate`), jamais ceux du bail actuel (audit A125).
  */
 export async function getInspectionById(societyId: string, inspectionId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return null;
 
   const inspection = await prisma.inspection.findFirst({

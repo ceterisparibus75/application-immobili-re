@@ -38,7 +38,7 @@ import { lockBankTransaction, lockInvoices, PaymentConflictError } from "@/lib/p
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 
 export async function statementSource(societyId:string,buildingId:string,id:string){
-  await requireSocietyActionContext(societyId,"GESTIONNAIRE");
+  await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "read" });
   if(!societyId || !buildingId || !id)return null;
   const doc=await prisma.document.findFirst({
     where:{id,societyId,buildingId,building:{societyId},deletedAt:null,leaseId:null,thirdPartyStatement:null},
@@ -53,7 +53,7 @@ export async function createStatement(
   input: CreateStatementInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = createStatementSchema.safeParse(input);
     if (!parsed.success) {
@@ -243,7 +243,7 @@ export async function updateStatement(
   input: UpdateStatementInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = updateStatementSchema.safeParse(input);
     if (!parsed.success) {
@@ -395,7 +395,7 @@ export async function validateStatement(
   statementId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const existing = await prisma.thirdPartyStatement.findFirst({
       where: { id: statementId, societyId },
@@ -439,7 +439,7 @@ export async function recordStatementPayment(
   input: RecordStatementPaymentInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = recordStatementPaymentSchema.safeParse(input);
     if (!parsed.success) {
@@ -515,7 +515,7 @@ export async function verifyManagementStatement(
   statementId: string
 ): Promise<ActionResult<{ verification: VerificationResult }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const statement = await prisma.thirdPartyStatement.findFirst({
       where: { id: statementId, societyId },
@@ -655,7 +655,7 @@ export async function reconcileWithStatement(
   transactionId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     // Charger le décompte avec les baux et leurs factures
     const statement = await prisma.thirdPartyStatement.findFirst({
@@ -877,7 +877,7 @@ export async function markStatementConforme(
   statementId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const existing = await prisma.thirdPartyStatement.findFirst({
       where: { id: statementId, societyId },
@@ -922,7 +922,7 @@ export async function markStatementLitige(
   statementId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const existing = await prisma.thirdPartyStatement.findFirst({
       where: { id: statementId, societyId },
@@ -967,7 +967,7 @@ export async function deleteStatement(
   statementId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "delete" });
 
     const existing = await prisma.thirdPartyStatement.findFirst({
       where: { id: statementId, societyId },

@@ -40,7 +40,7 @@ export async function getLeasesIndexationStatus(
   societyId: string,
 ): Promise<ActionResult<Record<string, LeaseIndexationListStatus>>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "baux", permission: "read" });
     const leases = await prisma.lease.findMany({
       where: { societyId, deletedAt: null, status: "EN_COURS", indexType: { not: null } },
       select: revisionLeaseSelect,
@@ -130,7 +130,7 @@ export async function getSocietyRevisions(
   filter: RevisionListFilter = {},
 ): Promise<ActionResult<SocietyRevisionItem[]>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "baux", permission: "read" });
     const parsed = revisionListFilterSchema.safeParse(filter);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     const { statuses, leaseId, ids, limit } = parsed.data;

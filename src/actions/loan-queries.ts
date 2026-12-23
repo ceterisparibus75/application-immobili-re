@@ -6,7 +6,7 @@ import {
 } from "@/lib/action-society";
 
 export async function getLoans(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return [];
 
   return prisma.loan.findMany({
@@ -26,7 +26,7 @@ export async function getLoans(societyId: string) {
 }
 
 export async function getLoansForDebtProfile(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return [];
 
   // Fetch lines from 2 months ago onward so we have the last paid line (for currentCrd)
@@ -63,7 +63,7 @@ export async function getLoansForDebtProfile(societyId: string) {
 }
 
 export async function getLoanById(societyId: string, loanId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return null;
 
   return prisma.loan.findFirst({
@@ -78,7 +78,7 @@ export async function getLoanById(societyId: string, loanId: string) {
 
 
 export async function getLoanMovements(societyId: string, loanId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return [];
 
   return prisma.loanMovement.findMany({
@@ -90,7 +90,7 @@ export async function getLoanMovements(societyId: string, loanId: string) {
 
 
 export async function getBudgetLines(societyId: string, year: number) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return [];
 
   return prisma.budgetLine.findMany({

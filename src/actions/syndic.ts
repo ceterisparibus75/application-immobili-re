@@ -19,7 +19,7 @@ function refresh(){
 
 export async function savePortal(societyId:string,input:unknown){
   try{
-    const {userId}=await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
+    const {userId}=await requireSocietyActionContext(societyId,{ minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "write" });
     const {buildingId,revision,provider,url}=z.object({
       buildingId:z.string().min(1),revision:z.string(),provider:z.string(),url:z.string().max(512)
     }).parse(input);
@@ -51,7 +51,7 @@ const upload=z.object({
 export async function importSyndic(societyId:string,input:unknown,pdf?:FormData){
   let archive:Awaited<ReturnType<typeof archiveChargeOriginal>>|undefined;
   try{
-    const {userId}=await requireSocietyActionContext(societyId,"GESTIONNAIRE");
+    const {userId}=await requireSocietyActionContext(societyId,{ minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
     const {buildingId,revision,fileName,digest,storagePath,channel}=upload.parse(input);
     if(isBankDocument({fileName}))return {error:"Utilisez le circuit bancaire pour cette pièce."};
     const where={societyId,buildingId,revision,portalUrl:{not:null},building:{societyId,society:{isDemo:false}}};
@@ -85,7 +85,7 @@ export async function importSyndic(societyId:string,input:unknown,pdf?:FormData)
 
 export async function assignEvidence(societyId:string,input:unknown){
   try{
-    const {userId}=await requireSocietyActionContext(societyId,"GESTIONNAIRE");
+    const {userId}=await requireSocietyActionContext(societyId,{ minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
     const {buildingId,documentId,version,kind,fiscalYear}=z.object({
       buildingId:z.string().min(1),documentId:z.string().min(1),version:z.number().int().positive(),
       kind:z.enum(["CALL","STATEMENT","PROOF"]),fiscalYear:z.number().int().min(2000).max(2099).nullable()
@@ -111,7 +111,7 @@ export async function configureCollection(societyId:string,input:unknown){
 async function saveCollection(societyId:string,input:unknown,paused?:{nextAt:Date;checkedAt:Date|null}){
   let failure="Session expirée ou droits insuffisants. Reconnectez-vous comme administrateur de cette société.";
   try{
-    const {userId}=await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
+    const {userId}=await requireSocietyActionContext(societyId,{ minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "write" });
     failure="Vérifiez l’identifiant, le mot de passe, la référence et le consentement.";
     const {buildingId,revision,access}=z.object({
       buildingId:z.string().min(1),revision:z.string().min(1),
@@ -145,7 +145,7 @@ async function saveCollection(societyId:string,input:unknown,paused?:{nextAt:Dat
 
 export async function applyPowimoNotices(societyId:string,input:unknown){
   try{
-    await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId,{ minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "write" });
     const {buildingId,revision}=z.object({buildingId:z.string().min(1),revision:z.string().min(1),consent:z.literal(true)}).parse(input);
     const portalUrl="https://sqhndf.monespaceclient.immo/";
     const scope={societyId,buildingId,revision,portalUrl};

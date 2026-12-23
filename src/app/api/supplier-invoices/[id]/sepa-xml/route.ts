@@ -27,7 +27,7 @@ export async function POST(
     return NextResponse.json({ error: "Société non identifiée" }, { status: 400 });
   }
 
-  const context = await requireActiveSocietyRouteContext({ societyId, minRole: "COMPTABLE" });
+  const context = await requireActiveSocietyRouteContext({ access: { module: "banque", permission: "write" }, societyId, minRole: "COMPTABLE" });
   if (context instanceof NextResponse) {
     return context;
   }

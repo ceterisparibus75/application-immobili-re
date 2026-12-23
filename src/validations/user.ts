@@ -1,3 +1,4 @@
+import { MODULES } from "@/lib/permissions-shared";
 import { strongPasswordSchema } from "@/validations/auth";
 import { z } from "zod";
 
@@ -50,20 +51,7 @@ export const changePasswordSchema = z
 
 // ─── RBAC v2 : Module permissions validation ─────────────────────────────────
 
-const moduleEnum = z.enum([
-  "patrimoine",
-  "baux",
-  "locataires",
-  "facturation",
-  "comptabilite",
-  "banque",
-  "relances",
-  "rapports",
-  "rgpd",
-  "administration",
-  "contacts",
-  "documents",
-]);
+const moduleEnum = z.enum(MODULES);
 
 const permissionEnum = z.enum(["read", "write", "delete"]);
 

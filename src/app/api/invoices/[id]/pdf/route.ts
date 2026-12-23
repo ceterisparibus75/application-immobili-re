@@ -29,7 +29,7 @@ function getSupabaseClient() {
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const isPreview = _req.nextUrl.searchParams.get("preview") === "1";
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+    const routeContext = await requireActiveSocietyRouteContext({ access: { module: "facturation", permission: "read" }, minRole: "COMPTABLE" });
     if (routeContext instanceof NextResponse) {
       if (routeContext.status === 400)
         return NextResponse.json({ error: { code: "NO_SOCIETY", message: "Société non sélectionnée" } }, { status: 400 });

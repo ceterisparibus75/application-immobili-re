@@ -1,3 +1,4 @@
+import { consumePortalCode } from "@/lib/portal-code";
 import { emailLimitKey } from "@/lib/email-limit-key";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -26,7 +27,7 @@ export async function POST(req: NextRequest) {
 
     // Trouver tous les locataires avec cet email (multi-société)
     const tenants = await prisma.tenant.findMany({
-      where: { email: { equals: escapeLikeWildcards(email), mode: "insensitive" }, isActive: true },
+      where: { email: { equals: escapeLikeWildcards(email), mode: "insensitive" }, isActive: true, deletedAt: null },
       include: { portalAccess: true },
     });
 
@@ -72,20 +73,10 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: INVALID_CODE }, { status: 400 });
     }
 
-    // Activer le portail
-    await prisma.tenantPortalAccess.update({
-      where: { id: portal.id },
-      data: {
-        isActive: true,
-        activationCode: null,
-        activationCodeExpiresAt: null,
-        lastLoginAt: new Date(),
-      },
-    });
-
-    // Créer la session portail
-    // Créer la session avec l’email (accès multi-société)
-    await createPortalSession(tenant.id, email);
+    if (!(await consumePortalCode(tenant, portal, "activate"))) {
+      return NextResponse.json({ error: INVALID_CODE }, { status: 400 });
+    }
+    await createPortalSession(tenant.id, email, tenant.societyId);
 
     return NextResponse.json({ success: true });
   } catch (error) {

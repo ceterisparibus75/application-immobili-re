@@ -41,7 +41,7 @@ import {
 // ─── Requêtes ─────────────────────────────────────────────────────────────────
 
 export async function getDatarooms(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "documents", permission: "read" });
   if (!context) return [];
 
   const rooms = await prisma.dataroom.findMany({
@@ -59,7 +59,7 @@ export async function getDatarooms(societyId: string) {
 }
 
 export async function getDataroom(societyId: string, dataroomId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "documents", permission: "read" });
   if (!context) return null;
 
   const dataroom = await prisma.dataroom.findFirst({
@@ -136,7 +136,7 @@ export async function searchDocumentsForDataroom(
   nextCursor: string | null;
 }> {
   const empty = { items: [], hasMore: false, nextCursor: null };
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "documents", permission: "read" });
   if (!context) return empty;
   const room = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId }, select: { id: true } });
   if (!room) return empty;
@@ -195,7 +195,7 @@ export async function createDataroom(
   }
 ): Promise<ActionResult<{ id: string; token: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     const parsed = createDataroomSchema.safeParse(input);
     if (!parsed.success)
@@ -262,7 +262,7 @@ export async function renewDataroomShareLink(
   dataroomId: string,
 ): Promise<ActionResult<{ token: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
     const room = await prisma.dataroom.findFirst({
       where: { id: dataroomId, societyId },
       select: { id: true, shareToken: true },
@@ -329,7 +329,7 @@ export async function updateDataroom(
   }
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     const parsed = updateDataroomSchema.safeParse(input);
     if (!parsed.success)
@@ -422,7 +422,7 @@ export async function updateDataroom(
 
 export async function deleteDataroom(societyId: string, dataroomId: string): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "delete" });
 
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
@@ -473,7 +473,7 @@ export async function addDocumentsToDataroom(
   documentIds: string[]
 ): Promise<ActionResult<{ added: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
     const ids = [...new Set(documentIds.filter((id) => typeof id === "string" && id.length > 0))];
     if (!ids.length) return { success: false, error: "Aucun document sélectionné" };
     if (ids.length > 500) return { success: false, error: "500 documents au plus par ajout" };
@@ -549,7 +549,7 @@ export async function removeDocumentFromDataroom(
   documentId: string
 ): Promise<ActionResult> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "delete" });
 
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
@@ -579,7 +579,7 @@ export async function updateDataroomDocumentSettings(
   }
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
@@ -636,7 +636,7 @@ export async function addDataroomQuestion(
   input: { question: string; category?: string; askedBy?: string }
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
     const question = input.question.trim();
     if (question.length < 3) return { success: false, error: "Question trop courte" };
 
@@ -690,7 +690,7 @@ export async function answerDataroomQuestion(
   answer: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
     const user = await prisma.user.findUnique({
       where: { id: context.userId }, select: { name: true, email: true },
     });
@@ -752,7 +752,7 @@ export async function setDataroomChecklistItem(
   done: boolean,
 ): Promise<ActionResult<{ checklist: DataroomChecklistItem[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
     if (typeof itemId !== "string" || !itemId || typeof done !== "boolean") {
       return { success: false, error: "Élément invalide" };
     }
@@ -803,7 +803,7 @@ export async function updateDataroomReportSettings(
   input: { enabled: boolean; frequency: DataroomReportFrequency; recipients: string },
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
     if (typeof input?.enabled !== "boolean" || !DATAROOM_REPORT_FREQUENCIES.includes(input.frequency)) {
       return { success: false, error: "Réglages invalides" };
     }
@@ -847,7 +847,7 @@ export async function updateDataroomReportSettings(
 // --- Fonctions complementaires ---
 
 export async function getDataroomsForDocument(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "documents", permission: "read" });
   if (!context) return [];
 
   return prisma.dataroom.findMany({
@@ -862,7 +862,7 @@ export async function activateDataroom(
   dataroomId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
@@ -901,7 +901,7 @@ export async function archiveDataroom(
   dataroomId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
@@ -938,7 +938,7 @@ export async function reorderDocument(
   direction: "up" | "down"
 ): Promise<ActionResult> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
 
     const error = await prisma.$transaction(async (tx) => {
       const room = await lockRoom(tx, societyId, dataroomId);

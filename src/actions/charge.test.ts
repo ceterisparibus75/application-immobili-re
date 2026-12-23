@@ -416,7 +416,7 @@ describe("deleteCharge", () => {
   })
 
   it("erreur si charge introuvable", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] })
     prismaMock.charge.findFirst.mockResolvedValue(null)
     const r = await deleteCharge("society-1", VALID_CUID)
     expect(r.success).toBe(false)
@@ -424,7 +424,7 @@ describe("deleteCharge", () => {
   })
 
   it("succes avec suppression et audit log", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] })
     prismaMock.charge.findFirst.mockResolvedValue({
       id: VALID_CUID,
       societyId: "society-1",
@@ -546,7 +546,7 @@ describe("deleteSocietyChargeCategory", () => {
   })
 
   it("erreur si categorie globale", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] })
     prismaMock.societyChargeCategory.findUnique.mockResolvedValue({
       id: "scc-1",
       isGlobal: true,
@@ -558,7 +558,7 @@ describe("deleteSocietyChargeCategory", () => {
   })
 
   it("succes pour categorie non-globale", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] })
     prismaMock.societyChargeCategory.findUnique.mockResolvedValue({
       id: "scc-1",
       isGlobal: false,
@@ -892,6 +892,16 @@ describe("generateAnnualChargeReport", () => {
     expect(r.error).toMatch(/Aucun bail/)
   })
 
+  it("exige l’écriture pour créer les régularisations du rapport annuel", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE)
+    prismaMock.userSociety.findUnique.mockResolvedValue({
+      role: "GESTIONNAIRE", modulePermissions: { charges: ["read"] },
+    } as never)
+    const result = await generateAnnualChargeReport("society-1", "building-1", 2025)
+    expect(result.success).toBe(false)
+    expect(prismaMock.building.findFirst).not.toHaveBeenCalled()
+  })
+
   it("génère les régularisations annuelles avec succès", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.charge.findMany.mockResolvedValue([makeCharge()] as never)
@@ -1135,7 +1145,7 @@ describe("régularisation — implémentation unique pour l'écran et l'automati
   })
 
   it("autoRegularizeCharges donne exactement le même résultat", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     setupBuilding()
     const r = await autoRegularizeCharges(SOCIETY_ID, {
       buildingId: BUILDING_ID, fiscalYear: 2024, periodStart: "2024-01-01", periodEnd: "2024-12-31",
@@ -1257,7 +1267,7 @@ describe("autoRegularizeCharges", () => {
   })
 
   it("régularise les charges avec succès", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockResolvedValue([makeCharge()] as never)
     prismaMock.lease.findMany.mockResolvedValue([
       {
@@ -1274,7 +1284,7 @@ describe("autoRegularizeCharges", () => {
   })
 
   it("stocke un solde positif quand le locataire doit un complément et ignore les charges propriétaire", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockResolvedValue([
       { ...makeCharge(), id: "charge-rec", amount: 1200, category: { nature: "RECUPERABLE", recoverableRate: 100 } },
       { ...makeCharge(), id: "charge-owner", amount: 10000, category: { nature: "PROPRIETAIRE", recoverableRate: 100 } },
@@ -1305,7 +1315,7 @@ describe("autoRegularizeCharges", () => {
   })
 
   it("retient les provisions réellement appelées, pas la provision configurée", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockResolvedValue([makeCharge()] as never)
     prismaMock.lease.findMany.mockResolvedValue([
       {
@@ -1336,7 +1346,7 @@ describe("autoRegularizeCharges", () => {
   })
 
   it("proratise les charges automatiques quand le bail commence en cours d'exercice", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockResolvedValue([
       {
         ...makeCharge(),
@@ -1376,7 +1386,7 @@ describe("autoRegularizeCharges", () => {
   })
 
   it("répartit la régularisation automatique selon la méthode de la catégorie", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockResolvedValue([
       {
         ...makeCharge(),
@@ -1431,14 +1441,14 @@ describe("autoRegularizeCharges", () => {
   })
 
   it("retourne une erreur générique si la BDD échoue dans autoRegularizeCharges", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockRejectedValue(new Error("DB connection lost"))
     const r = await autoRegularizeCharges(SOCIETY_ID, validInput)
     expect(r).toEqual({ success: false, error: "Erreur lors de la régularisation" })
   })
 
   it("recoverableRate null → ?? 100, endDate set, deux charges même nature — lignes 720,764,787,789", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockResolvedValue([
       { ...makeCharge(), id: "c1", category: { nature: "RECUPERABLE", recoverableRate: null } },
       { ...makeCharge(), id: "c2", category: { nature: "RECUPERABLE", recoverableRate: null } },
@@ -1455,7 +1465,7 @@ describe("autoRegularizeCharges", () => {
   })
 
   it("commonShares null → ?? 1 (lignes 747 RIGHT, 756 RIGHT)", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockResolvedValue([makeCharge()] as never)
     prismaMock.lease.findMany.mockResolvedValue([{
       ...makeLease(),
@@ -1474,7 +1484,7 @@ describe("autoRegularizeCharges", () => {
   })
 
   it("commonShares 0 et surface 0 → fallback par nombre de lots", async () => {
-    mockAuthSession(UserRole.COMPTABLE)
+    mockAuthSession(UserRole.COMPTABLE, undefined, { charges: ["write"] })
     prismaMock.charge.findMany.mockResolvedValue([makeCharge()] as never)
     prismaMock.lot.findMany.mockResolvedValue([{ ...makeLot(), area: 0, commonShares: 0 }] as never)
     prismaMock.lease.findMany.mockResolvedValue([{
@@ -1573,7 +1583,7 @@ describe("updateCharge — branches manquantes", () => {
 
 describe("deleteCharge — erreur générique DB", () => {
   it("retourne une erreur générique si la BDD échoue (lignes 277-278)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] })
     prismaMock.charge.findFirst.mockResolvedValue({ id: VALID_CUID, buildingId: VALID_CUID_2, amount: 100 } as never)
     prismaMock.charge.delete.mockRejectedValue(new Error("DB error"))
     const r = await deleteCharge("society-1", VALID_CUID)
@@ -1678,7 +1688,7 @@ describe("updateSocietyChargeCategory — branches manquantes", () => {
 
 describe("deleteSocietyChargeCategory — erreur générique DB", () => {
   it("retourne une erreur générique si la BDD échoue (ligne 440)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] })
     prismaMock.societyChargeCategory.findUnique.mockResolvedValue({ id: "scc-1", isGlobal: false, societyId: SOCIETY_ID } as never)
     prismaMock.societyChargeCategory.delete.mockRejectedValue(new Error("DB error"))
     const r = await deleteSocietyChargeCategory("society-1", "scc-1")
@@ -1953,7 +1963,7 @@ describe("charges — identifiants d'une autre société refusés", () => {
   const FOREIGN = "clh3x2z4k0009qh8g7z1y2v3z"
 
   beforeEach(() => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] })
   })
 
   it("updateSocietyChargeCategory refuse une catégorie d'une autre société", async () => {

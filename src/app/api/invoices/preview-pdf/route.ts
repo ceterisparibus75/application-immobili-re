@@ -90,7 +90,7 @@ const PREVIEW_MIN_ROLE = "COMPTABLE" as const;
 /** Accès à la société de l'aperçu ; `null` si autorisé, sinon la réponse d'erreur. */
 async function previewAccessRefusal(userId: string, societyId: string): Promise<NextResponse | null> {
   try {
-    await requireSocietyAccess(userId, societyId, PREVIEW_MIN_ROLE);
+    await requireSocietyAccess(userId, societyId, { minRole: PREVIEW_MIN_ROLE, module: "facturation", permission: "read" });
     return null;
   } catch (error) {
     if (error instanceof ForbiddenError || error instanceof NotFoundError) {

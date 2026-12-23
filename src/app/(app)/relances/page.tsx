@@ -1,10 +1,8 @@
+import { requirePageSocietyAccess } from "@/lib/active-society";
 import { StatCard } from "@/components/ui/stat-card";
 import { prisma } from "@/lib/prisma";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
-import { getFullSession } from "@/lib/auth-session";
-import { requireSocietyAccess } from "@/lib/permissions";
 import {
   Card,
   CardContent,
@@ -37,12 +35,7 @@ function fmt(v: number) {
 
 export default async function RelancesPage() {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
-  if (!societyId) redirect("/societes");
-
-  const session = await getFullSession();
-  if (!session?.user?.id) redirect("/login");
-  await requireSocietyAccess(session.user.id, societyId);
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"), { module: "relances", permission: "read" });
 
   // Factures en retard (à relancer)
   const overdueInvoices = await prisma.invoice.findMany({

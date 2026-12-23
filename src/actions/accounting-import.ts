@@ -72,7 +72,7 @@ export async function bulkImportAccounts(
   }>,
 ): Promise<ActionResult<{ imported: number; skipped: number; warnings: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     if (!accounts.length) return { success: false, error: "Aucun compte à importer" };
     if (accounts.length > 500) return { success: false, error: "Maximum 500 comptes par import" };
@@ -205,7 +205,7 @@ export async function bulkImportJournalEntries(
   options: BulkImportJournalEntriesOptions = {},
 ): Promise<ActionResult<{ imported: number; skipped: number; errors: string[]; skippedDetails: SkippedImportJournalEntry[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     if (!entries.length) return { success: false, error: "Aucune écriture à importer" };
     if (entries.length > 2000) return { success: false, error: "Maximum 2000 écritures par import" };
@@ -498,7 +498,7 @@ export async function initDefaultChartOfAccounts(
   societyId: string
 ): Promise<ActionResult<{ created: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const existing = await prisma.accountingAccount.count({ where: { societyId } });
     if (existing > 0) {

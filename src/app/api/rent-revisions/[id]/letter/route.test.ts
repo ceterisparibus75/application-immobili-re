@@ -96,6 +96,6 @@ describe("GET /api/rent-revisions/[id]/letter — demande datée", () => {
   it("rôle insuffisant : réponse du contrôle d'accès", async () => {
     mocks.requireActiveSocietyRouteContext.mockResolvedValue(NextResponse.json({}, { status: 401 }))
     expect((await GET(request(), params)).status).toBe(401)
-    expect(mocks.requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "LECTURE" })
+    expect(mocks.requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "LECTURE", access: { module: "baux", permission: "read" } })
   })
 })

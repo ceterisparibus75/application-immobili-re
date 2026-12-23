@@ -36,7 +36,7 @@ export async function setAllocationKey(
   input: SetAllocationKeyInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const category = await prisma.chargeCategory.findFirst({
       where: { id: input.categoryId, societyId },
@@ -128,7 +128,7 @@ export async function getOrCreateAllocationKey(
   categoryId: string
 ): Promise<ActionResult<AllocationKeyData>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "read" });
 
     const category = await prisma.chargeCategory.findFirst({
       where: { id: categoryId, societyId },
@@ -178,7 +178,7 @@ export async function deleteAllocationKey(
   categoryId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "delete" });
 
     const category = await prisma.chargeCategory.findFirst({
       where: { id: categoryId, societyId },

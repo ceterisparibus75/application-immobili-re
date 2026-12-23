@@ -52,17 +52,31 @@ export async function loadEmailRequiredDataroom(
         },
       })
     : null;
-  if (!room?.password || !room.expiresAt || room.status !== "ACTIF" || (room.expiresAt && room.expiresAt <= new Date())) {
+  const roomScope = checkRoomScope(room);
+  if (!roomScope || roomScope === "expired") {
     return NextResponse.json({ error: "Dataroom introuvable ou inactive" }, { status: 404 });
   }
-  if (room.accessMode !== "EMAIL_REQUIRED") {
+  if (roomScope.accessMode !== "EMAIL_REQUIRED") {
     return NextResponse.json({ error: "Cette dataroom ne demande pas de vérification d'adresse" }, { status: 400 });
   }
-  if (room.password) {
-    const typed = req.headers.get("x-dataroom-password");
-    if (!typed || !(await bcrypt.compare(typed, room.password))) {
-      return NextResponse.json({ error: "Mot de passe incorrect", requiresPassword: true }, { status: 401 });
-    }
-  }
-  return { id: room.id, societyId: room.societyId, name: room.name, shareToken: room.shareToken, societyName: room.society.name };
+  const denial = await checkRoomPassword(req, roomScope.password);
+  if (denial) return denial;
+  return { id: roomScope.id, societyId: roomScope.societyId, name: roomScope.name, shareToken: roomScope.shareToken, societyName: roomScope.society.name };
+}
+
+type RoomScope = { societyId: string; password: string | null; expiresAt: Date | null; status: string };
+
+export function checkRoomScope<T extends RoomScope>(room: T | null) {
+  if (!room?.societyId?.trim() || !room.password || !room.expiresAt || room.status !== "ACTIF") return null;
+  if (!(new Date(room.expiresAt).getTime() > Date.now())) return "expired" as const;
+  return { ...room, password: room.password, expiresAt: room.expiresAt };
+}
+
+export async function checkRoomPassword(req: Request, password: string) {
+  const typed = req.headers.get("x-dataroom-password");
+  if (typed && await bcrypt.compare(typed, password)) return null;
+  return NextResponse.json(
+    { error: typed ? "Mot de passe incorrect" : "Mot de passe requis", requiresPassword: true },
+    { status: 401 },
+  );
 }

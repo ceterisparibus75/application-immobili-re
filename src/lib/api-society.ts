@@ -2,7 +2,7 @@ import { UserRole } from "@/generated/prisma/client";
 import { cookies } from "next/headers";
 import { NextResponse } from "next/server";
 import { getFullSession } from "@/lib/auth-session";
-import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
+import { ForbiddenError, requireSocietyAccess, type SocietyPolicy } from "@/lib/permissions";
 
 export type ActiveSocietyRouteContext = {
   societyId: string;
@@ -11,7 +11,9 @@ export type ActiveSocietyRouteContext = {
 
 type RequireActiveSocietyOptions = {
   minRole?: UserRole;
+  access: Omit<SocietyPolicy, "minRole">;
   societyId?: string | null;
+  alsoRead?: readonly SocietyPolicy["module"][];
 };
 
 /**
@@ -19,13 +21,15 @@ type RequireActiveSocietyOptions = {
  * les oublis de vérification d'appartenance/permissions.
  */
 export async function requireActiveSocietyRouteContext(
-  options: RequireActiveSocietyOptions = {}
+  options: RequireActiveSocietyOptions
 ): Promise<ActiveSocietyRouteContext | NextResponse> {
   // Session à moitié ouverte (2FA en attente) = non authentifiée.
   const session = await getFullSession();
   if (!session?.user?.id) {
     return NextResponse.json({ error: "Non authentifié" }, { status: 401 });
   }
+
+  if (!options?.access) return NextResponse.json({ error: "Accès refusé" }, { status: 403 });
 
   const cookieStore = await cookies();
   const societyId =
@@ -39,7 +43,10 @@ export async function requireActiveSocietyRouteContext(
   }
 
   try {
-    await requireSocietyAccess(session.user.id, societyId, options.minRole);
+    await requireSocietyAccess(session.user.id, societyId, { ...options.access, minRole: options.minRole });
+    for (const moduleName of options.alsoRead ?? []) {
+      await requireSocietyAccess(session.user.id, societyId, { module: moduleName, permission: "read" });
+    }
   } catch (error) {
     if (error instanceof ForbiddenError) {
       return NextResponse.json({ error: error.message }, { status: 403 });

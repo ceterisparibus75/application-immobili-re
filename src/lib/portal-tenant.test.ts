@@ -3,7 +3,7 @@ import { describe, expect, it } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 import { resolvePortalTenant } from "./portal-tenant";
 
-const SESSION = { tenantId: "tenant-1", email: "Locataire@Test.fr" };
+const SESSION = { tenantId: "tenant-1", societyId: "society-1", email: "Locataire@Test.fr" };
 
 const tenantRow = (overrides = {}) => ({
   id: "tenant-1",
@@ -25,6 +25,7 @@ describe("resolvePortalTenant", () => {
       expect.objectContaining({
         where: {
           id: "tenant-1",
+          societyId: "society-1",
           isActive: true,
           deletedAt: null,
           portalAccess: { is: { isActive: true } },
@@ -56,7 +57,7 @@ describe("resolvePortalTenant", () => {
     prismaMock.tenant.findFirst.mockResolvedValue(
       tenantRow({ email: "autre@test.fr", mandataires: [{ id: "m-1" }] }) as never
     );
-    const ctx = await resolvePortalTenant({ tenantId: "tenant-1", email: "comptable@cabinet.fr" });
+    const ctx = await resolvePortalTenant({ tenantId: "tenant-1", societyId: "society-1", email: "comptable@cabinet.fr" });
     expect(ctx?.tenantId).toBe("tenant-1");
     expect(prismaMock.tenant.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({
@@ -67,6 +68,11 @@ describe("resolvePortalTenant", () => {
         }),
       })
     );
+  });
+
+  it("refuse un changement de société du locataire en cours de session", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(tenantRow({ societyId: "society-2" }) as never);
+    expect(await resolvePortalTenant(SESSION)).toBeNull();
   });
 
   it("retourne null sans session", async () => {

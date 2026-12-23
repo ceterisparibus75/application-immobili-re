@@ -9,7 +9,7 @@ import {syndicFiles} from "@/lib/syndic-links";
 const id=z.string().min(1).max(128);
 export async function startSyndicRun(societyId:string,input:unknown){
   try{
-    const {userId}=await requireSocietyActionContext(societyId,"ADMIN_SOCIETE");
+    const {userId}=await requireSocietyActionContext(societyId,{ minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "write" });
     const params=z.object({buildingId:id,revision:id,mode:z.enum(["test","manual"])}).parse(input);
     const {claimCollection}=await import("@/lib/syndic-job");
     const job=await claimCollection({...params,societyId,userId});
@@ -25,7 +25,7 @@ const start=z.object({revision:z.string(),lease:z.string(),label:z.string(),mode
 const outcome=z.object({buildingId:id,ok:z.boolean(),message:z.string(),warnings:z.record(z.string(),z.number())});
 const link=z.object({buildingId:id,documentId:id});
 export async function syndicHistory(societyId:string,buildingId:string,cursor?:string){
-  await requireSocietyActionContext(societyId,"GESTIONNAIRE");
+  await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "read" });
   id.parse(buildingId);
   const scope={societyId,entity:"SyndicRun",entityId:buildingId};
   if(!await prisma.building.findFirst({where:{societyId,id:buildingId},select:{id:true}}))throw Error("Immeuble indisponible");

@@ -97,6 +97,16 @@ describe("GET /api/storage/view", () => {
     expect(r.status).toBe(403);
   });
 
+  it.each(["documents", "invoices", "quittances", "leases", "diagnostics", "portal"])(
+    "respecte le retrait de lecture avant téléchargement dans %s", async (folder) => {
+      prismaMock.userSociety.findUnique.mockResolvedValue({
+        role: "GESTIONNAIRE", modulePermissions: {},
+      } as never);
+      expect((await callGet(folder + "/society-1/test.pdf")).status).toBe(403);
+      expect(downloadFn).not.toHaveBeenCalled();
+    },
+  );
+
   it("autorise temp/<userId>/file pour son propre userId", async () => {
     const r = await callGet(`temp/${USER_A}/upload.pdf`);
     expect(r.status).not.toBe(403);

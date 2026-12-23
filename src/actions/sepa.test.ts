@@ -88,7 +88,7 @@ describe("createSepaMandate", () => {
   });
 
   it("retourne une erreur si locataire introuvable", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.tenant.findFirst.mockResolvedValue(null);
 
     const result = await createSepaMandate(SOCIETY_ID, TENANT_ID, validMandateInput);
@@ -97,7 +97,7 @@ describe("createSepaMandate", () => {
   });
 
   it("retourne une erreur si le locataire n'a pas d'email", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.tenant.findFirst.mockResolvedValue(makeTenant({ email: null }) as never);
 
     const result = await createSepaMandate(SOCIETY_ID, TENANT_ID, validMandateInput);
@@ -106,7 +106,7 @@ describe("createSepaMandate", () => {
   });
 
   it("utilise legalRepName si firstName est null (B ligne 33 arm1)", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.tenant.findFirst.mockResolvedValue(
       makeTenant({ firstName: null, legalRepName: "Représentant Legal", lastName: null, companyName: "SCI Test" }) as never
     );
@@ -120,7 +120,7 @@ describe("createSepaMandate", () => {
   });
 
   it("crée le mandat SEPA avec succès", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.tenant.findFirst.mockResolvedValue(makeTenant() as never);
     prismaMock.sepaMandate.create.mockResolvedValue({
       id: "mandate-db-1",
@@ -156,7 +156,7 @@ describe("triggerSepaPayment", () => {
   });
 
   it("retourne une erreur si mandat introuvable", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(null);
 
     const result = await triggerSepaPayment(SOCIETY_ID, validPaymentInput);
@@ -165,7 +165,7 @@ describe("triggerSepaPayment", () => {
   });
 
   it("retourne une erreur si mandat non actif", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate({ status: "CANCELLED" }) as never);
 
     const result = await triggerSepaPayment(SOCIETY_ID, validPaymentInput);
@@ -174,7 +174,7 @@ describe("triggerSepaPayment", () => {
   });
 
   it("retourne une erreur si facture introuvable", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
     prismaMock.invoice.findFirst.mockResolvedValue(null);
 
@@ -184,7 +184,7 @@ describe("triggerSepaPayment", () => {
   });
 
   it("déclenche le prélèvement SEPA avec succès", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice() as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
@@ -208,7 +208,7 @@ describe("cancelSepaMandate", () => {
   });
 
   it("retourne une erreur si mandat introuvable", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(null);
 
     const result = await cancelSepaMandate(SOCIETY_ID, MANDATE_ID);
@@ -217,7 +217,7 @@ describe("cancelSepaMandate", () => {
   });
 
   it("annule le mandat avec succès", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
     prismaMock.sepaMandate.update.mockResolvedValue({} as never);
 
@@ -241,7 +241,7 @@ describe("createSepaMandate – ForbiddenError et catch générique", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue (ligne 75)", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.tenant.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await createSepaMandate(SOCIETY_ID, TENANT_ID, validMandateInput);
     expect(result).toEqual({ success: false, error: "Erreur lors de la création du mandat SEPA" });
@@ -258,7 +258,7 @@ describe("triggerSepaPayment – ForbiddenError et catch générique", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue (ligne 133)", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await triggerSepaPayment(SOCIETY_ID, validPaymentInput);
     expect(result).toEqual({ success: false, error: "Erreur lors du déclenchement du prélèvement" });
@@ -275,7 +275,7 @@ describe("cancelSepaMandate – ForbiddenError et catch générique", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue (ligne 173)", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await cancelSepaMandate(SOCIETY_ID, MANDATE_ID);
     expect(result).toEqual({ success: false, error: "Erreur lors de l'annulation du mandat" });
@@ -303,7 +303,7 @@ describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
   const OTHER_TENANT = "clh3x2z4k0009qh8g7z1y2v9z";
 
   it("refuse le mandat d'un autre locataire que celui de la facture", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate({ tenantId: OTHER_TENANT }) as never);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice() as never);
 
@@ -313,7 +313,7 @@ describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
   });
 
   it("refuse une seconde demande pendant un prélèvement en cours", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ sepaStatus: "SUBMITTED" }) as never);
     const result = await triggerSepaPayment(SOCIETY_ID, validPaymentInput);
@@ -322,7 +322,7 @@ describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
   });
 
   it("refuse de prélever la part déjà couverte par un avoir", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
       payments: [{ amount: 350 }], creditNotes: [{ totalTTC: -200, status: "VALIDEE", invoiceType: "AVOIR" }],
@@ -333,7 +333,7 @@ describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
   });
 
   it("refuse un montant supérieur au reste dû", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ payments: [{ amount: 800 }] }) as never);
 
@@ -343,7 +343,7 @@ describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
   });
 
   it("refuse une facture déjà réglée", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ payments: [{ amount: 850 }] }) as never);
 
@@ -352,7 +352,7 @@ describe("triggerSepaPayment — cohérence mandat / facture / montant", () => {
   });
 
   it("prélève le reste dû exact après un paiement partiel", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { banque: ["write"] });
     prismaMock.sepaMandate.findFirst.mockResolvedValue(makeMandate() as never);
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ payments: [{ amount: 350 }] }) as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);

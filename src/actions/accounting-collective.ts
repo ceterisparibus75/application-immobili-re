@@ -24,7 +24,7 @@ export async function setAccountCollective(
   collectiveAccountCode: string | null
 ): Promise<ActionResult<{ id: string; code: string; type: string; collectiveAccountCode: string | null }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     let nextCode: string | null = null;
     if (collectiveAccountCode && collectiveAccountCode.trim()) {

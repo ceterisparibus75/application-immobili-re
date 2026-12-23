@@ -55,7 +55,7 @@ export async function updatePortalTenantContact(
     if (parsed.data.address) { before.address = currentAddress; after.address = parsed.data.address; }
 
     const updated = await prisma.tenant.update({
-      where: { id: tenant.id },
+      where: { id: tenant.id, societyId: portal.societyId },
       data: updateData,
     });
 
@@ -64,7 +64,7 @@ export async function updatePortalTenantContact(
     // remplacement des anciens téléphones.
     if (parsed.data.phone || parsed.data.mobile) {
       await prisma.contact.updateMany({
-        where: { tenantId: tenant.id },
+        where: { tenantId: tenant.id, societyId: portal.societyId },
         data: contactDataFromTenant(updated),
       });
     }

@@ -11,7 +11,7 @@ const fields = { ...approvalFields, pendingIbanEncrypted: true, pendingBankEffec
 
 export async function bankRequests(societyId: string) {
   if (!dualApprovalEnabled()) return [];
-  const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const { userId } = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "read" });
   const society = await prisma.society.findUniqueOrThrow({
     where: { id: societyId }, select: { id: true, name: true, ...fields,
       proprietaire: { select: { id: true, label: true, ...fields } } },
@@ -48,7 +48,7 @@ export async function bankRequests(societyId: string) {
 }
 
 export async function approveBankRequest(societyId: string, request: string, owner: boolean, password: string, supplierId?: string) {
-  const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const { userId } = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "write" });
   if (!dualApprovalEnabled()) return "Double approbation non activée.";
   const session = await getFullSession();
   if (!session?.twoFactorVerified || session.user.id !== userId)

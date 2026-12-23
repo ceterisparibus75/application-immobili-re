@@ -75,7 +75,7 @@ export async function getSenderOverview(
   societyId: string
 ): Promise<ActionResult<SenderOverview>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "read" });
     const society = await prisma.society.findUnique({
       where: { id: societyId },
       select: {
@@ -131,7 +131,7 @@ export async function configureSenderDomain(
   input: { senderEmail: string; senderName?: string }
 ): Promise<ActionResult<SenderOverview>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
     if (!isResendConfigured()) {
       return { success: false, error: "Le fournisseur d'emails (Resend) n'est pas configuré côté serveur." };
     }
@@ -197,7 +197,7 @@ export async function verifySenderDomain(
   societyId: string
 ): Promise<ActionResult<SenderOverview>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
     const society = await prisma.society.findUnique({
       where: { id: societyId },
       select: { resendDomainId: true },
@@ -246,7 +246,7 @@ export async function refreshSenderStatus(
   societyId: string
 ): Promise<ActionResult<SenderOverview>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
     const society = await prisma.society.findUnique({
       where: { id: societyId },
       select: { resendDomainId: true },
@@ -279,7 +279,7 @@ export async function removeSenderDomain(
   societyId: string
 ): Promise<ActionResult<SenderOverview>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "delete" });
     const society = await prisma.society.findUnique({
       where: { id: societyId },
       select: { resendDomainId: true },

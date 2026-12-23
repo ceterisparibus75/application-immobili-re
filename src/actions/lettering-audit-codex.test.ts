@@ -324,7 +324,7 @@ describe("A135 — le délettrage annule l'écriture d'écart", () => {
 
 describe("A136 — une ligne lettrée ne se supprime ni ne se modifie", () => {
   it("suppression d'une écriture brouillon lettrée (groupe AB) refusée", async () => {
-    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
     prismaMock.journalEntry.findFirst.mockResolvedValue({
       id: ENTRY_ID,
       status: "BROUILLON",

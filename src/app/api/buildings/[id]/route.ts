@@ -8,7 +8,7 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const context = await requireActiveSocietyRouteContext();
+    const context = await requireActiveSocietyRouteContext({ access: { module: "patrimoine", permission: "read" } });
     if (context instanceof NextResponse) return context;
 
     const building = await prisma.building.findFirst({

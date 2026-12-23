@@ -502,7 +502,7 @@ describe("createAdditionalAcquisition", () => {
 
 describe("deleteAdditionalAcquisition", () => {
   beforeEach(() => {
-    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1", { patrimoine: ["delete"] })
     prismaMock.additionalAcquisition.findFirst.mockResolvedValue({ id: ACQ_ID, buildingId: BUILDING_ID } as never)
     prismaMock.additionalAcquisition.delete.mockResolvedValue({} as never)
   })

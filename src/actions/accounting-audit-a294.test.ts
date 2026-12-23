@@ -546,7 +546,7 @@ describe("Relecture du chantier (R3, R4/A313, R5, A314)", () => {
   });
 
   it("R4 / A313 deleteJournalEntry : brouillon validé entre la lecture et la transaction → refus, rien n'est supprimé", async () => {
-    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
     const entry = { id: "e", status: "BROUILLON", piece: "P", label: "L", lines: [], fiscalYear: { isClosed: false } };
     prismaMock.journalEntry.findFirst.mockImplementation((async () => ({ ...entry })) as never);
     prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);
@@ -574,7 +574,7 @@ describe("Relecture du chantier (R3, R4/A313, R5, A314)", () => {
   });
 
   it("R4 deleteJournalEntry : exercice relu clôturé sous verrou → refus", async () => {
-    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
     prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "e", status: "BROUILLON", piece: "P", label: "L" } as never);
     mockDraftEntryLocks({}, { fiscalYearId: FISCAL_YEAR_ID });
     prismaMock.$queryRaw.mockResolvedValue([{ isClosed: true }] as never);
@@ -671,7 +671,7 @@ describe("Relecture du chantier (R3, R4/A313, R5, A314)", () => {
 
 describe("Relecture finale de b2794670", () => {
   it("deleteJournalEntry : transaction bancaire liée verrouillée AVANT l'exercice et l'écriture", async () => {
-    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
     prismaMock.journalEntry.findFirst.mockResolvedValue({ id: "e", status: "BROUILLON", piece: "P", label: "L" } as never);
     mockDraftEntryLocks({}, { fiscalYearId: FISCAL_YEAR_ID });
     prismaMock.$queryRaw.mockResolvedValue([{ isClosed: false }] as never);

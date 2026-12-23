@@ -102,7 +102,7 @@ export async function createPipeline(
   input: CreatePipelineInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const parsed = createPipelineSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -128,7 +128,7 @@ export async function createCandidate(
   input: CreateCandidateInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const parsed = createCandidateSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -184,7 +184,7 @@ export async function updateCandidate(
   input: UpdateCandidateInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const parsed = updateCandidateSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -263,7 +263,7 @@ export async function deleteCandidate(
   candidateId: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "locataires", permission: "delete" });
 
     await prisma.candidate.delete({ where: { id: candidateId, societyId } });
 
@@ -327,7 +327,7 @@ export async function convertCandidateToTenant(
   candidateId: string
 ): Promise<ActionResult<{ tenantId: string; alreadyConverted?: boolean; message?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const subscription = await checkSubscriptionActive(societyId);
     if (!subscription.active) {
@@ -524,7 +524,7 @@ export async function reopenCandidate(
   candidateId: string
 ): Promise<ActionResult<{ status: CandidateStatus }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const current = await prisma.candidate.findFirst({
       where: { id: candidateId, societyId },
@@ -592,7 +592,7 @@ export async function addActivity(
   input: AddActivityInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const parsed = addActivitySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };

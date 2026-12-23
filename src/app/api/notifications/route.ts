@@ -22,7 +22,7 @@ async function unreadCounts(userId: string, societyId: string) {
 }
 
 export async function GET(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "dashboard", permission: "read" } });
   if (context instanceof NextResponse) return context;
 
   const { societyId, userId } = context;
@@ -63,7 +63,7 @@ export async function GET(req: NextRequest) {
 }
 
 export async function PATCH(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "dashboard", permission: "read" } });
   if (context instanceof NextResponse) return context;
 
   const { societyId, userId } = context;

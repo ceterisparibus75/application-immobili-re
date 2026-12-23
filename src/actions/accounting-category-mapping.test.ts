@@ -140,7 +140,7 @@ describe("upsertMapping — par keyword", () => {
 
 describe("deleteMapping", () => {
   beforeEach(() => {
-    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
   });
 
   it("refuse un mapping inconnu / d'une autre société", async () => {

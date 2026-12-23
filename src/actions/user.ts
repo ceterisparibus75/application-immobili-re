@@ -106,7 +106,7 @@ export async function createUser(
     const { societyId, role } = data;
 
     // L'appelant administre la société de rattachement (et non une société quelconque).
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "write" });
     if (role === "SUPER_ADMIN") await requireSuperAdmin(context.userId);
 
     const refusal = await adminGrantError(context.userId, societyId, role, options?.currentPassword);
@@ -338,7 +338,7 @@ export async function assignUserToSociety(
     const { userId, societyId, role } = parsed.data;
 
     // Seuls ADMIN_SOCIETE+ peuvent assigner des utilisateurs
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "write" });
 
     const refusal = await adminGrantError(context.userId, societyId, role, options?.currentPassword);
     if (refusal) return { success: false, error: refusal };
@@ -446,7 +446,7 @@ export async function removeUserFromSociety(
   societyId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "delete" });
 
     // Empêcher de se retirer soi-même
     if (userId === context.userId) {
@@ -592,7 +592,7 @@ export async function changePassword(
 }
 
 export async function getUsersNotInSociety(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const context = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "read" });
   if (!context) return [];
   const visibles = await utilisateursVisiblesPourAdmin(context.userId);
 
@@ -623,7 +623,7 @@ export async function getUsers(societyId?: string) {
   if (!context) return [];
 
   if (societyId) {
-    if (!(await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE"))) return [];
+    if (!(await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "read" }))) return [];
 
     const memberships = await prisma.userSociety.findMany({
       where: { societyId },
@@ -683,7 +683,7 @@ export async function getModulePermissions(
   societyId: string
 ): Promise<ActionResult<{ role: string; modulePermissions: ModulePermissions; isCustom: boolean }>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "read" });
 
     const membership = await prisma.userSociety.findUnique({
       where: { userId_societyId: { userId, societyId } },
@@ -736,7 +736,7 @@ export async function updateModulePermissions(
     const { userId, societyId, modulePermissions } = parsed.data;
 
     // Only ADMIN_SOCIETE+ can change permissions
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "write" });
 
     // Verify target user is a member
     const membership = await prisma.userSociety.findUnique({
@@ -798,7 +798,7 @@ export async function resetModulePermissions(
   societyId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "write" });
 
     const membership = await prisma.userSociety.findUnique({
       where: { userId_societyId: { userId, societyId } },

@@ -161,7 +161,7 @@ export async function getBankOperationsDashboard(
   societyId: string,
   options: DashboardOptions = {}
 ): Promise<BankOperationsDashboard | null> {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" });
   if (!context) return null;
 
   const periodEnd = options.now ?? new Date();

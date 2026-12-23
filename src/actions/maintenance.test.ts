@@ -95,7 +95,7 @@ describe("maintenance actions", () => {
   });
 
   it("met à jour puis supprime une intervention existante", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { patrimoine: ["delete"] });
     prismaMock.maintenance.findFirst
       .mockResolvedValueOnce({ id: MAINTENANCE_ID, buildingId: BUILDING_ID } as never)
       .mockResolvedValueOnce({ id: MAINTENANCE_ID, buildingId: BUILDING_ID } as never);
@@ -218,7 +218,7 @@ describe("maintenance actions", () => {
   });
 
   it("retourne une erreur si deleteMaintenance ne trouve pas l'intervention", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { patrimoine: ["delete"] });
     prismaMock.maintenance.findFirst.mockResolvedValue(null);
 
     const result = await deleteMaintenance(SOCIETY_ID, MAINTENANCE_ID);
@@ -264,7 +264,7 @@ describe("maintenance actions", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue dans deleteMaintenance", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { patrimoine: ["delete"] });
     prismaMock.maintenance.findFirst.mockResolvedValue({ id: MAINTENANCE_ID, buildingId: BUILDING_ID } as never);
     prismaMock.maintenance.delete.mockRejectedValue(new Error("DB connection lost"));
 

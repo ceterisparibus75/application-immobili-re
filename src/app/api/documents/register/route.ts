@@ -19,7 +19,7 @@ import { runAfterResponse } from "@/lib/after-response";
 
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "documents", permission: "write" }, minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
 
     const body = await req.json() as {
@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Catégorie inconnue" }, { status: 400 });
     }
     if (isBankDocument({ category })) {
-      const admin = await requireActiveSocietyRouteContext({ societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
+      const admin = await requireActiveSocietyRouteContext({ access: { module: "documents", permission: "write" }, societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
       if (admin instanceof NextResponse) return admin;
     }
 

@@ -89,7 +89,7 @@ const HEADER = [
 
 export async function GET(request: NextRequest) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const routeContext = await requireActiveSocietyRouteContext({ access: { module: "relances", permission: "read" }, minRole: "GESTIONNAIRE" });
     if (routeContext instanceof NextResponse) return routeContext;
 
     const filters = normalizeEmailDeliveryProofFilters(searchParamsToRecord(request.nextUrl.searchParams));

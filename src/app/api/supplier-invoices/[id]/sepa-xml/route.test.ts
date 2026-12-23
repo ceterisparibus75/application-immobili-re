@@ -68,7 +68,7 @@ describe("POST /api/supplier-invoices/[id]/sepa-xml", () => {
     const res = await route.POST(request(), { params: Promise.resolve({ id: "inv-1" }) });
 
     expect(res.status).toBe(403);
-    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ societyId: "soc-1", minRole: "COMPTABLE" });
+    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ societyId: "soc-1", minRole: "COMPTABLE", access: { module: "banque", permission: "write" } });
     expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
   });
 

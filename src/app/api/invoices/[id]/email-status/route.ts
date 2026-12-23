@@ -11,7 +11,7 @@ import { resendLastEventLookup, resolveInvoiceEmailStatuses } from "@/lib/invoic
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
     const { id } = await params;
-    const context = await requireActiveSocietyRouteContext();
+    const context = await requireActiveSocietyRouteContext({ access: { module: "facturation", permission: "read" } });
     if (context instanceof NextResponse) return context;
 
     const apiKey = env.RESEND_API_KEY;

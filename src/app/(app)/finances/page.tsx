@@ -30,7 +30,7 @@ export default async function FinancesPage() {
   if (!societyId) redirect("/societes");
   if (!session?.user?.id) redirect("/login");
 
-  await requireSocietyAccess(session.user.id, societyId);
+  await requireSocietyAccess(session.user.id, societyId, { module: "comptabilite", permission: "read" });
 
   const [bankAccounts, activeLoans, draftEntries, unpaidInvoices, balanceAggregate] = await Promise.all([
     prisma.bankAccount.count({ where: { societyId, isActive: true } }),

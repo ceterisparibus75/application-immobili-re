@@ -166,7 +166,7 @@ describe("deleteCoproLot", () => {
   });
 
   it("supprime avec succès", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { patrimoine: ["delete"] });
 
     const r = await deleteCoproLot(SOCIETY_ID, CLOT_ID);
     expect(r.success).toBe(true);
@@ -816,7 +816,7 @@ describe("updateCoproLot — Zod, ForbiddenError et DB (lignes 165, 182-184)", (
 
 describe("deleteCoproLot — erreur générique (lignes 210-211)", () => {
   it("retourne une erreur générique si la BDD échoue", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { patrimoine: ["delete"] });
     prismaMock.coproLot.deleteMany.mockRejectedValue(new Error("DB error"));
     const r = await deleteCoproLot(SOCIETY_ID, CLOT_ID);
     expect(r).toEqual({ success: false, error: "Erreur lors de la suppression" });

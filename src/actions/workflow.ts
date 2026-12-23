@@ -39,7 +39,7 @@ export async function createWorkflow(
   input: CreateWorkflowInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     const parsed = createWorkflowSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -77,7 +77,7 @@ export async function updateWorkflow(
   input: UpdateWorkflowInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     const parsed = updateWorkflowSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -111,7 +111,7 @@ export async function deleteWorkflow(
   workflowId: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "delete" });
 
     await prisma.workflow.delete({ where: { id: workflowId, societyId } });
 
@@ -139,7 +139,7 @@ export async function toggleWorkflow(
   isActive: boolean
 ): Promise<ActionResult<void>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     await prisma.workflow.update({
       where: { id: workflowId, societyId },
@@ -179,7 +179,7 @@ export async function runWorkflow(
   workflowId: string
 ): Promise<ActionResult<{ runId: string; actionsPerformed: boolean; message: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
 
     const workflow = await prisma.workflow.findFirst({
       where: { id: workflowId, societyId },

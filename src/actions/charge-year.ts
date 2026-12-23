@@ -11,7 +11,7 @@ export async function saveChargeReview(societyId: string, input: unknown) {
   if (!parsed.success) return { error: "Vérifiez la date et les montants. Pour calculer, documentez les contrôles en note. Les provisions externes exigent un montant HT, une référence et aucun écart en attente. Pour un décompte déjà adressé, référence et régularisation sont obligatoires. Pour autoriser le calcul, retirez les montants externes et le pointage." };
   const { leaseId, fiscalYear, version, ...data } = parsed.data;
   try {
-    const { userId } = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const { userId } = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
     const result = await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"charge-reports:" + societyId}))`;
       const lease = await tx.lease.findFirst({

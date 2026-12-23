@@ -7,7 +7,7 @@ import { generateReportSchema } from "@/validations/report";
 // POST /api/rapports — génère et renvoie un rapport en téléchargement
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "rapports", permission: "write" }, minRole: "LECTURE" });
     if (context instanceof NextResponse)
       return NextResponse.json(
         {

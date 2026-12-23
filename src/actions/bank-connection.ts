@@ -35,7 +35,7 @@ export async function getGocardlessInstitutions(
   societyId: string
 ): Promise<ActionResult<PowensConnector[]>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "read" });
     const connectors = await getPowensConnectors();
     return { success: true, data: connectors };
   } catch (error) {
@@ -54,7 +54,7 @@ export async function initiateOpenBanking(
   connectorName: string
 ): Promise<ActionResult<{ authLink: string; connectionId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const appUrl = env.AUTH_URL ?? "http://localhost:3000";
     const redirectUrl = appUrl + "/api/banque/callback";
@@ -125,7 +125,7 @@ export async function diagnosePowensRenewal(
   }>
 > {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "read" });
 
     const connection = await prisma.bankConnection.findFirst({
       where: { id: connectionId, societyId },
@@ -193,7 +193,7 @@ export async function renewOpenBankingConsent(
   connectionId: string
 ): Promise<ActionResult<{ authLink: string; connectionId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const connection = await prisma.bankConnection.findFirst({
       where: { id: connectionId, societyId },
@@ -315,7 +315,7 @@ export async function syncOpenBankingAccounts(
   connectionId: string
 ): Promise<ActionResult<{ synced: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
     const connection = await prisma.bankConnection.findFirst({ where: { id: connectionId, societyId } });
     if (!connection) return { success: false, error: "Connexion introuvable" };
     if (connection.status !== "active")
@@ -384,7 +384,7 @@ export async function syncAllAccounts(
   societyId: string
 ): Promise<ActionResult<SyncAllResult>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const accounts = await prisma.bankAccount.findMany({
       where: { societyId },
@@ -536,7 +536,7 @@ export async function syncAccountTransactions(
   bankAccountId: string
 ): Promise<ActionResult<{ imported: number }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const account = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
@@ -615,7 +615,7 @@ export async function connectQonto(
   qontoSecretKey: string
 ): Promise<ActionResult<{ connectionId: string; accountsCreated: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     if (!qontoSlug.trim() || !qontoSecretKey.trim()) {
       return { success: false, error: "Le slug et la clé secrète Qonto sont requis" };
@@ -700,7 +700,7 @@ export async function syncQontoAccountTransactions(
   bankAccountId: string
 ): Promise<ActionResult<{ imported: number }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const account = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
@@ -747,7 +747,7 @@ export async function syncQontoAccountTransactions(
 // deleteBankConnection
 export async function deleteBankConnection(societyId: string, connectionId: string): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "delete" });
     const connection = await prisma.bankConnection.findFirst({ where: { id: connectionId, societyId } });
     if (!connection) return { success: false, error: "Connexion introuvable" };
     await prisma.bankConnection.update({ where: { id: connectionId }, data: { status: "expired" } });

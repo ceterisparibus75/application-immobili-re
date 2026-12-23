@@ -121,7 +121,7 @@ export async function uploadSupplierInvoice(
   input: UploadSupplierInvoiceInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = uploadSupplierInvoiceSchema.safeParse(input);
     if (!parsed.success) {
@@ -184,7 +184,7 @@ export async function getSupplierInvoicesPaginated(
     sortOrder?: "asc" | "desc";
   } = {}
 ) {
-  if (!(await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE"))) return { data: [], total: 0 };
+  if (!(await getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "read" }))) return { data: [], total: 0 };
 
   const page = params.page ?? 1;
   const pageSize = params.pageSize ?? 20;
@@ -228,7 +228,7 @@ export async function getSupplierPaymentDashboard(
   referenceDate: Date = new Date(),
   options: { bankAccountIds?: string[] } = {}
 ): Promise<SupplierPaymentDashboard> {
-  if (!(await getOptionalSocietyActionContext(societyId, "COMPTABLE"))) return EMPTY_SUPPLIER_PAYMENT_DASHBOARD;
+  if (!(await getOptionalSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "read" }))) return EMPTY_SUPPLIER_PAYMENT_DASHBOARD;
 
   const startOfDay = new Date(referenceDate);
   startOfDay.setHours(0, 0, 0, 0);
@@ -300,7 +300,7 @@ export async function getSupplierInvoiceById(
   societyId: string,
   invoiceId: string
 ) {
-  if (!(await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE"))) return null;
+  if (!(await getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "read" }))) return null;
 
   return prisma.supplierInvoice.findFirst({
     where: { id: invoiceId, societyId },
@@ -384,7 +384,7 @@ export async function updateSupplierInvoiceData(
   input: UpdateSupplierInvoiceDataInput
 ): Promise<ActionResult<{ alerted: boolean }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = updateSupplierInvoiceDataSchema.safeParse(input);
     if (!parsed.success) {
@@ -494,7 +494,7 @@ export async function validateSupplierInvoice(
   confirmed?: string
 ): Promise<ActionResult<{ chargeId: string | null; journalEntryId: string | null }> & { duplicate?: Duplicate }> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = validateSupplierInvoiceSchema.safeParse({ invoiceId });
     if (!parsed.success) {
@@ -705,7 +705,7 @@ export async function rejectSupplierInvoice(
   reason: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = rejectSupplierInvoiceSchema.safeParse({ invoiceId, reason });
     if (!parsed.success) {
@@ -757,7 +757,7 @@ export async function markSupplierInvoicePaid(
   input: MarkSupplierInvoicePaidInput
 ): Promise<ActionResult<{ bankJournalEntryId: string | null }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const parsed = markSupplierInvoicePaidSchema.safeParse(input);
     if (!parsed.success) {
@@ -899,7 +899,7 @@ export async function initiateQontoPayment(
   bankAccountId: string
 ): Promise<ActionResult<{ qontoTransferId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const invoice = await prisma.supplierInvoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -1011,7 +1011,7 @@ export async function initiateQontoPayment(
 }
 
 export async function cancelSupplierRequest(societyId: string, id: string, request: string): Promise<ActionResult<{ alerted: boolean }>> {
-  const { userId } = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+  const { userId } = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
   if (!request) return { success: false, error: "Demande invalide" };
   const where = { id, societyId, pendingBankRequestId: request, status: { in: [...SUPPLIER_INVOICE_EDITABLE_STATUSES] } };
   const row = await prisma.supplierInvoice.findFirst({ where });

@@ -39,7 +39,7 @@ export async function createValuation(
   input: CreateValuationInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -106,7 +106,7 @@ export async function runAiAnalysis(
   input: RunAiAnalysisInput
 ): Promise<ActionResult<{ analysisCount: number; partial?: boolean; warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = runAiAnalysisSchema.safeParse(input);
     if (!parsed.success) {
@@ -320,7 +320,7 @@ export async function uploadExpertReport(
   formData: FormData
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const file = formData.get("file") as File | null;
     if (!file) return { success: false, error: "Aucun fichier fourni" };
@@ -427,7 +427,7 @@ export async function searchComparables(
   input: SearchComparablesInput
 ): Promise<ActionResult<{ count: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "read" });
 
     const parsed = searchComparablesSchema.safeParse(input);
     if (!parsed.success) {
@@ -506,7 +506,7 @@ export async function updateValuationResults(
   input: UpdateValuationResultsInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateValuationResultsSchema.safeParse(input);
     if (!parsed.success) {
@@ -562,7 +562,7 @@ export async function batchCreatePropertyValuations(
   buildingIds: string[]
 ): Promise<ActionResult<{ created: number; skipped: number; errors: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -619,7 +619,7 @@ export async function batchCreatePropertyValuations(
 // ============================================================
 
 export async function getValuation(societyId: string, valuationId: string) {
-  if (!(await getOptionalSocietyActionContext(societyId))) return null;
+  if (!(await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" }))) return null;
 
   return prisma.propertyValuation.findFirst({
     where: { id: valuationId, societyId },
@@ -634,7 +634,7 @@ export async function getValuation(societyId: string, valuationId: string) {
 }
 
 export async function getValuations(societyId: string, buildingId: string) {
-  if (!(await getOptionalSocietyActionContext(societyId))) return [];
+  if (!(await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" }))) return [];
 
   return prisma.propertyValuation.findMany({
     where: { societyId, buildingId },
@@ -654,7 +654,7 @@ export async function deleteValuation(
   valuationId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "delete" });
 
     const valuation = await prisma.propertyValuation.findFirst({
       where: { id: valuationId, societyId },

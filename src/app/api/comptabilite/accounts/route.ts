@@ -5,7 +5,7 @@ import { z } from "zod";
 import { storedAccountType } from "@/lib/accounting-collective";
 
 export async function GET() {
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "comptabilite", permission: "read" } });
   if (context instanceof NextResponse) return context;
 
   const accounts = await prisma.accountingAccount.findMany({
@@ -23,7 +23,7 @@ const createSchema = z.object({
 });
 
 export async function POST(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+  const context = await requireActiveSocietyRouteContext({ access: { module: "comptabilite", permission: "write" }, minRole: "COMPTABLE" });
   if (context instanceof NextResponse) return context;
 
   const body = await req.json();

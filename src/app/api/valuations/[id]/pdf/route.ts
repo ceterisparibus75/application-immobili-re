@@ -13,7 +13,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "patrimoine", permission: "read" }, minRole: "LECTURE" });
     if (context instanceof NextResponse) return context;
 
     const { id } = await params;

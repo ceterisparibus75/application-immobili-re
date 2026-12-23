@@ -81,7 +81,7 @@ export async function getTenantChargeDetail(
   year: number
 ): Promise<ActionResult<TenantChargeRow[]>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "charges", permission: "read" });
 
     const range = calendarYearDateRange(year);
     const periodStart = parisMidnight(year, 1, 1);

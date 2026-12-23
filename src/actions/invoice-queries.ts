@@ -45,7 +45,7 @@ const INVOICE_INCLUDE = {
 } as const;
 
 export async function getInvoices(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return [];
 
   return prisma.invoice.findMany({
@@ -67,7 +67,7 @@ export async function getInvoiceList(
   register: InvoiceRegister,
   query: InvoiceListQuery,
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return { data: [], total: 0, page: 1, pageSize: query.pageSize, totalPages: 1, totalTTC: 0 };
 
   const where = buildInvoiceListWhere(societyId, register, query);
@@ -91,7 +91,7 @@ export async function getInvoiceList(
  * sur toutes les factures de la société (plus de plafond de 500 factures).
  */
 export async function getFacturationOverview(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return null;
 
   const toSendWhere: Prisma.InvoiceWhereInput = {
@@ -148,7 +148,7 @@ export async function exportInvoiceList(
   register: InvoiceRegister,
   rawParams: RawSearchParams,
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return { rows: [], truncated: false };
   const query = parseInvoiceListQuery(rawParams);
   const where = buildInvoiceListWhere(societyId, register, query);
@@ -192,7 +192,7 @@ export async function getInvoicesPaginated(
   societyId: string,
   opts: { page?: number; pageSize?: number; status?: string; search?: string } = {}
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return { data: [], total: 0, page: 1, pageSize: 50 };
 
   const page = Math.max(1, opts.page ?? 1);
@@ -225,7 +225,7 @@ export async function getInvoicesPaginated(
 }
 
 export async function getInvoiceById(societyId: string, invoiceId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return null;
 
   return prisma.invoice.findFirst({
@@ -297,7 +297,7 @@ export async function getInvoiceById(societyId: string, invoiceId: string) {
  * Retourne les baux actifs avec les infos nécessaires pour la facturation.
  */
 export async function getActiveLeasesForInvoicing(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return [];
 
   return prisma.lease.findMany({
@@ -348,7 +348,7 @@ export async function getActiveLeasesForInvoicing(societyId: string) {
  * Récupère les données d'un bail pour pré-remplir le formulaire de facturation.
  */
 export async function getLeaseForInvoice(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return null;
 
   return prisma.lease.findFirst({

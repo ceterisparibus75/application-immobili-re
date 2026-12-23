@@ -50,7 +50,7 @@ function parsePayload(body: unknown): GrandLivreExportPayload | null {
 
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "comptabilite", permission: "read" }, minRole: "LECTURE" });
     if (context instanceof NextResponse) return context;
 
     const payload = parsePayload(await req.json());

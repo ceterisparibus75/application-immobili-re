@@ -48,7 +48,7 @@ export async function getTenantsWithLease(
   societyId: string
 ): Promise<ActionResult<TenantForLetter[]>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "relances", permission: "read" });
 
     const tenants = await prisma.tenant.findMany({
       where: { societyId, isActive: true, deletedAt: null },
@@ -99,7 +99,7 @@ export async function getBuildingsWithTenants(
   societyId: string
 ): Promise<ActionResult<BuildingForLetter[]>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "relances", permission: "read" });
 
     const buildings = await prisma.building.findMany({
       where: { societyId },
@@ -153,7 +153,7 @@ export async function getOwnerTenantsWithLease(
   societyId: string
 ): Promise<ActionResult<TenantForLetter[]>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "LECTURE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "relances", permission: "read" });
 
     const activeSociety = await prisma.society.findUnique({
       where: { id: societyId },
@@ -245,7 +245,7 @@ export async function getLetterTemplates(
   societyId: string
 ): Promise<ActionResult<{ templates: TemplateListItem[] }>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "relances", permission: "read" });
 
     // Modèles prédéfinis
     const builtins: TemplateListItem[] = BUILTIN_TEMPLATES.map((t) => ({
@@ -290,7 +290,7 @@ export async function getAutoFillData(
   leaseId?: string
 ): Promise<ActionResult<AutoFillData>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "relances", permission: "read" });
 
     const lookup = await loadLetterRecipientData(societyId, { tenantId, leaseId });
     if (!lookup.ok) return { success: false, error: lookup.error };
@@ -309,7 +309,7 @@ export async function generateLetter(
   input: { templateId: string; values: Record<string, string>; tenantId?: string; leaseId?: string }
 ): Promise<ActionResult<{ buffer: string; filename: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
     const parsed = generateLetterSchema.safeParse(input);
     if (!parsed.success) {
@@ -410,7 +410,7 @@ export async function saveCustomTemplate(
   input: { name: string; subject: string; bodyHtml: string; variables: string[] }
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
     const parsed = saveCustomTemplateSchema.safeParse(input);
     if (!parsed.success) {
@@ -451,7 +451,7 @@ export async function deleteCustomTemplate(
   templateId: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "delete" });
 
     await prisma.letterTemplate.delete({
       where: { id: templateId, societyId },

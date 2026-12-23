@@ -21,24 +21,27 @@ vi.mock("next/navigation", () => ({
 }));
 
 vi.mock("@/lib/permissions", () => ({
-  requireSocietyAccess: vi.fn().mockResolvedValue({ userId: "user-1", societyId: "society-1", role: "GESTIONNAIRE" }),
+  requireSocietyAccess: vi.fn(),
+  requireSocietyMembership: vi.fn().mockResolvedValue({ userId: "user-1", societyId: "society-1", role: "GESTIONNAIRE" }),
   ForbiddenError: class ForbiddenError extends Error {
     constructor(msg = "Forbidden") { super(msg); this.name = "ForbiddenError"; }
   },
 }));
 
-import { requireSocietyAccess, ForbiddenError } from "@/lib/permissions";
+import { requireSocietyAccess, requireSocietyMembership, ForbiddenError } from "@/lib/permissions";
 import { getOptionalAccessibleActiveSocietyId, requirePageSocietyAccess } from "./active-society";
 
 const USER_ID = "user-1";
 const SOCIETY_ID = "society-1";
 const ACCESS = { userId: USER_ID, societyId: SOCIETY_ID, role: "GESTIONNAIRE" as const };
 
+const access = { module: "charges", permission: "read" } as const;
+
 describe("getOptionalAccessibleActiveSocietyId", () => {
   it("retourne null si aucun cookie de société active", async () => {
     mockCookies.get.mockReturnValue(undefined);
 
-    const result = await getOptionalAccessibleActiveSocietyId(USER_ID);
+    const result = await getOptionalAccessibleActiveSocietyId(USER_ID, access);
     expect(result).toBeNull();
   });
 
@@ -46,7 +49,7 @@ describe("getOptionalAccessibleActiveSocietyId", () => {
     mockCookies.get.mockReturnValue({ value: SOCIETY_ID });
     vi.mocked(requireSocietyAccess).mockResolvedValue(ACCESS);
 
-    const result = await getOptionalAccessibleActiveSocietyId(USER_ID);
+    const result = await getOptionalAccessibleActiveSocietyId(USER_ID, access);
     expect(result).toBe(SOCIETY_ID);
   });
 
@@ -54,7 +57,7 @@ describe("getOptionalAccessibleActiveSocietyId", () => {
     mockCookies.get.mockReturnValue({ value: SOCIETY_ID });
     vi.mocked(requireSocietyAccess).mockRejectedValue(new ForbiddenError("Accès refusé"));
 
-    const result = await getOptionalAccessibleActiveSocietyId(USER_ID);
+    const result = await getOptionalAccessibleActiveSocietyId(USER_ID, access);
     expect(result).toBeNull();
   });
 
@@ -62,15 +65,15 @@ describe("getOptionalAccessibleActiveSocietyId", () => {
     mockCookies.get.mockReturnValue({ value: SOCIETY_ID });
     vi.mocked(requireSocietyAccess).mockRejectedValue(new Error("Erreur DB"));
 
-    await expect(getOptionalAccessibleActiveSocietyId(USER_ID)).rejects.toThrow("Erreur DB");
+    await expect(getOptionalAccessibleActiveSocietyId(USER_ID, access)).rejects.toThrow("Erreur DB");
   });
 
   it("passe le minRole à requireSocietyAccess", async () => {
     mockCookies.get.mockReturnValue({ value: SOCIETY_ID });
     vi.mocked(requireSocietyAccess).mockResolvedValue(ACCESS);
 
-    await getOptionalAccessibleActiveSocietyId(USER_ID, "GESTIONNAIRE" as never);
-    expect(requireSocietyAccess).toHaveBeenCalledWith(USER_ID, SOCIETY_ID, "GESTIONNAIRE");
+    await getOptionalAccessibleActiveSocietyId(USER_ID, { ...access, minRole: "GESTIONNAIRE" });
+    expect(requireSocietyAccess).toHaveBeenCalledWith(USER_ID, SOCIETY_ID, { ...access, minRole: "GESTIONNAIRE" });
   });
 });
 
@@ -87,22 +90,29 @@ describe("requirePageSocietyAccess", () => {
 
   it("retourne la société quand l'utilisateur en est membre", async () => {
     mockAuth.mockResolvedValueOnce({ user: { id: USER_ID } });
-    vi.mocked(requireSocietyAccess).mockResolvedValue(ACCESS);
+    vi.mocked(requireSocietyMembership).mockResolvedValue(ACCESS);
 
     await expect(requirePageSocietyAccess(SOCIETY_ID)).resolves.toBe(SOCIETY_ID);
-    expect(requireSocietyAccess).toHaveBeenCalledWith(USER_ID, SOCIETY_ID, undefined);
+    expect(requireSocietyMembership).toHaveBeenCalledWith(USER_ID, SOCIETY_ID, undefined);
   });
 
   it("renvoie une 404 si l'utilisateur n'est pas membre (cookie forgé)", async () => {
     mockAuth.mockResolvedValueOnce({ user: { id: USER_ID } });
-    vi.mocked(requireSocietyAccess).mockRejectedValue(new ForbiddenError("Accès refusé"));
+    vi.mocked(requireSocietyMembership).mockRejectedValue(new ForbiddenError("Accès refusé"));
 
     await expect(requirePageSocietyAccess("societe-d-un-autre-client")).rejects.toThrow("NEXT_NOT_FOUND");
   });
 
+  it("renvoie une 404 pour un membre sans droit de lecture du module", async () => {
+    mockAuth.mockResolvedValueOnce({ user: { id: USER_ID } });
+    vi.mocked(requireSocietyAccess).mockRejectedValueOnce(new ForbiddenError());
+    await expect(requirePageSocietyAccess(SOCIETY_ID, access)).rejects.toThrow("NEXT_NOT_FOUND");
+    expect(requireSocietyAccess).toHaveBeenCalledWith(USER_ID, SOCIETY_ID, access);
+  });
+
   it("propage les autres erreurs", async () => {
     mockAuth.mockResolvedValueOnce({ user: { id: USER_ID } });
-    vi.mocked(requireSocietyAccess).mockRejectedValue(new Error("Erreur DB"));
+    vi.mocked(requireSocietyMembership).mockRejectedValue(new Error("Erreur DB"));
 
     await expect(requirePageSocietyAccess(SOCIETY_ID)).rejects.toThrow("Erreur DB");
   });

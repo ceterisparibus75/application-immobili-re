@@ -33,7 +33,7 @@ export async function notifyTenantNewQuittance(
   invoiceId: string
 ): Promise<ActionResult<{ emailId?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },

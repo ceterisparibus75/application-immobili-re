@@ -143,7 +143,7 @@ function wireStore() {
 beforeEach(() => {
   seq = 0
   lockQueue = Promise.resolve()
-  mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID)
+  mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { banque: ["write", "delete"] })
   seed([{ id: "mv-init", date: "2026-01-10", type: "APPORT", amount: 1000 }])
   wireStore()
 })

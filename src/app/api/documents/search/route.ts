@@ -38,7 +38,7 @@ const MAX_QUERY_LENGTH = 200;
  * affiche alors « résultats limités, affinez la recherche ».
  */
 export async function GET(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "documents", permission: "read" } });
   if (context instanceof NextResponse) return context;
 
   const { societyId } = context;
@@ -61,7 +61,7 @@ export async function GET(req: NextRequest) {
   // Recherche dans le texte extrait réservée aux gestionnaires (revue de sécurité du
   // 20/12/2026) : par essais successifs, elle révélerait le contenu des pièces (montants,
   // noms) à un compte en lecture seule. Les autres critères restent ouverts à tous.
-  const canSearchContent = await requireSocietyAccess(context.userId, societyId, "GESTIONNAIRE")
+  const canSearchContent = await requireSocietyAccess(context.userId, societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "read" })
     .then(() => true)
     .catch((error: unknown) => {
       if (error instanceof ForbiddenError) return false;
@@ -77,7 +77,7 @@ export async function GET(req: NextRequest) {
 
   if (contentOnly) {
     let ids = contentIds;
-    if (ids.length && !await requireSocietyAccess(context.userId, societyId, "ADMIN_SOCIETE").then(() => true).catch(() => false)) {
+    if (ids.length && !await requireSocietyAccess(context.userId, societyId, { minRole: "ADMIN_SOCIETE", module: "documents", permission: "read" }).then(() => true).catch(() => false)) {
       const rows = await prisma.document.findMany({ where: { societyId, id: { in: ids }, deletedAt: null },
         select: { id: true, ...bankSelection } });
       const visible = new Set(rows.filter(row => !isBankDocument(row)).map(row => row.id));
@@ -127,7 +127,7 @@ export async function GET(req: NextRequest) {
   const needle = q.toLowerCase();
   const has = (value: string | null | undefined) => (value ?? "").toLowerCase().includes(needle);
 
-  const allowBank = candidates.some(isBankDocument) && await requireSocietyAccess(context.userId, societyId, "ADMIN_SOCIETE")
+  const allowBank = candidates.some(isBankDocument) && await requireSocietyAccess(context.userId, societyId, { minRole: "ADMIN_SOCIETE", module: "documents", permission: "read" })
     .then(() => true).catch(() => false);
   const matching = candidates.filter(doc => allowBank || !isBankDocument(doc))
     .map((doc) => ({ doc, reading: canSearchContent ? latestDocumentAiReading(doc) : null }))

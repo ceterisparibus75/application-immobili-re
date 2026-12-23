@@ -1366,11 +1366,14 @@ describe("importEntities — branches internes restantes", () => {
     expect(r.data?.errors[0].message).toBe("Erreur d'insertion");
   });
 
-  it("ne traite rien pour un entityType inconnu (B70 arm1)", async () => {
+  it("refuse un type inconnu avant toute écriture", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     const r = await importEntities(SOCIETY_ID, "unknown" as never, [{ nom: "X" }]);
-    expect(r.success).toBe(true);
-    expect(r.data?.imported).toBe(0);
+    expect(r).toEqual({ success: false, error: "Type d’import inconnu" });
+    expect(prismaMock.tenant.create).not.toHaveBeenCalled();
+    expect(prismaMock.lot.create).not.toHaveBeenCalled();
+    expect(prismaMock.contact.create).not.toHaveBeenCalled();
+    expect(prismaMock.building.create).not.toHaveBeenCalled();
   });
 
   it("collecte 'Erreur d\\'insertion' si lot.create lève un non-Error (B75 arm1)", async () => {
@@ -1385,3 +1388,16 @@ describe("importEntities — branches internes restantes", () => {
   });
 });
 
+
+it.each(["tenants", "contacts", "buildings", "lots"] as const)(
+  "exige le droit d’écriture du module de destination pour importer %s",
+  async (kind) => {
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    prismaMock.userSociety.findUnique.mockResolvedValue({
+      role: UserRole.GESTIONNAIRE, modulePermissions: { documents: ["write"] },
+    } as never);
+    const result = await importEntities(SOCIETY_ID, kind, [{ name: "Exemple" }]);
+    expect(result.error).toContain("Permissions insuffisantes");
+    expect(prismaMock.subscription.findUnique).not.toHaveBeenCalled();
+  },
+);

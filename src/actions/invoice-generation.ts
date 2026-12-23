@@ -63,7 +63,7 @@ export async function createInvoice(
   input: CreateInvoiceInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -159,7 +159,7 @@ export async function previewInvoiceFromLease(
   input: GenerateInvoiceFromLeaseInput
 ): Promise<ActionResult<InvoicePreview>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "read" });
 
     const parsed = generateInvoiceFromLeaseSchema.safeParse(input);
     if (!parsed.success)
@@ -182,7 +182,7 @@ export async function previewBatchInvoices(
   input: GenerateBatchInvoicesInput
 ): Promise<ActionResult<InvoicePreview[]>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "read" });
 
     const parsed = generateBatchInvoicesSchema.safeParse(input);
     if (!parsed.success)
@@ -216,7 +216,7 @@ export async function generateInvoiceFromLease(
   input: GenerateInvoiceFromLeaseInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const parsed = generateInvoiceFromLeaseSchema.safeParse(input);
     if (!parsed.success) {
@@ -427,7 +427,7 @@ export async function generateBatchInvoices(
   input: GenerateBatchInvoicesInput
 ): Promise<ActionResult<{ created: number; skipped: number; alreadyIssued: number; errors: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const parsed = generateBatchInvoicesSchema.safeParse(input);
     if (!parsed.success) {
@@ -656,7 +656,7 @@ export async function excludeInvoiceGenerationPeriod(
   input: z.infer<typeof invoiceGenerationExclusionSchema>
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const parsed = invoiceGenerationExclusionSchema.safeParse(input);
     if (!parsed.success) {
@@ -745,7 +745,7 @@ export async function cancelInvoiceGenerationExclusion(
   input: z.infer<typeof cancelInvoiceGenerationExclusionSchema>
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const parsed = cancelInvoiceGenerationExclusionSchema.safeParse(input);
     if (!parsed.success) {
@@ -813,7 +813,7 @@ export async function refreshDraftInvoice(
   invoiceId: string,
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
@@ -893,7 +893,7 @@ export async function createCreditNotesBatch(
   input: { invoiceIds: string[]; dueDate: string; reason?: string | null }
 ): Promise<ActionResult<{ crees: { id: string; pour: string | null }[]; ecartees: { invoiceNumber: string | null; motif: string }[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
     const parsed = createCreditNotesBatchSchema.safeParse(input);
     if (!parsed.success) {
       return { success: false, error: parsed.error.errors.map((e: { message: string }) => e.message).join(", ") };
@@ -976,7 +976,7 @@ export async function createCreditNote(
   input: CreateCreditNoteInput
 ): Promise<ActionResult<{ id: string; invoiceNumber: string | null; avertissement?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const parsed = createCreditNoteSchema.safeParse(input);
     if (!parsed.success) {

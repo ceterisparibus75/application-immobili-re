@@ -23,7 +23,7 @@ function resolveSupabaseTusUrl(rawTusUrl: string, supabaseUrl: string): string |
 export async function POST(req: NextRequest) {
   try {
     // Même niveau d'accès que tus-create, dans la société active.
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE", access: { module: "documents", permission: "write" } });
     if (context instanceof NextResponse) return context;
 
     const tusUrl = req.headers.get("x-tus-url");

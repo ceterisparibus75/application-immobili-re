@@ -49,7 +49,17 @@ async function createFromImportInput(
   options?: { acceptEndOfPeriodWarning?: boolean },
 ): Promise<ActionResult<ImportResult>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
+
+    await requireSocietyActionContext(societyId, {
+      module: "patrimoine", permission: input.building.existingId && input.lot.existingId ? "read" : "write",
+    });
+    await requireSocietyActionContext(societyId, {
+      module: "locataires", permission: input.tenant.existingId ? "read" : "write",
+    });
+    if (input.lease.managingContactId) {
+      await requireSocietyActionContext(societyId, { module: "contacts", permission: "read" });
+    }
 
     // Clause d'indexation et classe DPE : valeurs contrôlées avant écriture.
     const clause = importIndexationClauseSchema.safeParse({
@@ -295,7 +305,7 @@ export async function analyzePdfAction(formData: FormData): Promise<ActionResult
 
     const societyId = await getOptionalAccessibleActiveSocietyId(
       context.userId,
-      "GESTIONNAIRE"
+      { minRole: "GESTIONNAIRE", module: "documents", permission: "write" }
     );
     if (!societyId) return { success: false, error: "Accès non autorisé" };
 

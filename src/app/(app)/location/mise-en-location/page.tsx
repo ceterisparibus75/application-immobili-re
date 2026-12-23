@@ -73,7 +73,7 @@ export default async function MiseEnLocationPage() {
   if (!societyId) redirect("/societes");
   if (!session?.user?.id) redirect("/login");
 
-  await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
+  await requireSocietyAccess(session.user.id, societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "read" });
 
   const [vacantLots, activeCandidates, validatedCandidates, activeLeases] = await Promise.all([
     prisma.lot.count({ where: { status: "VACANT", building: { societyId } } }),

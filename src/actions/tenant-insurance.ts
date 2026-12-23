@@ -22,7 +22,7 @@ export async function setTenantInsuranceExpiry(
   expiresAt: string,
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const expiry = parseInsuranceExpiry(expiresAt);
     if (!expiry.ok) return { success: false, error: expiry.error };

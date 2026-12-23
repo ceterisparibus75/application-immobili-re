@@ -29,7 +29,7 @@ const draft = (overrides: Record<string, unknown> = {}) => ({
 let lockCalls: string[] = [];
 
 beforeEach(() => {
-  mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+  mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { facturation: ["delete"] });
   lockCalls = [];
   prismaMock.invoice.deleteMany.mockResolvedValue({ count: 1 } as never);
   prismaMock.rentCallDraftDeletion.create.mockResolvedValue({ id: "del-1" } as never);

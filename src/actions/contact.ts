@@ -41,7 +41,7 @@ export async function createContact(
   input: CreateContactInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "contacts", permission: "write" });
 
     const parsed = createContactSchema.safeParse(input);
     if (!parsed.success) {
@@ -92,7 +92,7 @@ export async function updateContact(
   input: UpdateContactInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "contacts", permission: "write" });
 
     const parsed = updateContactSchema.safeParse(input);
     if (!parsed.success) {
@@ -153,7 +153,7 @@ export async function updateContact(
 }
 
 export async function getContacts(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "contacts", permission: "read" });
   if (!context) return [];
 
   return prisma.contact.findMany({
@@ -163,7 +163,7 @@ export async function getContacts(societyId: string) {
 }
 
 export async function getContactById(societyId: string, contactId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "contacts", permission: "read" });
   if (!context) return null;
 
   return prisma.contact.findFirst({
@@ -183,7 +183,7 @@ export async function inviteContactAsUser(
   options?: { acceptEndOfPeriodWarning?: boolean; currentPassword?: string }
 ): Promise<ActionResult<{ userId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "utilisateurs", permission: "write" });
 
     // Rôle contrôlé côté serveur (14/12/2026) : l'action est appelable directement, un rôle
     // hors liste (SUPER_ADMIN notamment) donnait l'accès super-administrateur à la plateforme.
@@ -381,7 +381,7 @@ export async function getContactInvitationStatus(
   societyId: string,
   contactId: string,
 ): Promise<ContactInvitationStatus | null> {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "contacts", permission: "read" });
   if (!context) return null;
 
   const contact = await prisma.contact.findFirst({

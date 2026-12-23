@@ -73,6 +73,7 @@ function memoryFindMany(rows: Row[]) {
 }
 
 beforeEach(() => {
+  prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1" } as never);
   requireActiveSocietyRouteContext.mockReset();
   requireActiveSocietyRouteContext.mockResolvedValue({ societyId: "society-1", userId: "user-1" });
   for (const model of MODELS) {

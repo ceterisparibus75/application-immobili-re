@@ -29,7 +29,7 @@ const baseTenant = baseTenantData as never;
 describe("updatePortalTenantContact", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "soc-1", email: "tenant@test.fr" });
   });
 
   it("retourne une erreur si la session portail est invalide", async () => {
@@ -59,7 +59,7 @@ describe("updatePortalTenantContact", () => {
     expect(result.success).toBe(true);
     expect(prismaMock.tenant.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "tenant-1" },
+        where: { id: "tenant-1", societyId: "soc-1" },
         data: expect.objectContaining({ phone: "0612345678" }),
       })
     );
@@ -89,7 +89,7 @@ describe("updatePortalTenantContact", () => {
 
     expect(result.success).toBe(true);
     expect(prismaMock.contact.updateMany).toHaveBeenCalledWith({
-      where: { tenantId: "tenant-1" },
+      where: { tenantId: "tenant-1", societyId: "soc-1" },
       data: {
         contactType: "LOCATAIRE", name: "Jean Martin", company: null,
         email: "tenant@test.fr", phone: "0612345678", mobile: "0600000000",
@@ -186,7 +186,7 @@ describe("updatePortalTenantContact", () => {
 describe("updatePortalTenantContact — accès portail révoqué", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "soc-1", email: "tenant@test.fr" });
   });
 
   it("refuse la mise à jour si l'accès portail est révoqué (locataire non résolu)", async () => {

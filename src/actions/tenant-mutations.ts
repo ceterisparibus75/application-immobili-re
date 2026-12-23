@@ -59,7 +59,7 @@ export async function createTenant(
   input: CreateTenantInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -191,7 +191,9 @@ export async function updateTenant(
   input: UpdateTenantInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, {
+      minRole: "GESTIONNAIRE", module: "locataires", permission: "write",
+    });
 
     const parsed = updateTenantSchema.safeParse(input);
     if (!parsed.success) {
@@ -225,7 +227,7 @@ export async function updateTenant(
       updateData.birthDate = birthDate ? new Date(birthDate) : null;
     }
 
-    await prisma.tenant.update({ where: { id }, data: updateData });
+    await prisma.tenant.update({ where: { id, societyId, deletedAt: null }, data: updateData });
 
     await createAuditLog({
       societyId,
@@ -237,10 +239,10 @@ export async function updateTenant(
     });
 
     // Synchroniser la fiche contact si elle existe
-    const updated = await prisma.tenant.findUnique({ where: { id } });
+    const updated = await prisma.tenant.findUnique({ where: { id, societyId, deletedAt: null } });
     if (updated) {
       await prisma.contact.updateMany({
-        where: { tenantId: id },
+        where: { tenantId: id, societyId },
         data: contactDataFromTenant(updated),
       });
       // Webhook « tenant.updated » (API publique, offre Enterprise) : jamais bloquant.
@@ -273,7 +275,7 @@ export async function deactivateTenant(
   tenantId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const activeLeases = await prisma.lease.count({
       where: { societyId, tenantId, status: "EN_COURS", deletedAt: null },
@@ -337,7 +339,7 @@ export async function createTenantContact(
   input: TenantContactInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const parsed = tenantContactSchema.safeParse(input);
     if (!parsed.success) {
@@ -376,7 +378,7 @@ export async function updateTenantContact(
   input: TenantContactInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const parsed = tenantContactSchema.safeParse(input);
     if (!parsed.success) {
@@ -414,7 +416,7 @@ export async function deleteTenant(
   tenantId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "delete" });
 
     const tenant = await prisma.tenant.findFirst({
       where: { id: tenantId, societyId, deletedAt: null },
@@ -493,7 +495,7 @@ export async function deleteTenantContact(
   contactId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "delete" });
 
     const existing = await prisma.tenantContact.findFirst({
       where: { id: contactId, tenant: { societyId } },
@@ -526,7 +528,7 @@ export async function inviteOrReinviteTenant(
   tenantId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const tenant = await prisma.tenant.findFirst({
       where: { id: tenantId, societyId, deletedAt: null },
@@ -697,7 +699,7 @@ export async function syncTenantsToContacts(
   options: { confirmation?: SyncTenantsConfirmation } = {}
 ): Promise<ActionResult<SyncTenantsToContactsResult>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     let confirmation: SyncTenantsConfirmation | null = null;
     if (options.confirmation !== undefined) {
@@ -898,7 +900,7 @@ export async function createTenantBalanceAdjustment(
   input: unknown
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -991,7 +993,7 @@ export async function previewTenantLedgerImport(
   input: unknown
 ): Promise<ActionResult<TenantLedgerImportAnalysis>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "read" });
     const resolved = await resolveLedgerImportContext(societyId, input);
     if ("error" in resolved) return { success: false, error: resolved.error };
     const analysis = await analyzeTenantLedgerImport(prisma, {
@@ -1022,7 +1024,7 @@ export async function importTenantLedgerStatement(
   input: unknown
 ): Promise<ActionResult<{ imported: number; batchId: string; balanceGaps: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -1158,7 +1160,7 @@ export async function cancelTenantLedgerImport(
   input: unknown
 ): Promise<ActionResult<{ deleted: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
     const parsed = tenantLedgerImportCancelSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: "Lot d'import invalide" };
     const { tenantId, batchId } = parsed.data;

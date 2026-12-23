@@ -135,7 +135,7 @@ async function validatePendingRevision(
   withNotification: boolean,
 ): Promise<ActionResult<{ newRentHT: number; effectiveDate: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = validateRevisionSchema.safeParse({ revisionId });
     if (!parsed.success)
@@ -298,7 +298,7 @@ async function closePendingRevision(
   input: unknown,
   target: "REJETEE" | "RENONCEE",
 ): Promise<ActionResult<void>> {
-  const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+  const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
   const schema = target === "REJETEE" ? rejectRevisionSchema : renounceRevisionSchema;
   const parsed = schema.safeParse(input);
   if (!parsed.success)
@@ -448,7 +448,7 @@ export async function createManualRevision(
   input: CreateManualRevisionInput
 ): Promise<ActionResult<{ id: string; autoValidated: boolean }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = createManualRevisionSchema.safeParse(input);
     if (!parsed.success)
@@ -536,7 +536,7 @@ export async function recalculateRevision(
   revisionId: string
 ): Promise<ActionResult<{ id: string; autoValidated: boolean }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const parsed = recalculateRevisionSchema.safeParse({ revisionId });
     if (!parsed.success)
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -607,7 +607,7 @@ export async function markRevisionNotified(
   input: MarkRevisionNotifiedInput
 ): Promise<ActionResult<{ datedDemand: true; warning: string } | void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const parsed = markRevisionNotifiedSchema.safeParse(input);
     if (!parsed.success)
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -805,7 +805,7 @@ export async function previewRevisionDatedDemand(
   revisionId: string,
 ): Promise<ActionResult<DatedDemandPreview>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "read" });
     const prepared = await prepareDatedDemand(societyId, revisionId, new Date());
     if (!prepared.ok) return { success: false, error: prepared.error };
     const { plan } = prepared;
@@ -995,7 +995,7 @@ export async function sendRevisionNotification(
   options?: { resend?: boolean },
 ): Promise<ActionResult<SendRevisionNotificationData>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const revision = await loadRevisionLetterRecord(societyId, revisionId);
     if (!revision) return { success: false, error: "Révision introuvable" };
     if (revision.status === "REJETEE" || revision.status === "RENONCEE") {
@@ -1640,7 +1640,7 @@ export async function resumeRevisionNotificationRecord(
   accepted?: Partial<AcceptedRevisionSend> | null,
 ): Promise<ActionResult<{ updated: boolean; warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const revision = await loadRevisionLetterRecord(societyId, revisionId);
     if (!revision) return { success: false, error: "Révision introuvable" };
     const regime = resolveIndexationRegime(revision.lease);
@@ -1983,7 +1983,7 @@ export async function fileRevisionLetter(
   revisionId: string,
 ): Promise<ActionResult<{ filed: boolean; warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     const revision = await loadRevisionLetterRecord(societyId, revisionId);
     if (!revision) return { success: false, error: "Révision introuvable" };
     const path = revision.notificationFileUrl;

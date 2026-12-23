@@ -10,7 +10,7 @@ import { createTusUploadToken } from "@/lib/tus-upload-token";
 
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE", access: { module: "documents", permission: "write" } });
     if (context instanceof NextResponse) return context;
 
     const { filename, mimeType, fileSize, entityFolder } = await req.json() as {

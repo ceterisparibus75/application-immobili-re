@@ -40,7 +40,7 @@ export async function sendManualReminder(
   level: ReminderLevel
 ): Promise<ActionResult<{ reminderId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
     // Récupérer la facture avec toutes les infos nécessaires
     const invoice = await prisma.invoice.findFirst({
@@ -219,7 +219,7 @@ export async function sendBulkReminders(
   level: ReminderLevel
 ): Promise<ActionResult<{ sent: number; failed: number }>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
     let sent = 0;
     let failed = 0;

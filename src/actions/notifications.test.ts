@@ -135,3 +135,18 @@ describe("notifications actions", () => {
     expect(revalidatePath).toHaveBeenCalledWith("/notifications");
   });
 });
+
+it("arrête les lectures et modifications des notifications après retrait de l’adhésion", async () => {
+  mockAuthSession(UserRole.GESTIONNAIRE, "society-1");
+  prismaMock.society.findUnique.mockResolvedValue(null);
+  prismaMock.userSociety.findUnique.mockResolvedValue(null);
+  await expect(getNotifications("society-1")).resolves.toBeNull();
+  await expect(getUnreadCount("society-1")).resolves.toBe(0);
+  await markAllAsRead("society-1");
+  await markAsRead("society-1", "notification-1");
+  await deleteNotification("society-1", "notification-1");
+  expect(prismaMock.notification.findMany).not.toHaveBeenCalled();
+  expect(prismaMock.notification.count).not.toHaveBeenCalled();
+  expect(prismaMock.notification.updateMany).not.toHaveBeenCalled();
+  expect(prismaMock.notification.deleteMany).not.toHaveBeenCalled();
+});

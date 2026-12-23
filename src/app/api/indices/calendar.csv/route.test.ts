@@ -32,7 +32,7 @@ describe("GET /api/indices/calendar.csv", () => {
     requireActiveSocietyRouteContext.mockResolvedValue(NextResponse.json({ error: "Non authentifié" }, { status: 401 }));
     const response = await GET();
     expect(response.status).toBe(401);
-    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "LECTURE" });
+    expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "LECTURE", access: { module: "baux", permission: "read" } });
     expect(loadRevisionCalendar).not.toHaveBeenCalled();
   });
 

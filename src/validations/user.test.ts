@@ -1,3 +1,4 @@
+import { getDefaultPermissions } from "@/lib/permissions-shared";
 import { describe, it, expect } from "vitest";
 import {
   loginSchema,
@@ -140,6 +141,15 @@ describe("changePasswordSchema", () => {
 });
 
 describe("updateModulePermissionsSchema", () => {
+  it("conserve la grille complète personnalisée depuis la fiche utilisateur", () => {
+    const modulePermissions = {
+      ...getDefaultPermissions("GESTIONNAIRE"),
+      banque: ["read", "write"],
+    };
+    const input = { userId: VALID_CUID, societyId: VALID_CUID_2, modulePermissions };
+    expect(updateModulePermissionsSchema.parse(input)).toEqual(input);
+  });
+
   it("accepte des permissions valides", () => {
     const result = updateModulePermissionsSchema.safeParse({
       userId: VALID_CUID,

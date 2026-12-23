@@ -1,6 +1,7 @@
 import { describe, it, expect } from "vitest"
 import { prismaMock } from "@/test/mocks/prisma"
 import {
+  canManageModule,
   hasMinRole,
   requireSocietyAccess,
   requireSuperAdmin,
@@ -32,24 +33,24 @@ describe("hasMinRole", () => {
 describe("requireSocietyAccess", () => {
   it("acces OK si membership existe", async () => {
     prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership(UserRole.GESTIONNAIRE))
-    const result = await requireSocietyAccess("user-1", "society-1")
+    const result = await requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })
     expect(result).toBeDefined()
     expect(result.role).toBe(UserRole.GESTIONNAIRE)
   })
 
   it("ForbiddenError si pas de membership", async () => {
     prismaMock.userSociety.findUnique.mockResolvedValue(null)
-    await expect(requireSocietyAccess("user-1", "society-1")).rejects.toThrow(ForbiddenError)
+    await expect(requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })).rejects.toThrow(ForbiddenError)
   })
 
   it("ForbiddenError si role insuffisant", async () => {
     prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership(UserRole.LECTURE))
-    await expect(requireSocietyAccess("user-1", "society-1", UserRole.GESTIONNAIRE)).rejects.toThrow(ForbiddenError)
+    await expect(requireSocietyAccess("user-1", "society-1", { minRole: UserRole.GESTIONNAIRE, module: "baux", permission: "read" })).rejects.toThrow(ForbiddenError)
   })
 
   it("acces OK si role exactement egal au minRole", async () => {
     prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership(UserRole.GESTIONNAIRE))
-    await expect(requireSocietyAccess("user-1", "society-1", UserRole.GESTIONNAIRE)).resolves.toBeDefined()
+    await expect(requireSocietyAccess("user-1", "society-1", { minRole: UserRole.GESTIONNAIRE, module: "baux", permission: "read" })).resolves.toBeDefined()
   })
 })
 
@@ -185,7 +186,7 @@ describe("requireSocietyAccess — owner avec minRole supérieur (ligne 158)", (
   it("lance ForbiddenError si owner mais minRole=SUPER_ADMIN exigé", async () => {
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never)
     await expect(
-      requireSocietyAccess("user-1", "society-1", UserRole.SUPER_ADMIN)
+      requireSocietyAccess("user-1", "society-1", { minRole: UserRole.SUPER_ADMIN, module: "baux", permission: "read" })
     ).rejects.toThrow(ForbiddenError)
   })
 })
@@ -205,5 +206,18 @@ describe("getUserSocieties", () => {
     ] as never)
     const r = await getUserSocieties("user-1")
     expect(r).toHaveLength(1)
+  })
+})
+
+describe("canManageModule", () => {
+  it("distingue modification, suppression et écriture dans un autre module", () => {
+    const member = buildMembership(UserRole.GESTIONNAIRE, { modulePermissions: {
+      locataires: ["read", "write"], baux: ["read"], documents: ["read", "write"],
+    } })
+    expect(canManageModule(member, "locataires")).toBe(true)
+    expect(canManageModule(member, "locataires", "delete")).toBe(false)
+    expect(canManageModule(member, "baux")).toBe(false)
+    expect(canManageModule(member, "documents")).toBe(true)
+    expect(canManageModule({ ...member, role: UserRole.COMPTABLE }, "documents")).toBe(false)
   })
 })

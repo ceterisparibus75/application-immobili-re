@@ -249,7 +249,7 @@ describe("deleteManagementReport", () => {
   });
 
   it("retourne une erreur si relevé introuvable", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { facturation: ["delete"] });
     prismaMock.managementReport.findFirst.mockResolvedValue(null);
 
     const result = await deleteManagementReport(SOCIETY_ID, REPORT_ID);
@@ -258,7 +258,7 @@ describe("deleteManagementReport", () => {
   });
 
   it("refuse la suppression si déjà rapproché", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { facturation: ["delete"] });
     prismaMock.managementReport.findFirst.mockResolvedValue(makeReport({ isReconciled: true }) as never);
 
     const result = await deleteManagementReport(SOCIETY_ID, REPORT_ID);
@@ -267,7 +267,7 @@ describe("deleteManagementReport", () => {
   });
 
   it("supprime le relevé avec succès", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { facturation: ["delete"] });
     prismaMock.managementReport.findFirst.mockResolvedValue(makeReport() as never);
     prismaMock.managementReport.deleteMany.mockResolvedValue({ count: 1 } as never);
 
@@ -287,7 +287,7 @@ describe("deleteManagementReport", () => {
   });
 
   it("retourne erreur générique si la BDD échoue (lignes 532-533)", async () => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { facturation: ["delete"] });
     prismaMock.managementReport.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await deleteManagementReport(SOCIETY_ID, REPORT_ID);
     expect(result).toEqual({ success: false, error: "Erreur lors de la suppression du compte rendu de gestion" });

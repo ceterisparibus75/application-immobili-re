@@ -44,7 +44,7 @@ export default async function ChargeDetailPage({
   }
   const mainUrl = charge.invoiceUrl && chargeEvidenceHref(charge.invoiceUrl, societyId);
   const absorbed = charge.mergedChargeIds?.length ?? 0;
-  const canMatch = await getOptionalSocietyActionContext(societyId,"COMPTABLE");
+  const canMatch = await getOptionalSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
   const bill = await prisma.supplierInvoice.findFirst({
     where: { societyId, chargeId: charge.id }, select: { id: true, invoiceNumber: true, status: true },
   });

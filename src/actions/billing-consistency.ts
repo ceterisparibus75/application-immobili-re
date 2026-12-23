@@ -113,7 +113,7 @@ export async function getBillingConsistencyReport(): Promise<ActionResult<Billin
     const report: BillingConsistencySociety[] = [];
     for (const membership of memberships) {
       try {
-        await requireSocietyActionContext(membership.societyId, "ADMIN_SOCIETE");
+        await requireSocietyActionContext(membership.societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "read" });
       } catch (error) {
         if (error instanceof ForbiddenError) continue;
         throw error;

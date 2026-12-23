@@ -106,7 +106,7 @@ export async function POST(
   let sessionSocietyId: string | undefined;
 
   if (!isCronCall) {
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "charges", permission: "write" }, minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) {
       return context;
     }

@@ -12,7 +12,7 @@ const TENANT_ROW = { id: "tenant-1", societyId: "society-1", email: "tenant@test
 describe("GET /api/portal/documents — cloisonnement", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "society-1", email: "tenant@test.fr" });
   });
 
   it("retourne 404 si l'accès portail est révoqué", async () => {

@@ -51,7 +51,9 @@ describe("/api/invoices/preview-pdf — IBAN jamais reçu ni stocké", () => {
   it("réinjecte au rendu l'IBAN de la société, jamais celui envoyé par le navigateur", async () => {
     const res = await post({ societyId: "s1", pdfData });
     expect(res.status).toBe(200);
-    expect(mocks.access).toHaveBeenCalledWith("u1", "s1", "COMPTABLE");
+    expect(mocks.access).toHaveBeenCalledWith("u1", "s1", {
+      minRole: "COMPTABLE", module: "facturation", permission: "read",
+    });
     const { token } = await res.json();
     const cached = globalThis.__invoicePreviewCache?.get(token)?.entry;
     expect(JSON.stringify(cached)).not.toContain("FR76");

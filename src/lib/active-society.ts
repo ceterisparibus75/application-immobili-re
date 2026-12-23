@@ -3,7 +3,7 @@ import { cookies } from "next/headers";
 import { notFound, redirect } from "next/navigation";
 import { auth } from "@/lib/auth";
 import { isHalfLoggedSession } from "@/lib/auth-jwt";
-import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
+import { ForbiddenError, requireSocietyAccess, requireSocietyMembership, type SocietyPolicy } from "@/lib/permissions";
 
 /**
  * Retourne la société active si elle existe et si l'utilisateur y a bien accès.
@@ -11,7 +11,7 @@ import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
  */
 export async function getOptionalAccessibleActiveSocietyId(
   userId: string,
-  minRole?: UserRole
+  requirement: SocietyPolicy
 ): Promise<string | null> {
   const cookieStore = await cookies();
   const societyId = cookieStore.get("active-society-id")?.value;
@@ -21,7 +21,7 @@ export async function getOptionalAccessibleActiveSocietyId(
   }
 
   try {
-    await requireSocietyAccess(userId, societyId, minRole);
+    await requireSocietyAccess(userId, societyId, requirement);
     return societyId;
   } catch (error) {
     if (error instanceof ForbiddenError) {
@@ -46,8 +46,15 @@ export async function getOptionalAccessibleActiveSocietyId(
  */
 export async function requirePageSocietyAccess(
   societyId: string | null | undefined,
-  minRole?: UserRole
+  requirement?: UserRole | SocietyPolicy
 ): Promise<string> {
+  return (await requirePageSocietyContext(societyId, requirement)).societyId;
+}
+
+export async function requirePageSocietyContext(
+  societyId: string | null | undefined,
+  requirement?: UserRole | SocietyPolicy
+) {
   if (!societyId) {
     redirect("/societes");
   }
@@ -63,13 +70,14 @@ export async function requirePageSocietyAccess(
   }
 
   try {
-    await requireSocietyAccess(userId, societyId, minRole);
+    const access = typeof requirement === "object"
+      ? await requireSocietyAccess(userId, societyId, requirement)
+      : await requireSocietyMembership(userId, societyId, requirement);
+    return { societyId, userId, access };
   } catch (error) {
     if (error instanceof ForbiddenError) {
       notFound();
     }
     throw error;
   }
-
-  return societyId;
 }

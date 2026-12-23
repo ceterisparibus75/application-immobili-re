@@ -1,3 +1,5 @@
+import { requirePageSocietyContext } from "@/lib/active-society";
+import { canManageModule } from "@/lib/permissions";
 import { loadTenantDetail } from "@/lib/tenant-detail-server";
 import { getTenantAccountStatement } from "@/actions/tenant";
 import { Badge } from "@/components/ui/badge";
@@ -38,18 +40,14 @@ import { SendMagicLinkButton } from "./send-magic-link-button";
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import type { RiskIndicator, TenantEntityType } from "@/generated/prisma/client";
 import { LeaseStatusBadge } from "@/components/ui/status-badge";
 import { TenantPaymentChart, type PaymentMonthData } from "./_components/tenant-payment-chart";
 import { loadFutureValidatedRevisions, rentInForce } from "@/lib/rent-in-force";
-import { requirePageSocietyAccess } from "@/lib/active-society";
 import { insuranceStatus } from "@/lib/tenant-insurance";
 import { TenantInsuranceCard } from "./_components/tenant-insurance-card";
 import { ArchivedTenantView } from "./_components/archived-tenant-view";
 import { getArchivedTenant } from "@/actions/tenant-restore";
-import { getFullSession } from "@/lib/auth-session";
-import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 
 // ── Mappings ────────────────────────────────────────────────────────────────
 
@@ -107,10 +105,8 @@ export default async function LocataireDetailPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
-
-  if (!societyId) redirect("/societes");
-
+  const { societyId, access } = await requirePageSocietyContext(headersList.get("x-society-id"), { module: "locataires", permission: "read" });
+  const canEdit = canManageModule(access, "locataires");
   const [tenant, accountData] = await Promise.all([
     loadTenantDetail(societyId, id),
     getTenantAccountStatement(societyId, id),
@@ -120,9 +116,6 @@ export default async function LocataireDetailPage({
     const archived = await getArchivedTenant(societyId, id);
     if (!archived) notFound();
     // Bouton « Restaurer » réservé aux rôles qui peuvent restaurer (GESTIONNAIRE).
-    const session = await getFullSession();
-    const access = session?.user?.id ? await requireSocietyAccess(session.user.id, societyId) : null;
-    const canEdit = Boolean(access?.role && hasMinRole(access.role, "GESTIONNAIRE"));
     return <ArchivedTenantView societyId={societyId} tenant={archived} canEdit={canEdit} />;
   }
 
@@ -222,25 +215,33 @@ export default async function LocataireDetailPage({
         </div>
         {/* Actions */}
         <div className="flex items-center gap-2 shrink-0 flex-wrap justify-end">
-          <InviteTenantButton tenantId={id} />
-          <SendMagicLinkButton
-            tenantId={id}
-            tenantEmail={tenant.email ?? ""}
-            tenantName={name}
-          />
-          <Button variant="outline" className="gap-1.5" asChild>
-            <Link href={`/baux/nouveau?tenantId=${id}`}>
-              <FileText className="h-4 w-4" />
-              Créer un bail
-            </Link>
-          </Button>
-          <Button variant="outline" className="gap-1.5" asChild>
-            <Link href={`/locataires/${id}/modifier`}>
-              <Pencil className="h-4 w-4" />
-              Modifier
-            </Link>
-          </Button>
-          <DeleteTenantButton tenantId={id} />
+          {canEdit && (
+            <>
+              <InviteTenantButton tenantId={id} />
+              <SendMagicLinkButton
+                tenantId={id}
+                tenantEmail={tenant.email ?? ""}
+                tenantName={name}
+              />
+            </>
+          )}
+          {canManageModule(access, "baux") && (
+            <Button variant="outline" className="gap-1.5" asChild>
+              <Link href={`/baux/nouveau?tenantId=${id}`}>
+                <FileText className="h-4 w-4" />
+                Créer un bail
+              </Link>
+            </Button>
+          )}
+          {canEdit && (
+            <Button variant="outline" className="gap-1.5" asChild>
+              <Link href={`/locataires/${id}/modifier`}>
+                <Pencil className="h-4 w-4" />
+                Modifier
+              </Link>
+            </Button>
+          )}
+          {canManageModule(access, "locataires", "delete") && <DeleteTenantButton tenantId={id} />}
         </div>
       </div>
 

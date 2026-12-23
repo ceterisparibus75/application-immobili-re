@@ -1,8 +1,8 @@
+import { requirePageSocietyContext } from "@/lib/active-society";
+import { canManageModule } from "@/lib/permissions";
 import type { Metadata } from "next";
 import type React from "react";
-import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
-import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 import { formatCurrency, formatDate } from "@/lib/utils";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -25,7 +25,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { cookies } from "next/headers";
-import { notFound, redirect } from "next/navigation";
+import { notFound } from "next/navigation";
 import { CandidateStatusBadge } from "@/components/ui/status-badge";
 import { CandidateActions } from "./candidate-actions";
 import { candidateLeaseHref } from "./candidate-lease-href";
@@ -50,17 +50,8 @@ export default async function CandidatureDetailPage({
 }: {
   params: Promise<{ id: string }>;
 }) {
-  const session = await getFullSession();
-  if (!session?.user?.id) redirect("/login");
-
-  const cookieStore = await cookies();
-  const societyId = cookieStore.get("active-society-id")?.value;
-  if (!societyId) redirect("/");
-
-  const access = await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
-  // Restauration d'un locataire archivé et réouverture d'un dossier clos :
-  // même niveau que les actions (GESTIONNAIRE).
-  const canEdit = Boolean(access?.role && hasMinRole(access.role, "GESTIONNAIRE"));
+  const { societyId, access } = await requirePageSocietyContext((await cookies()).get("active-society-id")?.value, { minRole: "GESTIONNAIRE", module: "locataires", permission: "read" });
+  const canEdit = canManageModule(access, "locataires");
 
   const { id } = await params;
   const candidate = await prisma.candidate.findFirst({

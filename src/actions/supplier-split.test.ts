@@ -39,7 +39,7 @@ describe("Rapprochement groupé", () => {
   });
   it("réutilise une écriture et audite chaque lien dans la même transaction",async () => {
     expect(await reconcileSupplierSplit("soc",input)).toEqual({error:null});
-    expect(requireSocietyActionContext).toHaveBeenCalledWith("soc","COMPTABLE");
+    expect(requireSocietyActionContext).toHaveBeenCalledWith("soc", { minRole: "COMPTABLE", module: "banque", permission: "write" });
     expect(db.journalEntry.create).not.toHaveBeenCalled();
     expect(db.supplierInvoice.updateMany).toHaveBeenCalledTimes(2);
     expect(db.charge.updateMany).toHaveBeenCalledTimes(2);

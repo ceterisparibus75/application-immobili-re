@@ -31,7 +31,7 @@ export async function getCashflowDashboard(
   months: number = 12
 ): Promise<ActionResult<CashflowDashboard>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const now = new Date();
     const currentYear = now.getFullYear();
@@ -427,7 +427,7 @@ export async function getUncategorizedTransactions(
   societyId: string
 ): Promise<ActionResult<UncategorizedTransaction[]>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const transactions = await prisma.bankTransaction.findMany({
       where: {
@@ -471,7 +471,7 @@ export async function getRecentTransactions(
   months: number = 3
 ): Promise<ActionResult<RecategorizableTransaction[]>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const since = new Date();
     since.setMonth(since.getMonth() - months);

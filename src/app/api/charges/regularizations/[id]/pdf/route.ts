@@ -67,7 +67,7 @@ function normalizeCategories(details: ChargeStatementDetails | null) {
 
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const routeContext = await requireActiveSocietyRouteContext({ access: { module: "charges", permission: "read" }, minRole: "LECTURE" });
     if (routeContext instanceof NextResponse) return routeContext;
 
     const { id } = await params;

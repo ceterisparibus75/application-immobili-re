@@ -52,7 +52,7 @@ export async function getJournalSummary(
   filters: JournalSummaryFilters = {}
 ): Promise<ActionResult<JournalSummaryRow[]>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const where: Record<string, unknown> = { societyId };
     if (filters.fiscalYearId) {

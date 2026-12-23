@@ -50,7 +50,7 @@ export async function detectOverAllocatedTransactions(
   >
 > {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "read" });
 
     const transactions = await prisma.bankTransaction.findMany({
       where: { bankAccount: { societyId }, amount: { gt: 0 } },
@@ -158,7 +158,7 @@ export async function repairOverAllocation(
   transactionId: string,
 ): Promise<ActionResult<{ scaledAmount: number; touchedInvoices: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const tx = await prisma.bankTransaction.findFirst({
       where: { id: transactionId, bankAccount: { societyId } },

@@ -4,7 +4,7 @@ import { NextResponse } from "next/server";
 
 export async function GET() {
   try {
-    const context = await requireActiveSocietyRouteContext();
+    const context = await requireActiveSocietyRouteContext({ access: { module: "locataires", permission: "read" } });
     if (context instanceof NextResponse) return context;
 
     const tenants = await prisma.tenant.findMany({

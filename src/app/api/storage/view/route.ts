@@ -31,7 +31,13 @@ async function hasAccessToStoragePath(userId: string, cleanPath: string): Promis
   } as const;
 
   if (Object.hasOwn(minimum, rootFolder)) {
-    const member = await requireSocietyAccess(userId, secondSegment, minimum[rootFolder as keyof typeof minimum]);
+    const minRole = minimum[rootFolder as keyof typeof minimum];
+    const member = await requireSocietyAccess(userId, secondSegment, {
+      minRole,
+      module: rootFolder === "logos" ? "dashboard" : rootFolder === "invoices" || rootFolder === "quittances" ? "facturation"
+        : rootFolder === "leases" ? "baux" : "documents",
+      permission: "read",
+    });
     if (!["ADMIN_SOCIETE", "SUPER_ADMIN"].includes(member.role)) {
       if (isBankDocument({ storagePath: cleanPath })) return false;
       const matches = await prisma.document.findMany({
@@ -48,7 +54,7 @@ async function hasAccessToStoragePath(userId: string, cleanPath: string): Promis
     if (secondSegment === userId) {
       return true;
     }
-    await requireSocietyAccess(userId, secondSegment, "GESTIONNAIRE");
+    await requireSocietyAccess(userId, secondSegment, { minRole: "GESTIONNAIRE", module: "documents", permission: "read" });
     return true;
   }
 

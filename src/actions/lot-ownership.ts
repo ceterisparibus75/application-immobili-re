@@ -21,7 +21,7 @@ import {
 
 /** Retourne la liste complète (historique) des quote-parts d'un lot. */
 export async function getLotOwnerships(societyId: string, lotId: string) {
-  await requireSocietyActionContext(societyId, "LECTURE");
+  await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "patrimoine", permission: "read" });
 
   return prisma.lotOwnership.findMany({
     where: { societyId, lotId },
@@ -102,7 +102,7 @@ export async function createOwnership(
   input: CreateOwnershipInput,
 ): Promise<ActionResult<{ id: string; warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createOwnershipSchema.safeParse(input);
     if (!parsed.success) {
@@ -166,7 +166,7 @@ export async function splitLotToUsufruct(
   input: SplitToUsufructInput,
 ): Promise<ActionResult<{ created: number; warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = splitToUsufructSchema.safeParse(input);
     if (!parsed.success) {
@@ -281,7 +281,7 @@ export async function updateOwnership(
   input: UpdateOwnershipInput,
 ): Promise<ActionResult<{ warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateOwnershipSchema.safeParse(input);
     if (!parsed.success) {
@@ -350,7 +350,7 @@ export async function endOwnership(
   input: EndOwnershipInput,
 ): Promise<ActionResult<{ warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = endOwnershipSchema.safeParse(input);
     if (!parsed.success) {
@@ -405,7 +405,7 @@ export async function deleteOwnership(
   id: string,
 ): Promise<ActionResult<{ warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "delete" });
 
     const existing = await prisma.lotOwnership.findFirst({
       where: { id, societyId },

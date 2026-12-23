@@ -12,7 +12,7 @@ import { downloadDocumentFile, readPdfText } from "@/lib/document-fulltext";
 import { isSafeStoragePath } from "@/lib/storage-paths";
 
 export async function searchChargeEvidence(societyId:string,query:string) {
-  await requireSocietyActionContext(societyId,"COMPTABLE");
+  await requireSocietyActionContext(societyId,{ minRole: "COMPTABLE", module: "charges", permission: "read" });
   const term=query.trim().slice(0,100).replace(/[\\%_]/g,"\\$&");
   if(term.length<3) return [];
   const filter={contains:term,mode:"insensitive" as const};
@@ -22,7 +22,7 @@ export async function searchChargeEvidence(societyId:string,query:string) {
 }
 
 export async function explainChargeBank(societyId:string,id:string,statementId?:string) {
-  await requireSocietyActionContext(societyId,"COMPTABLE");
+  await requireSocietyActionContext(societyId,{ minRole: "COMPTABLE", module: "charges", permission: "read" });
   if (!env.ANTHROPIC_API_KEY) return {error:"IA indisponible. Les correspondances locales restent utilisables."};
   const charge=await prisma.charge.findFirst({where:{id,societyId,building:{societyId}},select:{
     description:true,supplierName:true,invoiceUrl:true,date:true,buildingId:true,

@@ -111,7 +111,7 @@ export async function getVatControl(
   filters: { dateFrom?: string; dateTo?: string } = {}
 ): Promise<ActionResult<VatControlResult>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const entryDate: Prisma.DateTimeFilter | undefined =
       filters.dateFrom || filters.dateTo
@@ -244,7 +244,7 @@ export async function liquidateVatPeriod(
   filters: { dateFrom?: string; dateTo?: string } = {}
 ): Promise<ActionResult<VatLiquidationResult>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const reference = buildVatPeriodReference(filters);
     const existing = await prisma.journalEntry.findFirst({

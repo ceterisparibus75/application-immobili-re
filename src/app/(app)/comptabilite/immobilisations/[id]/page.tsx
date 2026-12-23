@@ -42,7 +42,7 @@ export default async function FixedAssetPage({ params }: { params: Promise<{ id:
   if (!societyId || !session?.user?.id) return null;
 
   try {
-    await requireSocietyAccess(session.user.id, societyId, "COMPTABLE");
+    await requireSocietyAccess(session.user.id, societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
   } catch {
     return null;
   }

@@ -18,7 +18,7 @@ export async function mergeCharges(societyId: string, input: z.input<typeof sche
   const { first, second, preferred, token } = parsed.data;
   if (first === second || ![first, second].includes(preferred)) return { error: stale };
   try {
-    const { userId } = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const { userId } = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
     const result = await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"charge-reports:" + societyId}))`;
       // Même ordre de verrouillage que le rapprochement bancaire.

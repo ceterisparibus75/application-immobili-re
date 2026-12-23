@@ -23,7 +23,7 @@ export async function createLeaseTemplate(
   input: CreateLeaseTemplateInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = createLeaseTemplateSchema.safeParse(input);
     if (!parsed.success) {
@@ -72,7 +72,7 @@ export async function updateLeaseTemplate(
   input: UpdateLeaseTemplateInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = updateLeaseTemplateSchema.safeParse(input);
     if (!parsed.success) {
@@ -127,7 +127,7 @@ export async function deleteLeaseTemplate(
   templateId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "delete" });
 
     const template = await prisma.leaseTemplate.findFirst({
       where: { id: templateId, societyId },
@@ -165,7 +165,7 @@ export async function deleteLeaseTemplate(
 }
 
 export async function getLeaseTemplates(societyId: string, leaseType?: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   return prisma.leaseTemplate.findMany({
@@ -182,7 +182,7 @@ export async function getLeaseTemplates(societyId: string, leaseType?: string) {
 }
 
 export async function getLeaseTemplateById(societyId: string, templateId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return null;
 
   return prisma.leaseTemplate.findFirst({

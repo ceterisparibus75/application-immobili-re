@@ -29,7 +29,7 @@ export async function categorizeTransactions(
   items: Array<{ transactionId: string; category: string }>
 ): Promise<ActionResult<{ updated: number; journalRefusals: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     // Valider que les catégories existent
     const validIds = new Set<string>(ALL_CATEGORIES.map((c) => c.id));
@@ -132,7 +132,7 @@ export async function aiSuggestCategories(
   transactionIds: string[]
 ): Promise<ActionResult<Array<{ transactionId: string; suggestedCategory: string; confidence: number }>>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "read" });
 
     // ── 1. Récupérer les transactions à catégoriser ─────────────────────
     const transactions = await prisma.bankTransaction.findMany({

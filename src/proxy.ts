@@ -115,11 +115,6 @@ export default auth(async (req) => {
     return applyPublicCsp(NextResponse.next(), pathname);
   }
 
-  // Portail locataire - auth geree par JWT portail, pas NextAuth
-  if (pathname.startsWith("/portal") || pathname.startsWith("/api/portal")) {
-    return applyPublicCsp(NextResponse.next(), pathname);
-  }
-
   if ((req.auth as { enrollmentRequired?: boolean } | null)?.enrollmentRequired) {
     if (pathname === "/login/enroll") return NextResponse.next();
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "2FA requise" }, { status: 401 });

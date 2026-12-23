@@ -27,7 +27,7 @@ export default async function Control({searchParams}:{searchParams:Promise<Filte
   const range={gte:parisMidnight(year,month||1,1),lt:month?parisMidnight(year,month+1,1):parisMidnight(year+1,1,1)};
   const buildings=await prisma.building.findMany({where:{societyId},select:{id:true,name:true},orderBy:{name:"asc"}});
   const buildingId=buildings.find(b=>b.id===filters.buildingId)?.id;
-  const canBank=await getOptionalSocietyActionContext(societyId,"COMPTABLE");
+  const canBank=await getOptionalSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "read" });
   const [rows,bank,reports,budget]=await Promise.all([
     prisma.charge.findMany({where:{societyId,buildingId,periodStart:range,building:{societyId}},
       select:{id:true,buildingId:true,building:{select:{name:true}},date:true,periodStart:true,description:true,

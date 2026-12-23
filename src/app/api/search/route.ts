@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
+import { getEffectivePermissions, type Module } from "@/lib/permissions";
 import { rankByRelevance } from "@/lib/search-ranking";
 import { createConcurrencyLimiter } from "@/lib/concurrency-limit";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
@@ -40,6 +41,12 @@ const PREFIX = 3;
  */
 const SEARCH_CONCURRENCY = 4;
 
+const SEARCH_MODULES = {
+  building: "patrimoine", lot: "patrimoine", tenant: "locataires", lease: "baux",
+  invoice: "facturation", contact: "contacts", document: "documents", bankAccount: "banque",
+  charge: "charges", supplierInvoice: "charges", ticket: "patrimoine", reportSchedule: "rapports",
+} as const satisfies Record<SearchResult["type"], Module>;
+
 function currency(amount: number): string {
   return amount.toLocaleString("fr-FR", { style: "currency", currency: "EUR" });
 }
@@ -75,7 +82,7 @@ function personName(t: { companyName: string | null; firstName: string | null; l
  *   ces filtres, le classement en mémoire utilise la saisie brute.
  */
 export async function GET(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "dashboard", permission: "read" } });
   if (context instanceof NextResponse) return context;
 
   const { societyId } = context;
@@ -85,7 +92,12 @@ export async function GET(req: NextRequest) {
   if (q.length < 2) return NextResponse.json({ data: [] });
 
   const typeFilter = url.searchParams.get("type")?.trim() ?? "";
-  const wants = (type: SearchResult["type"]) => !typeFilter || typeFilter === type;
+  const access = await getEffectivePermissions(context.userId, societyId);
+  if (!access) return NextResponse.json({ data: [] });
+  const wants = (type: SearchResult["type"]) => {
+    const rights = access.permissions[SEARCH_MODULES[type]];
+    return (!typeFilter || typeFilter === type) && Array.isArray(rights) && rights.includes("read");
+  };
   const db = createConcurrencyLimiter(SEARCH_CONCURRENCY);
   const pattern = escapeLikeWildcards(q);
   const contains = { contains: pattern, mode: "insensitive" as const };

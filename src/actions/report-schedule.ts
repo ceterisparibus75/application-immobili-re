@@ -40,7 +40,7 @@ export async function getReportSchedules(
   lastNothingToReportAt: Date | null;
 }> }>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "rapports", permission: "read" });
 
     const schedules = await prisma.reportSchedule.findMany({
       where: { societyId },
@@ -145,7 +145,7 @@ export async function createReportSchedule(
   input: CreateReportScheduleInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "rapports", permission: "write" });
 
     const parsed = createReportScheduleSchema.safeParse(input);
     if (!parsed.success)
@@ -191,7 +191,7 @@ export async function updateReportSchedule(
   input: UpdateReportScheduleInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "rapports", permission: "write" });
 
     const parsed = updateReportScheduleSchema.safeParse(input);
     if (!parsed.success)
@@ -288,7 +288,7 @@ export async function deleteReportSchedule(
   scheduleId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "rapports", permission: "delete" });
 
     await prisma.reportSchedule.delete({
       where: { id: scheduleId, societyId },

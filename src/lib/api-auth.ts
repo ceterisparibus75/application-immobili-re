@@ -1,14 +1,13 @@
 import { NextResponse } from "next/server";
-import { auth } from "@/lib/auth";
-import { isHalfLoggedSession } from "@/lib/auth-jwt";
+import { getFullSession } from "@/lib/auth-session";
 
 export type AuthenticatedRouteContext = {
   userId: string;
 };
 
 export async function requireAuthenticatedRouteContext(): Promise<AuthenticatedRouteContext | NextResponse> {
-  const session = await auth();
-  if (!session?.user?.id || isHalfLoggedSession(session)) {
+  const session = await getFullSession();
+  if (!session?.user?.id) {
     return NextResponse.json({ error: "Non authentifié" }, { status: 401 });
   }
 
@@ -18,8 +17,8 @@ export async function requireAuthenticatedRouteContext(): Promise<AuthenticatedR
 }
 
 export async function getOptionalAuthenticatedRouteContext(): Promise<AuthenticatedRouteContext | null> {
-  const session = await auth();
-  if (!session?.user?.id || isHalfLoggedSession(session)) {
+  const session = await getFullSession();
+  if (!session?.user?.id) {
     return null;
   }
 

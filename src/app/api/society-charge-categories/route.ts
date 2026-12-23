@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 
 export async function GET() {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "charges", permission: "read" }, minRole: "LECTURE" });
     if (context instanceof NextResponse) return context;
     const categories = await prisma.societyChargeCategory.findMany({
       where: {

@@ -60,15 +60,15 @@ function actionError(error: unknown, label: string, fallback: string): { success
   return { success: false, error: fallback };
 }
 
-async function requireApiAdmin(societyId: string) {
-  const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+async function requireApiAdmin(societyId: string, permission: "read" | "write") {
+  const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission });
   const access = await checkApiAccess(societyId);
   return { context, access };
 }
 
 export async function getPublicApiOverview(societyId: string): Promise<ActionResult<PublicApiOverview>> {
   try {
-    const { access } = await requireApiAdmin(societyId);
+    const { access } = await requireApiAdmin(societyId, "read");
     if (!access.allowed) return { success: false, error: access.message };
 
     const [apiKeys, webhooks, deliveries] = await Promise.all([
@@ -145,7 +145,7 @@ export async function createApiKey(
   options: { readOnly?: boolean } = {}
 ): Promise<ActionResult<{ id: string; prefix: string; key: string }>> {
   try {
-    const { context, access } = await requireApiAdmin(societyId);
+    const { context, access } = await requireApiAdmin(societyId, "write");
     if (!access.allowed) return { success: false, error: access.message };
 
     const result = await createApiKeyForSociety(societyId, name, context.userId, { readOnly: options?.readOnly === true });
@@ -160,7 +160,7 @@ export async function createApiKey(
 export async function revokeApiKey(societyId: string, apiKeyId: string): Promise<ActionResult> {
   try {
     // La révocation reste possible même si l'offre n'est plus Enterprise.
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
     const revoked = await revokeApiKeyForSociety(societyId, apiKeyId, context.userId);
     if (!revoked) return { success: false, error: "Clé introuvable ou déjà révoquée." };
     revalidatePath(PAGE_PATH);
@@ -175,7 +175,7 @@ export async function createWebhook(
   input: { url: string; events: string[] }
 ): Promise<ActionResult<{ id: string; secret: string }>> {
   try {
-    const { context, access } = await requireApiAdmin(societyId);
+    const { context, access } = await requireApiAdmin(societyId, "write");
     if (!access.allowed) return { success: false, error: access.message };
 
     const result = await createWebhookForSociety(societyId, input, { userId: context.userId });
@@ -189,7 +189,7 @@ export async function createWebhook(
 
 export async function deleteWebhook(societyId: string, webhookId: string): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "delete" });
     const deleted = await deleteWebhookForSociety(societyId, webhookId, { userId: context.userId });
     if (!deleted) return { success: false, error: "Webhook introuvable." };
     revalidatePath(PAGE_PATH);
@@ -208,7 +208,7 @@ export async function deleteWebhook(societyId: string, webhookId: string): Promi
 export async function setWebhookActive(societyId: string, webhookId: string, active: boolean): Promise<ActionResult> {
   try {
     if (typeof active !== "boolean") return { success: false, error: "État demandé invalide." };
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
     if (active) {
       const access = await checkApiAccess(societyId);
       if (!access.allowed) return { success: false, error: access.message };

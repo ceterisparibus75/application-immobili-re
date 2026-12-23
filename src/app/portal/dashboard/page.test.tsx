@@ -42,7 +42,7 @@ function text(container: HTMLElement) {
 describe("Portail — tableau de bord", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "society-1", email: "tenant@test.fr" });
     prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
     prismaMock.invoice.findMany.mockResolvedValue([] as never);
   });

@@ -333,7 +333,7 @@ export async function getManagementReports(
   leaseId?: string
 ): Promise<ActionResult<{ reports: unknown[] }>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "read" });
 
     const where: Prisma.ManagementReportWhereInput = { societyId };
     if (leaseId) {
@@ -384,7 +384,7 @@ export async function getManagementReportById(
   reportId: string
 ): Promise<ActionResult<{ report: unknown }>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "read" });
 
     const report = await prisma.managementReport.findFirst({
       where: { id: reportId, societyId },
@@ -433,7 +433,7 @@ export async function uploadAndAnalyzeReport(
   fileStoragePath: string
 ): Promise<ActionResult<{ id: string; report: unknown; missingFields: ManagementReportRequiredField[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     // Fetch lease with context for AI
     const lease = await prisma.lease.findFirst({
@@ -555,7 +555,7 @@ export async function confirmManagementReport(
   reportId: string
 ): Promise<ActionResult<{ invoiceId: string; paymentId: string | null; invoiceIds: string[]; paymentIds: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     // Lecture préalable (société, bail, refus rapide). Elle ne vaut pas
     // autorisation : deux sessions peuvent lire le même compte rendu non
@@ -742,7 +742,7 @@ export async function getManagementReportSplit(
   reportId: string
 ): Promise<ActionResult<{ parts: ManagementReportSplitPart[]; feeGap: number | null }>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "read" });
     const report = await prisma.managementReport.findFirst({
       where: { id: reportId, societyId },
       include: { lease: { select: { tenantId: true, vatRate: true, tenantHistories: tenantHistoriesSelect } } },
@@ -805,7 +805,7 @@ export async function completeManagementReport(
   input: unknown
 ): Promise<ActionResult<{ report: unknown; missingFields: ManagementReportRequiredField[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const parsed = completeManagementReportSchema.safeParse(input);
     if (!parsed.success) {
@@ -884,7 +884,7 @@ export async function createManualReport(
   input: unknown
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const parsed = createManagementReportSchema.safeParse(input);
     if (!parsed.success) {
@@ -948,7 +948,7 @@ export async function deleteManagementReport(
   reportId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "delete" });
 
     const report = await prisma.managementReport.findFirst({
       where: { id: reportId, societyId },

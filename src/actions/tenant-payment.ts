@@ -58,7 +58,7 @@ export async function getStripeConnectOverview(
   societyId: string
 ): Promise<ActionResult<StripeConnectOverview>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "read" });
     const society = await prisma.society.findUnique({
       where: { id: societyId },
       select: { stripeConnectId: true, stripeConnectStatus: true, stripeConnectAt: true, stripePendingAt: true, stripePendingRequest: true },
@@ -125,7 +125,7 @@ export async function startStripeConnectOAuth(
   password?: string
 ): Promise<ActionResult<{ url: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "write" });
     // Le compte connecté reçoit les paiements par carte des locataires : mot de passe
     // exigé et administrateur récent refusé (revue de sécurité du 20/12/2026).
     const reauthError = await verifyUserPassword(context.userId, password);
@@ -172,7 +172,7 @@ export async function startStripeConnectOAuth(
 
 export async function disconnectStripeConnect(societyId: string, password?: string): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "write" });
     const reauthError = await verifyUserPassword(context.userId, password);
     if (reauthError) return { success: false, error: reauthError };
     const recentRefusal = await recentAdminRefusal(context.userId, societyId);
@@ -207,7 +207,7 @@ export async function createInvoicePaymentLink(
   invoiceId: string
 ): Promise<ActionResult<{ url: string; sessionId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "facturation", permission: "write" });
 
     const [invoice, society] = await Promise.all([
       prisma.invoice.findFirst({
@@ -341,7 +341,7 @@ export async function createInvoicePaymentLink(
 }
 
 export async function cancelStripeRequest(societyId: string, request: string, password: string) {
-  const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const { userId } = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "write" });
   if (!request || typeof password !== "string" || await verifyUserPassword(userId, password)) return false;
   const result = await prisma.society.updateMany({ where: { id: societyId, stripePendingRequest: request }, data: clearStripe });
   if (result.count) await createAuditLog({ societyId, userId, entity: "Society", entityId: societyId, action: "UPDATE", details: { event: "STRIPE_CANCELLED" } });

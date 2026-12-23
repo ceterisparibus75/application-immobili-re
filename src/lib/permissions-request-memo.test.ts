@@ -19,7 +19,7 @@ vi.mock("react", async (importOriginal) => {
   }
 })
 
-const { requireSocietyAccess, ForbiddenError } = await import("@/lib/permissions")
+const { requireSocietyAccess, ForbiddenError, MODULES } = await import("@/lib/permissions")
 
 beforeEach(() => {
   requestStore = new Map()
@@ -31,9 +31,9 @@ describe("requireSocietyAccess — mémo de la requête", () => {
     prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership(UserRole.GESTIONNAIRE))
 
     await Promise.all([
-      requireSocietyAccess("user-1", "society-1"),
-      requireSocietyAccess("user-1", "society-1", UserRole.LECTURE),
-      requireSocietyAccess("user-1", "society-1"),
+      requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" }),
+      requireSocietyAccess("user-1", "society-1", { minRole: UserRole.LECTURE, module: "baux", permission: "read" }),
+      requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" }),
     ])
 
     expect(prismaMock.society.findUnique).toHaveBeenCalledTimes(1)
@@ -44,15 +44,15 @@ describe("requireSocietyAccess — mémo de la requête", () => {
     prismaMock.society.findUnique.mockResolvedValue(null)
     prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership(UserRole.LECTURE))
 
-    await expect(requireSocietyAccess("user-1", "society-1")).resolves.toBeDefined()
-    await expect(requireSocietyAccess("user-1", "society-1", UserRole.GESTIONNAIRE)).rejects.toThrow(ForbiddenError)
+    await expect(requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })).resolves.toBeDefined()
+    await expect(requireSocietyAccess("user-1", "society-1", { minRole: UserRole.GESTIONNAIRE, module: "baux", permission: "read" })).rejects.toThrow(ForbiddenError)
   })
 
   it("le propriétaire reste ADMIN_SOCIETE et SUPER_ADMIN lui est refusé", async () => {
     prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1", proprietaire: null } as never)
 
-    await expect(requireSocietyAccess("user-1", "society-1")).resolves.toMatchObject({ role: "ADMIN_SOCIETE" })
-    await expect(requireSocietyAccess("user-1", "society-1", UserRole.SUPER_ADMIN)).rejects.toThrow(ForbiddenError)
+    await expect(requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })).resolves.toMatchObject({ role: "ADMIN_SOCIETE" })
+    await expect(requireSocietyAccess("user-1", "society-1", { minRole: UserRole.SUPER_ADMIN, module: "baux", permission: "read" })).rejects.toThrow(ForbiddenError)
     expect(prismaMock.society.findUnique).toHaveBeenCalledTimes(1)
     expect(prismaMock.userSociety.findUnique).not.toHaveBeenCalled()
   })
@@ -61,10 +61,10 @@ describe("requireSocietyAccess — mémo de la requête", () => {
     prismaMock.society.findUnique.mockResolvedValue(null)
     prismaMock.userSociety.findUnique.mockResolvedValueOnce(null)
 
-    await expect(requireSocietyAccess("user-1", "society-1")).rejects.toThrow(ForbiddenError)
+    await expect(requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })).rejects.toThrow(ForbiddenError)
 
     prismaMock.userSociety.findUnique.mockResolvedValueOnce(buildMembership(UserRole.GESTIONNAIRE))
-    await expect(requireSocietyAccess("user-1", "society-1")).resolves.toMatchObject({ role: UserRole.GESTIONNAIRE })
+    await expect(requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })).resolves.toMatchObject({ role: UserRole.GESTIONNAIRE })
     expect(prismaMock.userSociety.findUnique).toHaveBeenCalledTimes(2)
   })
 
@@ -75,19 +75,127 @@ describe("requireSocietyAccess — mémo de la requête", () => {
       return userId === "user-1" && societyId === "society-1" ? buildMembership(UserRole.GESTIONNAIRE) : null
     }) as never)
 
-    await expect(requireSocietyAccess("user-1", "society-1")).resolves.toBeDefined()
-    await expect(requireSocietyAccess("user-2", "society-1")).rejects.toThrow(ForbiddenError)
-    await expect(requireSocietyAccess("user-1", "society-2")).rejects.toThrow(ForbiddenError)
+    await expect(requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })).resolves.toBeDefined()
+    await expect(requireSocietyAccess("user-2", "society-1", { module: "baux", permission: "read" })).rejects.toThrow(ForbiddenError)
+    await expect(requireSocietyAccess("user-1", "society-2", { module: "baux", permission: "read" })).rejects.toThrow(ForbiddenError)
   })
 
   it("une nouvelle requête relit la base", async () => {
     prismaMock.society.findUnique.mockResolvedValue(null)
     prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership(UserRole.GESTIONNAIRE))
 
-    await requireSocietyAccess("user-1", "society-1")
+    await requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })
     requestStore = new Map()
-    await requireSocietyAccess("user-1", "society-1")
+    await requireSocietyAccess("user-1", "society-1", { module: "baux", permission: "read" })
 
     expect(prismaMock.userSociety.findUnique).toHaveBeenCalledTimes(2)
+  })
+})
+
+describe("Décision par société, rôle et module", () => {
+  const write = { minRole: UserRole.COMPTABLE, module: "banque", permission: "write" } as const
+
+  it("réévalue l'opération sur le même rattachement sans seconde requête", async () => {
+    prismaMock.society.findUnique.mockResolvedValue(null)
+    prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership(UserRole.GESTIONNAIRE))
+    await expect(requireSocietyAccess("u", "A", { ...write, permission: "read" })).resolves.toBeDefined()
+    await expect(requireSocietyAccess("u", "A", write)).rejects.toThrow(ForbiddenError)
+    expect(prismaMock.userSociety.findUnique).toHaveBeenCalledTimes(1)
+  })
+
+  it("applique les permissions propres à chaque société pour une même personne", async () => {
+    prismaMock.society.findUnique.mockResolvedValue(null)
+    prismaMock.userSociety.findUnique.mockImplementation((async ({ where }: { where: { userId_societyId: { societyId: string } } }) => ({
+      ...buildMembership(UserRole.COMPTABLE),
+      societyId: where.userId_societyId.societyId,
+      modulePermissions: { banque: where.userId_societyId.societyId === "A" ? ["write"] : ["read"] },
+    })) as never)
+    await Promise.all([
+      expect(requireSocietyAccess("u", "A", write)).resolves.toMatchObject({ societyId: "A" }),
+      expect(requireSocietyAccess("u", "B", write)).rejects.toThrow(ForbiddenError),
+    ])
+  })
+
+  it("ne remplace pas le seuil de rôle par une permission personnalisée", async () => {
+    prismaMock.society.findUnique.mockResolvedValue(null)
+    prismaMock.userSociety.findUnique.mockResolvedValue({
+      ...buildMembership(UserRole.LECTURE), modulePermissions: { banque: ["write"] },
+    })
+    await expect(requireSocietyAccess("u", "A", write)).rejects.toThrow(ForbiddenError)
+  })
+
+  it.each(["", "  ", " A "])("écarte une société invalide avant lecture (%j)", async (id) => {
+    await expect(requireSocietyAccess("u", id, write)).rejects.toThrow(ForbiddenError)
+    expect(prismaMock.society.findUnique).not.toHaveBeenCalled()
+  })
+})
+
+const profiles = [
+  { role: UserRole.LECTURE, leases: false, bank: false },
+  { role: UserRole.COMPTABLE, leases: false, bank: true },
+  { role: UserRole.GESTIONNAIRE, leases: true, bank: false },
+  { role: UserRole.ADMIN_SOCIETE, leases: true, bank: true },
+  { role: UserRole.SUPER_ADMIN, leases: true, bank: true },
+]
+
+describe.each(profiles)("Droits entre deux requêtes, rôle initial $role", initial => {
+  it.each(profiles)("applique le rôle $role dans Atlas et conserve le rôle comptable dans Boréal", async next => {
+    prismaMock.society.findUnique.mockResolvedValue(null)
+    for (const profile of [initial, next]) {
+      requestStore = new Map()
+      prismaMock.userSociety.findUnique.mockImplementation((async ({ where }: {
+        where: { userId_societyId: { userId: string; societyId: string } }
+      }) => {
+        const key = where.userId_societyId
+        const localRole = key.societyId === "Atlas" ? profile.role : UserRole.COMPTABLE
+        return buildMembership(localRole, { ...key, modulePermissions: null })
+      }) as never)
+      for (const society of ["Atlas", "Boreal", "Atlas"]) {
+        const expected = society === "Atlas" ? profile : { role: UserRole.COMPTABLE, bank: true, leases: false }
+        await expect(requireSocietyAccess("user-1", society, { module: "dashboard", permission: "read" }))
+          .resolves.toMatchObject({ societyId: society, role: expected.role })
+        for (const [module, granted] of [["banque", expected.bank], ["baux", expected.leases]] as const) {
+          const decision = requireSocietyAccess("user-1", society, { module, permission: "write" })
+          if (granted) await expect(decision).resolves.toMatchObject({ societyId: society, role: expected.role })
+          else await expect(decision).rejects.toThrow(ForbiddenError)
+        }
+      }
+    }
+    expect(prismaMock.userSociety.findUnique).toHaveBeenCalledTimes(4)
+  })
+})
+
+describe.each(MODULES)("Cycle d’adhésion pour %s", module => {
+  it.each(["read", "write", "delete"] as const)("suit le droit %s entre cinq requêtes", async permission => {
+    prismaMock.society.findUnique.mockResolvedValue(null)
+    const member = (userId: string, societyId: string, enabled: boolean) =>
+      buildMembership(UserRole.GESTIONNAIRE, {
+        userId, societyId, modulePermissions: { [module]: enabled ? [permission] : [] },
+      })
+    const colleague = member("lou", "Atlas", true)
+    const secondFirm = member("camille", "Boreal", false)
+    const steps = [
+      { label: "attribution", row: member("camille", "Atlas", true), granted: true },
+      { label: "retrait du droit", row: member("camille", "Atlas", false), granted: false },
+      { label: "rétablissement", row: member("camille", "Atlas", true), granted: true },
+      { label: "départ", row: null, granted: false },
+      { label: "nouvelle adhésion sans droit", row: member("camille", "Atlas", false), granted: false },
+    ]
+    for (const { label, row, granted } of steps) {
+      requestStore = new Map()
+      prismaMock.userSociety.findUnique.mockImplementation((async ({ where }: {
+        where: { userId_societyId: { userId: string; societyId: string } }
+      }) => {
+        const { userId, societyId } = where.userId_societyId
+        return [row, colleague, secondFirm].find(m => m?.userId === userId && m.societyId === societyId) ?? null
+      }) as never)
+      for (const [userId, societyId, allowed] of [
+        ["camille", "Atlas", granted], ["lou", "Atlas", true], ["camille", "Boreal", false],
+      ] as const) {
+        const decision = requireSocietyAccess(userId, societyId, { module, permission })
+        if (allowed) await expect(decision, label).resolves.toMatchObject({ userId, societyId })
+        else await expect(decision, label).rejects.toThrow(ForbiddenError)
+      }
+    }
   })
 })

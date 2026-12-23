@@ -1,3 +1,4 @@
+import { delegatesApiAccess } from "./delegated-routes";
 import { isAnalyzeApiRoute } from "@/lib/internal-route-auth";
 import { SEO_LANDING_SLUGS } from "@/lib/seo-landings";
 
@@ -10,24 +11,15 @@ import { SEO_LANDING_SLUGS } from "@/lib/seo-landings";
  * est public).
  */
 export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: boolean } = {}): boolean {
-  if (pathname.startsWith("/api/debug")) return options.allowDebugRoutes === true;
+  if (pathname === "/api/debug" || pathname.startsWith("/api/debug/")) return options.allowDebugRoutes === true;
 
   // Routes d'analyse : appel interne (secret cron) OU session complète exigée par la route
   // elle-même (requireActiveSocietyRouteContext refuse une session à moitié ouverte).
   if (isAnalyzeApiRoute(pathname)) return true;
 
-  // API publique v1 (offre Enterprise) : authentifiée par clé API dans chaque route
-  // (`withPublicApi` / `authenticatePublicApiRequest`, src/lib/public-api/auth.ts),
-  // jamais par la session ; limitée par clé dans la route. `/api/v1/openapi`
-  // accepte une session complète OU une clé valide.
-  if (pathname.startsWith("/api/v1/")) return true;
-
-  // Data room partagée par lien : page publique /dataroom/share/<jeton> et route /api/dataroom/<jeton>.
+  if (delegatesApiAccess(pathname)) return true;
+  if (pathname === "/portal" || pathname.startsWith("/portal/")) return true;
   if (/^\/dataroom\/share\/[^/]+\/?$/.test(pathname)) return true;
-  if (/^\/api\/dataroom\/[^/]+\/?$/.test(pathname)) return true;
-  // Vérification de l'adresse du visiteur (mode « E-mail requis », 20/12/2026) :
-  // deux chemins exacts, authentifiés par le jeton de partage dans la route.
-  if (/^\/api\/dataroom\/[^/]+\/(email-code|verify-email)\/?$/.test(pathname)) return true;
 
   if (
     pathname === "/" ||
@@ -77,14 +69,11 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
     "/recrutement",
     "/blog",
     "/aide",
-    "/api/public",
     "/api/auth",
-    "/api/webhooks",
-    "/api/cron",
     "/_next",
     "/favicon",
   ];
-  return publicPrefixes.some((prefix) => pathname.startsWith(prefix));
+  return pathname === "/favicon.ico" || publicPrefixes.some(prefix => pathname === prefix || pathname.startsWith(`${prefix}/`));
 }
 
 /**

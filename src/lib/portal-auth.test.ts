@@ -43,7 +43,7 @@ describe("portal-auth", () => {
   // ── getPortalSecret (ligne 7) ────────────────────────────────────────────
   it("lève une erreur si AUTH_SECRET est absent (ligne 7)", async () => {
     delete process.env.AUTH_SECRET;
-    await expect(createPortalSession("tenant-1", "alice@example.com")).rejects.toThrow(
+    await expect(createPortalSession("tenant-1", "alice@example.com", "s-1")).rejects.toThrow(
       "AUTH_SECRET est requis pour l'authentification du portail"
     );
     process.env.AUTH_SECRET = AUTH_SECRET;
@@ -52,33 +52,34 @@ describe("portal-auth", () => {
   // ── createPortalSession ──────────────────────────────────────────────────
   describe("createPortalSession", () => {
     it("appelle cookieStore.set avec portal-token", async () => {
-      await createPortalSession("tenant-1", "alice@example.com");
+      await createPortalSession("tenant-1", "alice@example.com", "s-1");
       expect(cookieStoreMock.set).toHaveBeenCalledOnce();
       expect(cookieStoreMock.set.mock.calls[0][0]).toBe("portal-token");
     });
 
     it("stocke un JWT signé (3 segments séparés par .)", async () => {
-      await createPortalSession("tenant-1", "alice@example.com");
+      await createPortalSession("tenant-1", "alice@example.com", "s-1");
       const token = cookieStoreMock.set.mock.calls[0][1] as string;
       expect(token.split(".")).toHaveLength(3);
     });
 
     it("normalise l'email en minuscules dans le payload", async () => {
-      await createPortalSession("tenant-1", "ALICE@EXAMPLE.COM");
+      await createPortalSession("tenant-1", "ALICE@EXAMPLE.COM", "s-1");
       const token = cookieStoreMock.set.mock.calls[0][1] as string;
       const { payload } = await jwtVerify(token, getPortalSigningKey());
+      expect(payload.societyId).toBe("s-1");
       expect(payload.email).toBe("alice@example.com");
     });
 
     it("signe avec une clé dérivée, jamais avec AUTH_SECRET brut", async () => {
-      await createPortalSession("tenant-1", "alice@example.com");
+      await createPortalSession("tenant-1", "alice@example.com", "s-1");
       const token = cookieStoreMock.set.mock.calls[0][1] as string;
       await expect(jwtVerify(token, new TextEncoder().encode(AUTH_SECRET))).rejects.toThrow();
       expect(Buffer.from(getPortalSigningKey()).toString("utf8")).not.toContain(AUTH_SECRET);
     });
 
     it("définit maxAge à 86400 (24h)", async () => {
-      await createPortalSession("tenant-1", "alice@example.com");
+      await createPortalSession("tenant-1", "alice@example.com", "s-1");
       const options = cookieStoreMock.set.mock.calls[0][2];
       expect(options.maxAge).toBe(86400);
       expect(options.httpOnly).toBe(true);
@@ -94,17 +95,17 @@ describe("portal-auth", () => {
     });
 
     it("retourne la session si le token est valide", async () => {
-      const token = await makeToken({ tenantId: "tenant-42", email: "bob@example.com" });
+      const token = await makeToken({ societyId: "s-1", tenantId: "tenant-42", email: "bob@example.com" });
       cookieStoreMock.get.mockReturnValue({ value: token });
       const session = await getPortalSession();
-      expect(session).toEqual({ tenantId: "tenant-42", email: "bob@example.com" });
+      expect(session).toEqual({ societyId: "s-1", tenantId: "tenant-42", email: "bob@example.com" });
     });
 
     it("refuse une session signée avec AUTH_SECRET brut, même émise avant la dérivation (transition retirée le 20/12/2026)", async () => {
       const iat = Math.floor(Date.UTC(2026, 11, 14, 10) / 1000);
       vi.useFakeTimers({ now: Date.UTC(2026, 11, 14, 12), toFake: ["Date"] });
       try {
-        const token = await new SignJWT({ tenantId: "tenant-old", email: "old@example.com" })
+        const token = await new SignJWT({ societyId: "s-1", tenantId: "tenant-old", email: "old@example.com" })
           .setProtectedHeader({ alg: "HS256" })
           .setIssuedAt(iat)
           .setIssuer("portal")
@@ -121,7 +122,7 @@ describe("portal-auth", () => {
       const iat = Math.floor(Date.UTC(2027, 1, 1) / 1000);
       vi.useFakeTimers({ now: Date.UTC(2027, 1, 1, 1), toFake: ["Date"] });
       try {
-        const token = await new SignJWT({ tenantId: "t1", email: "x@x.com" })
+        const token = await new SignJWT({ societyId: "s-1", tenantId: "t1", email: "x@x.com" })
           .setProtectedHeader({ alg: "HS256" })
           .setIssuedAt(iat)
           .setIssuer("portal")
@@ -135,7 +136,7 @@ describe("portal-auth", () => {
     });
 
     it("retourne null si le token a un issuer incorrect", async () => {
-      const token = await new SignJWT({ tenantId: "t1", email: "x@x.com" })
+      const token = await new SignJWT({ societyId: "s-1", tenantId: "t1", email: "x@x.com" })
         .setProtectedHeader({ alg: "HS256" })
         .setIssuedAt()
         .setIssuer("NOT_PORTAL")
@@ -147,10 +148,16 @@ describe("portal-auth", () => {
     });
 
     it("retourne null si le token est signé avec un mauvais secret", async () => {
-      const token = await makeToken({ tenantId: "t1", email: "x@x.com" }, "wrong-secret-xxxxxxxxxxxxxxxxxx");
+      const token = await makeToken({ societyId: "s-1", tenantId: "t1", email: "x@x.com" }, "wrong-secret-xxxxxxxxxxxxxxxxxx");
       cookieStoreMock.get.mockReturnValue({ value: token });
       const session = await getPortalSession();
       expect(session).toBeNull();
+    });
+
+    it("refuse une ancienne session sans société", async () => {
+      const token = await makeToken({ tenantId: "t1", email: "x@x.com" });
+      cookieStoreMock.get.mockReturnValue({ value: token });
+      expect(await getPortalSession()).toBeNull();
     });
 
     it("retourne null si tenantId manque dans le payload", async () => {
@@ -161,7 +168,7 @@ describe("portal-auth", () => {
     });
 
     it("retourne null si email manque dans le payload", async () => {
-      const token = await makeToken({ tenantId: "t1" });
+      const token = await makeToken({ societyId: "s-1", tenantId: "t1" });
       cookieStoreMock.get.mockReturnValue({ value: token });
       const session = await getPortalSession();
       expect(session).toBeNull();
@@ -177,7 +184,7 @@ describe("portal-auth", () => {
   // ── requirePortalAuth ────────────────────────────────────────────────────
   describe("requirePortalAuth", () => {
     it("retourne la session si valide", async () => {
-      const token = await makeToken({ tenantId: "tenant-99", email: "test@test.com" });
+      const token = await makeToken({ societyId: "s-1", tenantId: "tenant-99", email: "test@test.com" });
       cookieStoreMock.get.mockReturnValue({ value: token });
       const session = await requirePortalAuth();
       expect(session.tenantId).toBe("tenant-99");

@@ -26,7 +26,7 @@ const CW = PW - 2 * MRG;
 
 export async function GET(): Promise<NextResponse> {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "dashboard", permission: "read" }, minRole: "LECTURE" });
     if (context instanceof NextResponse) {
       return NextResponse.json({ error: context.status === 400 ? "Aucune société sélectionnée" : "Non authentifié" }, { status: context.status });
     }

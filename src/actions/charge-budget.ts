@@ -67,7 +67,7 @@ export async function getChargeBudgetSummary(
   buildingId?: string
 ): Promise<ActionResult<ChargeBudgetSummaryData>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "read" });
 
     const range = calendarYearDateRange(year);
     const yearStart = parisMidnight(year, 1, 1);

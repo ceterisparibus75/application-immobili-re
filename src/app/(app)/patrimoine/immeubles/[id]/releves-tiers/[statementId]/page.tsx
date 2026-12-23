@@ -54,7 +54,7 @@ export default async function StatementDetailPage({
   const societyId = cookieStore.get("active-society-id")?.value;
   if (!societyId) redirect("/");
 
-  await requireSocietyAccess(session.user.id, societyId, "COMPTABLE");
+  await requireSocietyAccess(session.user.id, societyId, { minRole: "COMPTABLE", module: "charges", permission: "read" });
 
   const statement = await prisma.thirdPartyStatement.findFirst({
     where: { id: statementId, societyId, buildingId: id },

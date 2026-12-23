@@ -121,7 +121,7 @@ describe("deleteDocument", () => {
   });
 
   it("erreur si document introuvable", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     prismaMock.document.findFirst.mockResolvedValue(null);
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);
     expect(r.success).toBe(false);
@@ -129,14 +129,14 @@ describe("deleteDocument", () => {
   });
 
   it("préserve une facture liée à une charge", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     prismaMock.charge.findFirst.mockResolvedValueOnce({ id: "c1" } as never);
     expect((await deleteDocument(SOCIETY_ID, DOC_ID)).error).toMatch(/liée à des charges/);
     expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
   });
 
   it("archive le document en base et crée un audit log", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);
     expect(r.success).toBe(true);
     expect(prismaMock.document.updateMany).toHaveBeenCalledWith({
@@ -153,7 +153,7 @@ describe("deleteDocument", () => {
   });
 
   it("refuse la mise en corbeille tant qu'un envoi en signature attend DocuSign (relecture R13)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     prismaMock.signatureRequest.count.mockResolvedValue(1 as never);
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);
     expect(r.success).toBe(false);
@@ -169,14 +169,14 @@ describe("deleteDocument", () => {
   });
 
   it("ne supprime pas le fichier physique lors de l'archivage", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);
     expect(r.success).toBe(true);
     expect(prismaMock.document.delete).not.toHaveBeenCalled();
   });
 
   it("retourne une erreur générique si la BDD échoue dans deleteDocument", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     prismaMock.document.findFirst.mockRejectedValue(new Error("DB connection lost"));
     const r = await deleteDocument(SOCIETY_ID, DOC_ID);
     expect(r).toEqual({ success: false, error: "Erreur lors de la suppression" });
@@ -187,7 +187,7 @@ describe("deleteDocument", () => {
 
 describe("revue R13 — updateDocument / deleteDocument écrivent sous condition", () => {
   beforeEach(() => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     prismaMock.document.findFirst.mockResolvedValue(buildDocument() as never);
   });
 
@@ -306,7 +306,7 @@ describe("deleteDocument — archivage logique", () => {
   beforeEach(() => vi.clearAllMocks());
 
   it("archive aussi les documents dont l'URL n'est pas une URL Supabase Storage", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     prismaMock.document.findFirst.mockResolvedValue({
       id: DOC_ID, societyId: SOCIETY_ID, fileUrl: "https://cdn.example.com/file.pdf",
     } as never);

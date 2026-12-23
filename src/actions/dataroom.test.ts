@@ -205,7 +205,7 @@ describe("deleteDataroom", () => {
   });
 
   it("supprime et enregistre l'audit", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     const r = await deleteDataroom(SOCIETY_ID, DATAROOM_ID);
     expect(r.success).toBe(true);
     expect(prismaMock.dataroom.delete).toHaveBeenCalledWith(
@@ -433,7 +433,7 @@ describe("removeDocumentFromDataroom", () => {
   });
 
   it("retire le document avec succès", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     const r = await removeDocumentFromDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
     expect(r.success).toBe(true);
     expect(prismaMock.dataroomDocument.deleteMany).toHaveBeenCalledWith({
@@ -456,7 +456,7 @@ describe("removeDocumentFromDataroom", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue (lignes 311-312)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     prismaMock.dataroom.findFirst.mockRejectedValue(new Error("DB connection lost"));
     const r = await removeDocumentFromDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
     expect(r).toEqual({ success: false, error: "Erreur lors de la suppression" });
@@ -654,7 +654,7 @@ describe("updateDataroom — branches manquantes", () => {
 
 describe("deleteDataroom — branches manquantes", () => {
   it("retourne une erreur si la dataroom est introuvable (ligne 184)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { documents: ["delete"] });
     prismaMock.dataroom.findFirst.mockResolvedValue(null);
     const r = await deleteDataroom(SOCIETY_ID, DATAROOM_ID);
     expect(r.success).toBe(false);
@@ -662,7 +662,7 @@ describe("deleteDataroom — branches manquantes", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue (lignes 202-203)", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { documents: ["delete"] });
     prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom() as never);
     prismaMock.dataroom.delete.mockRejectedValue(new Error("DB error"));
     const r = await deleteDataroom(SOCIETY_ID, DATAROOM_ID);
@@ -886,7 +886,7 @@ describe("updateDataroom — branches restantes", () => {
 
 describe("removeDocumentFromDataroom — dataroom introuvable (B44 arm0)", () => {
   it("retourne une erreur si la dataroom est introuvable", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { documents: ["delete"] });
     prismaMock.dataroom.findFirst.mockResolvedValue(null);
     const r = await removeDocumentFromDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
     expect(r.success).toBe(false);

@@ -40,7 +40,7 @@ export async function createBuilding(
   input: CreateBuildingInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -113,7 +113,7 @@ export async function updateBuilding(
   input: UpdateBuildingInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateBuildingSchema.safeParse(input);
     if (!parsed.success) {
@@ -185,7 +185,7 @@ export async function deleteBuilding(
   buildingId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "delete" });
 
     const building = await prisma.building.findFirst({
       where: { id: buildingId, societyId },
@@ -324,7 +324,7 @@ function computeBuildingMetrics(
 }
 
 export async function getBuildings(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return [];
 
   const buildings = await prisma.building.findMany({
@@ -347,7 +347,7 @@ export async function getBuildings(societyId: string) {
  * plus de quelques centaines d'immeubles).
  */
 export async function getBuildingList(societyId: string, query: BuildingListQuery) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return null;
 
   const where = buildBuildingListWhere(societyId, query);
@@ -389,7 +389,7 @@ export async function getBuildingsPaginated(
   societyId: string,
   opts: { page?: number; pageSize?: number; search?: string } = {}
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return { data: [], total: 0, page: 1, pageSize: 50 };
 
   const page = Math.max(1, opts.page ?? 1);
@@ -420,7 +420,7 @@ export async function getBuildingsPaginated(
 }
 
 export async function getBuildingById(societyId: string, buildingId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return null;
 
   const building = await prisma.building.findFirst({
@@ -488,7 +488,7 @@ export async function getBuildingById(societyId: string, buildingId: string) {
   });
   if (!building) return null;
   const admin = building.documents?.some(isBankDocument)
-    ? await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE") : null;
+    ? await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "read" }) : null;
   return {
     ...building,
     diagnostics: building.diagnostics?.map(diag => {
@@ -522,7 +522,7 @@ export async function createAdditionalAcquisition(
   input: CreateAdditionalAcquisitionInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };
@@ -579,7 +579,7 @@ export async function deleteAdditionalAcquisition(
   acquisitionId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "delete" });
 
     const acquisition = await prisma.additionalAcquisition.findFirst({
       where: { id: acquisitionId, societyId },

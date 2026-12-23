@@ -66,7 +66,7 @@ export default async function ChargesPage({ searchParams }: PageProps) {
     }) },
     select: { id: true, buildingId: true, date: true, amount: true, invoiceUrl: true },
   }) : [];
-  const canMerge = matches.length > 0 && !!await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE");
+  const canMerge = matches.length > 0 && !!await getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
   const key = (c: typeof matches[number]) => [c.buildingId, toParisDayKey(c.date), c.amount].join("/");
   const counts = new Map<string, Set<string>>();
   for (const match of matches) {

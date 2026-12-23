@@ -1,3 +1,4 @@
+import { requirePageSocietyAccess } from "@/lib/active-society";
 // Rattrapage des quittances manquantes (PDF + email par lot de 15).
 export const maxDuration = 120;
 
@@ -17,8 +18,6 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import { prisma } from "@/lib/prisma";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isSecurityDepositInvoice, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
-import { getFullSession } from "@/lib/auth-session";
-import { requireSocietyAccess } from "@/lib/permissions";
 import { FacturationTabs } from "./_components/facturation-tabs";
 import { getInvoicesWithFailedDelivery } from "@/lib/failed-deliveries";
 import { formatCurrencyAmountFr } from "@/lib/invoice-kpis";
@@ -111,13 +110,7 @@ async function getOverdueInvoices(societyId: string) {
 
 export default async function FacturationPage({ searchParams }: PageProps) {
   const headersList = await headers();
-  const societyId = headersList.get("x-society-id");
-  if (!societyId) redirect("/societes");
-
-  const session = await getFullSession();
-  if (!session?.user?.id) redirect("/login");
-
-  await requireSocietyAccess(session.user.id, societyId);
+  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"), { module: "facturation", permission: "read" });
 
   const resolvedSearchParams = (await searchParams) ?? {};
   const initialTab = parseFacturationTab(resolvedSearchParams.tab);

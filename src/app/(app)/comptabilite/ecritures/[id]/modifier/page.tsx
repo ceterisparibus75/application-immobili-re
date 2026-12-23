@@ -28,7 +28,7 @@ export default async function EditJournalEntryPage({
   if (!societyId || !session?.user?.id) return null;
 
   try {
-    await requireSocietyAccess(session.user.id, societyId, "COMPTABLE");
+    await requireSocietyAccess(session.user.id, societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
   } catch {
     return null;
   }

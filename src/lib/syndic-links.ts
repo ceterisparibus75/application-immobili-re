@@ -4,7 +4,7 @@ import {isBankDocument,bankMetadata} from "./bank-document";
 import {maskIbansInText} from "./iban-text-mask";
 
 export async function syndicFiles(societyId:string,years?:number[],selection?:{buildingId:string;ids:string[]}){
-  if(!await getOptionalSocietyActionContext(societyId,"GESTIONNAIRE"))return [];
+  if(!await getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "read" }))return [];
   const files=await prisma.syndicEvidence.findMany({
     where:{societyId,...(selection?{buildingId:selection.buildingId,documentId:{in:selection.ids}}:{}),...(years?{fiscalYear:{in:years},kind:{in:["STATEMENT","PROOF"]}}:{}),
       document:{societyId,building:{societyId},deletedAt:null}},

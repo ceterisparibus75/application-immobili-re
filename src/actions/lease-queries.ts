@@ -30,7 +30,7 @@ function withLeaseLink<T extends { leaseFileUrl: string | null; leaseFileStorage
 }
 
 export async function getLeases(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   const leases = await prisma.lease.findMany({
@@ -48,7 +48,7 @@ export async function getLeases(societyId: string) {
  * mensuel HT en vigueur) portent sur l'ensemble filtré, pas sur la page.
  */
 export async function getLeaseList(societyId: string, query: LeaseListQuery) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return null;
 
   const where = buildLeaseListWhere(societyId, query);
@@ -82,7 +82,7 @@ export async function getLeaseList(societyId: string, query: LeaseListQuery) {
 
 /** Lignes CSV de la liste filtrée (mêmes paramètres d'URL que la liste affichée). */
 export async function exportLeaseList(societyId: string, rawParams: RawSearchParams) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return { rows: [], truncated: false };
   const query = parseLeaseListQuery(rawParams);
   const [leases, futureRevisions] = await Promise.all([
@@ -125,7 +125,7 @@ export async function getLeasesPaginated(
   societyId: string,
   opts: { page?: number; pageSize?: number; status?: string; search?: string } = {}
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return { data: [], total: 0, page: 1, pageSize: 50 };
 
   const page = Math.max(1, opts.page ?? 1);
@@ -163,7 +163,7 @@ export async function getLeasesPaginated(
  */
 
 export async function getLeaseById(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return null;
 
   const lease = await prisma.lease.findFirst({
@@ -338,7 +338,7 @@ export async function getLeaseById(societyId: string, leaseId: string) {
     },
   });
   if (!lease) return null;
-  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const admin = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "read" });
   const project = (doc: (typeof lease.amendments)[number]["document"]) =>
     doc && (admin?.userId === context.userId || !isBankDocument(doc))
       ? { id: doc.id, fileName: doc.fileName, storagePath: doc.storagePath, fileUrl: documentLink(societyId, doc.storagePath, doc.fileUrl) }
@@ -363,7 +363,7 @@ export async function getLeaseById(societyId: string, leaseId: string) {
 }
 
 export async function getLeaseFinancialSummary(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return null;
 
   const lease = await prisma.lease.findFirst({
@@ -430,7 +430,7 @@ export async function getLeaseFinancialSummary(societyId: string, leaseId: strin
 }
 
 export async function getLeaseDocuments(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   const lease = await prisma.lease.findFirst({
@@ -467,7 +467,7 @@ export async function getLeaseDocuments(societyId: string, leaseId: string) {
       fileSize: true,
     },
   });
-  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const admin = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "read" });
   return docs.filter(doc => admin?.userId === context.userId || !isBankDocument(doc))
     .map(({ id, fileName, storagePath, description, category, createdAt, fileSize, fileUrl }) => ({
       id, fileName, storagePath, description, category, createdAt, fileSize, fileUrl: documentLink(societyId, storagePath, fileUrl),
@@ -475,7 +475,7 @@ export async function getLeaseDocuments(societyId: string, leaseId: string) {
 }
 
 export async function getRentSteps(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   return prisma.leaseRentStep.findMany({

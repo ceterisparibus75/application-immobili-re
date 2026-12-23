@@ -66,7 +66,10 @@ export async function mergeBuildings(
   targetId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, {
+      minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "write",
+    });
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "delete" });
 
     if (sourceId === targetId) return { success: false, error: "Impossible de fusionner un immeuble avec lui-même" };
 
@@ -198,7 +201,10 @@ export async function mergeLots(
   targetId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, {
+      minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "write",
+    });
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "delete" });
 
     if (sourceId === targetId) return { success: false, error: "Impossible de fusionner un lot avec lui-même" };
 
@@ -334,7 +340,10 @@ export async function mergeTenants(
   targetId: string
 ): Promise<ActionResult<{ annuaire: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, {
+      minRole: "ADMIN_SOCIETE", module: "locataires", permission: "write",
+    });
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "locataires", permission: "delete" });
 
     if (sourceId === targetId) return { success: false, error: "Impossible de fusionner un locataire avec lui-même" };
 
@@ -515,7 +524,7 @@ export async function searchDuplicates(
   entityType: "building" | "lot" | "tenant",
   query: string
 ) {
-  if (!(await getOptionalSocietyActionContext(societyId))) return [];
+  if (!(await getOptionalSocietyActionContext(societyId, { module: entityType === "tenant" ? "locataires" : "patrimoine", permission: "read" }))) return [];
 
   if (!query || query.length < 2) return [];
 

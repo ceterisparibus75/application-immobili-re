@@ -322,7 +322,7 @@ describe("dépôt de garantie", () => {
   })
 
   it("deleteDepositMovement refuse un mouvement d'une autre société", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1", { baux: ["delete"] })
     prismaMock.depositMovement.findFirst.mockResolvedValue(null)
     const r = await deleteDepositMovement("society-1", "mv-other")
     expect(r).toEqual({ success: false, error: "Mouvement introuvable" })
@@ -414,7 +414,7 @@ describe("A27 — état du dépôt recalculé à chaque mouvement", () => {
   })
 
   it("supprimer la restitution de 400 € rouvre le dossier, remonte le reste dû et réactive le retard", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1", { baux: ["delete"] })
     prismaMock.depositMovement.findFirst.mockResolvedValue({ ...refund400, leaseId: LEASE_ID, lease: { tenantId: "tenant-1" } } as never)
     prismaMock.lease.findFirst.mockResolvedValue(leaseWith([refund600]) as never)
 
@@ -448,7 +448,7 @@ describe("A27 — état du dépôt recalculé à chaque mouvement", () => {
   })
 
   it("supprimer les deux restitutions rouvre aussi le dossier et efface la date de restitution", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, "society-1")
+    mockAuthSession(UserRole.GESTIONNAIRE, "society-1", { baux: ["delete"] })
     prismaMock.depositMovement.findFirst.mockResolvedValue({ ...refund600, leaseId: LEASE_ID, lease: { tenantId: "tenant-1" } } as never)
     prismaMock.lease.findFirst.mockResolvedValue(leaseWith([]) as never)
 

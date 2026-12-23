@@ -286,7 +286,7 @@ describe("lot-ownership actions", () => {
     });
 
     it("delete supprime et logue", async () => {
-      mockAuthSession(UserRole.GESTIONNAIRE);
+      mockAuthSession(UserRole.GESTIONNAIRE, undefined, { patrimoine: ["delete"] });
       prismaMock.lotOwnership.findFirst.mockResolvedValue({
         id: OWNERSHIP_ID,
         lotId: LOT_ID,

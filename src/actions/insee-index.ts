@@ -51,7 +51,7 @@ export async function syncInseeIndices(
   }>
 > {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const sync = await syncInseeIndexSeries({ indexTypes, full: options.full === true });
 
@@ -126,7 +126,7 @@ export async function getLastInseeSyncAnomalies(
   societyId: string,
 ): Promise<ActionResult<LastInseeSyncAnomalies | null>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "read" });
     const last = await prisma.auditLog.findFirst({
       where: { societyId, ...SYNC_AUDIT },
       orderBy: { createdAt: "desc" },
@@ -174,7 +174,7 @@ export async function acceptInseeAnomaly(
   input: AcceptInseeAnomalyInput,
 ): Promise<ActionResult<{ previousValue: number | null; acceptedValue: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "write" });
     // Indices partagés par toutes les sociétés : réservé au super-administrateur.
     await requireSuperAdmin(context.userId);
     const parsed = acceptInseeAnomalySchema.safeParse(input);

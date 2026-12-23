@@ -428,7 +428,7 @@ export async function deleteOverpaymentAdjustments(
   refusedByReason: Partial<Record<OverpaymentEffectStatus, number>>;
 }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "delete" });
 
     if (!Array.isArray(ids) || ids.some((id) => typeof id !== "string" || id.length === 0)) {
       return { success: false, error: "Sélection invalide : aucun ajustement n'a été supprimé." };

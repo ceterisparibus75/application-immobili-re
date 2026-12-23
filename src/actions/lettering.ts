@@ -359,7 +359,7 @@ export async function getNextLetteringCode(
   societyId: string
 ): Promise<ActionResult<{ code: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
     const code = await allocateLetteringCode(prisma, societyId);
     return { success: true, data: { code } };
   } catch (error) {
@@ -408,7 +408,7 @@ export async function letterEntries(
   payload: LetterEntriesPayload
 ): Promise<ActionResult<{ letteringCode: string; adjustmentEntryId?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     // Normalisation : accepte l'ancien format (array d'IDs) ou le nouveau
     // (objet) pour ne pas casser les appelants existants.
@@ -662,7 +662,7 @@ export async function unletterEntries(
   letteringCode: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     // Validation Zod
     const parsed = unletterEntriesSchema.safeParse({ letteringCode });
@@ -898,7 +898,7 @@ export async function getUnletteredEntries(
   }>
 > {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     // Validation Zod
     const parsed = getUnletteredEntriesSchema.safeParse({ accountId, ...options });
@@ -995,7 +995,7 @@ export async function getLetteredGroups(
   accountId: string
 ): Promise<ActionResult<{ groups: LetteredGroup[] }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const parsed = getLetteredGroupsSchema.safeParse({ accountId });
     if (!parsed.success) {
@@ -1092,7 +1092,7 @@ export async function getLetteringSuggestions(
   accountId: string
 ): Promise<ActionResult<{ suggestions: LetteringSuggestion[]; total: number }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const parsed = getLetteringSuggestionsSchema.safeParse({ accountId });
     if (!parsed.success) {

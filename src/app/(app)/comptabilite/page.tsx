@@ -36,7 +36,7 @@ export default async function ComptabilitePage() {
   if (!societyId || !session?.user?.id) return null;
 
   try {
-    await requireSocietyAccess(session.user.id, societyId);
+    await requireSocietyAccess(session.user.id, societyId, { module: "comptabilite", permission: "read" });
   } catch {
     return null;
   }

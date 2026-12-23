@@ -41,7 +41,7 @@ describe("POST /api/portal/upload-insurance", () => {
     vi.setSystemTime(new Date("2026-12-17T10:00:00.000Z"));
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "soc-1", email: "tenant@test.fr" });
     resolvePortalTenant.mockResolvedValue({ tenantId: "tenant-1", societyId: "soc-1" });
     storage.upload.mockResolvedValue({ data: {}, error: null });
     storage.remove.mockResolvedValue({ data: [{}], error: null });
@@ -83,7 +83,7 @@ describe("POST /api/portal/upload-insurance", () => {
 
     expect(response.status).toBe(200);
     const update = prismaMock.tenant.update.mock.calls[0][0];
-    expect(update.where).toEqual({ id: "tenant-1" });
+    expect(update.where).toEqual({ id: "tenant-1", societyId: "soc-1" });
     expect(update.data).toMatchObject({
       insuranceExpiresAt: new Date("2027-06-30T00:00:00.000Z"),
       insuranceFileUrl: null,

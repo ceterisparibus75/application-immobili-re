@@ -12,7 +12,7 @@ import { serveTenantInsuranceFile } from "@/lib/tenant-insurance-file";
  * `/api/storage/view` reste limité aux préfixes société.
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
-  const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+  const context = await requireActiveSocietyRouteContext({ access: { module: "locataires", permission: "read" }, minRole: "GESTIONNAIRE" });
   if (context instanceof NextResponse) return context;
 
   const { id } = await params;

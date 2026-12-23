@@ -43,7 +43,7 @@ export default async function RelevesTiersPage({
   const societyId = cookieStore.get("active-society-id")?.value;
   if (!societyId) redirect("/");
 
-  await requireSocietyAccess(session.user.id, societyId, "COMPTABLE");
+  await requireSocietyAccess(session.user.id, societyId, { minRole: "COMPTABLE", module: "charges", permission: "read" });
 
   // Verifier que l'immeuble existe
   const building = await prisma.building.findFirst({

@@ -122,7 +122,7 @@ describe("GET /api/documents/search?mode=contenu — contenu seul (revue R15, d�
     const body = await contenu("FR76");
     expect(body).toMatchObject({ ids: [], limited: false, contentSearchAllowed: false });
     expect(searchDocumentContent).not.toHaveBeenCalled();
-    expect(requireSocietyAccess).toHaveBeenCalledWith("u", "society-1", "GESTIONNAIRE");
+    expect(requireSocietyAccess).toHaveBeenCalledWith("u", "society-1", { minRole: "GESTIONNAIRE", module: "documents", permission: "read" });
   });
 
   it("identifiants de la recherche sur la dernière version, société et locataire de la requête", async () => {

@@ -133,7 +133,7 @@ describe("updateLegalEvent", () => {
 
 describe("deleteLegalEvent", () => {
   beforeEach(() => {
-    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { baux: ["delete"] });
   });
 
   it("supprime un événement existant", async () => {

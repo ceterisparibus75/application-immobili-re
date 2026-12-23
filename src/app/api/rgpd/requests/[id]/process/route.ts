@@ -70,7 +70,7 @@ export async function POST(
   request: NextRequest,
   { params }: { params: Promise<{ id: string }> }
 ) {
-  const context = await requireActiveSocietyRouteContext({ minRole: "ADMIN_SOCIETE" });
+  const context = await requireActiveSocietyRouteContext({ access: { module: "rgpd", permission: "write" }, minRole: "ADMIN_SOCIETE" });
   if (context instanceof NextResponse) return context;
 
   const { id } = await params;

@@ -24,7 +24,7 @@ export default async function RelevesGestionPage() {
   const societyId = cookieStore.get("active-society-id")?.value;
   if (!societyId) redirect("/societes");
 
-  await requireSocietyAccess(session.user.id, societyId);
+  await requireSocietyAccess(session.user.id, societyId, { module: "facturation", permission: "read" });
 
   const statements = await prisma.thirdPartyStatement.findMany({
     where: {

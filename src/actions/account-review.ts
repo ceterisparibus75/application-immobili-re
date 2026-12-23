@@ -74,7 +74,7 @@ export async function getAccountReviewBoard(
   fiscalYearId: string
 ): Promise<ActionResult<AccountReviewBoard>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const fiscalYear = await prisma.fiscalYear.findFirst({
       where: { id: fiscalYearId, societyId },
@@ -147,7 +147,7 @@ export async function updateAccountReview(
   input: z.infer<typeof updateReviewSchema>
 ): Promise<ActionResult<AccountReviewUpdate>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = updateReviewSchema.safeParse(input);
     if (!parsed.success) {
@@ -300,7 +300,7 @@ export async function getAccountAnomalies(
   fiscalYearId: string
 ): Promise<ActionResult<{ anomalies: AccountAnomaly[] }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const parsed = accountAnomaliesSchema.safeParse({ accountId, fiscalYearId });
     if (!parsed.success) {
@@ -341,7 +341,7 @@ export async function getAccountsAnomalyCounts(
   input: z.infer<typeof accountsAnomalyCountsSchema>
 ): Promise<ActionResult<{ counts: Record<string, number> }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const parsed = accountsAnomalyCountsSchema.safeParse(input);
     if (!parsed.success) {

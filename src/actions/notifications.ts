@@ -1,7 +1,6 @@
 "use server";
 
-import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
-import { requireSocietyActionContext } from "@/lib/action-society";
+import { getOptionalSocietyActionContext, requireSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
 import { assertUserMemberOfSociety } from "@/lib/society-ownership";
 import { revalidatePath } from "next/cache";
@@ -22,7 +21,7 @@ export async function createNotification(input: {
   link?: string;
 }) {
   // Créer une notification pour un tiers est réservé aux gestionnaires.
-  await requireSocietyActionContext(input.societyId, "GESTIONNAIRE");
+  await requireSocietyActionContext(input.societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
   // Anti-IDOR : le destinataire doit être membre (ou propriétaire) de cette société.
   await assertUserMemberOfSociety(input.societyId, input.userId);
@@ -46,7 +45,7 @@ export async function createNotification(input: {
 // ── Récupérer les notifications de l'utilisateur ──────────
 
 export async function getNotifications(societyId: string, limit = 20) {
-  const context = await getOptionalAuthenticatedActionContext();
+  const context = await getOptionalSocietyActionContext(societyId, { module: "dashboard", permission: "read" });
   if (!context) return null;
 
   return prisma.notification.findMany({
@@ -59,7 +58,7 @@ export async function getNotifications(societyId: string, limit = 20) {
 // ── Nombre de notifications non lues ──────────────────────
 
 export async function getUnreadCount(societyId: string): Promise<number> {
-  const context = await getOptionalAuthenticatedActionContext();
+  const context = await getOptionalSocietyActionContext(societyId, { module: "dashboard", permission: "read" });
   if (!context) return 0;
 
   return prisma.notification.count({
@@ -73,7 +72,7 @@ export async function markAsRead(
   societyId: string,
   notificationId: string
 ): Promise<void> {
-  const context = await getOptionalAuthenticatedActionContext();
+  const context = await getOptionalSocietyActionContext(societyId, { module: "dashboard", permission: "read" });
   if (!context) return;
 
   await prisma.notification.updateMany({
@@ -87,7 +86,7 @@ export async function markAsRead(
 // ── Tout marquer comme lu ─────────────────────────────────
 
 export async function markAllAsRead(societyId: string): Promise<void> {
-  const context = await getOptionalAuthenticatedActionContext();
+  const context = await getOptionalSocietyActionContext(societyId, { module: "dashboard", permission: "read" });
   if (!context) return;
 
   await prisma.notification.updateMany({
@@ -104,7 +103,7 @@ export async function deleteNotification(
   societyId: string,
   notificationId: string
 ): Promise<void> {
-  const context = await getOptionalAuthenticatedActionContext();
+  const context = await getOptionalSocietyActionContext(societyId, { module: "dashboard", permission: "read" });
   if (!context) return;
 
   await prisma.notification.deleteMany({

@@ -101,7 +101,7 @@ export async function autoReconcile(
   bankAccountId: string
 ): Promise<ActionResult<{ matched: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const account = await prisma.bankAccount.findFirst({
       where: { id: bankAccountId, societyId },
@@ -305,7 +305,7 @@ export async function manualReconcile(
   input: BankReconciliationInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const parsed = bankReconciliationSchema.safeParse(input);
     if (!parsed.success) {
@@ -450,7 +450,7 @@ export async function manualReconcileGroup(
   input: { transactionId: string; paymentIds: string[] },
 ): Promise<ActionResult<{ reconciled: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
     const paymentIds = [...new Set(input.paymentIds ?? [])].filter((id) => typeof id === "string" && id.length > 0);
     if (paymentIds.length < 2) {
       return { success: false, error: "Cochez au moins deux règlements, ou rapprochez un règlement seul avec le bouton de sa ligne" };
@@ -566,7 +566,7 @@ export async function unreconcile(
   reconciliationId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const reconciliation = await prisma.bankReconciliation.findFirst({
       where: {
@@ -887,7 +887,7 @@ export async function generateJournalEntry(
   transactionId: string
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const transaction = await prisma.bankTransaction.findFirst({
       where: { id: transactionId, bankAccount: { societyId } },
@@ -942,7 +942,7 @@ export async function generateMissingBankJournalEntries(
   bankAccountId?: string
 ): Promise<ActionResult<{ generated: number; skipped: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const transactions = await prisma.bankTransaction.findMany({
       where: {
@@ -1026,7 +1026,7 @@ export async function reconcileWithSupplierInvoice(
   supplierInvoiceId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const [transaction, invoice] = await Promise.all([
       prisma.bankTransaction.findFirst({
@@ -1187,7 +1187,7 @@ export async function reconcileWithBalanceAdjustment(
   adjustmentId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const [transaction, adjustment] = await Promise.all([
       prisma.bankTransaction.findFirst({
@@ -1342,7 +1342,7 @@ export async function reconcileWithJournalEntry(
   journalEntryId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const [transaction, journalEntry] = await Promise.all([
       prisma.bankTransaction.findFirst({
@@ -1427,7 +1427,7 @@ export async function reconcileWithInvoice(
   expectedAmount?:number
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const [transaction, invoice, paidAgg] = await Promise.all([
       prisma.bankTransaction.findFirst({
@@ -1591,7 +1591,7 @@ export async function reconcileWithLoanLine(
   loanLineId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const [transaction, loanLine] = await Promise.all([
       prisma.bankTransaction.findFirst({
@@ -1807,7 +1807,7 @@ export async function reconcileTransactionWithAllocations(
   options?: { creditExcessToTenant?: boolean }
 ): Promise<ActionResult<{ paymentIds: string[]; balanceAdjustmentId: string | null }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     if (!allocations.length) {
       return { success: false, error: "Aucune facture sélectionnée pour la ventilation" };
@@ -2095,7 +2095,7 @@ export async function closeTransactionWithSurplusCredit(
   tenantIdOverride?: string,
 ): Promise<ActionResult<{ creditedAmount: number; tenantId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const transaction = await prisma.bankTransaction.findFirst({
       where: { id: transactionId, bankAccount: { societyId } },

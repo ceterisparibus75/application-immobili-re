@@ -22,6 +22,7 @@ const MODELS = [
 
 describe("GET /api/search — pertinence (A271) et parallélisme (A272)", () => {
   beforeEach(() => {
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1" } as never);
     requireActiveSocietyRouteContext.mockReset();
     requireActiveSocietyRouteContext.mockResolvedValue({ societyId: "society-1", userId: "user-1" });
     for (const model of MODELS) {

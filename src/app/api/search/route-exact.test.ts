@@ -70,6 +70,7 @@ async function search(q: string, type: string) {
 
 describe("GET /api/search — correspondances exactes avant troncature (contre-audit A271)", () => {
   beforeEach(() => {
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1" } as never);
     requireActiveSocietyRouteContext.mockReset();
     requireActiveSocietyRouteContext.mockResolvedValue({ societyId: "society-1", userId: "user-1" });
     for (const model of MODELS) {

@@ -6,7 +6,7 @@ import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export async function GET() {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "facturation", permission: "read" }, alsoRead: ["locataires"], minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
 
     // Un profil par locataire (tous ses baux en cours regroupés).

@@ -8,7 +8,7 @@ export async function GET(
 ) {
   const { id } = await params;
 
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "charges", permission: "read" } });
   if (context instanceof NextResponse) return context;
 
   const { societyId } = context;

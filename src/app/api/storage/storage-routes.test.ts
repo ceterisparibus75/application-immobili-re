@@ -109,12 +109,18 @@ describe("storage routes", () => {
 
   describe("GET /api/storage/view", () => {
     it.each([
-      ["documents", "GESTIONNAIRE"], ["leases", "GESTIONNAIRE"], ["portal", "GESTIONNAIRE"],
-      ["diagnostics", "GESTIONNAIRE"], ["invoices", "COMPTABLE"], ["quittances", "COMPTABLE"], ["logos", "LECTURE"],
-    ])("contrôle le rôle avant le stockage pour %s", async (folder, role) => {
+      ["documents", "GESTIONNAIRE", "documents"],
+      ["leases", "GESTIONNAIRE", "baux"],
+      ["portal", "GESTIONNAIRE", "documents"],
+      ["diagnostics", "GESTIONNAIRE", "documents"],
+      ["invoices", "COMPTABLE", "facturation"],
+      ["quittances", "COMPTABLE", "facturation"],
+      ["logos", "LECTURE", "dashboard"],
+    ])("contrôle le rôle et le module avant le stockage pour %s", async (folder, role, module) => {
       requireSocietyAccess.mockRejectedValueOnce(new Error("refus"));
       const res = await viewFile(new NextRequest("http://localhost/api/storage/view?path=" + folder + "/society-1/test.pdf"));
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", role);
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1",
+        { minRole: role, module, permission: "read" });
       expect(res.status).toBe(403);
       expect(downloadMock).not.toHaveBeenCalled();
     });
@@ -161,12 +167,12 @@ describe("storage routes", () => {
 
     it("refuse un fichier temporaire de société au rôle LECTURE", async () => {
       requireSocietyAccess.mockImplementationOnce(async (_user, _society, minimum) => {
-        if (minimum !== "LECTURE") throw new Error("Accès refusé");
+        if (minimum.minRole !== "LECTURE") throw new Error("Accès refusé");
         return { role: "LECTURE" };
       });
       const response = await viewFile(new NextRequest("http://localhost/api/storage/view?path=temp/society-1/import/test.pdf"));
       expect(response.status).toBe(403);
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "GESTIONNAIRE");
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", { minRole: "GESTIONNAIRE", module: "documents", permission: "read" });
       expect(downloadMock).not.toHaveBeenCalled();
     });
 
@@ -207,7 +213,7 @@ describe("storage routes", () => {
       );
 
       expect(res.status).toBe(200);
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "GESTIONNAIRE");
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", { minRole: "GESTIONNAIRE", module: "documents", permission: "read" });
     });
 
     it("contrôle l'accès société pour les quittances générées", async () => {
@@ -216,7 +222,9 @@ describe("storage routes", () => {
       );
 
       expect(res.status).toBe(200);
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "COMPTABLE");
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", {
+        minRole: "COMPTABLE", module: "facturation", permission: "read",
+      });
     });
 
     it("relaie le fichier via une URL signée si le download direct échoue (sans redirection)", async () => {
@@ -398,7 +406,7 @@ describe("storage routes", () => {
       const body = await res.json();
 
       expect(res.status).toBe(200);
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "GESTIONNAIRE");
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
       expect(body.storagePath).toMatch(/^documents\/society-1\/crg\/lease-1\/\d+_pi_ce_jointe\.pdf$/);
       expect(createSignedUploadUrlMock).toHaveBeenCalledWith(body.storagePath);
       expect(body.contentType).toBe("application/pdf");
@@ -438,7 +446,7 @@ describe("storage routes", () => {
         })
       );
 
-      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "ADMIN_SOCIETE");
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
     });
 
     it("génère un path temporaire par user quand societyId est absent", async () => {

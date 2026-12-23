@@ -9,7 +9,7 @@ import {
 
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "charges", permission: "write" }, minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
 
     const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;

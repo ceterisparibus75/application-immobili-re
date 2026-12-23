@@ -59,7 +59,7 @@ export async function GET(req: NextRequest) {
   }
 
   try {
-    await requireSocietyAccess(session.user.id, societyId, "ADMIN_SOCIETE");
+    await requireSocietyAccess(session.user.id, societyId, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "write" });
   } catch {
     return redirectWithFlash("erreur", "Accès société refusé");
   }

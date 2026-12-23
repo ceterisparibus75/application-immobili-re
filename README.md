@@ -1,5 +1,7 @@
 # MyGestia — Application SaaS de gestion locative
 
+Les accès hors session de gestion suivent le [référentiel de sécurité](docs/referentiel-securite-api-actions.md). La mise à jour du portail impose une reconnexion aux locataires dont la session ne contient pas la société.
+
 Application multi-tenant de gestion locative immobilière (baux, factures, locataires, comptabilité, open banking, signatures électroniques).
 
 ## Stack technique
@@ -201,6 +203,10 @@ Voir [CLAUDE.md](CLAUDE.md) pour la documentation architecture complète destin�
 
 ## Sécurité
 
+Pour chaque méthode HTTP et chaque action serveur, utiliser le [référentiel des droits d’accès et du cloisonnement entre sociétés](docs/referentiel-securite-api-actions.md) et sa fiche de revue.
+
+Les contrôles de gestion imposent un module et une permission dans la société cible. Tout seuil de rôle déclaré reste obligatoire. Les opérations migrées contrôlent les droits dans la société cible, y compris pour les imports, les fusions et les catégories de la recherche globale. Avant déploiement, vérifier les habilitations bancaires et de suppression dans chaque société. Les tests de cohérence se lancent avec `npm test -- src/lib/society-policy.test.ts`.
+
 - **2FA TOTP** : obligatoire pour les administrateurs et les propriétaires de sociétés de toute formule, facultative pour les autres utilisateurs, codes 6 chiffres / 30s, codes de récupération
 - **Verrouillage compte** : 5 tentatives échouées → verrouillage 15 min
 - [Facturation, courriers, téléchargements et surveillance continue](docs/securite-partages.md) — procédure de nettoyage et contrôles de santé.
@@ -400,3 +406,9 @@ La fiche bail et la facturation partagent le calcul des dates inclusives dans `s
 
 MyGestia reconnaît les anciens libellés de bilans Foncia. Si l’accueil Administra reste vide, il tente une seule nouvelle lecture de cette page sans renvoyer le formulaire.
 Les boutons PDF MyFoncia sans nom reconnu ni lien direct restent signalés dans l’historique à chaque passage. Un échec de téléchargement d’un PDF reconnu suspend toujours la collecte.
+
+### Tests fonctionnels des API et actions serveur
+
+Les [parcours sur données fictives](docs/tests-fonctionnels-api-actions.md) utilisent PostgreSQL embarqué, Prisma et des services externes simulés. La documentation précise la commande de test et la portée des résultats. La matrice de `src/test/access-contracts.test.ts` vérifie les contrôles communs des 16 modules avec deux sociétés fictives. Son décompte reste distinct de la couverture individuelle des routes et actions. Les tests de `src/test/role-defaults.test.ts` comparent les droits par défaut et personnalisés des cinq rôles. Les parcours à deux sociétés couvrent aussi les changements de rôle entre requêtes, les quotas, les places et les relevés de locataires homonymes. Le retrait et le rétablissement des droits ainsi que les imports identiques dans deux sociétés sont décrits dans les parcours fonctionnels.
+
+La suite financière vérifie les échéanciers, comptes courants et budgets homonymes dans deux sociétés fictives. La matrice unitaire vérifie le cumul du rôle minimum et des permissions locales. Les tests couvrent aussi la remise à zéro des grilles personnalisées et le rapprochement entre balance et grand livre dans deux sociétés.

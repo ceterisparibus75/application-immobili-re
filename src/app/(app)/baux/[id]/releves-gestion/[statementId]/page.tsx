@@ -171,7 +171,7 @@ export default async function DetailDecompteGestionPage({
   const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
-  await requireSocietyAccess(session.user.id, societyId);
+  await requireSocietyAccess(session.user.id, societyId, { module: "facturation", permission: "read" });
 
   const result = await getStatementById(societyId, statementId);
   if (!result.success || !result.data) notFound();

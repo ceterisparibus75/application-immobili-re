@@ -47,7 +47,7 @@ export async function GET(
 ) {
   try {
     const { id } = await params;
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "locataires", permission: "read" }, minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
 
     const tenant = await prisma.tenant.findFirst({

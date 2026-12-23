@@ -1,6 +1,15 @@
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
+import { getEffectivePermissions, type Module } from "@/lib/permissions";
 import { prisma } from "@/lib/prisma";
+
+const sectionModules = new Map<string, Module>([
+  ["immeubles", "patrimoine"], ["lots", "patrimoine"], ["baux", "baux"],
+  ["locataires", "locataires"], ["facturation", "facturation"], ["banque", "banque"],
+  ["emprunts", "banque"], ["contacts", "contacts"], ["charges", "charges"],
+  ["utilisateurs", "utilisateurs"], ["diagnostics", "patrimoine"], ["valorisation", "patrimoine"],
+  ["releves-tiers", "charges"], ["societes", "dashboard"],
+]);
 
 /**
  * Résout les noms d'entités pour les segments d'ID dans un pathname.
@@ -8,13 +17,16 @@ import { prisma } from "@/lib/prisma";
  * → { "2": "12 rue de la Paix", "4": "Lot 3 - Bureau RDC" }
  */
 export async function GET(request: NextRequest) {
-  const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+  const context = await requireActiveSocietyRouteContext({ access: { module: "dashboard", permission: "read" }, minRole: "LECTURE" });
   if (context instanceof NextResponse) {
     return NextResponse.json({}, { status: context.status });
   }
 
   const pathname = request.nextUrl.searchParams.get("path");
   if (!pathname) return NextResponse.json({});
+
+  const access = await getEffectivePermissions(context.userId, context.societyId);
+  if (!access) return NextResponse.json({}, { status: 403 });
 
   const segments = pathname.split("/").filter(Boolean);
   const labels: Record<string, string> = {};
@@ -24,14 +36,15 @@ export async function GET(request: NextRequest) {
     if (!/^[a-z0-9]{20,}$/.test(segment)) continue;
 
     const parentSegment = segments[i - 1];
-    if (!parentSegment) continue;
+    const moduleName = sectionModules.get(parentSegment);
+    if (!moduleName || !access.permissions[moduleName]?.includes("read")) continue;
 
     const label = await resolveEntityName(parentSegment, segment, context.societyId);
     if (label) labels[String(i)] = label;
   }
 
   return NextResponse.json(labels, {
-    headers: { "Cache-Control": "private, max-age=60" },
+    headers: { "Cache-Control": "private, no-store" },
   });
 }
 

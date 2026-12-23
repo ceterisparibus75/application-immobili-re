@@ -20,7 +20,7 @@ export async function importChargeInvoice(societyId: string, input: ChargeImport
   const net = expenses.reduce((sum,l) => sum + cents(l.amount),0)/100;
   let archive: Awaited<ReturnType<typeof archiveChargeOriginal>> | undefined;
   try {
-    const { userId } = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const { userId } = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
     // Même préfixe pour toute la pièce, même après correction du découpage.
     const prefix = "c" + createHash("sha256").update(societyId + "/" + doc.fingerprint).digest("hex").slice(0, 24);
     archive = await archiveChargeOriginal(societyId, userId, original, doc.fingerprint);

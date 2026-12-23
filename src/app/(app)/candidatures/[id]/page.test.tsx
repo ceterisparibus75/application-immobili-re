@@ -18,7 +18,7 @@ vi.mock("next/navigation", () => ({
   redirect: (url: string) => { throw new Error(`REDIRECT ${url}`); },
   useRouter: () => ({ push, refresh: vi.fn() }),
 }));
-vi.mock("@/lib/auth-session", () => ({ getFullSession }));
+vi.mock("@/lib/auth", () => ({ auth: getFullSession }));
 vi.mock("@/lib/permissions", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/permissions")>()),
   requireSocietyAccess,
@@ -173,6 +173,14 @@ describe("fiche d'une candidature close (A566)", () => {
 
     expect(screen.queryByRole("button", { name: /Créer le locataire|Rouvrir le dossier/ })).toBeNull();
     expect(screen.getByRole("status")).toHaveTextContent(/Seul un gestionnaire/);
+  });
+
+  it("masque la création pour un gestionnaire avec lecture seule des locataires", async () => {
+    requireSocietyAccess.mockResolvedValue({ role: "GESTIONNAIRE", modulePermissions: { locataires: ["read"] } });
+    prismaMock.candidate.findFirst.mockResolvedValue({ ...closed, status: "DOSSIER_VALIDATED" } as never);
+    await renderPage();
+    expect(screen.queryByRole("button", { name: /Créer le locataire/ })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(/lecture seule/);
   });
 
   it("dossier actif : le bouton « Créer le locataire » reste proposé", async () => {

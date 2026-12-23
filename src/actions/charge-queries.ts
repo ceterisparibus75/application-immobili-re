@@ -14,7 +14,7 @@ import {
 import { runBuildingRegularization } from "@/actions/charge-shared";
 
 export async function getChargeCategories(societyId: string, buildingId?: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "charges", permission: "read" });
   if (!context) return [];
 
   return prisma.chargeCategory.findMany({
@@ -44,7 +44,7 @@ export async function getChargesPaginated(
     filters?: Record<string, string>;
   } = {}
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "charges", permission: "read" });
   if (!context) return { data: [], total: 0 };
 
   const page = params.page ?? 1;
@@ -93,7 +93,7 @@ export async function getChargesPaginated(
 }
 
 export async function getCharges(societyId: string, buildingId?: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "charges", permission: "read" });
   if (!context) return [];
 
   return prisma.charge.findMany({
@@ -110,7 +110,7 @@ export async function getCharges(societyId: string, buildingId?: string) {
 }
 
 export async function getChargeById(societyId: string, chargeId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "charges", permission: "read" });
   if (!context) return null;
 
   return prisma.charge.findFirst({
@@ -125,7 +125,7 @@ export async function getChargeById(societyId: string, chargeId: string) {
 // ============ BDD SOCIÉTÉ ============
 
 export async function getSocietyChargeCategories(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "charges", permission: "read" });
   if (!context) return [];
   return prisma.societyChargeCategory.findMany({
     where: {
@@ -141,7 +141,7 @@ export async function getSocietyChargeCategories(societyId: string) {
 
 
 export async function getChargeRegularizations(societyId: string, buildingId?: string, fiscalYear?: number) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "charges", permission: "read" });
   if (!context) return [];
   return prisma.chargeRegularization.findMany({
     where: {
@@ -181,7 +181,7 @@ export async function generateAnnualChargeReport(
   year: number
 ): Promise<ActionResult<{ created: number; warnings: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const building = await prisma.building.findFirst({ where: { id: buildingId, societyId }, select: { id: true } });
     if (!building) return { success: false, error: "Immeuble introuvable" };

@@ -87,7 +87,7 @@ let report: any;
 let counter: number;
 
 beforeEach(() => {
-  mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+  mockAuthSession("GESTIONNAIRE", SOCIETY_ID, { facturation: ["delete"] });
   counter = 0;
   report = makeReport();
   db.managementReport.findFirst.mockImplementation((async () => (report ? { ...report } : null)) as any);

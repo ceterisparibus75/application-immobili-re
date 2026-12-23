@@ -1,3 +1,4 @@
+import { getFullSession } from "@/lib/auth-session";
 import { auth } from "@/lib/auth";
 import { UnauthenticatedActionError } from "@/lib/action-society";
 import { isHalfLoggedSession } from "@/lib/auth-jwt";
@@ -21,9 +22,9 @@ export type AuthenticatedActionContext = {
  * second facteur en attente) est traitée comme non authentifiée.
  */
 export async function requireAuthenticatedActionContext(allowEnrollment = false): Promise<AuthenticatedActionContext> {
-  const session = await auth();
+  const session = allowEnrollment ? await auth() : await getFullSession();
   const enrolling = allowEnrollment && (session as { enrollmentRequired?: boolean } | null)?.enrollmentRequired === true && !session?.twoFactorNonce;
-  if (!session?.user?.id || (isHalfLoggedSession(session) && !enrolling)) {
+  if (!session?.user?.id || (allowEnrollment && isHalfLoggedSession(session) && !enrolling)) {
     throw new UnauthenticatedActionError();
   }
 
@@ -34,8 +35,8 @@ export async function requireAuthenticatedActionContext(allowEnrollment = false)
 }
 
 export async function getOptionalAuthenticatedActionContext(): Promise<AuthenticatedActionContext | null> {
-  const session = await auth();
-  if (!session?.user?.id || isHalfLoggedSession(session)) {
+  const session = await getFullSession();
+  if (!session?.user?.id) {
     return null;
   }
 

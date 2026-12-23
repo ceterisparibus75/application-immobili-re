@@ -53,7 +53,7 @@ export async function listMappings(
   societyId: string
 ): Promise<ActionResult<AccountingCategoryMappingDTO[]>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const rows = await prisma.accountingCategoryMapping.findMany({
       where: { societyId },
@@ -80,7 +80,7 @@ export async function upsertMapping(
   input: UpsertAccountingCategoryMappingInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = upsertAccountingCategoryMappingSchema.safeParse(input);
     if (!parsed.success) {
@@ -227,7 +227,7 @@ export async function deleteMapping(
   id: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "delete" });
 
     const existing = await prisma.accountingCategoryMapping.findFirst({
       where: { id, societyId },
@@ -270,7 +270,7 @@ export async function seedDefaultMappings(
   societyId: string
 ): Promise<ActionResult<{ created: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "comptabilite", permission: "write" });
 
     const entries = Object.entries(CASHFLOW_ACCOUNTING_MAPPINGS) as [
       CashflowCategoryId,

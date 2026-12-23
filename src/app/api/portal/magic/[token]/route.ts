@@ -43,7 +43,7 @@ export async function GET(
   //  - Si mandataire  : email = mandataireEmail (traçabilité)
   //  - Sinon (tenant) : email = tenantEmail
   const sessionEmail = identity.mandataireEmail ?? identity.tenantEmail;
-  await createPortalSession(identity.tenantId, sessionEmail);
+  await createPortalSession(identity.tenantId, sessionEmail, identity.societyId);
 
   return NextResponse.redirect(`${baseUrl}/portal`);
 }

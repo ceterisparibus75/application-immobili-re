@@ -8,7 +8,7 @@ import { requireActiveSocietyRouteContext } from "@/lib/api-society";
  */
 export async function GET(request: Request) {
   const { searchParams } = new URL(request.url);
-  const context = await requireActiveSocietyRouteContext({
+  const context = await requireActiveSocietyRouteContext({ access: { module: "utilisateurs", permission: "read" },
     societyId: searchParams.get("societyId"),
   });
   if (context instanceof NextResponse) {

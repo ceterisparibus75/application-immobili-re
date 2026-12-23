@@ -388,3 +388,14 @@ describe("merge actions", () => {
     expect(result).toEqual({ success: false, error: "Erreur lors de la fusion des locataires" });
   });
 });
+
+it.each(["write", "delete"])("exige les deux droits de fusion si seul %s est accordé", async (permission) => {
+  mockAuthSession(UserRole.ADMIN_SOCIETE, SOCIETY_ID);
+  prismaMock.userSociety.findUnique.mockResolvedValue({
+    role: UserRole.ADMIN_SOCIETE, modulePermissions: { patrimoine: [permission] },
+  } as never);
+  const result = await mergeBuildings(SOCIETY_ID, SOURCE_ID, TARGET_ID);
+  expect(result.success).toBe(false);
+  expect(prismaMock.building.findFirst).not.toHaveBeenCalled();
+  expect(prismaMock.building.delete).not.toHaveBeenCalled();
+});

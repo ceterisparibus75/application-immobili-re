@@ -21,7 +21,7 @@ import type {
 
 export async function getAccounts(societyId: string): Promise<ActionResult<AccountRow[]>> {
   try {
-    await requireSocietyActionContext(societyId);
+    await requireSocietyActionContext(societyId, { module: "comptabilite", permission: "read" });
 
     const accounts = await prisma.accountingAccount.findMany({
       where: { societyId, isActive: true },
@@ -40,7 +40,7 @@ export async function getAccounts(societyId: string): Promise<ActionResult<Accou
 
 export async function getAccountingDocumentOptions(societyId: string): Promise<ActionResult<AccountingDocumentOption[]>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const documents = await prisma.document.findMany({
       where: { societyId, deletedAt: null },
@@ -64,7 +64,7 @@ export async function getFrequentAccountsForJournal(
   limit = 8
 ): Promise<ActionResult<FrequentAccountRow[]>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     if (!isAccountingJournalType(journalType)) {
       return { success: false, error: "Journal comptable non supporté" };

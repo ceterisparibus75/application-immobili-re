@@ -902,7 +902,7 @@ describe("updateRentStep", () => {
 
 describe("deleteRentStep", () => {
   beforeEach(() => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { baux: ["delete"] });
   });
 
   it("retourne une erreur si non authentifié", async () => {

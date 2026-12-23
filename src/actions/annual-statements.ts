@@ -253,7 +253,7 @@ export async function getAnnualStatements(
   fiscalYearId: string
 ): Promise<ActionResult<AnnualStatements>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const fiscalYear = await prisma.fiscalYear.findFirst({
       where: { id: fiscalYearId, societyId },

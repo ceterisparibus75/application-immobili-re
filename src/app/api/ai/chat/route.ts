@@ -7,7 +7,7 @@ import { aiQuotaResponse } from "@/lib/ai-quota";
 
 export async function POST(req: NextRequest) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const routeContext = await requireActiveSocietyRouteContext({ access: { module: "dashboard", permission: "read" }, alsoRead: ["patrimoine", "baux", "locataires", "facturation"], minRole: "LECTURE" });
     if (routeContext instanceof NextResponse) return routeContext;
 
     const body = await req.json();

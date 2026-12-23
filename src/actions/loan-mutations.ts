@@ -110,7 +110,7 @@ export async function createLoanFromPdf(
   pdfDoc?: { fileName: string; fileUrl: string; storagePath: string; fileSize: number }
 ) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const parsed = createLoanFromPdfSchema.safeParse(data);
     if (!parsed.success) {
@@ -208,7 +208,7 @@ export async function createLoanFromPdf(
 
 export async function createLoan(societyId: string, data: unknown) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const parsed = createLoanSchema.safeParse(data);
     if (!parsed.success) {
@@ -316,7 +316,7 @@ export async function markAmortizationLinePaid(
   paid: boolean
 ) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const line = await prisma.loanAmortizationLine.findFirst({
       where: { id: lineId, loan: { societyId } },
@@ -368,7 +368,7 @@ export async function updateAmortizationLine(
   data: unknown
 ) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const parsed = updateAmortizationLineSchema.safeParse(data);
     if (!parsed.success) {
@@ -411,7 +411,7 @@ export async function updateAmortizationLine(
 
 export async function updateLoan(societyId: string, loanId: string, data: unknown) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const parsed = updateLoanSchema.safeParse(data);
     if (!parsed.success) {
@@ -503,7 +503,7 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
 
 export async function deleteLoan(societyId: string, loanId: string) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "delete" });
 
     const loan = await prisma.loan.findFirst({
       where: { id: loanId, societyId },
@@ -534,7 +534,7 @@ export async function deleteLoan(societyId: string, loanId: string) {
 
 export async function regenerateAmortizationTable(societyId: string, loanId: string) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
   const loan = await prisma.loan.findFirst({
     where: { id: loanId, societyId },
@@ -586,7 +586,7 @@ export async function regenerateAmortizationTable(societyId: string, loanId: str
 
 export async function upsertBudgetLine(societyId: string, data: unknown) {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     const parsed = budgetLineSchema.safeParse(data);
     if (!parsed.success) {
@@ -722,7 +722,7 @@ const NEW_MOVEMENT_ID = "__nouveau-mouvement__";
 
 export async function addLoanMovement(societyId: string, data: unknown) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const parsed = addMovementSchema.safeParse(data);
     if (!parsed.success) {
@@ -783,7 +783,7 @@ export async function addLoanMovement(societyId: string, data: unknown) {
 /** Modification d'un mouvement : mêmes contrôles que l'ajout (A81). */
 export async function updateLoanMovement(societyId: string, movementId: string, data: unknown) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "write" });
 
     const parsed = updateMovementSchema.safeParse(data);
     if (!parsed.success) {
@@ -842,7 +842,7 @@ export async function updateLoanMovement(societyId: string, movementId: string, 
 
 export async function deleteLoanMovement(societyId: string, movementId: string) {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "banque", permission: "delete" });
 
     const movement = await prisma.loanMovement.findFirst({
       where: { id: movementId, loan: { societyId } },

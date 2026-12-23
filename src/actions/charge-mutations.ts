@@ -35,7 +35,7 @@ export async function createChargeCategory(
   input: CreateChargeCategoryInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = createChargeCategorySchema.safeParse(input);
     if (!parsed.success) {
@@ -80,7 +80,7 @@ export async function updateChargeCategory(
   input: UpdateChargeCategoryInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = updateChargeCategorySchema.safeParse(input);
     if (!parsed.success) {
@@ -133,7 +133,7 @@ export async function createCharge(
   confirmed?: string
 ): Promise<ActionResult<{ id: string }> & { duplicate?: Duplicate }> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = createChargeSchema.safeParse(input);
     if (!parsed.success) {
@@ -206,7 +206,7 @@ export async function updateCharge(
   input: UpdateChargeInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = updateChargeSchema.safeParse(input);
     if (!parsed.success) {
@@ -276,7 +276,7 @@ export async function deleteCharge(
   chargeId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "delete" });
 
     const existing = await prisma.charge.findFirst({
       where: { id: chargeId, societyId },
@@ -312,7 +312,7 @@ export async function createSocietyChargeCategory(
   input: CreateSocietyChargeCategoryInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
     const parsed = createSocietyChargeCategorySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map(e => e.message).join(", ") };
     const cat = await prisma.societyChargeCategory.create({
@@ -334,7 +334,7 @@ export async function updateSocietyChargeCategory(
   input: UpdateSocietyChargeCategoryInput
 ): Promise<ActionResult> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
     const parsed = updateSocietyChargeCategorySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map(e => e.message).join(", ") };
     const { id, ...data } = parsed.data;
@@ -353,7 +353,7 @@ export async function updateSocietyChargeCategory(
 
 export async function deleteSocietyChargeCategory(societyId: string, id: string): Promise<ActionResult> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "delete" });
     const existing = await prisma.societyChargeCategory.findUnique({ where: { id } });
     if (existing?.isGlobal) return { success: false, error: "Les catégories standards ne peuvent pas être supprimées" };
     if (!existing || existing.societyId !== societyId) return { success: false, error: "Catégorie introuvable" };
@@ -374,7 +374,7 @@ export async function finalizeChargeReport(societyId: string, regularizationId: 
   reviewed?: { details: Prisma.JsonValue; totalCharges: number; totalProvisions: number; balance: number; periodStart: Date; periodEnd: Date }
 ): Promise<ActionResult> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
     const count = await prisma.$transaction(async tx => {
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(hashtext(${"charge-reports:" + societyId}))`;
       const report = await tx.chargeRegularization.findFirst({
@@ -434,7 +434,7 @@ export async function autoRegularizeCharges(
   }
 ): Promise<ActionResult<{ regularizations: number; totalBalance: number; warnings: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "charges", permission: "write" });
 
     const { buildingId, fiscalYear, periodStart, periodEnd } = input;
     const start = new Date(periodStart);

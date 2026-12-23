@@ -43,7 +43,7 @@ export async function applyStripe(now = new Date()) {
       if (!actor || !row.stripePendingRequest) throw new Error();
       const user = await prisma.user.findUnique({ where: { id: actor }, select: { isActive: true, twoFactorEnabled: true } });
       if (!user?.isActive || !user.twoFactorEnabled) throw new Error();
-      await requireSocietyAccess(actor, id, "ADMIN_SOCIETE");
+      await requireSocietyAccess(actor, id, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "write" });
       if (await recentAdminRefusal(actor, id)) throw new Error();
       const info = account ? await retrieveConnectAccount(account) : null;
       if (account && info?.id !== account) throw new Error();

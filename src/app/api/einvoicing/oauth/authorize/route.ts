@@ -38,7 +38,7 @@ export async function GET(req: NextRequest) {
 
   // Vérifier que l'utilisateur est admin de la société
   try {
-    await requireSocietyAccess(authCtx.userId, societyId, "ADMIN_SOCIETE");
+    await requireSocietyAccess(authCtx.userId, societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "read" });
   } catch {
     return errorRedirect("access_denied");
   }

@@ -33,7 +33,7 @@ export async function createDiagnostic(
   input: CreateDiagnosticInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createDiagnosticSchema.safeParse(input);
     if (!parsed.success) {
@@ -100,7 +100,7 @@ export async function updateDiagnostic(
   input: UpdateDiagnosticInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateDiagnosticSchema.safeParse(input);
     if (!parsed.success) {
@@ -169,7 +169,7 @@ export async function deleteDiagnostic(
   diagnosticId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "delete" });
 
     const existing = await prisma.diagnostic.findFirst({
       where: { id: diagnosticId, building: { societyId } },

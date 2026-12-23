@@ -16,7 +16,7 @@ export default function UtilisateursPage() {
     >
       <HelpSection id="roles" title="Les 5 rôles hiérarchiques">
         <p>
-          Chaque utilisateur se voit attribuer un rôle par société. Les rôles sont hiérarchiques : un rôle supérieur inclut toutes les permissions des rôles inférieurs.
+          Chaque utilisateur se voit attribuer un rôle par société. Le rôle fixe un niveau d’accès. Les permissions dépendent aussi du module. Par exemple, par défaut, le comptable peut modifier les données bancaires et le gestionnaire peut les consulter.
         </p>
         <div className="rounded-lg border overflow-hidden">
           <table className="w-full text-sm">
@@ -31,7 +31,7 @@ export default function UtilisateursPage() {
               <tr>
                 <td className="px-4 py-2.5 font-medium">Super Admin</td>
                 <td className="px-4 py-2.5">50</td>
-                <td className="px-4 py-2.5">Accès total à toutes les sociétés. Peut créer et supprimer des sociétés, gérer tous les utilisateurs et accéder à toutes les données sans restriction.</td>
+                <td className="px-4 py-2.5">Administration de la plateforme. Les droits dans une société dépendent du rattachement et des règles de l’opération.</td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-medium">Admin Société</td>
@@ -46,12 +46,12 @@ export default function UtilisateursPage() {
               <tr>
                 <td className="px-4 py-2.5 font-medium">Comptable</td>
                 <td className="px-4 py-2.5">20</td>
-                <td className="px-4 py-2.5">Lecture sur tous les modules + écriture sur la facturation, la comptabilité, la banque et les relances. Idéal pour un comptable externe.</td>
+                <td className="px-4 py-2.5">Écriture par défaut en facturation, comptabilité, banque et relances, sous réserve du niveau exigé par l’opération.</td>
               </tr>
               <tr>
                 <td className="px-4 py-2.5 font-medium">Lecture seule</td>
                 <td className="px-4 py-2.5">10</td>
-                <td className="px-4 py-2.5">Consultation uniquement. Peut voir toutes les données mais ne peut rien créer, modifier ou supprimer.</td>
+                <td className="px-4 py-2.5">Consultation des modules autorisés. Aucune écriture ni suppression par défaut.</td>
               </tr>
             </tbody>
           </table>
@@ -107,12 +107,22 @@ export default function UtilisateursPage() {
         <div className="rounded-lg border p-4 bg-muted/20">
           <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
           <p className="text-sm">
-            Votre comptable externe, Sophie Martin, a le rôle Comptable. Elle peut consulter tous les modules (Lecture) mais ne peut créer ou modifier que dans Facturation, Comptabilité, Banque et Relances (Écriture). Si vous souhaitez qu'elle puisse aussi gérer les charges, personnalisez ses permissions module par module depuis sa fiche utilisateur.
+            Votre comptable externe, Sophie Martin, a le rôle Comptable. Ses droits d’écriture par défaut se limitent aux modules Facturation, Comptabilité, Banque et Relances (Écriture). Pour lui permettre de lancer une régularisation automatique, accordez-lui le droit d’écriture dans Charges depuis sa fiche utilisateur. La création et la modification des charges exigent au minimum le rôle Gestionnaire et le droit d’écriture dans Charges.
           </p>
         </div>
         <InfoBox type="info">
-          Un administrateur peut personnaliser les droits module par module pour chaque utilisateur. Par exemple, donner l'accès écriture en facturation à un utilisateur en lecture seule.
+          Un administrateur peut personnaliser les droits de chaque utilisateur dans chaque société. Pour importer un relevé bancaire, un gestionnaire a besoin du droit d’écriture dans Banque. Pour fusionner des fiches, il faut être administrateur de la société et disposer des droits d’écriture et de suppression du module concerné.
         </InfoBox>
+        <p>
+          Lors de l’import d’un bail, vous devez pouvoir écrire dans Baux, consulter les fiches existantes
+          et créer les nouvelles dans Patrimoine ou Locataires. Si vous indiquez un mandataire, la lecture
+          de Contacts est également nécessaire.
+        </p>
+        <p>
+          La recherche et le fil d’Ariane affichent les rubriques que vous pouvez consulter dans la société
+          sélectionnée. L’assistant a besoin de lire le Tableau de bord, le Patrimoine, les Baux,
+          les Locataires et la Facturation pour préparer son contexte.
+        </p>
       </HelpSection>
 
       <HelpSection id="ajouter-utilisateur" title="Ajouter un utilisateur">
@@ -191,7 +201,7 @@ export default function UtilisateursPage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment personnaliser les droits d'un utilisateur par module ?</p>
-            <p>Depuis la fiche de l'utilisateur, rendez-vous dans la section Permissions. Vous pouvez cocher les droits par module : Lecture, Écriture et Suppression, indépendamment du rôle global.</p>
+            <p>Depuis la fiche de l'utilisateur, rendez-vous dans la section Permissions. Vous pouvez cocher les droits par module : Lecture, Écriture et Suppression, pour cette société. Le rôle minimum exigé pour certaines opérations reste applicable. La fiche locataire exige le niveau Gestionnaire et le droit de lecture pour la consulter ou d’écriture pour la modifier. Le téléchargement des factures et quittances exige au moins le niveau Comptable et la lecture du module Facturation.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Que voit un utilisateur en lecture seule ?</p>

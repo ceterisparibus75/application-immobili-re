@@ -40,6 +40,7 @@ export async function GET(req: NextRequest) {
     }
 
     const context = await requireActiveSocietyRouteContext({
+      access: { module: "administration", permission: "read" },
       societyId,
       minRole: "ADMIN_SOCIETE",
     });

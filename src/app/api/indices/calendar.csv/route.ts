@@ -6,7 +6,7 @@ import { revisionCalendarToCsv } from "@/lib/indexation-tracking";
 /** GET /api/indices/calendar.csv — calendrier prévisionnel des révisions (12 mois). */
 export async function GET() {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "baux", permission: "read" }, minRole: "LECTURE" });
     if (context instanceof NextResponse) return context;
 
     const now = new Date();

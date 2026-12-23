@@ -342,7 +342,7 @@ export async function createLeaseAmendment(
   input: CreateLeaseAmendmentInput
 ): Promise<ActionResult<{ id: string; amendmentNumber: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
     return await persistLeaseAmendment(societyId, context.userId, input);
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
@@ -376,7 +376,7 @@ export async function createSignedLeaseAmendment(
   let uploadedPath: string | null = null;
   const storage = getStorage();
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const file = formData.get("file");
     if (!(file instanceof File)) return { success: false, error: "Ajoutez le PDF signé de l'avenant" };
@@ -450,7 +450,7 @@ export async function createSignedLeaseAmendment(
  * lots VACANT de la societe + lots deja sur ce bail.
  */
 export async function getAvailableLotsForLease(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   return prisma.lot.findMany({
@@ -483,7 +483,7 @@ export async function renewLease(
   }
 ): Promise<ActionResult<{ id: string; amendmentId: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const lease = await prisma.lease.findFirst({
       where: { id: input.leaseId, societyId, status: "EN_COURS" },
@@ -518,7 +518,7 @@ export async function renewLease(
  * Recupere l'historique des avenants d'un bail.
  */
 export async function getLeaseAmendments(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   return prisma.leaseAmendment.findMany({

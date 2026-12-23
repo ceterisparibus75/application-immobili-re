@@ -326,15 +326,17 @@ async function expectReceiptForInvoice(
   expect(receiptId).not.toBe(invoice.id)
 
   await page.goto(`/facturation/${receiptId}`)
-  await expect(page.getByText(/^Quittance de loyer —/)).toBeVisible()
-  await expect(page.getByText("Règlement constaté (appel de loyer)")).toBeVisible()
-  const settled = await page.getByText(/^\+ [\d\s  ,]+ €$/).first().innerText()
+  // L'aperçu peut aussi être rendu hors du contenu principal.
+  const detail = page.locator("#main-content")
+  await expect(detail.getByText(/^Quittance de loyer —/)).toBeVisible()
+  await expect(detail.getByText("Règlement constaté (appel de loyer)")).toBeVisible()
+  const settled = await detail.getByText(/^\+ [\d\s  ,]+ €$/).first().innerText()
   expect(parseEuros(settled)).toBeCloseTo(amount, 2)
 
   // Sur l'appel encaissé, le bouton de rattrapage n'apparaît plus : sa quittance existe.
   await page.goto(`/facturation/${invoice.id}`)
-  await expect(page.getByText("Payée", { exact: true }).first()).toBeVisible()
-  await expect(page.getByRole("button", { name: "Générer la quittance" })).toHaveCount(0)
+  await expect(detail.getByText("Payée", { exact: true }).first()).toBeVisible()
+  await expect(detail.getByRole("button", { name: "Générer la quittance" })).toHaveCount(0)
 
   return { id: receiptId }
 }

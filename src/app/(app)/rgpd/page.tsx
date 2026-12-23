@@ -48,7 +48,7 @@ export default async function RgpdPage({ searchParams }: { searchParams: Promise
 
   if (societyId && session?.user?.id) {
     try {
-      const access = await requireSocietyAccess(session.user.id, societyId, "ADMIN_SOCIETE");
+      const access = await requireSocietyAccess(session.user.id, societyId, { minRole: "ADMIN_SOCIETE", module: "rgpd", permission: "read" });
       // Même rôle que la route de traitement (/api/rgpd/requests/[id]/process).
       canProcess = hasMinRole(access.role, "ADMIN_SOCIETE");
       [requests, startedRequests, records, consents, pendingCount, filesPendingCount, interruptedCount] = await Promise.all([

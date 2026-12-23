@@ -3,7 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 
 export async function loadTenantDetail(societyId: string, tenantId: string) {
-  const context = await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE");
+  const context = await getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "read" });
   if (!context) return null;
 
   return prisma.tenant.findFirst({

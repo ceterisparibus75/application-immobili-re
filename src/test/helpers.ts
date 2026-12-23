@@ -1,3 +1,4 @@
+import { getDefaultPermissions, type Module, type ModulePermissions } from "@/lib/permissions-shared"
 import { vi } from "vitest"
 import type { Session } from "next-auth"
 import { auth } from "@/lib/auth"
@@ -7,7 +8,8 @@ import { UserRole } from "@/generated/prisma/client"
 
 export function mockAuthSession(
   role: UserRole = UserRole.GESTIONNAIRE,
-  societyId = "society-1"
+  societyId = "society-1",
+  additional?: Partial<ModulePermissions>
 ) {
   const session: Session = {
     user: { id: "user-1", email: "test@example.com", name: "Test User" },
@@ -15,8 +17,15 @@ export function mockAuthSession(
   }
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   vi.mocked(auth as any).mockResolvedValue(session)
+  // Les scénarios métier peuvent accorder un droit précis sans modifier le rôle testé.
+  const permissions = additional ? getDefaultPermissions(role) : undefined
+  if (permissions && additional) {
+    for (const moduleName of Object.keys(additional) as Module[]) {
+      permissions[moduleName] = [...new Set([...permissions[moduleName], ...(additional[moduleName] ?? [])])]
+    }
+  }
   prismaMock.userSociety.findUnique.mockResolvedValue(
-    buildMembership(role, { societyId })
+    buildMembership(role, { societyId, ...(permissions && { modulePermissions: permissions }) })
   )
   // Mock active subscription so checkSubscriptionActive() passes
   prismaMock.subscription.findUnique.mockResolvedValue({

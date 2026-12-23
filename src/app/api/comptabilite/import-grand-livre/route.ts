@@ -13,7 +13,7 @@ function isDeclaredBodyTooLarge(req: NextRequest): boolean {
 
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "comptabilite", permission: "write" }, minRole: "COMPTABLE" });
     if (context instanceof NextResponse) return context;
     if (isDeclaredBodyTooLarge(req)) {
       return NextResponse.json(

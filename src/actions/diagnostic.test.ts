@@ -89,7 +89,7 @@ describe("diagnostic actions", () => {
   });
 
   it("met à jour puis supprime un diagnostic existant", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { patrimoine: ["delete"] });
     prismaMock.diagnostic.findFirst
       .mockResolvedValueOnce({ id: DIAGNOSTIC_ID, buildingId: BUILDING_ID } as never)
       .mockResolvedValueOnce({ id: DIAGNOSTIC_ID, buildingId: BUILDING_ID } as never);
@@ -170,7 +170,7 @@ describe("diagnostic actions", () => {
   });
 
   it("retourne une erreur si deleteDiagnostic ne trouve pas le diagnostic", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { patrimoine: ["delete"] });
     prismaMock.diagnostic.findFirst.mockResolvedValue(null);
 
     const result = await deleteDiagnostic(SOCIETY_ID, DIAGNOSTIC_ID);
@@ -214,7 +214,7 @@ describe("diagnostic actions", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue dans deleteDiagnostic", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { patrimoine: ["delete"] });
     prismaMock.diagnostic.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await deleteDiagnostic(SOCIETY_ID, DIAGNOSTIC_ID);
     expect(result).toEqual({ success: false, error: "Erreur lors de la suppression" });

@@ -21,7 +21,7 @@ export async function createChargeProvision(
   input: CreateChargeProvisionInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = createChargeProvisionSchema.safeParse(input);
     if (!parsed.success)
@@ -80,7 +80,7 @@ export async function updateChargeProvision(
   input: UpdateChargeProvisionInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const parsed = updateChargeProvisionSchema.safeParse(input);
     if (!parsed.success)
@@ -130,7 +130,7 @@ export async function deleteChargeProvision(
   provisionId: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "delete" });
 
     const provision = await prisma.chargeProvision.findFirst({
       where: { id: provisionId },

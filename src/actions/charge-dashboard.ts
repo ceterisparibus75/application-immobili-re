@@ -30,7 +30,7 @@ export async function getChargeDashboardData(
   buildingId?: string
 ): Promise<ActionResult<ChargeDashboardData>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "charges", permission: "read" });
 
     const yearStart = new Date(year, 0, 1);
     const yearEnd = new Date(year, 11, 31, 23, 59, 59);

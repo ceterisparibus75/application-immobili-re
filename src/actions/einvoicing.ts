@@ -75,7 +75,7 @@ function requireChorusPro(): ActionResult<never> | null {
  */
 export async function disconnectFromSuperPDP(societyId: string): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "write" });
     await disconnectSocietyFromSuperPDP(societyId);
     await createAuditLog({
       societyId,
@@ -108,7 +108,7 @@ export async function syncReceivedInvoices(
   societyId: string
 ): Promise<ActionResult<{ created: number; updated: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const guard = requireEInvoicing();
     if (guard) return guard as ActionResult<{ created: number; updated: number }>;
@@ -147,7 +147,7 @@ export async function submitInvoice(
   invoiceId: string
 ): Promise<ActionResult<{ flowId: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const guard = requireEInvoicing();
     if (guard) return guard as ActionResult<{ flowId: string }>;
@@ -309,7 +309,7 @@ export async function getEInvoiceStatus(
   invoiceId: string
 ): Promise<ActionResult<{ currentStatus: string; flowId: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "read" });
 
     const guard = requireEInvoicing();
     if (guard) return guard as ActionResult<{ currentStatus: string; flowId: string }>;
@@ -402,7 +402,7 @@ async function _updateFlowStatus(
   update: StatusUpdate
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const guard = requireEInvoicing();
     if (guard) return guard as ActionResult<void>;
@@ -469,7 +469,7 @@ export async function lookupDirectory(
   siret: string
 ): Promise<ActionResult<{ inscrit: boolean; denomination?: string; plateforme?: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "facturation", permission: "read" });
 
     const guard = requireEInvoicing();
     if (guard) return guard as ActionResult<{ inscrit: boolean }>;
@@ -512,7 +512,7 @@ export async function registerSocietyInPPF(
   societyId: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "write" });
 
     const guard = requireEInvoicing();
     if (guard) return guard as ActionResult<void>;
@@ -591,7 +591,7 @@ export async function submitInvoiceToChorusPro(
   invoiceId: string
 ): Promise<ActionResult<{ numeroFluxDepot: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const guard = requireChorusPro();
     if (guard) return guard as ActionResult<{ numeroFluxDepot: string }>;
@@ -661,7 +661,7 @@ export async function checkChorusProStatus(
   invoiceId: string
 ): Promise<ActionResult<{ statut: string; libelle: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "facturation", permission: "read" });
 
     const guard = requireChorusPro();
     if (guard) return guard as ActionResult<{ statut: string; libelle: string }>;

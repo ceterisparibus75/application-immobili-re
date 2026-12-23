@@ -13,7 +13,7 @@ export const maxDuration = 30;
  */
 export async function GET(req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "baux", permission: "read" }, minRole: "LECTURE" });
     if (context instanceof NextResponse) return context;
 
     const { id } = await params;

@@ -25,7 +25,7 @@ Sois précis, concis et factuel. Si le document n'est pas un diagnostic immobili
 
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "patrimoine", permission: "write" }, minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
     if (!env.NEXT_PUBLIC_SUPABASE_URL || !env.SUPABASE_SERVICE_ROLE_KEY) {
       return NextResponse.json({ error: "Stockage non configuré" }, { status: 503 });

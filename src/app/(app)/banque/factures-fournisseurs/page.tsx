@@ -41,7 +41,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
   const societyId = await requirePageSocietyAccess(h.get("x-society-id"), "GESTIONNAIRE");
   if (!societyId) redirect("/societes");
 
-  const admin = await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const admin = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "read" });
   const inbox = admin ? await prisma.supplierInboxConfig.findUnique({ where: { societyId }, select: { trustedSenders: true } }) : null;
   const resolvedParams = await searchParams;
   const pagination = parsePaginationParams(resolvedParams);

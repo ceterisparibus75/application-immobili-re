@@ -1,3 +1,5 @@
+import { requirePageSocietyContext } from "@/lib/active-society";
+import { canManageModule } from "@/lib/permissions";
 import { getLeaseById, getLeaseFinancialSummary, getLeaseDocuments } from "@/actions/lease";
 import { getActiveTenants } from "@/actions/tenant";
 import { getLeaseIndexationOverview } from "@/actions/rent-revision";
@@ -31,7 +33,6 @@ import {
 import Link from "next/link";
 import { notFound } from "next/navigation";
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
 import type {
   LeaseType,
   LeaseDestination,
@@ -43,9 +44,6 @@ import { RentValuationPanelWrapper } from "./_components/rent-valuation-wrapper"
 import { LeaseTimelineBar } from "./_components/lease-timeline-bar";
 import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
-import { requirePageSocietyAccess } from "@/lib/active-society";
-import { getFullSession } from "@/lib/auth-session";
-import { hasMinRole, requireSocietyAccess } from "@/lib/permissions";
 import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
 import {
   IS_FURNISHED_FILL_LINK_LABEL,
@@ -135,19 +133,13 @@ export default async function BailDetailPage({
   const { id } = await params;
   const initialTab = (await searchParams)?.tab === "loyer" ? "loyer" : "contrat";
   const headersList = await headers();
-  const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
-
-  if (!societyId) redirect("/societes");
-
-  const session = await getFullSession();
-  if (!session?.user?.id) redirect("/login");
-  const access = await requireSocietyAccess(session.user.id, societyId);
+  const { societyId, access } = await requirePageSocietyContext(headersList.get("x-society-id"), { module: "baux", permission: "read" });
   // Signature électronique : envoi, vérification et récupération réservés au
   // rôle GESTIONNAIRE (mêmes droits que les actions serveur).
-  const canManageSignatures = hasMinRole(access.role, "GESTIONNAIRE");
+  const canManageSignatures = canManageModule(access, "documents");
   // Droit de modification (GESTIONNAIRE et plus), indépendant de l'état du bail : « Classer le
   // courrier » d'une révision reste possible sur un bail résilié (relecture R21).
-  const canEditRevisions = hasMinRole(access.role, "GESTIONNAIRE");
+  const canEditRevisions = canManageModule(access, "baux");
 
   const [lease, financialSummary, leaseDocuments, indexationResult, activeTenants, simulationResult, revisionsResult, arrearsResult, exitSummary] = await Promise.all([
     getLeaseById(societyId, id),

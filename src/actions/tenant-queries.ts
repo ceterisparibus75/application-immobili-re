@@ -28,7 +28,7 @@ import {
  * Un solde positif = le locataire doit de l'argent.
  */
 export async function computeTenantBalance(societyId: string, tenantId: string): Promise<number> {
-  await requireSocietyActionContext(societyId);
+  await requireSocietyActionContext(societyId, { module: "locataires", permission: "read" });
   // Délègue au batch (traite bankFlows + manualPayments dédupliqués comme le
   // compte locataire) pour rester aligné avec l'affichage.
   const balances = await computeTenantBalances(societyId, [tenantId]);
@@ -47,7 +47,7 @@ export async function getTenantsPaginated(
     filters?: Record<string, string>;
   } = {}
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "locataires", permission: "read" });
   if (!context) return { data: [], total: 0 };
 
   // Revalidation systématique (liste blanche) même pour un appel serveur.
@@ -136,7 +136,7 @@ export async function getTenantsPaginated(
 }
 
 export async function getTenants(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "locataires", permission: "read" });
   if (!context) return [];
 
   return prisma.tenant.findMany({
@@ -165,7 +165,7 @@ export async function getTenants(societyId: string) {
 }
 
 export async function getActiveTenants(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "locataires", permission: "read" });
   if (!context) return [];
 
   return prisma.tenant.findMany({
@@ -183,7 +183,9 @@ export async function getActiveTenants(societyId: string) {
 }
 
 export async function getTenantById(societyId: string, tenantId: string) {
-  const context = await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE");
+  const context = await getOptionalSocietyActionContext(societyId, {
+    minRole: "GESTIONNAIRE", module: "locataires", permission: "read",
+  });
   if (!context) return null;
 
   return prisma.tenant.findFirst({
@@ -211,7 +213,7 @@ export async function getTenantAccountStatement(
   tenantId: string,
   opts: { excludeInvoiceId?: string } = {},
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "locataires", permission: "read" });
   if (!context) return null;
 
   const [allInvoices, adjustments] = await Promise.all([
@@ -596,7 +598,7 @@ export async function getTenantsForSelect(): Promise<{ id: string; name: string 
   const context = await getOptionalAuthenticatedActionContext();
   if (!context) return [];
 
-  const societyId = await getOptionalAccessibleActiveSocietyId(context.userId);
+  const societyId = await getOptionalAccessibleActiveSocietyId(context.userId, { module: "locataires", permission: "read" });
   if (!societyId) return [];
 
   const tenants = await prisma.tenant.findMany({

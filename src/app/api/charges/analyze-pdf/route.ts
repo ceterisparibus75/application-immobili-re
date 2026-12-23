@@ -40,7 +40,7 @@ Règles :
 
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "charges", permission: "write" }, minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
     if (!env.ANTHROPIC_API_KEY) {
       return NextResponse.json({ error: "Analyse IA non configurée" }, { status: 503 });

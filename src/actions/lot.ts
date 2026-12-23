@@ -46,7 +46,7 @@ export async function createLot(
   }
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     // Vérifier abonnement actif et limite de lots
     const subCheck = await checkSubscriptionActive(societyId);
@@ -139,7 +139,7 @@ export async function updateLot(
   input: UpdateLotInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateLotSchema.safeParse(input);
     if (!parsed.success) {
@@ -212,7 +212,7 @@ export async function deleteLot(
   lotId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "delete" });
 
     const lot = await prisma.lot.findFirst({
       where: { id: lotId, building: { societyId } },
@@ -251,7 +251,7 @@ export async function deleteLot(
 }
 
 export async function getLots(societyId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return [];
 
   return prisma.lot.findMany({
@@ -274,7 +274,7 @@ export async function getLots(societyId: string) {
  * identifiant, numéro et type, triés par numéro. Liste vide hors société.
  */
 export async function getBuildingLotOptions(societyId: string, buildingId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return [];
 
   return prisma.lot.findMany({
@@ -289,7 +289,7 @@ export async function getBuildingLotOptions(societyId: string, buildingId: strin
  * filtré (toutes pages).
  */
 export async function getLotList(societyId: string, query: LotListQuery) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return null;
 
   const where = buildLotListWhere(societyId, query);
@@ -325,7 +325,7 @@ export async function getLotList(societyId: string, query: LotListQuery) {
 }
 
 export async function getLotById(societyId: string, lotId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return null;
 
   return prisma.lot.findFirst({

@@ -31,7 +31,7 @@ function available(societyId: string, day: Date) {
 }
 
 export async function supplierEntries(societyId: string, transactionId: string) {
-  if (!await getOptionalSocietyActionContext(societyId)) return [];
+  if (!await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" })) return [];
   const bank = await prisma.bankTransaction.findFirst({
     where: { id: transactionId, bankAccount: { societyId }, amount: { lt: 0 },
       isReconciled: false, journalEntryId: null, reconciliations: { none: {} } },
@@ -59,7 +59,7 @@ export async function supplierEntries(societyId: string, transactionId: string) 
 class Conflict extends Error {}
 
 export async function reconcileSupplierSplit(societyId: string, input: z.input<typeof schema>) {
-  const { userId } = await requireSocietyActionContext(societyId, "COMPTABLE");
+  const { userId } = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
   const parsed = schema.safeParse(input);
   if (!parsed.success) return { error: "Vérifiez les lignes et la référence du justificatif." };
   const { transactionId, bankAccountId, entryId, invoices, extras, proof, amount, date, label, entryVersion } = parsed.data;

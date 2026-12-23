@@ -23,7 +23,7 @@ export async function upsertSupplierInboxConfig(
   input: UpsertSupplierInboxConfigInput
 ): Promise<ActionResult<{ id: string; inboxEmail: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "charges", permission: "write" });
 
     const parsed = upsertSupplierInboxConfigSchema.safeParse(input);
     if (!parsed.success) {
@@ -86,7 +86,7 @@ export async function getSupplierInboxConfig(
   notifyEmails: string[];
 } | null> {
   try {
-    if (!(await getOptionalSocietyActionContext(societyId, "ADMIN_SOCIETE"))) return null;
+    if (!(await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "charges", permission: "read" }))) return null;
 
     const config = await prisma.supplierInboxConfig.findUnique({
       where: { societyId },
@@ -109,7 +109,7 @@ export async function getSupplierInboxConfig(
 
 // La signature du webhook Resend est vérifiée par Svix avant tout enregistrement.
 export async function reviewInbound(societyId: string, id: string, decision: string) {
-  const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const { userId } = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "charges", permission: "write" });
   if (!["once", "reject"].includes(decision)) throw new Error("Choix invalide");
   const changed = await prisma.$transaction(async tx => {
     const where = { id, societyId, senderReviewRequired: true, status: "RECEIVED" as const };
@@ -126,7 +126,7 @@ export async function reviewInbound(societyId: string, id: string, decision: str
 }
 
 export async function revokeSender(societyId: string, sender: string) {
-  const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const { userId } = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "charges", permission: "write" });
   await prisma.$executeRaw`UPDATE "SupplierInboxConfig" SET "trustedSenders" = array_remove("trustedSenders", ${sender}) WHERE "societyId" = ${societyId}`;
   await createAuditLog({ societyId, userId, action: "UPDATE", entity: "SupplierInboxConfig", entityId: societyId, details: { event: "SENDER_REMOVED" } });
   revalidatePath("/banque/factures-fournisseurs");

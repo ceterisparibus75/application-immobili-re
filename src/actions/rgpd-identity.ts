@@ -7,7 +7,7 @@ import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 
 export async function attestRequester(societyId: string, id: string, form: FormData) {
-  const { userId } = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+  const { userId } = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "rgpd", permission: "write" });
   if (form.get("verified") !== "on") return;
   const password = form.get("currentPassword");
   if (typeof password !== "string" || await verifyUserPassword(userId, password)) {

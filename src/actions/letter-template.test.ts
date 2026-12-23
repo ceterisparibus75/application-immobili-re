@@ -499,7 +499,7 @@ describe("letter-template actions", () => {
   });
 
   it("sauvegarde puis supprime un modèle personnalisé", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { relances: ["delete"] });
     prismaMock.letterTemplate.create.mockResolvedValue({ id: "tpl-1" } as never);
 
     const createResult = await saveCustomTemplate(SOCIETY_ID, {
@@ -559,7 +559,7 @@ describe("letter-template actions", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue dans deleteCustomTemplate", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { relances: ["delete"] });
     prismaMock.letterTemplate.delete.mockRejectedValue(new Error("DB error"));
     const result = await deleteCustomTemplate(SOCIETY_ID, "tpl-1");
     expect(result).toEqual({ success: false, error: "Erreur lors de la suppression" });

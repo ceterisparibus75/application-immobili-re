@@ -18,7 +18,7 @@ const TENANT_ROW = { id: "tenant-1", societyId: "society-1", email: "tenant@test
 describe("Portail — page Documents (cloisonnement)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "society-1", email: "tenant@test.fr" });
   });
 
   it("déconnecte une session dont l'accès portail est révoqué", async () => {

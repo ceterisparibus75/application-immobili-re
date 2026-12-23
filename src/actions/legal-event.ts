@@ -23,7 +23,7 @@ export async function createLegalEvent(
   input: CreateLegalEventInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = createLegalEventSchema.safeParse(input);
     if (!parsed.success) {
@@ -83,7 +83,7 @@ export async function updateLegalEvent(
   input: UpdateLegalEventInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = updateLegalEventSchema.safeParse(input);
     if (!parsed.success) {
@@ -145,7 +145,7 @@ export async function deleteLegalEvent(
   eventId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "delete" });
 
     const existing = await prisma.legalEvent.findFirst({ where: { id: eventId, societyId } });
     if (!existing) return { success: false, error: "Événement introuvable" };
@@ -172,7 +172,7 @@ export async function deleteLegalEvent(
 }
 
 export async function getLegalEventsByLease(societyId: string, leaseId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   return prisma.legalEvent.findMany({
@@ -185,7 +185,7 @@ export async function getLegalEventsBySociety(
   societyId: string,
   opts: { status?: string; type?: string } = {}
 ) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];
 
   return prisma.legalEvent.findMany({

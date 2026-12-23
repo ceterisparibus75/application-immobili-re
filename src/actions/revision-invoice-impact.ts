@@ -122,7 +122,7 @@ export async function getRevisionInvoiceImpact(
   revisionId: string
 ): Promise<ActionResult<RevisionInvoiceImpact>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "facturation", permission: "read" });
 
     const parsed = revisionInvoiceImpactSchema.safeParse({ revisionId });
     if (!parsed.success) {
@@ -200,7 +200,7 @@ export async function recalculateDraftsForRevision(
   skipped: Array<{ invoiceId: string; reason: string }>;
 }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };

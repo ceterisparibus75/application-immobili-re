@@ -61,6 +61,7 @@ export async function consumePortalMagicLink(
   meta: { ipAddress?: string | null; userAgent?: string | null }
 ): Promise<{
   tenantId: string;
+  societyId: string;
   tenantEmail: string;
   mandataireId: string | null;
   mandataireEmail: string | null;
@@ -72,8 +73,8 @@ export async function consumePortalMagicLink(
   const link = await prisma.portalMagicLink.findFirst({
     where: { token: hashPortalMagicToken(token) },
     include: {
-      tenant: { select: { id: true, email: true, isActive: true, deletedAt: true } },
-      mandataire: { select: { id: true, email: true, canAccessPortal: true } },
+      tenant: { select: { id: true, societyId: true, email: true, isActive: true, deletedAt: true } },
+      mandataire: { select: { id: true, tenantId: true, email: true, canAccessPortal: true } },
     },
   });
 
@@ -81,12 +82,21 @@ export async function consumePortalMagicLink(
   if (link.usedAt) return null;
   const now = new Date();
   if (link.expiresAt < now) return null;
-  if (!link.tenant || !link.tenant.isActive || link.tenant.deletedAt) return null;
-  if (link.mandataireId && (!link.mandataire || !link.mandataire.canAccessPortal)) return null;
+  if (!link.tenant?.societyId?.trim() || !link.tenant.isActive || link.tenant.deletedAt) return null;
+  if (link.mandataireId && (link.mandataire?.tenantId !== link.tenantId || !link.mandataire.canAccessPortal)) return null;
 
   // Consommation atomique : seule la requête qui pose usedAt ouvre une session.
   const { count } = await prisma.portalMagicLink.updateMany({
-    where: { id: link.id, usedAt: null, expiresAt: { gte: now } },
+    where: {
+      id: link.id,
+      tenantId: link.tenantId,
+      tenant: {
+        societyId: link.tenant.societyId, isActive: true, deletedAt: null,
+        portalAccess: { is: { isActive: true } },
+      },
+      usedAt: null,
+      expiresAt: { gt: now },
+    },
     data: {
       usedAt: now,
       ipAddress: meta.ipAddress ?? null,
@@ -98,7 +108,7 @@ export async function consumePortalMagicLink(
   // Trace du login sur l'entité active
   if (link.mandataireId) {
     await prisma.tenantMandataire.update({
-      where: { id: link.mandataireId },
+      where: { id: link.mandataireId, tenantId: link.tenantId, canAccessPortal: true },
       data: { lastLoginAt: new Date() },
     });
   } else {
@@ -110,6 +120,7 @@ export async function consumePortalMagicLink(
 
   return {
     tenantId: link.tenantId,
+    societyId: link.tenant.societyId,
     tenantEmail: link.tenant.email,
     mandataireId: link.mandataireId,
     mandataireEmail: link.mandataire?.email ?? null,

@@ -15,7 +15,7 @@ export async function getLeaseIndexationArrears(
   leaseId: string,
 ): Promise<ActionResult<SerializedIndexationArrears>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "baux", permission: "read" });
     const arrears = await loadLeaseIndexationArrears(societyId, leaseId, new Date());
     if (!arrears) return { success: false, error: "Bail introuvable" };
     return { success: true, data: serializeIndexationArrears(arrears) };

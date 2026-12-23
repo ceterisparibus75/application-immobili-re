@@ -144,7 +144,7 @@ describe("deleteWorkflow", () => {
   });
 
   it("supprime le workflow avec succès", async () => {
-    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID, { parametres: ["delete"] });
     prismaMock.workflow.delete.mockResolvedValue(makeWorkflow() as never);
 
     const result = await deleteWorkflow(SOCIETY_ID, WORKFLOW_ID);
@@ -162,7 +162,7 @@ describe("deleteWorkflow", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue dans deleteWorkflow", async () => {
-    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID);
+    mockAuthSession("ADMIN_SOCIETE", SOCIETY_ID, { parametres: ["delete"] });
     prismaMock.workflow.delete.mockRejectedValue(new Error("DB connection lost"));
     const result = await deleteWorkflow(SOCIETY_ID, WORKFLOW_ID);
     expect(result).toEqual({ success: false, error: "Erreur lors de la suppression" });

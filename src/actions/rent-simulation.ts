@@ -95,7 +95,7 @@ export async function getLeaseRentSimulation(
   input: RentSimulationRequest,
 ): Promise<ActionResult<LeaseRentSimulation>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "patrimoine", permission: "read" });
     const parsed = rentSimulationSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 

@@ -106,7 +106,7 @@ export default async function RelevesGestionPage({
   const session = await getFullSession();
   if (!session?.user?.id) redirect("/login");
 
-  await requireSocietyAccess(session.user.id, societyId);
+  await requireSocietyAccess(session.user.id, societyId, { module: "facturation", permission: "read" });
 
   const lease = await getLeaseById(societyId, id);
   if (!lease) notFound();

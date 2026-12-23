@@ -63,7 +63,7 @@ export async function sendChargeRegularization(
   regularizationId: string
 ): Promise<ActionResult<{ emailId?: string; deliveryId?: string; proofId?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
 
     const reg = await prisma.chargeRegularization.findFirst({
       where: { id: regularizationId, societyId },

@@ -199,7 +199,7 @@ export async function disposeFixedAsset(
   input: DisposeFixedAssetInput
 ): Promise<ActionResult<{ journalEntryIds: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = disposeFixedAssetSchema.safeParse(input);
     if (!parsed.success) {
@@ -479,7 +479,7 @@ export async function cancelFixedAssetDisposal(
   input: CancelFixedAssetDisposalInput
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
 
     const parsed = cancelFixedAssetDisposalSchema.safeParse(input);
     if (!parsed.success) {

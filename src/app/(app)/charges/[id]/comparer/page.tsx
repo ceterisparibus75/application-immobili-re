@@ -18,7 +18,7 @@ export default async function CompareCharges({ params, searchParams }: {
   const { id } = await params;
   const { avec } = await searchParams;
   const societyId = await requirePageSocietyAccess((await headers()).get("x-society-id"));
-  if (!societyId || !await getOptionalSocietyActionContext(societyId, "GESTIONNAIRE")) return notFound();
+  if (!societyId || !await getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "read" })) return notFound();
   const base = await prisma.charge.findFirst({ where: { id, societyId }, select: mergeFields });
   const back = <Link className="text-sm text-primary underline" href="/charges">← Retour aux charges</Link>;
   if (!base) return <div>{back}<p>Cette ligne a été fusionnée ou supprimée.</p></div>;

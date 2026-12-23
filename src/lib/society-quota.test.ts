@@ -128,3 +128,51 @@ describe("plafond de courriels", () => {
     expect(EMAIL_DAILY_LIMITS.trial).toBeLessThan(EMAIL_DAILY_LIMITS.STARTER);
   });
 });
+
+const offers = [
+  { planId: "STARTER", trial: true, limit: 2 },
+  { planId: "STARTER", trial: false, limit: 3 },
+  { planId: "PRO", trial: false, limit: 5 },
+  { planId: "ENTERPRISE", trial: false, limit: 10 },
+];
+
+describe.each(["mémoire", "Redis simulé"])("Compteurs indépendants en %s", backend => {
+  beforeEach(() => {
+    if (backend === "mémoire") return;
+    const counters = new Map<string, number>();
+    const change = (key: string, units: number) => {
+      const next = (counters.get(key) ?? 0) + units;
+      counters.set(key, next);
+      return next;
+    };
+    mocks.redis = {
+      incrby: vi.fn(change),
+      decrby: vi.fn((key: string, units: number) => change(key, -units)),
+      expire: vi.fn().mockResolvedValue(1),
+    };
+  });
+
+  describe.each(offers)("Est, plafond $limit", east => {
+    it.each(offers)("Ouest, plafond $limit, avec changement de mois et de service", async west => {
+      mocks.tier.mockImplementation(async (id: string) => {
+        const { planId, trial } = id === "Est" ? east : west;
+        return { planId, trial, exempt: false };
+      });
+      const use = (societyId: string, units: number, period = "2026-12", prefix = "analyse") =>
+        consumeSocietyQuota({
+          societyId, units, period, prefix, ttlSeconds: 86400,
+          limits: { trial: 2, STARTER: 3, PRO: 5, ENTERPRISE: 10 },
+        });
+      for (const [id, offer] of [["Est", east], ["Ouest", west]] as const) {
+        expect(await use(id, offer.limit - 1)).toEqual({ allowed: true, used: offer.limit - 1, limit: offer.limit });
+        expect(await use(id, 2)).toMatchObject({ allowed: false, used: offer.limit - 1, limit: offer.limit });
+      }
+      for (const [id, { limit }] of [["Ouest", west], ["Est", east]] as const) {
+        expect(await use(id, 1)).toEqual({ allowed: true, used: limit, limit });
+        expect(await use(id, 1, "2027-01")).toEqual({ allowed: true, used: 1, limit });
+        expect(await use(id, 1, "2026-12", "courriel")).toEqual({ allowed: true, used: 1, limit });
+        expect(await use(id, 1)).toMatchObject({ allowed: false, used: limit, limit });
+      }
+    });
+  });
+});

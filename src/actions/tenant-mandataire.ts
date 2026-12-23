@@ -63,7 +63,7 @@ export async function listTenantMandataires(
   createdAt: string;
 }>>> {
   try {
-    await requireSocietyActionContext(societyId, "LECTURE");
+    await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "locataires", permission: "read" });
     await ensureTenantAccess(societyId, tenantId);
 
     const items = await prisma.tenantMandataire.findMany({
@@ -101,7 +101,7 @@ export async function addTenantMandataire(
   input: MandataireInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
     await ensureTenantAccess(societyId, tenantId);
 
     const parsed = upsertSchema.safeParse(input);
@@ -174,7 +174,7 @@ export async function updateTenantMandataire(
   input: Partial<MandataireInput>
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const mandataire = await prisma.tenantMandataire.findFirst({
       where: { id: mandataireId, tenant: { societyId, deletedAt: null } },
@@ -227,7 +227,7 @@ export async function removeTenantMandataire(
   mandataireId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "delete" });
 
     const mandataire = await prisma.tenantMandataire.findFirst({
       where: { id: mandataireId, tenant: { societyId, deletedAt: null } },

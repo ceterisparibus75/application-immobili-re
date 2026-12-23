@@ -1,3 +1,4 @@
+import { consumePortalCode } from "@/lib/portal-code";
 import { emailLimitKey } from "@/lib/email-limit-key";
 import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
@@ -127,17 +128,10 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: "Code invalide" }, { status: 400 });
       }
 
+      if (!(await consumePortalCode(identity.tenant, portal, "login"))) {
+        return NextResponse.json({ error: "Code invalide" }, { status: 400 });
+      }
       await getPortalLoginAttemptRatelimit().resetUsedTokens?.(attemptKey);
-
-      // Code valide → nettoyer + tracer login
-      await prisma.tenantPortalAccess.update({
-        where: { id: portal.id },
-        data: {
-          activationCode: null,
-          activationCodeExpiresAt: null,
-          lastLoginAt: new Date(),
-        },
-      });
       if (identity.kind === "mandataire" && identity.mandataire) {
         await prisma.tenantMandataire.update({
           where: { id: identity.mandataire.id },
@@ -148,7 +142,7 @@ export async function POST(req: NextRequest) {
       // La session porte l'email qui s'est réellement connecté (mandataire
       // ou tenant) mais reste scopée sur tenantId — le portail affiche
       // toujours les données du locataire, avec traçabilité de qui a agi.
-      await createPortalSession(identity.tenant.id, email);
+      await createPortalSession(identity.tenant.id, email, identity.tenant.societyId);
       return NextResponse.json({ success: true });
     }
 

@@ -31,7 +31,7 @@ export async function getLeaseNumberingSettings(societyId: string): Promise<
   }>
 > {
   try {
-    await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "read" });
     const society = await prisma.society.findUnique({
       where: { id: societyId },
       select: { name: true, leasePrefix: true, nextLeaseNumber: true, leaseNumberYear: true },
@@ -59,7 +59,7 @@ export async function updateLeasePrefix(input: UpdateLeasePrefixInput): Promise<
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
     }
     const { societyId, leasePrefix } = parsed.data;
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "write" });
 
     const current = await prisma.society.findUnique({
       where: { id: societyId },

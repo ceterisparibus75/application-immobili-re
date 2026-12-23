@@ -53,7 +53,7 @@ describe("Suivi annuel",()=>{
     expect(prismaMock.chargeRegularization.updateMany).not.toHaveBeenCalled();
   });
   it("conserve un original justificatif de relevé",async()=>{
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     prismaMock.document.findFirst.mockResolvedValue({id:"d"} as never);
     prismaMock.thirdPartyStatement.findFirst.mockResolvedValue({id:"statement"} as never);
     expect((await deleteDocument("society-1","d")).error).toContain("relevé");

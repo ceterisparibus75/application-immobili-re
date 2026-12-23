@@ -16,8 +16,8 @@ export async function getSocietyAiSetting(
   societyId: string,
 ): Promise<ActionResult<{ enabled: boolean; canEdit: boolean }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "LECTURE");
-    const access = await requireSocietyAccess(context.userId, societyId);
+    const context = await requireSocietyActionContext(societyId, { minRole: "LECTURE", module: "dashboard", permission: "read" });
+    const access = await requireSocietyAccess(context.userId, societyId, { module: "dashboard", permission: "read" });
     const society = await prisma.society.findUnique({ where: { id: societyId }, select: { aiEnabled: true } });
     if (!society) return { success: false, error: "Société introuvable" };
     return { success: true, data: { enabled: society.aiEnabled, canEdit: hasMinRole(access.role, "ADMIN_SOCIETE") } };
@@ -36,7 +36,7 @@ export async function setSocietyAiEnabled(
 ): Promise<ActionResult<{ enabled: boolean }>> {
   try {
     if (typeof enabled !== "boolean") return { success: false, error: "Valeur invalide" };
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
     const { count } = await prisma.society.updateMany({ where: { id: societyId }, data: { aiEnabled: enabled } });
     if (count !== 1) return { success: false, error: "Société introuvable" };
 

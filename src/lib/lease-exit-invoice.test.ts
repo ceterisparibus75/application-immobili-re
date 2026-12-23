@@ -136,3 +136,22 @@ describe("computeExitInvoice — facture de sortie par le moteur habituel", () =
     }
   })
 })
+
+describe("Facture de sortie avec TVA à 20 % et loyer de 100 € HT par jour", () => {
+  it.each([
+    { entry: "2027-02-01", exit: "2027-02-28", rent: 2800, days: 28 },
+    { entry: "2028-02-01", exit: "2028-02-29", rent: 2900, days: 29 },
+    { entry: "2028-02-29", exit: "2028-02-29", rent: 2900, days: 1 },
+    { entry: "2028-02-15", exit: "2028-02-29", rent: 2900, days: 15 },
+    { entry: "2027-04-16", exit: "2027-04-30", rent: 3000, days: 15 },
+    { entry: "2027-12-30", exit: "2027-12-31", rent: 3100, days: 2 },
+    { entry: "2027-12-30", exit: "2028-01-01", rent: 3100, days: 1 },
+  ])("du $entry au $exit, facture $days jour(s) sur le dernier mois", async ({ entry, exit, rent, days }) => {
+    const contract = lease({
+      startDate: d(entry), entryDate: d(entry), currentRentHT: rent, vatApplicable: true, vatRate: 20,
+    })
+    const result = await computeExitInvoice(contract, d(exit))
+    expect(result.prorated.occupancy.occupiedDays).toBe(days)
+    expect(result).toMatchObject({ totalHT: days * 100, totalVAT: days * 20, totalTTC: days * 120 })
+  })
+})

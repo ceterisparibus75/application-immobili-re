@@ -90,7 +90,7 @@ beforeEach(() => {
 
 describe("A01 — deux prélèvements SEPA simultanés sur une facture de 600 €", () => {
   it("un seul prélèvement est transmis à GoCardless ; le second est refusé sous verrou", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { banque: ["write"] });
     serializeTransactions();
     const state: { sepaStatus: string | null } = { sepaStatus: null };
     prismaMock.sepaMandate.findFirst.mockResolvedValue({

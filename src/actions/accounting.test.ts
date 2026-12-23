@@ -894,7 +894,7 @@ function mockLockedDraft(id = ENTRY_ID) {
 
 describe("deleteJournalEntry", () => {
   it("supprime une écriture brouillon", async () => {
-    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
     prismaMock.journalEntry.findFirst.mockResolvedValue({
       id: ENTRY_ID,
       status: "BROUILLON",
@@ -910,7 +910,7 @@ describe("deleteJournalEntry", () => {
   });
 
   it("refuse de supprimer une écriture validée", async () => {
-    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
     prismaMock.journalEntry.findFirst.mockResolvedValue({
       id: ENTRY_ID,
       status: "VALIDEE",
@@ -924,7 +924,7 @@ describe("deleteJournalEntry", () => {
   });
 
   it("remet à comptabiliser la dotation liée à l'écriture supprimée, dans la même transaction (A118)", async () => {
-    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
     prismaMock.journalEntry.findFirst.mockResolvedValue({ id: ENTRY_ID, status: "BROUILLON" } as never);
     prismaMock.fixedAssetDepreciationLine.findMany.mockResolvedValue([
       { id: "line-2026", fixedAssetId: "asset-1" },

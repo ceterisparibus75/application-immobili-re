@@ -14,7 +14,11 @@ export {
 } from "./permissions-shared";
 
 import type { Module, Permission, ModulePermissions } from "./permissions-shared";
-import { MODULE_LABELS, getDefaultPermissions } from "./permissions-shared";
+import { MODULES, MODULE_LABELS, getDefaultPermissions } from "./permissions-shared";
+
+function isPermission(value: unknown): value is Permission {
+  return value === "read" || value === "write" || value === "delete";
+}
 
 const ROLE_HIERARCHY: Record<UserRole, number> = {
   SUPER_ADMIN: 50,
@@ -32,14 +36,17 @@ function resolveModulePermissions(
   role: UserRole,
   modulePermissionsJson: unknown
 ): ModulePermissions {
-  if (
-    modulePermissionsJson &&
-    typeof modulePermissionsJson === "object" &&
-    !Array.isArray(modulePermissionsJson)
-  ) {
-    return modulePermissionsJson as ModulePermissions;
+  if (modulePermissionsJson == null) return getDefaultPermissions(role);
+  // Une personnalisation remplace la grille. Ne jamais rétablir les droits
+  // du rôle pour une valeur personnalisée incohérente ou un module absent.
+  const source = typeof modulePermissionsJson === "object" && !Array.isArray(modulePermissionsJson)
+    ? modulePermissionsJson as Record<string, unknown> : {};
+  const result = {} as ModulePermissions;
+  for (const moduleName of MODULES) {
+    const values = source[moduleName];
+    result[moduleName] = Array.isArray(values) && values.every(isPermission) ? values : [];
   }
-  return getDefaultPermissions(role);
+  return result;
 }
 
 /**
@@ -52,30 +59,9 @@ export async function hasModulePermission(
   module: Module,
   permission: Permission
 ): Promise<boolean> {
-  // Owners always have full access
-  const society = await prisma.society.findUnique({
-    where: { id: societyId },
-    select: { ownerId: true, proprietaire: { select: { userId: true } } },
-  });
-  if (society?.ownerId === userId || society?.proprietaire?.userId === userId) {
-    return true;
-  }
-
-  const membership = await prisma.userSociety.findUnique({
-    where: { userId_societyId: { userId, societyId } },
-  });
-
-  if (!membership) return false;
-
-  const perms = resolveModulePermissions(
-    membership.role,
-    membership.modulePermissions
-  );
-
-  const modulePerms = perms[module];
-  if (!modulePerms) return false;
-
-  return modulePerms.includes(permission);
+  const access = await fetchSocietyAccess(userId, societyId);
+  return access.kind === "owner" ||
+    (access.kind === "member" && permits(access.membership, module, permission));
 }
 
 /**
@@ -103,26 +89,13 @@ export async function getEffectivePermissions(
   userId: string,
   societyId: string
 ): Promise<{ role: UserRole; permissions: ModulePermissions } | null> {
-  // Check owner
-  const society = await prisma.society.findUnique({
-    where: { id: societyId },
-    select: { ownerId: true, proprietaire: { select: { userId: true } } },
-  });
-  if (society?.ownerId === userId || society?.proprietaire?.userId === userId) {
+  const access = await fetchSocietyAccess(userId, societyId);
+  if (access.kind === "none") return null;
+  if (access.kind === "owner") {
     return { role: "ADMIN_SOCIETE", permissions: getDefaultPermissions("ADMIN_SOCIETE") };
   }
-
-  const membership = await prisma.userSociety.findUnique({
-    where: { userId_societyId: { userId, societyId } },
-  });
-  if (!membership) return null;
-
-  const perms = resolveModulePermissions(
-    membership.role,
-    membership.modulePermissions
-  );
-
-  return { role: membership.role, permissions: perms };
+  const { role, modulePermissions } = access.membership;
+  return { role, permissions: resolveModulePermissions(role, modulePermissions) };
 }
 
 export class ForbiddenError extends Error {
@@ -139,12 +112,38 @@ export class NotFoundError extends Error {
   }
 }
 
+export type SocietyPolicy = {
+  minRole?: UserRole;
+  module: Module;
+  permission: Permission;
+};
+
+function permits(member: UserSociety, module: Module, permission: Permission): boolean {
+  const rights = resolveModulePermissions(member.role, member.modulePermissions)[module];
+  return Array.isArray(rights) && rights.includes(permission);
+}
+
+/** Affichage des commandes de gestion. Les actions vérifient à nouveau les droits. */
+export function canManageModule(
+  access: Awaited<ReturnType<typeof requireSocietyAccess>>,
+  module: Module,
+  permission: "write" | "delete" = "write",
+): boolean {
+  return hasMinRole(access.role, "GESTIONNAIRE") &&
+    resolveModulePermissions(access.role, "modulePermissions" in access ? access.modulePermissions : null)[module].includes(permission);
+}
+
+function validId(id: string): boolean {
+  return typeof id === "string" && id.length > 0 && id.trim() === id;
+}
+
 type SocietyAccessRecord =
   | { kind: "owner" }
   | { kind: "member"; membership: UserSociety }
   | { kind: "none" };
 
 async function fetchSocietyAccess(userId: string, societyId: string): Promise<SocietyAccessRecord> {
+  if (!validId(userId) || !validId(societyId)) return { kind: "none" };
   // Le proprietaire de la societe a toujours acces en tant qu ADMIN_SOCIETE
   // Vérifie ownerId direct OU via Proprietaire entity
   const society = await prisma.society.findUnique({
@@ -174,7 +173,7 @@ const getSocietyAccessMemo = cache(() => new Map<string, Promise<SocietyAccessRe
 
 function loadSocietyAccess(userId: string, societyId: string): Promise<SocietyAccessRecord> {
   const memo = getSocietyAccessMemo();
-  const key = `${userId}:${societyId}`;
+  const key = JSON.stringify([userId, societyId]);
   const known = memo.get(key);
   if (known) return known;
 
@@ -194,33 +193,42 @@ function loadSocietyAccess(userId: string, societyId: string): Promise<SocietyAc
 
 /**
  * Vérifie qu'un utilisateur a accès à une société donnée,
- * et optionnellement qu'il a un rôle minimum.
+ * puis cumule le seuil de rôle et la permission de module demandés.
  */
-export async function requireSocietyAccess(
+export async function requireSocietyAccess(userId: string, societyId: string, requirement: SocietyPolicy) {
+  if (!requirement || !MODULES.includes(requirement.module) ||
+      !isPermission(requirement.permission)) {
+    throw new ForbiddenError();
+  }
+  return resolveSocietyAccess(userId, societyId, requirement);
+}
+
+/** Sélection de société et navigation uniquement. Les opérations utilisent requireSocietyAccess. */
+export async function requireSocietyMembership(userId: string, societyId: string, minRole?: UserRole) {
+  return resolveSocietyAccess(userId, societyId, minRole);
+}
+
+async function resolveSocietyAccess(
   userId: string,
   societyId: string,
-  minRole?: UserRole
+  requirement?: UserRole | SocietyPolicy
 ) {
+  if (!validId(userId) || !validId(societyId)) throw new ForbiddenError();
   const access = await loadSocietyAccess(userId, societyId);
-
-  if (access.kind === "owner") {
-    const ownerRole: UserRole = "ADMIN_SOCIETE";
-    if (minRole && ROLE_HIERARCHY[ownerRole] < ROLE_HIERARCHY[minRole]) {
-      throw new ForbiddenError("Permissions insuffisantes pour cette action");
-    }
-    return { userId, societyId, role: ownerRole } as { userId: string; societyId: string; role: UserRole };
-  }
-
   if (access.kind === "none") {
     throw new ForbiddenError("Vous n'avez pas acces a cette societe");
   }
 
-  const { membership } = access;
-  if (minRole && ROLE_HIERARCHY[membership.role] < ROLE_HIERARCHY[minRole]) {
+  // Le mémo ne conserve que le rattachement. Rejouer chaque décision métier.
+  const role: UserRole = access.kind === "owner" ? "ADMIN_SOCIETE" : access.membership.role;
+  const policy = typeof requirement === "object" ? requirement : undefined;
+  const minRole = typeof requirement === "string" ? requirement : policy?.minRole;
+  if (!Object.hasOwn(ROLE_HIERARCHY, role) ||
+      (minRole !== undefined && !hasMinRole(role, minRole)) ||
+      (policy && access.kind === "member" && !permits(access.membership, policy.module, policy.permission))) {
     throw new ForbiddenError("Permissions insuffisantes pour cette action");
   }
-
-  return membership;
+  return access.kind === "owner" ? { userId, societyId, role } : access.membership;
 }
 
 /**

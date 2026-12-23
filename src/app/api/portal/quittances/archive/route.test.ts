@@ -36,7 +36,7 @@ describe("GET /api/portal/quittances/archive", () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
     process.env.SUPABASE_STORAGE_BUCKET = "documents";
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "society-1", email: "tenant@test.fr" });
   });
 
   it("retourne 401 si la session portail est invalide", async () => {
@@ -128,7 +128,7 @@ describe("GET /api/portal/quittances/archive — cloisonnement", () => {
     vi.clearAllMocks();
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "society-1", email: "tenant@test.fr" });
   });
 
   it("retourne 404 si l'accès portail est révoqué", async () => {
@@ -171,7 +171,7 @@ describe("A28 — « Télécharger tout » sans plafond silencieux", () => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
     process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
     process.env.SUPABASE_STORAGE_BUCKET = "documents";
-    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", societyId: "society-1", email: "tenant@test.fr" });
     prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
   });
 

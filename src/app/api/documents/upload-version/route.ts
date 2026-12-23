@@ -27,7 +27,7 @@ class ParentDocumentGoneError extends Error {}
  */
 export async function POST(req: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "documents", permission: "write" }, minRole: "GESTIONNAIRE" });
     if (context instanceof NextResponse) return context;
 
     const formData = await req.formData();
@@ -45,7 +45,7 @@ export async function POST(req: NextRequest) {
     if (!parent) return NextResponse.json({ error: "Document parent introuvable" }, { status: 404 });
 
     if (isBankDocument(parent)) {
-      const admin = await requireActiveSocietyRouteContext({ societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
+      const admin = await requireActiveSocietyRouteContext({ access: { module: "documents", permission: "write" }, societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
       if (admin instanceof NextResponse) return admin;
     }
     const meta = validateDocumentUploadMetadata({

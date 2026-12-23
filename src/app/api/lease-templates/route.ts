@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
 
 export async function GET(request: Request) {
   try {
-    const context = await requireActiveSocietyRouteContext();
+    const context = await requireActiveSocietyRouteContext({ access: { module: "baux", permission: "read" } });
     if (context instanceof NextResponse) return context;
 
     const { searchParams } = new URL(request.url);

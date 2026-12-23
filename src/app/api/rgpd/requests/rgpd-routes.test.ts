@@ -107,7 +107,7 @@ describe("RGPD routes", () => {
       const response = await listRequests();
 
       expect(response.status).toBe(403);
-      expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "ADMIN_SOCIETE" });
+      expect(requireActiveSocietyRouteContext).toHaveBeenCalledWith({ minRole: "ADMIN_SOCIETE", access: { module: "rgpd", permission: "read" } });
       expect(prismaMock.gdprRequest.findMany).not.toHaveBeenCalled();
     });
   });
@@ -138,6 +138,9 @@ describe("RGPD routes", () => {
       const response = await createRequest(request as never);
       const body = await response.json();
 
+      expect(requireActiveSocietyRouteContext).toHaveBeenLastCalledWith({
+        minRole: "ADMIN_SOCIETE", access: { module: "rgpd", permission: "write" },
+      });
       expect(response.status).toBe(201);
       expect(body.id).toBe("req-1");
       expect(prismaMock.gdprRequest.create).toHaveBeenCalledWith({

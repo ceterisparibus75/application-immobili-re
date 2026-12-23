@@ -33,6 +33,6 @@ describe("pages (app) — vérification de la société active", () => {
 
   it.each(pages.map((file) => [relative(APP_DIR, file), file]))("%s vérifie l'appartenance", (_name, file) => {
     const src = readFileSync(file, "utf8");
-    expect(/requirePageSocietyAccess\(|requireSocietyAccess\(/.test(src)).toBe(true);
+    expect(/requirePageSociety(Access|Context)\(|requireSocietyAccess\(/.test(src)).toBe(true);
   });
 });

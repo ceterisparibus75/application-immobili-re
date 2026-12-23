@@ -17,7 +17,7 @@ const params = (id: string) => ({ params: Promise.resolve({ id }) });
 describe("API tickets du portail — cloisonnement", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    getPortalSession.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
+    getPortalSession.mockResolvedValue({ tenantId: "tenant-1", societyId: "society-1", email: "tenant@test.fr" });
   });
 
   it("refuse (401) une session dont l'accès portail est révoqué", async () => {

@@ -161,7 +161,7 @@ export default function SecuritePage() {
           </p>
         </div>
         <InfoBox type="info">
-          Le portail locataire utilise une authentification JWT séparée de l'application principale. Le locataire n'a pas besoin de créer de compte {APP_NAME} et accède uniquement à ses propres données.
+          Chaque session du portail est liée à un locataire et à sa société. Après une modification de ce rattachement ou une mise à jour de la session, une nouvelle connexion peut être demandée. Le locataire n'a pas besoin de créer de compte {APP_NAME} et accède uniquement à ses propres données.
         </InfoBox>
       </HelpSection>
 

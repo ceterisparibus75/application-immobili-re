@@ -21,7 +21,7 @@ export async function confirmSupplierInvoiceIban(
   currentPassword?: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "COMPTABLE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "charges", permission: "write" });
 
     const refusal = await verifyUserPassword(context.userId, currentPassword);
     if (refusal) return { success: false, error: refusal };

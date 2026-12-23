@@ -19,7 +19,7 @@ const SOCIETY_ID = "society-1"
 
 describe("importBankStatement — sort de chaque ligne (A237)", () => {
   beforeEach(() => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.bankAccount.findFirst.mockResolvedValue({ id: ACCOUNT_ID } as never)
     prismaMock.bankTransaction.findMany.mockResolvedValue([
       { transactionDate: new Date("2026-02-10T00:00:00Z"), amount: 50, label: "DEJA LA", reference: null, externalId: null, importBatch: "csv-import-1" },

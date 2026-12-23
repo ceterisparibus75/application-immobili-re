@@ -63,7 +63,7 @@ export async function restoreTenant(
 ): Promise<ActionResult<{ tenantId: string; warning?: string }>> {
   try {
     // Même niveau que l'archivage (`deleteTenant`).
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
     const outcome = await prisma.$transaction(async (tx) => {
       // Verrou de la ligne, filtré par société (anti-IDOR) : une seconde
@@ -152,7 +152,7 @@ export async function restoreTenant(
 
 /** Fiche minimale d'un locataire archivé de la société (page du locataire archivé). */
 export async function getArchivedTenant(societyId: string, tenantId: string) {
-  const context = await getOptionalSocietyActionContext(societyId);
+  const context = await getOptionalSocietyActionContext(societyId, { module: "locataires", permission: "read" });
   if (!context) return null;
 
   const tenant = await prisma.tenant.findFirst({

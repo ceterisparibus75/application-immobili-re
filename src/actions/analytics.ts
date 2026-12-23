@@ -589,7 +589,7 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
 }
 
 export async function getAnalyticsData(societyId: string, options: AnalyticsCoreOptions = {}): Promise<AnalyticsData | null> {
-  if (!(await getOptionalSocietyActionContext(societyId))) return null;
+  if (!(await getOptionalSocietyActionContext(societyId, { module: "rapports", permission: "read" }))) return null;
   const cacheKeySuffix = options.includeTopTenants ? "with-top-tenants" : "base";
   // v4 : dépôts de garantie séparés des impayés (unpaidDepositCount / unpaidDepositAmount)
   // v5 : périmètre de valorisation du rendement brut (valuationCoverage, A348)

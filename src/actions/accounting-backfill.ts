@@ -33,7 +33,7 @@ async function backfillMissingJournalEntries(
   source: "backfill_avoir"
 ): Promise<ActionResult<BackfillResult>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "comptabilite", permission: "write" });
 
     // Récupère tous les IDs d'écritures de vente existantes pour cette société,
     // puis identifie les factures du type demandé qui n'ont pas de JournalEntry

@@ -93,10 +93,10 @@ export async function POST(req: NextRequest) {
     try {
       previousPath = await prisma.$transaction(async (tx) => {
         const rows = await tx.$queryRaw<Array<{ insuranceStoragePath: string | null }>>`
-          SELECT "insuranceStoragePath" FROM "Tenant" WHERE "id" = ${tenant.id} FOR UPDATE`;
+          SELECT "insuranceStoragePath" FROM "Tenant" WHERE "id" = ${tenant.id} AND "societyId" = ${tenant.societyId} FOR UPDATE`;
         if (rows.length === 0) throw new Error("Locataire introuvable");
         await tx.tenant.update({
-          where: { id: tenant.id },
+          where: { id: tenant.id, societyId: tenant.societyId },
           data: {
             insuranceFileUrl: null,
             insuranceStoragePath: storagePath,

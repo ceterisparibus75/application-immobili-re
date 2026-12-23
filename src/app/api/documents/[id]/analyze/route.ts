@@ -27,7 +27,7 @@ export async function POST(
 
     let societyId: string | undefined;
     if (!isInternal) {
-      const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE" });
+      const context = await requireActiveSocietyRouteContext({ access: { module: "documents", permission: "write" }, minRole: "GESTIONNAIRE" });
       if (context instanceof NextResponse) return context;
       societyId = context.societyId;
     }

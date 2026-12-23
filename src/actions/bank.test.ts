@@ -215,8 +215,15 @@ describe("updateBankAccount", () => {
     expect(r.success).toBe(true)
   })
 
-  it("un GESTIONNAIRE peut archiver le compte via isActive", async () => {
+  it("un gestionnaire sans écriture bancaire ne modifie aucun compte", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
+    const result = await updateBankAccount(SOCIETY_ID, validInput)
+    expect(result.success).toBe(false)
+    expect(prismaMock.bankAccount.update).not.toHaveBeenCalled()
+  })
+
+  it("un GESTIONNAIRE avec écriture bancaire peut archiver le compte via isActive", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.bankAccount.findFirst.mockResolvedValue({ id: VALID_CUID, isActive: true } as never)
     prismaMock.bankAccount.update.mockResolvedValue({} as never)
 
@@ -901,7 +908,7 @@ const validRows: ImportRow[] = [
 
 describe("importBankStatement", () => {
   beforeEach(() => {
-    mockAuthSession(UserRole.GESTIONNAIRE)
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.bankAccount.findFirst.mockResolvedValue({ id: ACCOUNT_ID } as never)
     prismaMock.bankTransaction.findMany.mockResolvedValue([])
     prismaMock.bankTransaction.createMany.mockImplementation((async (args: { data: unknown[] }) => ({

@@ -95,7 +95,7 @@ describe("chargeProvision actions", () => {
   });
 
   it("met à jour puis supprime une provision existante", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] });
     prismaMock.chargeProvision.findFirst
       .mockResolvedValueOnce({
         id: PROVISION_ID,
@@ -171,7 +171,7 @@ describe("chargeProvision actions", () => {
   });
 
   it("retourne Provision introuvable pour deleteChargeProvision si société ne correspond pas", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE);
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { charges: ["delete"] });
     prismaMock.chargeProvision.findFirst.mockResolvedValue({
       id: PROVISION_ID,
       leaseId: LEASE_ID,
@@ -229,7 +229,7 @@ describe("chargeProvision actions", () => {
   });
 
   it("retourne une erreur générique si la BDD échoue dans deleteChargeProvision", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { charges: ["delete"] });
     prismaMock.chargeProvision.findFirst.mockRejectedValue(new Error("DB error"));
     const result = await deleteChargeProvision(SOCIETY_ID, PROVISION_ID);
     expect(result).toEqual({ success: false, error: "Erreur lors de la suppression" });

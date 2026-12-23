@@ -98,7 +98,7 @@ export async function createLease(
   input: CreateLeaseInput
 ): Promise<ActionResult<{ id: string; warnings: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = createLeaseSchema.safeParse(input);
     if (!parsed.success) {
@@ -205,7 +205,7 @@ export async function updateLease(
   input: UpdateLeaseInput
 ): Promise<ActionResult<{ warnings: string[] }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = updateLeaseSchema.safeParse(input);
     if (!parsed.success) {
@@ -333,7 +333,7 @@ export async function transferLeaseTenant(
   input: TransferLeaseTenantInput
 ): Promise<ActionResult<{ oldTenantId: string; newTenantId: string; scheduled: boolean }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = transferLeaseTenantSchema.safeParse(input);
     if (!parsed.success) {
@@ -522,7 +522,7 @@ export async function deleteLease(
   leaseId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "delete" });
 
     const lease = await prisma.lease.findFirst({
       where: { id: leaseId, societyId, deletedAt: null },
@@ -594,7 +594,7 @@ export async function createRentSteps(
   input: CreateRentStepsInput
 ): Promise<ActionResult<{ count: number }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = createRentStepsSchema.safeParse(input);
     if (!parsed.success) {
@@ -678,7 +678,7 @@ export async function updateRentStep(
   input: { id: string; label: string; startDate: string; endDate?: string | null; rentHT: number; chargesHT?: number | null }
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const parsed = updateRentStepSchema.safeParse(input);
     if (!parsed.success) {
@@ -769,7 +769,7 @@ export async function deleteRentStep(
   stepId: string
 ): Promise<ActionResult> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "delete" });
 
     const step = await prisma.leaseRentStep.findFirst({
       where: { id: stepId, lease: { societyId, deletedAt: null } },

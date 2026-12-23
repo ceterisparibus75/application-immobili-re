@@ -16,7 +16,7 @@ export default async function NewCandidatePage() {
   if (!societyId) redirect("/societes");
   if (!session?.user?.id) redirect("/login");
 
-  await requireSocietyAccess(session.user.id, societyId, "GESTIONNAIRE");
+  await requireSocietyAccess(session.user.id, societyId, { minRole: "GESTIONNAIRE", module: "locataires", permission: "write" });
 
   const vacantLots = await prisma.lot.findMany({
     where: {

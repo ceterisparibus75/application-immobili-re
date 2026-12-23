@@ -117,7 +117,7 @@ describe("createWebhook", () => {
 
 describe("deleteWebhook", () => {
   it("webhook d'une autre société : introuvable, rien n'est supprimé", async () => {
-    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC);
+    mockAuthSession(UserRole.ADMIN_SOCIETE, SOC, { parametres: ["delete"] });
     prismaMock.webhook.findFirst.mockResolvedValue(null as never);
     expect(await deleteWebhook(SOC, "wh-autre")).toEqual({ success: false, error: "Webhook introuvable." });
     expect(prismaMock.webhook.deleteMany).not.toHaveBeenCalled();

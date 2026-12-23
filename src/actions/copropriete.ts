@@ -39,7 +39,7 @@ export async function createCopropriete(
   input: CreateCoproprieteInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createCoproprieteSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -71,7 +71,7 @@ export async function updateCopropriete(
   input: UpdateCoproprieteInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateCoproprieteSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -102,7 +102,7 @@ export async function deleteCopropriete(
   coproprieteId: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "delete" });
 
     await prisma.copropriete.delete({ where: { id: coproprieteId, societyId } });
 
@@ -163,7 +163,7 @@ export async function createCoproLot(
   input: CreateCoproLotInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createCoproLotSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -197,7 +197,7 @@ export async function updateCoproLot(
   input: UpdateCoproLotInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateCoproLotSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -234,7 +234,7 @@ export async function deleteCoproLot(
   lotId: string
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "delete" });
 
     const { count } = await prisma.coproLot.deleteMany({
       where: { id: lotId, copropriete: { societyId } },
@@ -266,7 +266,7 @@ export async function createCoproBudget(
   input: CreateCoproBudgetInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createCoproBudgetSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -345,7 +345,7 @@ async function recordBudgetDecision(
   assemblyId: string | undefined,
 ): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, decision === "SUBMITTED" ? "GESTIONNAIRE" : "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: decision === "SUBMITTED" ? "GESTIONNAIRE" : "ADMIN_SOCIETE", module: "patrimoine", permission: "write" });
 
     const budget = await findCoproBudgetInSociety(budgetId, societyId);
     if (!budget) return { success: false, error: "Budget introuvable" };
@@ -469,7 +469,7 @@ export async function createAssembly(
   input: CreateAssemblyInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createAssemblySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -505,7 +505,7 @@ export async function updateAssembly(
   input: UpdateAssemblyInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = updateAssemblySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -548,7 +548,7 @@ export async function updateAssembly(
  */
 export async function markAssemblyHeld(societyId: string, assemblyId: string): Promise<ActionResult<void>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "ADMIN_SOCIETE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "write" });
     const assembly = await findAssemblyInSociety(assemblyId, societyId);
     if (!assembly) return { success: false, error: "Assemblée générale introuvable" };
     if (assembly.status === "CANCELLED") return { success: false, error: "L'assemblée générale est annulée : elle ne peut pas être marquée comme tenue" };
@@ -640,7 +640,7 @@ export async function createResolution(
   input: CreateResolutionInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = createResolutionSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -684,7 +684,7 @@ export async function recordVote(
   input: RecordVoteInput
 ): Promise<ActionResult<{ id: string }>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const parsed = recordVoteSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -771,7 +771,7 @@ export async function closeResolution(
   resolutionId: string
 ): Promise<ActionResult<{ status: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     const resolution = await prisma.coproResolution.findFirst({
       where: { id: resolutionId, assembly: { copropriete: { societyId } } },

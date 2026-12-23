@@ -18,7 +18,7 @@ import { escapeLikeWildcards } from "@/lib/prisma-like";
  *    du locataire, ou mandataire avec `canAccessPortal`.
  */
 
-export type PortalSessionLike = { tenantId: string; email: string };
+export type PortalSessionLike = { societyId: string; tenantId: string; email: string };
 
 export type PortalTenantContext = {
   tenantId: string;
@@ -36,12 +36,13 @@ export class PortalAccessError extends Error {
 export async function resolvePortalTenant(
   session: PortalSessionLike | null | undefined
 ): Promise<PortalTenantContext | null> {
-  if (!session?.tenantId || !session.email) return null;
+  if (!session?.tenantId || !session.email?.trim() || !session.societyId?.trim()) return null;
   const email = session.email.trim().toLowerCase();
 
   const tenant = await prisma.tenant.findFirst({
     where: {
       id: session.tenantId,
+      societyId: session.societyId,
       isActive: true,
       deletedAt: null,
       portalAccess: { is: { isActive: true } },
@@ -58,7 +59,7 @@ export async function resolvePortalTenant(
       },
     },
   });
-  if (!tenant) return null;
+  if (!tenant || tenant.societyId !== session.societyId || tenant.id !== session.tenantId) return null;
 
   const isPrincipal =
     tenant.email?.trim().toLowerCase() === email ||

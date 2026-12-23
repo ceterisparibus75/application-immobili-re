@@ -32,6 +32,18 @@ const eslintConfig = defineConfig([
       "@typescript-eslint/no-unused-vars": "off",
     },
   },
+  {
+    files: ["src/actions/**/*.{ts,tsx}", "src/app/api/**/*.{ts,tsx}", "src/app/**/actions.{ts,tsx}"],
+    rules: {
+      "no-restricted-imports": ["error", {
+        patterns: [{
+          group: ["**/permissions", "**/active-society"],
+          importNames: ["requireSocietyMembership", "requirePageSocietyAccess"],
+          message: "Utiliser un contexte de gestion avec module et permission. Ces fonctions sont réservées à la navigation.",
+        }],
+      }],
+    },
+  },
   // Override default ignores of eslint-config-next.
   globalIgnores([
     // Default ignores of eslint-config-next:

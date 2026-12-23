@@ -13,11 +13,22 @@ import { GET } from "./route";
 
 describe("GET /api/search", () => {
   beforeEach(() => {
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: "user-1" } as never);
     requireActiveSocietyRouteContext.mockReset();
     requireActiveSocietyRouteContext.mockResolvedValue({
       societyId: "society-1",
       userId: "user-1",
     });
+  });
+
+  it("ignore la catégorie non autorisée avant toute consultation de documents", async () => {
+    prismaMock.society.findUnique.mockResolvedValue(null);
+    prismaMock.userSociety.findUnique.mockResolvedValue({
+      role: "GESTIONNAIRE", modulePermissions: { contacts: ["read"], documents: [] },
+    } as never);
+    const response = await GET(new Request("http://localhost/api/search?q=bail&type=document") as never);
+    expect(await response.json()).toEqual({ data: [] });
+    expect(prismaMock.document.findMany).not.toHaveBeenCalled();
   });
 
   it("renvoie des liens profonds vers les documents trouves", async () => {

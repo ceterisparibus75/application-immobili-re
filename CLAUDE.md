@@ -1,5 +1,7 @@
 # CLAUDE.md
 
+Pour ajouter une route dans les familles cron, webhooks, public, portal, v1 ou dataroom, déclarer son chemin dans `src/lib/delegated-routes.ts` et tester son autorisation métier séparément. Consulter [le référentiel](docs/referentiel-securite-api-actions.md). Toute session locataire doit porter la société issue du dossier serveur.
+
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
 
 **Nom du projet :** `mygestia` — application SaaS de gestion locative multi-tenant.
@@ -377,11 +379,11 @@ Toute l'application est multi-société. Chaque entité Prisma est scopée par `
 
 - **Côté client** : `SocietyProvider` (`src/providers/society-provider.tsx`) + hook `useSociety()` gère le cookie `active-society-id`. Hook `useAutoSave` (`src/hooks/use-auto-save.ts`) disponible pour la sauvegarde automatique dans les formulaires complexes.
 - **Server Actions société explicite** : utiliser `requireSocietyActionContext(...)` / `getOptionalSocietyActionContext(...)` dans `src/lib/action-society.ts`
-- **Server Actions société active** : utiliser `requireActiveSociety(...)` / helpers associés dans `src/lib/active-society.ts`
+- **Server Actions société active** : utiliser `getOptionalAccessibleActiveSocietyId(userId, policy)` / helpers associés dans `src/lib/active-society.ts`
 - **Server Actions auth simple** : utiliser `requireAuthenticatedActionContext()` dans `src/lib/action-auth.ts`
 - **Routes API société active** : utiliser `requireActiveSocietyRouteContext(...)` dans `src/lib/api-society.ts`
 - **Routes API auth simple** : utiliser `requireAuthenticatedRouteContext()` ou `getOptionalAuthenticatedRouteContext()` dans `src/lib/api-auth.ts`
-- **Permissions bas niveau** : `requireSocietyAccess(userId, societyId, minRole?)` dans `src/lib/permissions.ts` reste la primitive de contrôle, à appeler directement uniquement pour les cas spéciaux. **Mémo de requête (15/12/2026)** : la lecture d'accès (société + propriétaire + adhésion) est mémorisée pour la requête serveur en cours (React `cache`, clé `userId:societyId`, jamais partagée entre requêtes) ; le rôle minimum est réévalué à chaque appel, un refus n'est jamais mémorisé (une adhésion créée plus tôt dans la même requête est vue). Une page qui appelle dix actions ne relit donc plus dix fois les mêmes lignes.
+- **Permissions bas niveau** : `requireSocietyAccess(userId, societyId, policy)` dans `src/lib/permissions.ts` reste la primitive de contrôle, à appeler directement uniquement pour les cas spéciaux. **Mémo de requête (15/12/2026)** : la lecture d'accès (société + propriétaire + adhésion) est mémorisée pour la requête serveur en cours (React `cache`, clé `userId:societyId`, jamais partagée entre requêtes) ; le rôle minimum est réévalué à chaque appel, un refus n'est jamais mémorisé (une adhésion créée plus tôt dans la même requête est vue). Une page qui appelle dix actions ne relit donc plus dix fois les mêmes lignes.
 - **Auto-scoping Prisma** : `createTenantPrisma(societyId)` dans `src/lib/prisma-tenant.ts` existe, mais ne doit pas être considéré comme la protection principale ni branché naïvement partout
 
 **Exceptions runtime assumées** : `src/app/api/storage/view/route.ts` et `src/app/api/storage/signed-upload/route.ts` valident un `societyId` transmis par le chemin ou le payload. Ne pas les refactorer automatiquement vers le pattern "société active" sans revue de sécurité.
@@ -409,6 +411,10 @@ Fonctions dans `src/lib/permissions.ts` : `requireSocietyAccess()`, `requireSupe
 Création et invitation des utilisateurs (`createUser`, plafond de sièges) : voir « Sociétés, utilisateurs et propriétaires ».
 
 ### Règles de sécurité
+
+Pour chaque méthode HTTP et chaque action serveur, utiliser le [référentiel des droits d’accès et du cloisonnement entre sociétés](docs/referentiel-securite-api-actions.md) et sa fiche de revue.
+
+Toute opération de gestion exige un module et une permission. Réserver `requireSocietyMembership` et `requirePageSocietyAccess` à la navigation. Passer une règle serveur `{ minRole, module, permission }` à `requireSocietyActionContext` ou `requireSocietyAccess`. Pour `requireActiveSocietyRouteContext`, utiliser `{ minRole, access: { module, permission } }`. La règle de module et le rôle minimum se cumulent. Les filtres Prisma restent nécessaires sur les objets et relations. Les imports appliquent le droit du module de destination, les fusions cumulent écriture et suppression, et la recherche sélectionne les catégories avant toute requête métier. Pour les tests de réussite avec habilitations spécifiques, utiliser le troisième argument de `mockAuthSession` et conserver un test du refus sans cette habilitation. Voir `src/lib/society-policy.test.ts`.
 
 **Règles de sécurité (revue complète du 14/12/2026)** — tout inscrit est `ADMIN_SOCIETE` de sa propre société : un contrôle de rôle seul ne protège donc rien entre clients.
 - **Tout identifiant reçu** (immeuble, lot, bail, locataire, contact, catégorie, compte, copropriété, candidat…) est prouvé appartenir à la société contrôlée AVANT écriture, y compris les clés étrangères d'une mise à jour partielle : helpers `src/lib/society-ownership.ts` (`assert…InSociety`), ou `findFirst`/`updateMany`/`deleteMany` filtrés par `societyId` avec contrôle du nombre de lignes.
@@ -457,14 +463,14 @@ import { requireSocietyActionContext } from "@/lib/action-society";
 export async function createEntity(societyId: string, input: Input): Promise<ActionResult<{ id: string }>> {
   try {
     // 1. Contexte auth + société
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
     // 2. Validation Zod
     const parsed = createEntitySchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map(e => e.message).join(", ") };
 
     // 3. Opération Prisma
-    const result = await prisma.entity.create({ data: { societyId, ...parsed.data } });
+    const result = await prisma.entity.create({ data: { ...parsed.data, societyId: context.societyId } });
 
     // 4. Audit log
     await createAuditLog({ societyId, userId: context.userId, action: "CREATE", entity: "Entity", entityId: result.id });
@@ -505,7 +511,7 @@ DELETE /api/[module]/[id]  → suppression (soft delete si possible)
 
 **Pattern standard pour les routes API société-scopées** :
 ```typescript
-const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE" });
+const context = await requireActiveSocietyRouteContext({ minRole: "LECTURE", access: { module: "patrimoine", permission: "read" } });
 if (context instanceof NextResponse) return context;
 
 // context.societyId
@@ -1803,3 +1809,9 @@ La fiche bail et la facturation partagent le calcul des dates inclusives dans `s
 
 MyGestia reconnaît les anciens libellés de bilans Foncia. Si l’accueil Administra reste vide, il tente une seule nouvelle lecture de cette page sans renvoyer le formulaire.
 Les boutons PDF MyFoncia sans nom reconnu ni lien direct restent signalés dans l’historique à chaque passage. Un échec de téléchargement d’un PDF reconnu suspend toujours la collecte.
+
+### Suites fonctionnelles PostgreSQL des API et actions serveur
+
+Voir [tests-fonctionnels-api-actions.md](docs/tests-fonctionnels-api-actions.md). Les trois suites PostgreSQL de `src/test` réactivent les clés étrangères après les migrations et utilisent des données fictives. Préserver la simulation des envois et intégrations externes. Compter séparément les fonctions exécutées et les scénarios métier validés. La matrice de `src/test/access-contracts.test.ts` vérifie les contrôles communs des 16 modules avec deux sociétés fictives. Son décompte reste distinct de la couverture individuelle des routes et actions. Les tests de `src/test/role-defaults.test.ts` comparent les droits par défaut et personnalisés des cinq rôles. Les parcours à deux sociétés couvrent aussi les changements de rôle entre requêtes, les quotas, les places et les relevés de locataires homonymes. Le retrait et le rétablissement des droits ainsi que les imports identiques dans deux sociétés sont décrits dans les parcours fonctionnels.
+
+La suite financière vérifie les échéanciers, comptes courants et budgets homonymes dans deux sociétés fictives. La matrice unitaire vérifie le cumul du rôle minimum et des permissions locales. Les tests couvrent aussi la remise à zéro des grilles personnalisées et le rapprochement entre balance et grand livre dans deux sociétés.

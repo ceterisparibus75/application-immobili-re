@@ -77,7 +77,7 @@ const dispose = (extra: Row = {}) =>
 beforeEach(() => {
   vi.useFakeTimers({ toFake: ["Date"] });
   vi.setSystemTime(new Date("2027-06-30T10:00:00Z"));
-  mockAuthSession("COMPTABLE", SOCIETY_ID);
+  mockAuthSession("COMPTABLE", SOCIETY_ID, { comptabilite: ["delete"] });
   lines = buildLinearDepreciationSchedule(params).map((line) => ({
     id: `l${line.fiscalYear}`,
     fixedAssetId: ASSET_ID,

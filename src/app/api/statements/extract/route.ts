@@ -115,7 +115,7 @@ IMPORTANT : les honoraires et déductions doivent avoir un montant NÉGATIF car 
 
 export async function POST(request: NextRequest) {
   try {
-    const context = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+    const context = await requireActiveSocietyRouteContext({ access: { module: "comptabilite", permission: "write" }, minRole: "COMPTABLE" });
     if (context instanceof NextResponse) return context;
 
     const formData = await request.formData();

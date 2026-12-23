@@ -52,7 +52,7 @@ export async function getHealthChecks(
   societyId: string
 ): Promise<ActionResult<HealthCheckReport>> {
   try {
-    await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "dashboard", permission: "read" });
 
     const now = new Date();
     const sixtyDaysAgo = new Date(now.getTime() - 60 * DAY_MS);

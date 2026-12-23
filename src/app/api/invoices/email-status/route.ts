@@ -13,7 +13,7 @@ import {
  * (corps `{ ids: string[] }`, 200 au plus). Remplace l'appel par facture de la liste.
  */
 export async function POST(req: NextRequest) {
-  const context = await requireActiveSocietyRouteContext();
+  const context = await requireActiveSocietyRouteContext({ access: { module: "facturation", permission: "write" } });
   if (context instanceof NextResponse) return context;
 
   let ids: unknown;

@@ -59,7 +59,7 @@ export async function POST(req: NextRequest) {
       if (!activeSocietyId || activeSocietyId !== societyId) {
         return NextResponse.json({ error: "Société non autorisée" }, { status: 403 });
       }
-      await requireSocietyAccess(context.userId, societyId, "GESTIONNAIRE");
+      await requireSocietyAccess(context.userId, societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
       storagePath = `documents/${societyId}/${entityFolder}/${timestamp}_${safeName}`;
     } else if (societyId) {
       const logoValidation = validateLogoUploadMetadata({
@@ -71,7 +71,7 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ error: logoValidation.error }, { status: 400 });
       }
       normalizedContentType = logoValidation.mimeType;
-      await requireSocietyAccess(context.userId, societyId, "ADMIN_SOCIETE");
+      await requireSocietyAccess(context.userId, societyId, { minRole: "ADMIN_SOCIETE", module: "parametres", permission: "write" });
       storagePath = `logos/${societyId}/${timestamp}_${safeName}`;
     } else {
       const check = validateDocumentUploadMetadata({ fileName: filename, fileSize, mimeType: mimeType ?? contentType });

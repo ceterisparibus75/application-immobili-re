@@ -164,7 +164,7 @@ describe("bank connection actions", () => {
   });
 
   it("expire une connexion bancaire et détache ses comptes", async () => {
-    mockAuthSession(UserRole.COMPTABLE);
+    mockAuthSession(UserRole.COMPTABLE, undefined, { banque: ["delete"] });
     prismaMock.bankConnection.findFirst.mockResolvedValue({
       id: "connection-1",
       institutionName: "BNP",

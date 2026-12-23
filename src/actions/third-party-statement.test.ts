@@ -247,7 +247,7 @@ describe("third-party-statement actions", () => {
   });
 
   it("supprime un brouillon et ses dépendances", async () => {
-    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+    mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID, { charges: ["delete"] });
     prismaMock.thirdPartyStatement.findFirst.mockResolvedValue({
       id: STATEMENT_ID,
       status: "BROUILLON",

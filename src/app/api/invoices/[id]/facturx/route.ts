@@ -41,7 +41,7 @@ export async function GET(
   { params }: { params: Promise<{ id: string }> }
 ) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+    const routeContext = await requireActiveSocietyRouteContext({ access: { module: "facturation", permission: "read" }, minRole: "COMPTABLE" });
     if (routeContext instanceof NextResponse) {
       if (routeContext.status === 400)
         return NextResponse.json(

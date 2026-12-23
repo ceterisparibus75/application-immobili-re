@@ -43,7 +43,7 @@ const TYPE_LABELS: Record<string, string> = {
 
 export async function POST(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+    const routeContext = await requireActiveSocietyRouteContext({ access: { module: "facturation", permission: "write" }, minRole: "COMPTABLE" });
     if (routeContext instanceof NextResponse) {
       if (routeContext.status === 400) {
         return NextResponse.json({ error: { code: "NO_SOCIETY", message: "Société non sélectionnée" } }, { status: 400 });

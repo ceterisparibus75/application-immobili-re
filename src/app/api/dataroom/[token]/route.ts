@@ -8,7 +8,7 @@ import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@supabase/supabase-js";
-import bcrypt from "bcryptjs";
+import { checkRoomScope, checkRoomPassword } from "@/lib/dataroom-share-access";
 import { createAuditLog } from "@/lib/audit";
 import { sendDataroomAccessEmail } from "@/lib/email";
 import { getApiRatelimit } from "@/lib/rate-limit";
@@ -41,7 +41,7 @@ export async function GET(
   // Seule l'empreinte du jeton est stockée (src/lib/dataroom-share-token.ts) ; un
   // jeton mal formé (ancien CUID compris) ne déclenche aucune requête.
   const shareTokenHash = dataroomShareTokenLookup(token);
-  const dataroom = shareTokenHash
+  const candidate = shareTokenHash
     ? await prisma.dataroom.findUnique({
     where: { shareToken: shareTokenHash },
     include: {
@@ -70,11 +70,12 @@ export async function GET(
   })
     : null;
 
-  if (!dataroom?.password || !dataroom.expiresAt || dataroom.status !== "ACTIF") {
+  const dataroom = checkRoomScope(candidate);
+  if (!dataroom) {
     return NextResponse.json({ error: "Dataroom introuvable ou inactive" }, { status: 404 });
   }
 
-  if (dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date()) {
+  if (dataroom === "expired") {
     return NextResponse.json({ error: "Cette dataroom a expiré" }, { status: 410 });
   }
 
@@ -103,17 +104,8 @@ export async function GET(
     viewerEmail = rawViewerEmail ? rawViewerEmail.slice(0, 254) : null;
   }
 
-  // Vérification du mot de passe si protégée
-  if (dataroom.password) {
-    const authHeader = req.headers.get("x-dataroom-password");
-    if (!authHeader) {
-      return NextResponse.json({ error: "Mot de passe requis", requiresPassword: true }, { status: 401 });
-    }
-    const valid = await bcrypt.compare(authHeader, dataroom.password);
-    if (!valid) {
-      return NextResponse.json({ error: "Mot de passe incorrect", requiresPassword: true }, { status: 401 });
-    }
-  }
+  const denial = await checkRoomPassword(req, dataroom.password);
+  if (denial) return denial;
 
   // Durée bornée par la fin du partage, y compris pour les téléchargements.
   const secondsLeft = Math.floor((new Date(dataroom.expiresAt).getTime() - Date.now()) / 1000);
@@ -173,7 +165,7 @@ export async function GET(
       },
     }),
     prisma.dataroom.update({
-      where: { id: dataroom.id },
+      where: { id: dataroom.id, societyId: dataroom.societyId },
       data: {
         accessCount: { increment: 1 },
         lastAccessedAt: new Date(),

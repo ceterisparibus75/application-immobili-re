@@ -252,7 +252,7 @@ export async function sendLetterByEmail(
   input: { templateId: string; values: Record<string, string>; tenantId: string; leaseId?: string }
 ): Promise<ActionResult<{ archived: boolean; warning?: string }>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
     const parsed = generateLetterSchema.safeParse(input);
     if (!parsed.success) {
@@ -353,7 +353,7 @@ export async function sendLetterToBuilding(
   }
 ): Promise<ActionResult<LetterDispatchSummary>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
     const template = await loadTemplate(societyId, input.templateId);
     if (!template) return { success: false, error: "Modèle introuvable" };
@@ -454,7 +454,7 @@ export async function sendLetterToOwnerTenants(
   }
 ): Promise<ActionResult<LetterDispatchSummary>> {
   try {
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
     const template = await loadTemplate(societyId, input.templateId);
     if (!template) return { success: false, error: "Modèle introuvable" };

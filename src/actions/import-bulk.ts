@@ -18,6 +18,7 @@ import {
   importBuildingRowSchema,
   importLotRowSchema,
   importContactRowSchema,
+  importEntityTypeSchema,
   type ImportEntityType,
 } from "@/validations/import";
 import { checkSubscriptionActive, getLotQuota, lotEndOfPeriodWarning } from "@/lib/plan-limits";
@@ -335,7 +336,14 @@ export async function importEntities(
       lineNumbers.every((n, k) => Number.isInteger(n) && n >= 2 && (k === 0 || n > lineNumbers[k - 1]));
     const rowNumber = (i: number) => (validLineNumbers ? lineNumbers![i] : i + 2);
 
-    const context = await requireSocietyActionContext(societyId, "GESTIONNAIRE");
+    if (!importEntityTypeSchema.safeParse(entityType).success) {
+      return { success: false, error: "Type d’import inconnu" };
+    }
+    const context = await requireSocietyActionContext(societyId, {
+      minRole: "GESTIONNAIRE",
+      module: entityType === "tenants" ? "locataires" : entityType === "contacts" ? "contacts" : "patrimoine",
+      permission: "write",
+    });
 
     const subCheck = await checkSubscriptionActive(societyId);
     if (!subCheck.active) return { success: false, error: subCheck.message };

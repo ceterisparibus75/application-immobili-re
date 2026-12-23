@@ -32,7 +32,7 @@ function getSupabaseClient() {
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ minRole: "COMPTABLE" });
+    const routeContext = await requireActiveSocietyRouteContext({ access: { module: "locataires", permission: "read" }, minRole: "COMPTABLE" });
     if (routeContext instanceof NextResponse) return routeContext;
     const context = routeContext;
 

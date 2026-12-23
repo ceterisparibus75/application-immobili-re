@@ -16,7 +16,7 @@ export default async function Page({searchParams}:{searchParams:Promise<{year?:s
   const societyId=await requirePageSocietyAccess((await headers()).get("x-society-id"),"GESTIONNAIRE");
   const params=await searchParams;
   const year=/^20\d{2}$/.test(params.year??"")?Number(params.year):new Date().getFullYear()-1;
-  const admin=await getOptionalSocietyActionContext(societyId,"ADMIN_SOCIETE");
+  const admin=await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "charges", permission: "read" });
   const buildings=await prisma.building.findMany({where:{societyId},orderBy:{name:"asc"},select:{id:true,name:true,addressLine1:true,
     syndicSource:{select:{resume:true,account:true,label:true,revision:true,portalUrl:true,message:true,checkedAt:true,societyId:true}},
     charges:{where:{societyId,supplierName:{not:null},OR:[{description:{contains:"copropri",mode:"insensitive"}},{supplierName:{contains:"syndic",mode:"insensitive"}}]},orderBy:{date:"desc"},take:1,select:{supplierName:true}}

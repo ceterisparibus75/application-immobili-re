@@ -15,7 +15,7 @@ export async function annualEvidence(societyId:string,year:number,scope:Scope[],
     calls:[] as {id:string;name:string;provision:number;paid:number;bank:number;complete:boolean;outstanding:boolean;total:number;match?:{id:string;day:string}}[]}]));
   const buildings=new Map(buildingIds.map(id=>[id,{files:[] as {id:string;name:string}[]}]));
   let cursor:string|undefined;
-  const canRead=await getOptionalSocietyActionContext(societyId,"GESTIONNAIRE");
+  const canRead=await getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "read" });
   while(canRead){
     const batch=await prisma.document.findMany({
       where:{societyId,deletedAt:null,...(cursor?{id:{gt:cursor}}:{}),OR:[

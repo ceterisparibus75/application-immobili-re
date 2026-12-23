@@ -20,7 +20,7 @@ export default async function NewFixedAssetPage({ searchParams }: PageProps) {
   if (!session?.user?.id) return null;
 
   try {
-    await requireSocietyAccess(session.user.id, societyId, "COMPTABLE");
+    await requireSocietyAccess(session.user.id, societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "write" });
   } catch {
     return null;
   }

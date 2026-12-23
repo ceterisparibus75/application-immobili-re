@@ -27,6 +27,7 @@ const COOKIE_NAME = "portal-token";
 const TOKEN_EXPIRY = "24h";
 
 interface PortalSession {
+  societyId: string;
   tenantId: string;
   email: string;
 }
@@ -34,8 +35,9 @@ interface PortalSession {
 /**
  * Crée un JWT pour une session portail locataire et le stocke en cookie.
  */
-export async function createPortalSession(tenantId: string, email: string): Promise<void> {
-  const token = await new SignJWT({ tenantId, email: email.toLowerCase() })
+export async function createPortalSession(tenantId: string, email: string, societyId: string): Promise<void> {
+  if (!societyId?.trim()) throw new Error("Société du portail requise");
+  const token = await new SignJWT({ tenantId, societyId, email: email.toLowerCase() })
     .setProtectedHeader({ alg: "HS256" })
     .setIssuedAt()
     .setIssuer("portal")
@@ -68,7 +70,8 @@ export async function getPortalSession(): Promise<PortalSession | null> {
     if (!payload.tenantId || typeof payload.tenantId !== "string") return null;
     if (!payload.email || typeof payload.email !== "string") return null;
 
-    return { tenantId: payload.tenantId, email: payload.email };
+    if (typeof payload.societyId !== "string" || !payload.societyId.trim()) return null;
+    return { tenantId: payload.tenantId, societyId: payload.societyId, email: payload.email };
   } catch {
     return null;
   }

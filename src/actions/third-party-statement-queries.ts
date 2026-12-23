@@ -13,7 +13,7 @@ export async function getThirdPartyManagedLeases(
   societyId: string
 ): Promise<ActionResult<{ leases: unknown[] }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const leases = await prisma.lease.findMany({
       where: {
@@ -65,7 +65,7 @@ export async function getStatements(
   filters?: StatementFilters
 ): Promise<ActionResult<{ statements: unknown[] }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const where: Record<string, unknown> = { societyId };
 
@@ -127,7 +127,7 @@ export async function getStatementById(
   statementId: string
 ): Promise<ActionResult<{ statement: unknown }>> {
   try {
-    await requireSocietyActionContext(societyId, "COMPTABLE");
+    await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "comptabilite", permission: "read" });
 
     const statement = await prisma.thirdPartyStatement.findFirst({
       where: { id: statementId, societyId },
