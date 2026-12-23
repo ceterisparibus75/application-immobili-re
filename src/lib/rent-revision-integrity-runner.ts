@@ -5,7 +5,8 @@
 // une ligne « INTEGRITY: … » distincte du motif de blocage écrit par la
 // détection (aucune migration). Le digest quotidien compte ces baux.
 
-import { checkMonthlyRent } from "./monthly-rent-check";
+import { expiredProvision, rentIssue, linkedLines, provisionCheckSelect } from "./rent-issue-check";
+import { addParisDays, toParisDayKey } from "./paris-date";
 import { prisma } from "@/lib/prisma";
 import type { IndexType } from "@/generated/prisma/client";
 import { getIndicesForType, type IndexCache } from "@/lib/rent-revision-loader";
@@ -32,24 +33,26 @@ export async function runRevisionIntegrityChecks(options: { now?: Date } = {}): 
     for (;;) {
       const leases =
         (await prisma.lease.findMany({
-          where: { status: "EN_COURS", deletedAt: null, indexType: { not: null } },
+          where: { status: "EN_COURS", deletedAt: null },
           select: {
             id: true,
             currentRentHT: true,
             societyId: true,
-            paymentFrequency: true,
+            paymentFrequency: true, tenantId:true, startDate:true, entryDate:true, endDate:true, exitDate:true,
+            status:true, progressiveRent:true, rentFreeMonths:true,
+            chargeProvisions:provisionCheckSelect, tenantHistories:{select:{startDate:true,endDate:true}},
             invoices: {
               where: {
-                invoiceType: "APPEL_LOYER",
+                invoiceType: {in:["APPEL_LOYER","REFACTURATION"]},
                 status: { notIn: ["ANNULEE", "BROUILLON"] },
                 periodEnd: { gte: new Date(now.getTime() - 366 * 86400000), lte: new Date(now.getTime() + 93 * 86400000) },
-                lease: { paymentFrequency: "MENSUEL" },
+
               },
               orderBy: { periodStart: "desc" },
               select: {
                 creditNotes: { where: { status: { notIn: ["ANNULEE", "BROUILLON"] } }, select: { id: true }, take: 1 },
-                societyId: true, periodStart: true, periodEnd: true,
-                lines: { where: { label: { startsWith: "Loyer", mode: "insensitive" } }, select: { totalHT: true } },
+                invoiceType:true, invoiceNumber:true, societyId: true, tenantId:true, periodStart: true, periodEnd: true,
+                lines: { select: { totalHT: true, label:true } },
               },
             },
             indexType: true,
@@ -87,7 +90,7 @@ export async function runRevisionIntegrityChecks(options: { now?: Date } = {}): 
                 createdAt: true,
               },
             },
-            rentSteps: { select: { startDate: true, rentHT: true } },
+            rentSteps: { select: { startDate: true, endDate:true, rentHT: true } },
           },
           orderBy: { id: "asc" },
           take: INTEGRITY_BATCH_SIZE,
@@ -102,16 +105,19 @@ export async function runRevisionIntegrityChecks(options: { now?: Date } = {}): 
               ? await getIndicesForType(prisma, lease.indexType as IndexType, indexCache)
               : [];
           const issues = checkLeaseRevisionIntegrity({ ...lease, revisions: lease.rentRevisions, indices });
-          if (lease.paymentFrequency === "MENSUEL") {
-            const ordered = [...lease.rentRevisions].sort((a,b) => b.effectiveDate.getTime() - a.effectiveDate.getTime());
-            const changes = [...lease.amendments.map(a => a.effectiveDate), ...lease.rentSteps
-              .filter(s => !ordered.some(r => r.status === "VALIDEE" && r.effectiveDate.getTime() === s.startDate.getTime() && r.newRentHT === s.rentHT))
-              .map(s => s.startDate)];
-            for (const call of lease.invoices) {
-              if (call.societyId !== lease.societyId || !call.periodStart || !call.periodEnd || call.lines.length !== 1) continue;
-              const issue = checkMonthlyRent(call.periodStart, call.periodEnd, call.lines[0].totalHT, ordered, changes, call.creditNotes.length > 0);
-              if (issue) issues.push(issue);
-            }
+          const supplements = (lease.invoices ?? []).filter(i=>i.invoiceType==="REFACTURATION");
+          for (const call of lease.invoices ?? []) {
+            if (call.invoiceType==="REFACTURATION") continue;
+            if (call.societyId !== lease.societyId || call.tenantId !== lease.tenantId || !call.periodStart || !call.periodEnd) continue;
+            const message = rentIssue(lease,{periodStart:call.periodStart,periodEnd:call.periodEnd,lines:linkedLines(call,supplements)});
+            if (message) issues.push({code:"RENT_CALL_MISMATCH",message:message+(call.creditNotes.length ? " Avoir déjà émis." : "")});
+          }
+          for (const p of lease.chargeProvisions ?? []) {
+            if (!p.endDate || toParisDayKey(p.endDate) < toParisDayKey(addParisDays(now,-30)) || toParisDayKey(p.endDate) > toParisDayKey(addParisDays(now,60))) continue;
+            const next = addParisDays(p.endDate,1);
+            if ((lease.endDate && lease.endDate < next) || !expiredProvision(lease,next)) continue;
+            issues.push({code:"RENT_CALL_MISMATCH",message:"Provision sans relais après le "+toParisDayKey(p.endDate)+". Vérifiez les charges du prochain appel."});
+            break;
           }
           result.checked++;
           if (issues.length > 0) {

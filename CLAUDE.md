@@ -1783,7 +1783,9 @@ MyFoncia accepte les PDF en téléchargement direct ou dans une fenêtre de lect
 
 ## Contrôle des révisions et des surplus bancaires
 
-La validation verrouille le bail puis relit son historique avec la proposition. Une échéance ou un même indice trimestriel déjà utilisé sur ce bail bloque la validation. Le contrôle quotidien examine les appels mensuels émis avec une seule ligne de loyer, sur des mois complets terminant entre J−366 et J+93. Il signale un ancien loyer ou une possible double application, sans réémettre la facture. Vérifier les paliers, le prorata, les formalités du bail et les avoirs avant toute correction.
+La validation verrouille le bail puis relit son historique avec la proposition. Une échéance ou un même indice trimestriel déjà utilisé sur ce bail bloque la validation. La validation unitaire et groupée vérifie de nouveau le doublon sous verrou et recalcule les appels à période complète. Le même contrôle précède les envois de factures par action ou route PDF. Il compare les lignes de loyer et de provisions avec les montants du bail par échéance, y compris au trimestre, les avenants et le prorata de révision. Les occupations partielles, franchises et transferts de titulaire nécessitent une revue séparée.
+
+Le contrôle quotidien signale les écarts et les provisions sans relais entre J−30 et J+60. Comparer les lignes de la pièce avec le bail signé et les avenants. Vérifier ensuite les paiements, avoirs, soldes repris et compléments. Pour une facture émise, conserver le PDF initial. Un complément doit mentionner en fin de ligne « — numéro de la facture » ou « — complément numéro de la facture ». Seules les lignes nommant exactement la pièce du même bail et du même locataire sont prises en compte. Un avoir mentionnant une indexation doit être rattaché à son origine. Rien n’est automatiquement refacturé.
 
 La ventilation bancaire recalcule le disponible sous verrou au centime et vérifie le locataire. Un reliquat déjà intégré au compte ne doit pas créer une seconde reprise de solde. Une écriture bancaire en brouillon reste à valider en comptabilité.
 

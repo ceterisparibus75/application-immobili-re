@@ -98,6 +98,7 @@ function makeInvoice(overrides = {}) {
     dueDate: new Date("2025-01-05"),
     tenantId: "tenant-1",
     leaseId: "lease-1",
+    lease: { societyId:SOCIETY_ID,tenantId:"tenant-1",paymentFrequency:"MENSUEL",startDate:new Date("2023-01-01"),currentRentHT:800,tenantHistories:[],chargeProvisions:[] },
     payments: [],
     lines: [],
     creditNotes: [],
@@ -412,6 +413,27 @@ describe("sendInvoiceToTenant", () => {
 // ── validateInvoice ────────────────────────────────────────────
 
 describe("validateInvoice", () => {
+  it("refuse un avoir d’indexation non rattaché à sa facture", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({invoiceType:"AVOIR",status:"BROUILLON",totalTTC:-13.04,
+      creditNoteForId:null,lines:[{label:"Indexation T3 2026"}]}) as never);
+    expect((await validateInvoice(SOCIETY_ID,INVOICE_ID)).error).toContain("Rattachez");
+    expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("refuse la validation et l’envoi d’un ancien montant", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    const stale=makeInvoice({lines:[{label:"Loyer",totalHT:800}],lease:{...makeInvoice().lease,currentRentHT:790,
+      rentRevisions:[{effectiveDate:new Date("2025-01-01"),previousRentHT:800,newRentHT:790}]}});
+    prismaMock.invoice.findFirst.mockResolvedValue({...stale,status:"BROUILLON",invoiceNumber:null} as never);
+    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock)=>Promise<unknown>)=>fn(prismaMock));
+    expect((await validateInvoice(SOCIETY_ID,INVOICE_ID)).error).toContain("790.00");
+    expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
+    prismaMock.invoice.findFirst.mockResolvedValue(stale as never);
+    expect((await sendInvoiceToTenant(SOCIETY_ID,INVOICE_ID)).error).toContain("790.00");
+  });
+
   it("retourne une erreur si non authentifié", async () => {
     mockUnauthenticated();
     const result = await validateInvoice(SOCIETY_ID, INVOICE_ID);

@@ -7,7 +7,7 @@ const NOW = d(2026, 12, 8);
 
 function lease(overrides: Record<string, unknown> = {}) {
   return {
-    id: "lease-1",
+    id: "lease-1", startDate:d(2023,1),
     currentRentHT: 1040,
     indexType: "ILC",
     baseIndexValue: 104,
@@ -67,7 +67,7 @@ describe("runRevisionIntegrityChecks", () => {
       societyId: "s", paymentFrequency: "MENSUEL",
       rentSteps: [{ startDate: d(2024, 7), rentHT: 1040 }],
       invoices: [{ societyId: "s", periodStart: d(2026, 9), periodEnd: d(2026, 9, 30),
-        lines: [{ totalHT: 1000 }], creditNotes: [{ id: "avoir" }] }],
+        lines: [{ label:"Loyer",totalHT: 1000 }], creditNotes: [{ id: "avoir" }] }],
     })] as never);
     const result = await runRevisionIntegrityChecks({ now: NOW });
     expect(result.errors).toEqual([]);

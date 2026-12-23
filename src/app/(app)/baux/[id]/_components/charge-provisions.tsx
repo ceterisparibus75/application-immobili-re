@@ -1,5 +1,6 @@
 "use client";
 
+import { provisionInForceOn } from "@/lib/lease-state-at";
 import { useState, useTransition } from "react";
 import {
   createChargeProvision,
@@ -112,7 +113,8 @@ export function ChargeProvisions({ leaseId, leaseStartDate, lotId, societyId, pr
   const periodLabel = FREQ_PERIOD_LABELS[paymentFrequency];
   const amountLabel = FREQ_AMOUNT_LABELS[paymentFrequency];
 
-  const activeProvisions = provisions.filter((p) => p.isActive);
+  const today = new Date();
+  const activeProvisions = provisions.filter((p) => p.isActive && provisionInForceOn(p, today));
   const periodTotal = activeProvisions.reduce((s, p) => s + p.monthlyAmount * mult, 0);
 
   function defaultVatRateForLabel(label: string): string {
@@ -221,7 +223,7 @@ export function ChargeProvisions({ leaseId, leaseStartDate, lotId, societyId, pr
       {activeProvisions.length > 0 && (
         <div className="flex items-center justify-between rounded-md bg-muted/50 px-3 py-2 text-sm">
           <span className="text-muted-foreground">
-            Total provisions actives / {periodLabel}
+            Provisions en vigueur aujourd’hui / {periodLabel}
           </span>
           <span className="font-semibold">{formatCurrency(periodTotal)}</span>
         </div>
@@ -231,7 +233,7 @@ export function ChargeProvisions({ leaseId, leaseStartDate, lotId, societyId, pr
       <div className="flex items-start gap-2 rounded-md border border-info-border bg-info-soft px-3 py-2 text-xs text-info">
         <Info className="h-3.5 w-3.5 mt-0.5 shrink-0" />
         <span>
-          Les provisions actives sont <strong>automatiquement incluses</strong> dans les appels de loyer générés depuis ce bail.{" "}
+          Les provisions en vigueur sur la période facturée sont <strong>automatiquement incluses</strong> dans les appels de loyer générés depuis ce bail.{" "}
           <Link href={`/facturation/nouvelle?leaseId=${leaseId}`} className="underline font-medium">
             Générer un appel de loyer →
           </Link>
@@ -250,6 +252,9 @@ export function ChargeProvisions({ leaseId, leaseStartDate, lotId, societyId, pr
               <div className="flex-1 min-w-0">
                 <div className="flex items-center gap-2">
                   <span className="text-sm font-medium">{p.label}</span>
+                  {p.isActive && !provisionInForceOn(p, today) && (
+                    <Badge variant="secondary" className="text-xs">{new Date(p.startDate) > today ? "À venir" : "Terminée"}</Badge>
+                  )}
                   {!p.isActive && (
                     <Badge variant="secondary" className="text-xs">Inactif</Badge>
                   )}

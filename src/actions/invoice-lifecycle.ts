@@ -11,6 +11,7 @@ import {
 } from "@/lib/credit-note-guards";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
+import { invoiceRentRefusal, RentIssueError } from "@/lib/rent-issue-check";
 import { findBlockingRentCall, lockLeaseRentCalls, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 import { prisma } from "@/lib/prisma";
 import { reportError } from "@/lib/non-blocking-log";
@@ -345,6 +346,10 @@ export async function sendInvoiceToTenant(
 
     if (invoice.status === "BROUILLON" || !invoice.invoiceNumber) return { success: false, error: "Validez la facture avant envoi." };
     if (unsafeInvoiceText(invoice)) return { success: false, error: BANK_TEXT_ERROR };
+    if (invoice.invoiceType === "APPEL_LOYER") {
+      const error = await invoiceRentRefusal(prisma, societyId, invoiceId);
+      if (error) return { success: false, error };
+    }
     const to = invoice.tenant.billingEmail || invoice.tenant.email;
     if (!to) return { success: false, error: "Le locataire n'a pas d'adresse email" };
 
@@ -442,12 +447,16 @@ async function lettrerAvoirSurOrigine(
  */
 async function controlerAvoirAvantValidation(
   societyId: string,
-  avoir: { id: string; invoiceType: string; totalTTC: number; creditNoteForId: string | null },
+  avoir: { id: string; invoiceType: string; totalTTC: number; creditNoteForId: string | null; lines?: {label:string}[]; note?:string|null },
 ): Promise<{ error: string } | { surplus: CreditNoteSurplus & { message: string } | null }> {
   if (avoir.invoiceType !== "AVOIR") return { surplus: null };
   const signError = creditNoteSignError(avoir.totalTTC);
   if (signError) return { error: signError };
-  if (!avoir.creditNoteForId) return { surplus: null };
+  if (!avoir.creditNoteForId) {
+    if ([avoir.note,...(avoir.lines??[]).map(l=>l.label)].some(text=>/indexation|révision (du |de )?loyer/i.test(text??"")))
+      return {error:"Rattachez l’avoir d’indexation à la facture d’origine et vérifiez les crédits existants."};
+    return { surplus: null };
+  }
   const origin = await prisma.invoice.findFirst({
     where: { id: avoir.creditNoteForId, societyId },
     select: {
@@ -522,6 +531,10 @@ async function transitionBrouillonVersValidee(
   validatedAt: Date,
   invoiceType: string,
 ): Promise<string> {
+  if (invoiceType === "APPEL_LOYER") {
+    const error = await invoiceRentRefusal(tx, societyId, invoiceId, true);
+    if (error) throw new RentIssueError(error);
+  }
   const number = invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
   const { count } = await tx.invoice.updateMany({
     where: { id: invoiceId, societyId, status: "BROUILLON" },
@@ -538,6 +551,7 @@ function motifRefusComptable(error: unknown): string | null {
   if (error instanceof JournalBalanceError) {
     return `Validation annulée : l'écriture de vente n'a pas pu être créée (${error.message})`;
   }
+  if (error instanceof RentIssueError) return error.message;
   if (error instanceof DraftAlreadyValidatedError) return error.message;
   return null;
 }

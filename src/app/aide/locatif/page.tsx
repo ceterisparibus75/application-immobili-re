@@ -186,7 +186,7 @@ export default function LocatifPage() {
         </HelpStep>
         <HelpStep number={2} title="Validez ou rejetez">
           <p><strong>Valider et notifier</strong> vérifie les loyers du bail, les révisions et les avenants, puis valide la proposition et envoie le courrier PDF après confirmation. Toute incohérence de loyer bloque la validation et la notification. Faites vérifier les dates et les montants des pièces signées.</p>
-          <p>La validation bloque la réutilisation d’une échéance ou du même indice trimestriel sur un bail. Le contrôle quotidien signale aussi les appels mensuels à vérifier. Comparez les proratas et les avoirs existants avant toute régularisation.</p>
+          <p>La validation bloque la réutilisation d’une échéance ou du même indice trimestriel sur un bail. Avant validation et envoi, les appels complets sont comparés aux loyers et provisions du bail, y compris au trimestre. En cas d’écart, vérifiez les avenants, les proratas, les paiements, les avoirs et les compléments. Actualisez le brouillon ou rattachez la correction à la facture émise. Le contrôle quotidien signale aussi les provisions qui arrivent à échéance sans relais.</p>
           <p>En cas de refus du courriel après validation, la révision reste validée. Consultez la preuve d’envoi avant de reprendre avec <strong>Notifier</strong>. Le bouton <strong>Valider</strong> seul n’envoie rien.</p>
           <p>Pour chaque révision, vous pouvez <strong>Valider</strong> (le loyer est mis à jour automatiquement) ou <strong>Rejeter</strong> (le loyer reste inchangé). Un historique complet est conservé.</p>
         </HelpStep>

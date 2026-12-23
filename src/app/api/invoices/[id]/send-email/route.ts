@@ -1,3 +1,4 @@
+import { invoiceRentRefusal } from "@/lib/rent-issue-check";
 import { archivePdf } from "@/lib/pdf-archive";
 import { resolveLogoStoragePath } from "@/lib/logo-path";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
@@ -75,6 +76,10 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     if (invoice.status === "BROUILLON" || !invoice.invoiceNumber)
       return NextResponse.json({ error: { code: "INVALID_STATUS", message: "Impossible d'envoyer une facture en brouillon. Veuillez d'abord la valider." } }, { status: 400 });
 
+    if (invoice.invoiceType === "APPEL_LOYER") {
+      const message = await invoiceRentRefusal(prisma, context.societyId, id);
+      if (message) return NextResponse.json({ error: { code: "RENT_MISMATCH", message } }, { status: 409 });
+    }
     const to = invoice.tenant.billingEmail || invoice.tenant.email;
     if (!to)
       return NextResponse.json({ error: { code: "NO_EMAIL", message: "Le locataire n'a pas d'adresse email" } }, { status: 400 });
