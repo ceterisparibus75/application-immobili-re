@@ -390,3 +390,7 @@ La collecte MyFoncia accepte des lots de deux ou trois PDF vérifiés par nom, p
 
 L’historique MyFoncia indique le type et l’exercice des pièces écartées quand le nom est reconnu.
 La collecte PDF distingue les boutons de sélection groupée et les exports de tableurs des téléchargements individuels.
+
+### Dates des provisions de charges — 23 décembre 2026
+
+La fiche bail et la facturation partagent le calcul des dates inclusives dans `src/lib/provision-dates.ts`. Les composants client importent directement ce module pour éviter de charger Prisma dans le navigateur.

@@ -1,6 +1,6 @@
 "use client";
 
-import { provisionInForceOn } from "@/lib/lease-state-at";
+import { provisionInForceOn } from "@/lib/provision-dates";
 import { useState, useTransition } from "react";
 import {
   createChargeProvision,

@@ -14,6 +14,8 @@
 //
 // Dates : jours calendaires Europe/Paris (`paris-date.ts`).
 
+import { provisionInForceOn, validDay } from "@/lib/provision-dates";
+export { provisionInForceOn } from "@/lib/provision-dates";
 import { addParisDays, parisDaysBetween, toParisDay } from "@/lib/paris-date";
 import {
   computeRentForPeriod,
@@ -249,23 +251,6 @@ export const chargeProvisionsBillingSelect = {
   where: { isActive: true },
   select: { monthlyAmount: true, vatRate: true, label: true, startDate: true, endDate: true },
 };
-
-/** Date valide, ou null (borne absente ou illisible = pas de borne). */
-function validDay(value: Date | string | null | undefined): Date | null {
-  if (!value) return null;
-  const date = new Date(value);
-  return Number.isNaN(date.getTime()) ? null : toParisDay(date);
-}
-
-/** La provision est-elle en vigueur le jour `date` (bornes incluses) ? */
-export function provisionInForceOn(provision: Pick<ChargeProvisionInForceLike, "startDate" | "endDate">, date: Date): boolean {
-  const day = dayTime(date);
-  const start = validDay(provision.startDate);
-  const end = validDay(provision.endDate);
-  if (start && start.getTime() > day) return false;
-  if (end && end.getTime() < day) return false;
-  return true;
-}
 
 export type ProvisionInRange<P> = { provision: P; start: Date; end: Date; days: number };
 
