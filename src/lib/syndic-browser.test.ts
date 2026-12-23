@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {it,expect,vi} from "vitest";
 import {chromium} from "playwright-core";
-import {browse,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
+import {browse,fonciaWarning,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
 vi.mock("@sparticuz/chromium",()=>({default:{args:[],executablePath:async()=>""}}));
 vi.mock("./document-fulltext",()=>({readPdfText:async(b:Buffer)=>b.toString()}));
 
@@ -89,7 +89,9 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("Administra ouvre
   const page=await context.newPage();
   const routes:Record<string,string>={
     "/connexion":`<input type="text"><input type="password"><button onclick="${popup?"window.open('/xnet')":"location.href='/xnet'"}">S'identifier</button>`,
-    "/xnet":`<p>DOCUMENTS</p><div onclick="location.href='/docs'">Appels de Fonds</div>`,
+    "/xnet":popup?`<button aria-label="Ouvrir le menu" onclick="document.querySelector('nav').hidden=false">☰</button>
+    <nav hidden><button onclick="document.querySelector('a').hidden=false">Mes documents</button>
+    <a hidden href="/docs">Appels de fonds (2)</a></nav>`:`<p>DOCUMENTS</p><div onclick="location.href='/docs'">Appels de Fonds</div>`,
     "/docs":`<button onclick="document.querySelector('section').hidden=false">2026</button>
     <section aria-label="2026" hidden><div class="row mat-mdc-tooltip-trigger"><div>Apurement de Charges 2025</div><div>30/07/2026</div>
     <a download="document.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="fa-download">PDF</i></a></div></section>
@@ -136,4 +138,10 @@ it("vérifie chaque PDF Foncia indépendamment de l’ordre du ZIP",async()=>{
   await expect(annualPdfs(bytes,[names[0]!])).rejects.toThrow();
   zip.file(names[1]!,"HTML");
   await expect(annualPdfs(await zip.generateAsync({type:"nodebuffer"}),names)).rejects.toThrow();
+});
+
+it("limite le diagnostic Foncia au type et à l’exercice",()=>{
+  expect(fonciaWarning("Télécharger en PDF - RGDD_TRAVAUX_20250101-20251231_FAÇADE.pdf")).toBe(" · travaux 2025");
+  expect(fonciaWarning("Télécharger en PDF - BILAN-CHARGES-20240101-20241231.pdf")).toBe(" · bilan 2024");
+  expect(fonciaWarning("données privées")).toBe(" · format non reconnu");
 });

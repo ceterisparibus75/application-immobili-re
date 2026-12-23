@@ -56,6 +56,26 @@ async function completeEmptyInput(field:ElementHandle,value:string,secret:boolea
   },{value,secret,origins});
 }
 
+const adminFolder=/^appels?\s+de\s+fonds(?:\s*\(\d+\))?$/i;
+async function revealAdministra(page:Page,check:()=>Promise<void>){
+  const folder=page.getByText(adminFolder).filter({visible:true}).first();
+  const documents=page.getByText(/^(?:(?:mes|vos|les)\s+)?documents(?:\s+(?:privés|personnels|comptables|de la copropriété))?$/i)
+    .filter({visible:true}).first();
+  const toggle=page.locator('button[aria-label],button[title],[role=button][aria-label]').and(
+    page.getByRole("button",{name:/^(?:ouvrir (?:le )?)?menu(?: principal| de navigation)?$/i})
+  ).or(page.locator("button:has(.fa-bars)")).filter({visible:true});
+  await folder.or(documents).or(toggle).first().waitFor({timeout:8000}).catch(()=>{});
+  await check();
+  if(await folder.isVisible()||await page.locator("input[type=password]:visible").count())return;
+  if(!await documents.isVisible()&&await toggle.count()===1&&await toggle.getAttribute("aria-expanded")!=="true"){
+    await toggle.click();
+    await folder.or(documents).first().waitFor({timeout:5000}).catch(()=>{});
+    await check();
+  }
+  if(!await folder.isVisible()&&await documents.isVisible()&&await documents.getAttribute("aria-expanded")!=="true")
+    await documents.click();
+}
+
 async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   const origins=allowedOrigins(access.portalUrl);
   const submission=observeSubmission(page,access.portalUrl);
@@ -201,14 +221,9 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
       page=popup;
       await check();
     }
-    const folder=page.getByText(/^appels de fonds$/i).filter({visible:true}).first();
-    const documentsTab=page.getByText(/^documents$/i).filter({visible:true}).first();
-    await folder.or(documentsTab).first().waitFor({timeout:12000}).catch(()=>{});
-    await check();
-    if(!await folder.isVisible()&&await documentsTab.isVisible()&&!await page.locator("input[type=password]:visible").count())
-      await documentsTab.click();
+    await revealAdministra(page,check);
   }
-  const menu=page.getByText(access.portalUrl===administra?/^appels de fonds$/i:section,{exact:true}).filter({visible:true}).first();
+  const menu=page.getByText(access.portalUrl===administra?adminFolder:section,{exact:true}).filter({visible:true}).first();
   if(access.portalUrl===powimo){
     const prompt=page.getByText(accounts).filter({visible:true}).first();
     await menu.or(prompt).first().waitFor({timeout:20000}).catch(()=>{});
@@ -244,7 +259,16 @@ export function fonciaFileName(header:string){
   const match=/(?:^|;)\s*filename\s*=\s*(?:"([^"]+)"|([^;]+))/i.exec(header);
   return (match?.[1]??match?.[2])?.trim();
 }
+export function fonciaWarning(label:string){
+  const name=fonciaName(label);
+  if(!name)return " · format non reconnu";
+  const kind=name.startsWith("BILAN")?"bilan":name.startsWith("SITUATION")?"situation de compte":
+    name.startsWith("RGDD_N_")?"dépenses":"travaux";
+  return " · "+kind+" "+name.match(/(\d{4})\d{4}-\d{8}/)?.[1];
+}
 function fonciaName(label:string){
+  label=label.replace(/\.pdf$/i,"").replace(/^Télécharger en PDF - RGDD_(N|TRAVAUX)_(\d{8}-\d{8})(_?)/i,
+    (_,kind,dates,suffix)=>"Télécharger en PDF - RGDD "+kind+" "+dates+(suffix?" ":""));
   const name=/^Télécharger en PDF - ((?:BILAN-CHARGES|SITUATION-COMPTE)-\d{8}-\d{8}|RGDD (?:N|TRAVAUX) \d{8}-\d{8}(?: [^/\\]+)?)$/i.exec(label)?.[1];
   return name?.replace(/^RGDD (N|TRAVAUX) (\d{8}-\d{8})( ?)/i,(_,kind,dates,suffix)=>"RGDD_"+kind+"_"+dates+(suffix?"_":""));
 }
@@ -256,7 +280,7 @@ export function matchesFonciaPdf(name:string|undefined,expected:string){
 const rows='a[href]:visible,button:visible,[role=button]:visible';
 const adminRows=".row.mat-mdc-tooltip-trigger i.fa-download:visible";
 async function openAdministra(page:Page){
-  const folder=page.getByText("Appels de Fonds",{exact:true}).filter({visible:true});
+  const folder=page.getByText(adminFolder).filter({visible:true});
   await folder.click();
   const years=page.getByRole("button",{name:/^20\d\d$/});
   await years.first().waitFor();
@@ -279,7 +303,7 @@ async function documents(page:Page){
       const row=e.closest(".row");
       const name=(row instanceof HTMLElement?row.innerText:"").split("\n")[0]?.trim()??"";
       const call=/^ch([1-4])t(20\d\d)$/i.exec(name);
-      const title=call?"Appel de fonds "+call[2]+" T"+call[1]:name;
+      const title=call?"Appel de fonds "+call[2]+" T"+call[1]:/^apurement\b/i.test(name)&&!/charges/i.test(name)?"Charges "+name:name;
       return {i,title,label:"Télécharger",href:""};
     }));
   }
@@ -488,6 +512,8 @@ export async function browse(access:Access,start:number,position:number,beforeLo
                 if(!name)break;
                 names.push(name+".pdf");
               }
+              // Isoler les archives défectueuses et éviter un fichier seul en fin de liste.
+              if(names.length>=4)names.length=2;
               attemptedUntil=i+names.length;
               if(names.length>=2){
                 batch=await downloadAnnualGroup(page,names).catch(()=>new Map<string,Buffer>());
@@ -504,7 +530,8 @@ export async function browse(access:Access,start:number,position:number,beforeLo
             }else {
               skipped++;
               if(!bytes)failed=true;
-              onSkip?.(!bytes?"Téléchargement impossible":!text?"PDF illisible ou sans texte":"Référence non confirmée");
+              const reason=!bytes?"Téléchargement impossible":!text?"PDF illisible ou sans texte":"Référence non confirmée";
+              onSkip?.(reason+(access.portalUrl===foncia?fonciaWarning(item.label):""));
             }
           }
           await advance(n,i+1);

@@ -384,4 +384,6 @@ La validation verrouille le bail puis relit son historique avec la proposition. 
 
 La ventilation bancaire recalcule le disponible sous verrou au centime et vérifie le locataire. Un reliquat déjà intégré au compte ne doit pas créer une seconde reprise de solde. Une écriture bancaire en brouillon reste à valider en comptabilité.
 
-La collecte MyFoncia accepte des lots de deux à cinq PDF vérifiés par nom, puis reprend individuellement si nécessaire. Administra prend en charge les espaces ouverts dans un nouvel onglet du portail.
+La collecte MyFoncia accepte des lots de deux ou trois PDF vérifiés par nom, puis reprend individuellement si nécessaire. Administra prend en charge les espaces ouverts dans un nouvel onglet du portail.
+
+L’historique MyFoncia indique le type et l’exercice des pièces écartées quand le nom est reconnu.

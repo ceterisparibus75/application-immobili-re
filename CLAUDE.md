@@ -1757,6 +1757,8 @@ Les administrateurs lancent un test sans import ou une synchronisation par immeu
 - Ne pas journaliser les liens Powens. Appliquer `neutralizeCsvFormula` aux cellules de texte avant échappement CSV.
 - Pour les fiches immeubles, les listes de baux et la GED, `documentLink` reconstruit un lien interne depuis le chemin de stockage ou une URL historique du projet et de la société. Les liens de démonstration restent locaux. Le formulaire de diagnostic transmet le chemin au serveur. Le sélecteur de salle de données filtre les métadonnées bancaires avant de renvoyer les trois champs visibles.
 
+Les tests de non-régression de cette section couvrent la signature et la lecture dans `storage-routes.test.ts`, les valeurs persistées dans `storage-links.test.ts`, `upload-gros-fichier.test.ts` et `upload-version/route.test.ts`, ainsi que les projections dans les tests des actions document, bail et du portail. Les tests de renouvellement Powens contrôlent la console et le journal d’audit. Les deux routes d’export du journal et des preuves d’envoi vérifient le CSV produit.
+
 ### Confirmation des accès syndic et import des bilans
 Le formulaire vérifie la référence normalisée et suggère une adresse modifiable unique dans la société. Les champs sont effacés seulement après succès et relecture de la révision sauvegardée. Aucun identifiant dans les erreurs. Les PDF de 3 Mo au plus passent en FormData vers archiveSyndicPdf avec contrôle de l’empreinte. Les autres pièces conservent leur dépôt temporaire. Foncia distingue BILAN-CHARGES et SITUATION-COMPTE avec dates calendaires complètes. Un téléchargement incomplet suspend le passage et rétablit le curseur du début du lot.
 
@@ -1785,4 +1787,6 @@ La validation verrouille le bail puis relit son historique avec la proposition. 
 
 La ventilation bancaire recalcule le disponible sous verrou au centime et vérifie le locataire. Un reliquat déjà intégré au compte ne doit pas créer une seconde reprise de solde. Une écriture bancaire en brouillon reste à valider en comptabilité.
 
-La collecte MyFoncia accepte des lots de deux à cinq PDF vérifiés par nom, puis reprend individuellement si nécessaire. Administra prend en charge les espaces ouverts dans un nouvel onglet du portail.
+La collecte MyFoncia accepte des lots de deux ou trois PDF vérifiés par nom, puis reprend individuellement si nécessaire. Administra prend en charge les espaces ouverts dans un nouvel onglet du portail.
+
+L’historique MyFoncia indique le type et l’exercice des pièces écartées quand le nom est reconnu.

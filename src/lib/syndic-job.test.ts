@@ -85,7 +85,7 @@ it("suspend un test expiré sans créer de second passage",async()=>{
 it("reprend les téléchargements incomplets sans perdre les originaux",async()=>{
   db.syndicSource.findFirst.mockResolvedValue({...source,page:2,position:3} as never);
   vi.mocked(browse).mockImplementationOnce(async(_a,_p,_i,_c,_s,save,_test,skip)=>{
-    skip?.("Téléchargement impossible");
+    skip?.("Téléchargement impossible · bilan 2025");
     await save(2,4);
     return {more:false,seen:1,skipped:1};
   });

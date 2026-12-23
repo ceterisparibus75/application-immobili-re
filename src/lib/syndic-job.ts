@@ -90,7 +90,7 @@ export async function claimCollection(request?:RequestRun){
         phase="Lecture de la liste de documents interrompue.";
       },test,reason=>{warnings[reason]=(warnings[reason]??0)+1});
       if(test)return finish(true,"Connexion réussie · Menu Documents détecté");
-      if(warnings["Téléchargement impossible"]){
+      if(Object.keys(warnings).some(key=>key.startsWith("Téléchargement impossible"))){
         await prisma.syndicSource.updateMany({where,data:{page:source.page,position:source.position}});
         return finish(false,"Téléchargement incomplet. Les originaux déjà archivés seront conservés à la reprise.");
       }
