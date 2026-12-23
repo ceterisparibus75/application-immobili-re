@@ -303,7 +303,11 @@ export async function getSupplierInvoiceById(
   if (!(await getOptionalSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "read" }))) return null;
 
   return prisma.supplierInvoice.findFirst({
-    where: { id: invoiceId, societyId },
+    where: {
+      id: invoiceId,
+      societyId,
+      OR: [{ bankAccountId: null }, { bankAccount: { societyId } }],
+    },
     select: {
       id: true,
       createdAt: true,
@@ -773,6 +777,13 @@ export async function markSupplierInvoicePaid(
     if (!invoice) return { success: false, error: "Facture introuvable" };
     if (invoice.status !== "VALIDATED") {
       return { success: false, error: "Seules les factures validées peuvent être marquées comme payées" };
+    }
+
+    const bankAccountCount = await prisma.bankAccount.count({
+      where: { id: parsed.data.bankAccountId, societyId },
+    });
+    if (bankAccountCount !== 1) {
+      return { success: false, error: "Compte bancaire introuvable dans cette société" };
     }
 
     const paidEntryDate = new Date(parsed.data.paidAt);

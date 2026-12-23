@@ -8,7 +8,7 @@ import { prisma } from "@/lib/prisma";
 import type { Prisma } from "@/generated/prisma/client";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
-import { assertBuildingInSociety } from "@/lib/society-ownership";
+import { assertAccountingAccountInSociety, assertBuildingInSociety } from "@/lib/society-ownership";
 import {
   requireSocietyActionContext,
   UnauthenticatedActionError,
@@ -593,32 +593,33 @@ export async function upsertBudgetLine(societyId: string, data: unknown) {
       return { error: parsed.error.errors.map((e) => e.message).join(", ") };
     }
 
-  const d = parsed.data;
-  const month = d.month ?? null;
+    const d = parsed.data;
+    await assertAccountingAccountInSociety(societyId, d.accountId);
+    const month = d.month ?? null;
 
-  // Prisma ne supporte pas null dans les contraintes uniques composites via upsert
-  const existing = await prisma.budgetLine.findFirst({
-    where: { societyId, year: d.year, month, accountId: d.accountId },
-  });
+    // Prisma ne supporte pas null dans les contraintes uniques composites via upsert
+    const existing = await prisma.budgetLine.findFirst({
+      where: { societyId, year: d.year, month, accountId: d.accountId },
+    });
 
-  let result;
-  if (existing) {
-    result = await prisma.budgetLine.update({
-      where: { id: existing.id },
-      data: { budgetAmount: d.budgetAmount, label: d.label ?? null },
-    });
-  } else {
-    result = await prisma.budgetLine.create({
-      data: {
-        societyId,
-        year: d.year,
-        month,
-        accountId: d.accountId,
-        budgetAmount: d.budgetAmount,
-        label: d.label ?? null,
-      },
-    });
-  }
+    let result;
+    if (existing) {
+      result = await prisma.budgetLine.update({
+        where: { id: existing.id },
+        data: { budgetAmount: d.budgetAmount, label: d.label ?? null },
+      });
+    } else {
+      result = await prisma.budgetLine.create({
+        data: {
+          societyId,
+          year: d.year,
+          month,
+          accountId: d.accountId,
+          budgetAmount: d.budgetAmount,
+          label: d.label ?? null,
+        },
+      });
+    }
 
     revalidatePath("/comptabilite/previsionnel");
     return { data: result };

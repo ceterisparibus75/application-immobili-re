@@ -620,6 +620,18 @@ describe("getBudgetLines", () => {
 
 describe("upsertBudgetLine", () => {
   const validInput = { year: 2025, accountId: VALID_CUID, budgetAmount: 12000 }
+  beforeEach(() => { prismaMock.accountingAccount.count.mockResolvedValue(1) })
+
+  it("refuse un compte hors société avant toute recherche de ligne", async () => {
+    mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID)
+    prismaMock.accountingAccount.count.mockResolvedValue(0)
+    expect((await upsertBudgetLine(SOCIETY_ID, validInput)).error).toBeTruthy()
+    expect(prismaMock.accountingAccount.count).toHaveBeenCalledWith({
+      where: { id: VALID_CUID, societyId: SOCIETY_ID },
+    })
+    expect(prismaMock.budgetLine.findFirst).not.toHaveBeenCalled()
+  })
+
 
   it("erreur si non authentifié", async () => {
     mockUnauthenticated()

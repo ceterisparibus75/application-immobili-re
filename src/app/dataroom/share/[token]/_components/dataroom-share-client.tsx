@@ -382,7 +382,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                         )}
                       </div>
                     ) : (
-                      <span className="text-xs text-muted-foreground shrink-0">Indisponible</span>
+                      <span className="text-xs text-muted-foreground shrink-0">{doc.allowDownload ? "Indisponible" : "Fiche uniquement"}</span>
                     )}
                   </CardContent>
                 </Card>

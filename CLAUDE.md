@@ -78,6 +78,12 @@ Décision de l'utilisateur après les audits externes A1–A287 (environ 300 con
 
 Un audit externe périodique reste recommandé à chaque grande étape.
 
+## Contrôles de société et de partage
+
+- Vérifier le compte bancaire avant le paiement manuel et le compte comptable avant la création ou la modification du budget. Filtrer aussi les relations historiques à la lecture.
+- Le test de connexion Chorus Pro exige `ADMIN_SOCIETE` et `parametres.write` dans la société active. Ne renvoyer aucune donnée technique de PISTE.
+- Le blocage global des téléchargements en dataroom prime sur les réglages par pièce. Une pièce bloquée conserve sa fiche sans URL signée ni aperçu.
+
 ## Fiabilisation des traitements du 19 décembre 2026
 
 - Les relances automatiques réservent le niveau sous verrou de facture. Le solde et le destinataire sont vérifiés à la réservation puis avant envoi. La preuve et le statut de la relance sont rapprochés sans écraser un règlement ou une annulation concurrente. Une relance `auto_pending` dont l’envoi reste indéterminé doit être rapprochée avec sa preuve avant toute réémission. Le cron signale les réservations sans preuve après quinze minutes au prochain passage. Les sociétés inactives sont exclues des envois planifiés.

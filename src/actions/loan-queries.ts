@@ -94,7 +94,7 @@ export async function getBudgetLines(societyId: string, year: number) {
   if (!context) return [];
 
   return prisma.budgetLine.findMany({
-    where: { societyId, year },
+    where: { societyId, year, account: { societyId } },
     include: {
       account: { select: { id: true, code: true, label: true, type: true } },
     },

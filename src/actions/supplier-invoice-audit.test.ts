@@ -248,6 +248,7 @@ describe("A43 — marquage « payée » concurrent", () => {
     );
     const tx = makePayTx(1);
 
+    prismaMock.bankAccount.count.mockResolvedValue(1);
     const result = await markSupplierInvoicePaid(SOCIETY_ID, paidInput);
 
     expect(result).toEqual({ success: true, data: { bankJournalEntryId: "bque-1" } });
@@ -267,6 +268,7 @@ describe("A43 — marquage « payée » concurrent", () => {
     );
     const tx = makePayTx(0);
 
+    prismaMock.bankAccount.count.mockResolvedValue(1);
     const result = await markSupplierInvoicePaid(SOCIETY_ID, paidInput);
 
     expect(result).toEqual({ success: false, error: "Cette facture a déjà été marquée comme payée" });
@@ -385,6 +387,7 @@ describe("Relecture A294 (A2) — exercice verrouillé dans la transaction qui c
         findFirst: vi.fn().mockResolvedValueOnce({ id: "acc-401" }).mockResolvedValueOnce({ id: "acc-512" }),
       },
     });
+    prismaMock.bankAccount.count.mockResolvedValue(1);
     expect((await markSupplierInvoicePaid(SOCIETY_ID, paidInput)).success).toBe(true);
     expect(lockSql(open)).toMatch(/FOR SHARE/);
     expect(open.$queryRaw.mock.invocationCallOrder[0]).toBeLessThan(open.journalEntry.create.mock.invocationCallOrder[0]);

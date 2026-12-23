@@ -1,3 +1,4 @@
+import { buildMembership } from "@/test/factories";
 vi.mock("@/lib/admin-grant", () => ({ adminGrantError: vi.fn().mockResolvedValue(null) }));
 import { describe, it, expect, vi } from "vitest";
 
@@ -102,6 +103,19 @@ describe("createContact", () => {
 });
 
 describe("updateContact", () => {
+  it("respecte la restriction du module malgré un rôle suffisant", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership("GESTIONNAIRE", {
+      societyId: SOCIETY_ID, modulePermissions: { contacts: ["read"] },
+    }));
+    expect(await updateContact(SOCIETY_ID, { id: CONTACT_ID, name: "Test" })).toEqual({
+      success: false,
+      error: "Permissions insuffisantes pour cette action",
+    });
+    expect(prismaMock.contact.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.contact.update).not.toHaveBeenCalled();
+  });
+
   it("retourne une erreur si non authentifié", async () => {
     mockUnauthenticated();
     const result = await updateContact(SOCIETY_ID, { id: CONTACT_ID, name: "Nouveau nom" });

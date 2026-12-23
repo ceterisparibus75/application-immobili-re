@@ -927,7 +927,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                     <TableCell className="font-medium">
                       <span className="block text-xs text-muted-foreground">{section}</span>
                       {dd.document.fileName}
-                      <span className="block text-xs text-muted-foreground">{dd.accessLevel === "HIDDEN" ? "Masquée" : (dd.allowDownload ?? dataroom.allowDownload) ? "Téléchargement autorisé" : "Consultation"}</span>
+                      <span className="block text-xs text-muted-foreground">{dd.accessLevel === "HIDDEN" ? "Masquée" : dataroom.allowDownload && dd.allowDownload !== false ? "Téléchargement autorisé" : "Fiche uniquement"}</span>
                     </TableCell>
                     <TableCell className="hidden sm:table-cell text-xs text-muted-foreground">{roomCategory(dd.document.category)}</TableCell>
                     <TableCell className="hidden md:table-cell text-xs text-muted-foreground">{formatFileSize(dd.document.fileSize)}</TableCell>
@@ -1008,7 +1008,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                 <SelectTrigger><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="INHERIT">Hériter de la dataroom</SelectItem>
-                  <SelectItem value="ALLOW">Autoriser pour ce document</SelectItem>
+                  <SelectItem value="ALLOW" disabled={!dataroom.allowDownload}>Autoriser pour ce document</SelectItem>
                   <SelectItem value="BLOCK">Bloquer pour ce document</SelectItem>
                 </SelectContent>
               </Select>

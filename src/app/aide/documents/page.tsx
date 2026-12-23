@@ -88,6 +88,7 @@ export default function DocumentsPage() {
       </HelpSection>
 
       <HelpSection id="dataroom" title="Dataroom partagée">
+        <p>Si vous bloquez le téléchargement dans la dataroom ou sur une pièce, le visiteur voit seulement sa fiche, sans aperçu ni lien vers le fichier. Pour masquer aussi la fiche, choisissez « Masquée ». Les liens directs déjà délivrés restent utilisables jusqu’à leur expiration.</p>
         <p>Le filtre des échéances proches couvre les sept prochains jours. Dans une dataroom, « À traiter » renvoie vers les actions en attente. Recherchez une pièce par nom ou numéro. L’index interne suit les sections. Chaque invité dispose d’un index par catégorie limité aux pièces autorisées. Les numéros peuvent différer entre les deux vues.</p>
         <p>
           La salle de données (module <strong>Dataroom</strong>) est un espace de partage sécurisé destiné à vos partenaires externes : banques, notaires, acquéreurs potentiels, experts-comptables.

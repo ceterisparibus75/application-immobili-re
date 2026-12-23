@@ -23,6 +23,34 @@ import { issueViewerToken } from "@/lib/dataroom-viewer";
 const SHARE_TOKEN = "B".repeat(43);
 
 describe("GET /api/dataroom/[token]", () => {
+  function sharedRoom(allowDownload = true, documentDownload: boolean | null = null) {
+    return {
+      id: "dr-1",
+      societyId: "soc-1",
+      allowDownload,
+      name: "Due diligence",
+      description: "Documents",
+      status: "ACTIF",
+      expiresAt: new Date("2099-01-01"),
+      password: "hash",
+      creator: { email: "owner@test.fr" },
+      documents: [{
+        sortOrder: 1,
+        allowDownload: documentDownload,
+        document: {
+          id: "doc-1",
+          societyId: "soc-1",
+          fileName: "bail.pdf",
+          fileSize: 123,
+          mimeType: "application/pdf",
+          category: "bail",
+          description: null,
+          storagePath: "documents/soc-1/general/bail.pdf",
+        },
+      }],
+    };
+  }
+
   beforeEach(() => {
     vi.clearAllMocks();
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://supabase.test";
@@ -39,34 +67,22 @@ describe("GET /api/dataroom/[token]", () => {
         }),
       },
     });
-    prismaMock.dataroom.findUnique.mockResolvedValue({
-      id: "dr-1",
-      societyId: "soc-1",
-      name: "Due diligence",
-      description: "Documents",
-      status: "ACTIF",
-      expiresAt: new Date("2099-01-01"),
-      password: "hash",
-      creator: { email: "owner@test.fr" },
-      documents: [
-        {
-          sortOrder: 1,
-          document: {
-            id: "doc-1",
-            societyId: "soc-1",
-            fileName: "bail.pdf",
-            fileSize: 123,
-            mimeType: "application/pdf",
-            category: "bail",
-            description: null,
-            storagePath: "documents/soc-1/general/bail.pdf",
-          },
-        },
-      ],
-    } as never);
+    prismaMock.dataroom.findUnique.mockResolvedValue(sharedRoom() as never);
     prismaMock.dataroomAccess.create.mockResolvedValue({} as never);
     prismaMock.dataroom.update.mockResolvedValue({} as never);
   });
+
+  it.each<[boolean, boolean | null]>([[false, null], [false, true], [true, false]])(
+    "ne signe rien si le téléchargement est bloqué (espace %s, document %s)",
+    async (room, document) => {
+      prismaMock.dataroom.findUnique.mockResolvedValueOnce(sharedRoom(room, document) as never);
+      const response = await GET(new NextRequest("http://localhost/api/dataroom/token", {
+        headers: { "x-dataroom-password": "correct" },
+      }), { params: Promise.resolve({ token: SHARE_TOKEN }) });
+      expect((await response.json()).documents[0]).toMatchObject({ signedUrl: null, allowDownload: false });
+      expect(createClient.mock.results[0]?.value.storage.from).not.toHaveBeenCalled();
+    },
+  );
 
   it("utilise le bucket configuré et l'URL applicative pour les notifications", async () => {
     const response = await GET(

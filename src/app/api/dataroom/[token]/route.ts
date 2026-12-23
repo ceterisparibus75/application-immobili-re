@@ -124,13 +124,12 @@ export async function GET(
   const documents = await Promise.all(
     visibleDataroomDocuments.map(async (dd) => {
       let signedUrl: string | null = null;
-      const documentAllowsDownload = dd.allowDownload ?? dataroom.allowDownload;
+      const documentAllowsDownload = dataroom.allowDownload === true && dd.allowDownload !== false;
 
-      if (dd.document.storagePath && supabase) {
-        // Sans droit de téléchargement, l'URL ne sert qu'à la consultation : durée réduite.
+      if (documentAllowsDownload && dd.document.storagePath && supabase) {
         const { data } = await supabase.storage
           .from(bucket)
-          .createSignedUrl(dd.document.storagePath, Math.min(secondsLeft, documentAllowsDownload ? 3600 : 600));
+          .createSignedUrl(dd.document.storagePath, Math.min(secondsLeft, 3600));
         signedUrl = data?.signedUrl ?? null;
       }
 

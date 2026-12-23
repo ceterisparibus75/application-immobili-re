@@ -183,6 +183,12 @@ describe("getSupplierInvoiceById", () => {
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice() as never);
 
     const result = await getSupplierInvoiceById(SOCIETY_ID, INVOICE_ID);
+    expect(prismaMock.supplierInvoice.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: {
+        id: INVOICE_ID, societyId: SOCIETY_ID,
+        OR: [{ bankAccountId: null }, { bankAccount: { societyId: SOCIETY_ID } }],
+      },
+    }));
     expect(result?.id).toBe(INVOICE_ID);
   });
 });
@@ -798,6 +804,18 @@ describe("initiateQontoPayment", () => {
 });
 
 describe("markSupplierInvoicePaid", () => {
+  beforeEach(() => { prismaMock.bankAccount.count.mockResolvedValue(1); });
+  it("refuse un compte hors société avant le règlement", async () => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    prismaMock.supplierInvoice.findFirst.mockResolvedValue(makeInvoice({ status: "VALIDATED" }) as never);
+    prismaMock.bankAccount.count.mockResolvedValue(0);
+    expect((await markSupplierInvoicePaid(SOCIETY_ID, validPaidInput)).success).toBe(false);
+    expect(prismaMock.bankAccount.count).toHaveBeenCalledWith({
+      where: { id: validPaidInput.bankAccountId, societyId: SOCIETY_ID },
+    });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+  });
+
   it("retourne une erreur si non authentifié", async () => {
     mockUnauthenticated();
     const result = await markSupplierInvoicePaid(SOCIETY_ID, validPaidInput);
@@ -1105,6 +1123,7 @@ describe("validateSupplierInvoice — branches transaction restantes", () => {
 });
 
 describe("markSupplierInvoicePaid — branches transaction restantes", () => {
+  beforeEach(() => { prismaMock.bankAccount.count.mockResolvedValue(1); });
   it("ne crée pas d'écriture BQUE si comptes 401/512 introuvables (B60 arm1)", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     prismaMock.supplierInvoice.findFirst.mockResolvedValue(

@@ -1,3 +1,4 @@
+import { buildMembership } from "@/test/factories";
 import { beforeEach, describe, it, expect, vi } from "vitest"
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers"
 import { prismaMock } from "@/test/mocks/prisma"
@@ -281,6 +282,15 @@ describe("updateBankAccount", () => {
 // ─── getBankAccounts ────────────────────────────────────────────────────────
 
 describe("getBankAccounts", () => {
+  it("respecte la restriction du module malgré un rôle suffisant", async () => {
+    mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+    prismaMock.userSociety.findUnique.mockResolvedValue(buildMembership("GESTIONNAIRE", {
+      societyId: SOCIETY_ID, modulePermissions: { banque: [] },
+    }));
+    expect(await getBankAccounts(SOCIETY_ID)).toEqual([]);
+    expect(prismaMock.bankAccount.findMany).not.toHaveBeenCalled();
+  });
+
   it("retourne tableau vide si non authentifie", async () => {
     mockUnauthenticated()
     const r = await getBankAccounts(SOCIETY_ID)

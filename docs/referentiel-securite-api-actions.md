@@ -83,6 +83,8 @@ Le contrôle combiné de [permissions.ts](../src/lib/permissions.ts) utilise le 
 
 Les droits ci-dessous s’ajoutent aux seuils métier. Ils ne changent ni les rattachements existants ni les valeurs stockées de `modulePermissions`.
 
+Le test Chorus Pro exige une société active, le rôle minimal `ADMIN_SOCIETE` et le droit `parametres.write` avant tout appel à PISTE. Le paiement manuel et la saisie budgétaire vérifient que le compte bancaire ou comptable appartient à la société. Les lectures de détail écartent les rattachements inter-sociétés historiques.
+
 | Opération | Règle retenue |
 |---|---|
 | Fiche locataire | Lecture ou écriture de Locataires. La suppression exige son droit propre. |
@@ -165,7 +167,7 @@ Le [registre des routes déléguées](../src/lib/delegated-routes.ts) définit l
 | Famille | Règle |
 |---|---|
 | Portail locataire | La connexion, l’activation et le lien magique fixent la société du locataire dans la session signée. Le résolveur exige ce couple société et locataire, un accès actif et une adresse toujours habilitée. Les sessions antérieures doivent être renouvelées. |
-| Partage de dataroom | Le partage doit désigner une société, être actif, protégé par mot de passe et non expiré. Les contrôles communs s’appliquent aussi à la vérification d’adresse. Les documents restent filtrés par société. |
+| Partage de dataroom | Le partage doit désigner une société, être actif, protégé par mot de passe et non expiré. Les contrôles communs s’appliquent aussi à la vérification d’adresse. Les documents restent filtrés par société. La signature exige une autorisation globale et aucun blocage sur la pièce. Sinon seule la fiche est visible. |
 | API v1 | Une clé doit porter une société et une valeur booléenne de lecture seule. La société provient de la clé. La documentation OpenAPI conserve son accès par session ou clé. |
 | Recherche publique | La recherche SIRET reste anonyme et limitée par adresse IP. Elle ne donne aucun droit sur une société. |
 | Tâches planifiées | Le secret de tâche autorise le service. Les traitements multisociétés conservent leurs règles de sélection. Les sondes utilisent leur propre secret et exigent Bearer. |

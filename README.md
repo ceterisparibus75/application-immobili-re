@@ -4,6 +4,8 @@ Les accès hors session de gestion suivent le [référentiel de sécurité](docs
 
 Application multi-tenant de gestion locative immobilière (baux, factures, locataires, comptabilité, open banking, signatures électroniques).
 
+Le test de connexion Chorus Pro est réservé aux administrateurs autorisés à modifier les paramètres de la société active. En dataroom, bloquer le téléchargement limite la consultation à la fiche du document.
+
 ## Stack technique
 
 - **Next.js 16** — App Router, Server Components, Server Actions, Turbopack

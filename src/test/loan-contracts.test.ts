@@ -97,7 +97,7 @@ describe("Société explicite A, société sélectionnée B", () => {
     ["getLoans", db.loan.findMany, { societyId: "A" }],
     ["getLoansForDebtProfile", db.loan.findMany, { societyId: "A", status: "EN_COURS" }],
     ["getLoanMovements", db.loanMovement.findMany, { loanId: id, loan: { societyId: "A" } }],
-    ["getBudgetLines", db.budgetLine.findMany, { societyId: "A", year: 2026 }],
+    ["getBudgetLines", db.budgetLine.findMany, { societyId: "A", year: 2026, account: { societyId: "A" } }],
   ] as const) {
     it(name, async () => {
       setRights("read");
@@ -149,6 +149,7 @@ describe("Société explicite A, société sélectionnée B", () => {
 
   it("upsertBudgetLine crée une ligne dans la société recherchée", async () => {
     setRights("write");
+    db.accountingAccount.count.mockResolvedValue(1);
     db.budgetLine.findFirst.mockResolvedValue(null);
     db.budgetLine.create.mockResolvedValue({ id } as never);
     await cases.upsertBudgetLine[1]("A");
