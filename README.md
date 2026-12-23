@@ -134,7 +134,8 @@ Toutes les variables sont validées au démarrage via `src/lib/env.ts` (Zod). Un
 | `NEXT_PUBLIC_SUPABASE_URL` | URL Supabase pour Storage |
 | `SUPABASE_SERVICE_ROLE_KEY` | Clé service Supabase (server-side uniquement) |
 | `NEXT_PUBLIC_SENTRY_DSN` | Monitoring Sentry (production) |
-| `SENTRY_ORG` / `SENTRY_PROJECT` | Sentry organisation/projet pour source maps |
+| `SENTRY_ORG` / `SENTRY_PROJECT` | Destination des cartes de source, par défaut `mtg-holding/javascript-nextjs` (projet `4511098621198416`) |
+| `SENTRY_AUTH_TOKEN` | Secret de compilation Vercel de la même organisation que le DSN de production |
 | `NEXT_PUBLIC_ZENDESK_KEY` | Clé du widget Classic. Avec la clé seule, Aide ouvre le formulaire de contact. |
 | `NEXT_PUBLIC_ZENDESK_ENABLED` | Laisser à false tant que le compte est indisponible. Après vérification du chat Classic en préproduction, passer à true et reconstruire le site. |
 

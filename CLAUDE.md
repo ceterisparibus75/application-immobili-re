@@ -243,6 +243,7 @@ PA_MANDATAIRE_SIRET                                # ★ SIRET MTG Holding — a
 UPSTASH_REDIS_REST_URL, UPSTASH_REDIS_REST_TOKEN  # Cache + rate-limiting
 NEXT_PUBLIC_SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY  # Stockage fichiers
 NEXT_PUBLIC_SENTRY_DSN, SENTRY_ORG, SENTRY_PROJECT  # Monitoring Sentry
+SENTRY_AUTH_TOKEN  # Secret de build pour mtg-holding/javascript-nextjs (4511098621198416), même projet que le DSN
 NEXT_PUBLIC_ZENDESK_KEY                           # Clé Zendesk Classic
 NEXT_PUBLIC_ZENDESK_ENABLED                       # true seulement après vérification du compte. Sinon Aide ouvre /contact#demande, sans script tiers.
 ```
