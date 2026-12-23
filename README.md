@@ -396,3 +396,5 @@ La collecte PDF distingue les boutons de sélection groupée et les exports de t
 ### Dates des provisions de charges — 23 décembre 2026
 
 La fiche bail et la facturation partagent le calcul des dates inclusives dans `src/lib/provision-dates.ts`. Les composants client importent directement ce module pour éviter de charger Prisma dans le navigateur.
+
+MyGestia reconnaît les anciens libellés de bilans Foncia. Si l’accueil Administra reste vide, il tente une seule nouvelle lecture de cette page sans renvoyer le formulaire.

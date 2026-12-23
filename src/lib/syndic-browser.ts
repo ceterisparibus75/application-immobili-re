@@ -240,6 +240,16 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
       await check();
     }
     await revealAdministra(page,check);
+    await check();
+    const landing=new URL(page.url());
+    if(landing.origin===new URL(administra).origin&&/^\/xnet(?:\/|$)/.test(landing.pathname)&&
+      !landing.search&&!landing.hash&&!await page.locator("form:visible,iframe:visible,input:visible,button:visible").count()&&
+      !(await page.locator("body").innerText()).trim()){
+      // Une navigation GET sur l’accueil vide, jamais de nouvelle soumission du formulaire.
+      await page.goto(landing.href,{waitUntil:"domcontentloaded",timeout:18000});
+      await check();
+      await revealAdministra(page,check);
+    }
   }
   const menu=page.getByText(access.portalUrl===administra?adminFolder:section,{exact:true}).filter({visible:true}).first();
   if(access.portalUrl===powimo){
@@ -288,8 +298,8 @@ export function fonciaWarning(label:string){
     return " · "+type+" non reconnu"+(year?" "+year:"");
   }
   const kind=name.startsWith("BILAN")?"bilan":name.startsWith("SITUATION")?"situation de compte":
-    name.startsWith("RGDD_N_")?"dépenses":"travaux";
-  return " · "+kind+" "+name.match(/(20\d{2})\d{4}/)?.[1];
+    name.startsWith("RGDD_N_")?"dépenses":name.startsWith("RGDD_TRAVAUX_")?"travaux":"archive";
+  return " · "+kind+" "+name.match(/(?:^|\D)(20\d{2})(?:\d{4})?(?!\d)/)?.[1];
 }
 function fonciaName(label:string){
   const exact=/^Télécharger en PDF - ((?:RGDD[_-](?:N|TRAVAUX)[_-]|BILAN-CHARGES-|SITUATION-COMPTE-)[^/\\\x00-\x1f]{1,200})\.pdf$/i.exec(label)?.[1];
@@ -297,7 +307,15 @@ function fonciaName(label:string){
   label=label.replace(/\.pdf$/i,"").replace(/^Télécharger en PDF - RGDD_(N|TRAVAUX)_(\d{8}-\d{8})(_?)/i,
     (_,kind,dates,suffix)=>"Télécharger en PDF - RGDD "+kind+" "+dates+(suffix?" ":""));
   const name=/^Télécharger en PDF - ((?:BILAN-CHARGES|SITUATION-COMPTE)-\d{8}-\d{8}|RGDD (?:N|TRAVAUX) \d{8}-\d{8}(?: [^/\\]+)?)$/i.exec(label)?.[1];
-  return name?.replace(/^RGDD (N|TRAVAUX) (\d{8}-\d{8})( ?)/i,(_,kind,dates,suffix)=>"RGDD_"+kind+"_"+dates+(suffix?"_":""));
+  if(!name){
+    // Anciennes éditions, sans la paire de dates AAAAMMJJ-AAAAMMJJ.
+    const legacy=/^Télécharger en PDF\s*[-–:]\s*([^/\\\x00-\x1f]{1,220})$/i.exec(label)?.[1]?.trim();
+    if(legacy&&/(?:^|\D)20\d{2}(?:\d{4})?(?!\d)/.test(legacy)&&
+      /(?:bilan|charges|rgdd|dépenses|depenses|situation[-_ ]compte|répartition|décompte)/i.test(legacy)&&
+      !isBankDocument({fileName:legacy}))return legacy;
+    return undefined;
+  }
+  return name.replace(/^RGDD (N|TRAVAUX) (\d{8}-\d{8})( ?)/i,(_,kind,dates,suffix)=>"RGDD_"+kind+"_"+dates+(suffix?"_":""));
 }
 export function matchesFonciaPdf(name:string|undefined,expected:string){
   if(!name)return false;
@@ -338,7 +356,7 @@ async function documents(page:Page){
     const row=e.closest('tr,li,[role=row],article')??e.parentElement;
     const labels=[e.getAttribute("aria-label"),e.getAttribute("title"),e.textContent].map(l=>l?.trim()??"");
     const checkbox=row?.querySelector('input[type="checkbox"][aria-label]')?.getAttribute("aria-label")??"";
-    const file=/^S[ée]lectionner le document - ((?:BILAN-CHARGES|SITUATION-COMPTE|RGDD)[^/\\]+)\.pdf$/i.exec(checkbox)?.[1];
+    const file=/^S[ée]lectionner le document - ([^/\\]{1,220})\.pdf$/i.exec(checkbox)?.[1];
     const label=file&&labels.some(l=>/^Télécharger en PDF/i.test(l))?"Télécharger en PDF - "+file+".pdf":labels.find(l=>/^Télécharger en PDF - /i.test(l))??
       labels.find(l=>/télécharger|telecharger|download/i.test(l))??labels.join(" ");
     return {i,label,title:(row?.textContent??label).replace(/\s+/g," ").trim().slice(0,200),

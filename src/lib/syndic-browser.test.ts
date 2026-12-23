@@ -100,8 +100,11 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("Administra ouvre
     <section id="older" aria-label="2025" hidden><div class="row mat-mdc-tooltip-trigger"><div>Ch3t2025</div><div>13/06/2025</div>
     <a download="Ch3t2025.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="fa-download">PDF</i></a></div></section>`
   };
+  let landings=0,logins=0;
   const registration=await context.route("**/*",route=>{
     const path=new URL(route.request().url()).pathname;
+    if(path==="/connexion")logins++;
+    if(path==="/xnet"&&++landings===1&&!popup)return route.fulfill({contentType:"text/html",body:"<body></body>"});
     if(!routes[path])return route.abort();
     return route.fulfill({contentType:"text/html; charset=utf-8",body:routes[path]??""});
   });
@@ -112,6 +115,8 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("Administra ouvre
   const store=vi.fn(async()=>{});
   try{
     const result=await browse({portalUrl:"https://administra-immo.crypto-extranet.com/connexion",login:"demo",password:"test",reference:"123456"},1,0,async()=>{},store,async()=>{});
+    expect(logins).toBe(1);
+    expect(landings).toBe(popup?1:2);
     expect(result).toMatchObject({skipped:0,seen:2});
     expect(store).toHaveBeenCalledWith("Appel de fonds 2025 T3.pdf",expect.any(Buffer),expect.any(String));
     expect(store).toHaveBeenCalledWith("Apurement de Charges 2025.pdf",expect.any(Buffer),expect.any(String));
@@ -151,4 +156,10 @@ it("distingue la sélection des PDF individuels et reconnaît les suffixes Fonci
   expect(isFonciaGroup("Télécharger les 4 documents")).toBe(true);
   expect(isFonciaGroup("Télécharger en PDF - BILAN-CHARGES-20240101-20241231.pdf")).toBe(false);
   expect(fonciaWarning("Télécharger en PDF - BILAN-CHARGES-20240101-20241231_BAT-A.pdf")).toBe(" · bilan 2024");
+});
+
+it("reconnaît les anciens bilans sans étendre les noms aux autres fichiers",()=>{
+  expect(fonciaWarning("Télécharger en PDF - Bilan des charges 2019.pdf")).toBe(" · archive 2019");
+  expect(fonciaWarning("Télécharger en PDF - divers 2019.pdf")).toBe(" · PDF non reconnu 2019");
+  expect(fonciaWarning("Télécharger en PDF - ../charges 2021.pdf")).toBe(" · PDF non reconnu 2021");
 });
