@@ -1,0 +1,57 @@
+// @vitest-environment node
+import { NextRequest } from "next/server";
+import { afterEach, beforeEach, expect, it, vi } from "vitest";
+import { prismaMock } from "@/test/mocks/prisma";
+import { POST as upload } from "./upload/route";
+import { POST as stream } from "./upload-stream/route";
+import { POST as leasePdf } from "../leases/upload-pdf/route";
+
+const store = vi.hoisted(() => ({ upload: vi.fn().mockResolvedValue({ error: null }) }));
+vi.mock("@supabase/supabase-js", () => ({
+  createClient: () => ({ storage: { from: () => store } }),
+}));
+vi.mock("@/lib/env", () => ({
+  env: { NEXT_PUBLIC_SUPABASE_URL: "https://storage.test", SUPABASE_SERVICE_ROLE_KEY: "test" },
+}));
+vi.mock("@/lib/api-society", () => ({
+  requireActiveSocietyRouteContext: async () => ({ societyId: "soc-1", userId: "user-1" }),
+}));
+vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
+
+beforeEach(() => {
+  store.upload.mockClear();
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response()));
+  prismaMock.document.create.mockResolvedValue({ id: "doc-1" } as never);
+  prismaMock.lease.findFirst.mockResolvedValue({ id: "lease-1", societyId: "soc-1" } as never);
+});
+
+afterEach(() => { vi.unstubAllGlobals(); });
+
+it.each(["upload", "upload-stream", "bail"])("%s conserve uniquement le chemin ou le lien interne du fichier déposé", async mode => {
+  const file = new File(["%PDF-1.7\ncontenu"], "piece.pdf", { type: "application/pdf" });
+  const form = new FormData();
+  form.set("file", file);
+  if (mode === "bail") form.set("leaseId", "lease-1");
+  const route = mode === "bail" ? "leases/upload-pdf" : "documents/" + mode;
+  const request = new NextRequest("http://localhost/api/" + route, {
+    method: "POST",
+    ...(mode === "upload-stream" ? {
+      headers: { "content-type": file.type, "x-filename": file.name, "x-filesize": String(file.size) },
+      body: file,
+    } : { body: form }),
+  });
+  const handler = mode === "bail" ? leasePdf : mode === "upload-stream" ? stream : upload;
+  const response = await handler(request);
+  expect(response.status).toBe(200);
+  expect(store.upload).toHaveBeenCalledTimes(1);
+  const path = store.upload.mock.calls[0][0];
+  expect(path).toMatch(mode === "bail" ? /^leases\/soc-1\// : /^documents\/soc-1\//);
+  const fileUrl = mode === "bail" ? "/api/storage/view?path=" + encodeURIComponent(path) : path;
+  expect(prismaMock.document.create.mock.calls[0][0].data).toMatchObject({ storagePath: path, fileUrl });
+  if (mode === "bail") {
+    expect(prismaMock.lease.update.mock.calls[0][0].data).toMatchObject({ leaseFileStoragePath: path, leaseFileUrl: fileUrl });
+    expect(await response.json()).toMatchObject({ fileUrl });
+  } else {
+    expect(await response.json()).toMatchObject({ document: { fileUrl } });
+  }
+});

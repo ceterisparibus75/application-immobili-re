@@ -562,6 +562,22 @@ describe("getLeaseFinancialSummary", () => {
 // ── getLeaseDocuments ─────────────────────────────────────────────
 
 describe("getLeaseDocuments", () => {
+  it("retire les pièces bancaires et retourne uniquement un lien interne pour la pièce autorisée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValue({ tenantId: "tenant-1", lotId: "lot-1" } as never);
+    const fileUrl = "https://example.test/storage/v1/object/sign/bucket/bail.pdf?token=test";
+    prismaMock.document.findMany.mockResolvedValue([
+      { id: "prive", category: "rib", fileUrl },
+      { id: "public", fileName: "bail.pdf", storagePath: `documents/${SOCIETY_ID}/bail.pdf`, fileUrl },
+    ] as never);
+    const docs = await getLeaseDocuments(SOCIETY_ID, LEASE_ID);
+    expect(docs).toMatchObject([{ id: "public", fileUrl: `/api/storage/view?path=documents%2F${SOCIETY_ID}%2Fbail.pdf` }]);
+    expect(JSON.stringify(docs)).not.toContain("token=");
+    expect(prismaMock.document.findMany.mock.calls[0][0]?.select).toMatchObject({
+      category: true, versions: { select: { category: true } }, parentDocument: { select: { category: true } },
+    });
+  });
+
   it("exclut les documents dont le parent ou une version est bancaire", async () => {
     mockAuthSession(UserRole.LECTURE);
     prismaMock.lease.findFirst.mockResolvedValue({ tenantId: "tenant-1", lotId: "lot-1" } as never);

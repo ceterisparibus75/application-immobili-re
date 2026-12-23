@@ -1,5 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest, NextResponse } from "next/server";
+import * as storagePaths from "@/lib/storage-paths";
+import { prismaMock } from "@/test/mocks/prisma";
 import { cookies } from "next/headers";
 
 const {
@@ -156,6 +158,37 @@ describe("storage routes", () => {
 
       expect(res.status).toBe(403);
     });
+
+    it("refuse un fichier temporaire de société au rôle LECTURE", async () => {
+      requireSocietyAccess.mockImplementationOnce(async (_user, _society, minimum) => {
+        if (minimum !== "LECTURE") throw new Error("Accès refusé");
+        return { role: "LECTURE" };
+      });
+      const response = await viewFile(new NextRequest("http://localhost/api/storage/view?path=temp/society-1/import/test.pdf"));
+      expect(response.status).toBe(403);
+      expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "GESTIONNAIRE");
+      expect(downloadMock).not.toHaveBeenCalled();
+    });
+
+    it.each(["documents", "leases", "invoices", "quittances", "diagnostics", "portal", "logos"])(
+      "contrôle les métadonnées bancaires avant lecture dans %s", async (folder) => {
+        const path = `${folder}/society-1/piece.pdf`;
+        const url = "http://localhost/api/storage/view?path=" + encodeURIComponent(path);
+        requireSocietyAccess.mockResolvedValue({ role: "GESTIONNAIRE" });
+        prismaMock.document.findMany.mockResolvedValueOnce([{ versions: [{ category: "rib" }] }] as never);
+        expect((await viewFile(new NextRequest(url))).status).toBe(403);
+        expect(prismaMock.document.findMany).toHaveBeenCalledWith(expect.objectContaining({
+          where: expect.objectContaining({ societyId: "society-1", OR: expect.arrayContaining([{ storagePath: path }]) }),
+          select: expect.objectContaining({ versions: expect.objectContaining({ select: expect.objectContaining({ category: true }) }) }),
+        }));
+        expect(downloadMock).not.toHaveBeenCalled();
+        expect(createSignedUrlMock).not.toHaveBeenCalled();
+
+        prismaMock.document.findMany.mockResolvedValueOnce([]);
+        expect((await viewFile(new NextRequest(url))).status).toBe(200);
+        expect(downloadMock).toHaveBeenCalledWith(path);
+      },
+    );
 
     it("autorise temp/<userId>/... sans contrôle société", async () => {
       const res = await viewFile(
@@ -315,12 +348,45 @@ describe("storage routes", () => {
       expect(res.status).toBe(403);
     });
 
+    it("n’émet aucune signature si le contrôle de rattachement du chemin final échoue", async () => {
+      const guard = vi.spyOn(storagePaths, "isSocietyDocumentPath").mockReturnValueOnce(false);
+      try {
+        const response = await signedUpload(new NextRequest("http://localhost/api/storage/signed-upload", {
+          method: "POST",
+          body: JSON.stringify({
+            societyId: "society-1", entityFolder: "general",
+            filename: "pièce jointe.pdf", contentType: "application/pdf", fileSize: 1024,
+          }),
+        }));
+        expect(guard).toHaveBeenCalledWith(
+          expect.stringMatching(/^documents\/society-1\/general\/\d+_pi_ce_jointe\.pdf$/), "society-1", "general",
+        );
+        expect(response.status).toBe(400);
+        expect(createSignedUploadUrlMock).not.toHaveBeenCalled();
+      } finally {
+        guard.mockRestore();
+      }
+    });
+
+    it("refuse avant signature un chemin assemblé trop long malgré un dossier valide", async () => {
+      const response = await signedUpload(new NextRequest("http://localhost/api/storage/signed-upload", {
+        method: "POST",
+        body: JSON.stringify({
+          societyId: "society-1", entityFolder: "a".repeat(490),
+          filename: "pièce.pdf", contentType: "application/pdf", fileSize: 1024,
+        }),
+      }));
+      expect(response.status).toBe(400);
+      expect(await response.json()).toEqual({ error: "Chemin invalide" });
+      expect(createSignedUploadUrlMock).not.toHaveBeenCalled();
+    });
+
     it("génère un path document avec dossier nettoyé et contrôle GESTIONNAIRE", async () => {
       const res = await signedUpload(
         new NextRequest("http://localhost/api/storage/signed-upload", {
           method: "POST",
           body: JSON.stringify({
-            filename: "piece.pdf",
+            filename: "pièce jointe.pdf",
             contentType: "application/pdf",
             fileSize: 1024,
             societyId: "society-1",
@@ -333,7 +399,8 @@ describe("storage routes", () => {
 
       expect(res.status).toBe(200);
       expect(requireSocietyAccess).toHaveBeenCalledWith("user-1", "society-1", "GESTIONNAIRE");
-      expect(body.storagePath).toMatch(/^documents\/society-1\/crg\/lease-1\/\d+_piece\.pdf$/);
+      expect(body.storagePath).toMatch(/^documents\/society-1\/crg\/lease-1\/\d+_pi_ce_jointe\.pdf$/);
+      expect(createSignedUploadUrlMock).toHaveBeenCalledWith(body.storagePath);
       expect(body.contentType).toBe("application/pdf");
     });
 

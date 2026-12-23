@@ -53,6 +53,7 @@ import {
   deleteBankConnection,
   getGocardlessInstitutions,
   initiateOpenBanking,
+  renewOpenBankingConsent,
 } from "./bank-connection";
 import { syncQontoTransactionsInternal } from "@/lib/bank-sync";
 
@@ -84,6 +85,29 @@ describe("bank connection actions", () => {
     const result = await getGocardlessInstitutions("society-1");
 
     expect(result).toEqual({ success: true, data: [{ id: 1, name: "Qonto" }] });
+  });
+
+  it("retourne le lien de renouvellement Powens sans le journaliser", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.bankConnection.findFirst.mockResolvedValue({
+      id: "connection-1", powensAccessToken: "enc:test", powensUserId: "42", powensConnectionId: null,
+    } as never);
+    const code = "code-test-renouvellement";
+    const authLink = `https://powens.test/webview?code=${code}`;
+    getPowensWebviewCode.mockResolvedValueOnce(code);
+    buildPowensWebviewUrl.mockReturnValueOnce(authLink);
+    const logs = (["info", "log", "warn", "error", "debug"] as const)
+      .map(level => vi.spyOn(console, level).mockImplementation(() => {}));
+    try {
+      const result = await renewOpenBankingConsent("society-1", "connection-1");
+      expect(result).toMatchObject({ success: true, data: { authLink } });
+      expect(createAuditLog).toHaveBeenCalled();
+      const traces = JSON.stringify([...logs.map(log => log.mock.calls), createAuditLog.mock.calls]);
+      expect(traces).not.toContain(code);
+      expect(traces).not.toContain("powens.test");
+    } finally {
+      for (const log of logs) log.mockRestore();
+    }
   });
 
   it("initie une connexion open banking et retourne le lien webview", async () => {

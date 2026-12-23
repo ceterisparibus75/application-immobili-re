@@ -270,6 +270,9 @@ describe("updateTicket", () => {
     prismaMock.userSociety.findUnique.mockImplementation((async ({ where }: { where: { userId_societyId: { userId: string } } }) =>
       where.userId_societyId.userId === validUpdateInput.assignedToId ? null : { role: "GESTIONNAIRE" }) as never);
     expect((await updateTicket(SOCIETY_ID, validUpdateInput)).error).toBe("Destinataire introuvable");
+    expect(prismaMock.userSociety.findUnique).toHaveBeenCalledWith(expect.objectContaining({
+      where: { userId_societyId: { userId: validUpdateInput.assignedToId, societyId: SOCIETY_ID } },
+    }));
     expect(prismaMock.ticket.update).not.toHaveBeenCalled();
   });
 

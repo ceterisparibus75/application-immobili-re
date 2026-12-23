@@ -444,6 +444,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
             aiStatus: "pending",   // déclenché pour les PDF
             societyId: SOCIETY_ID,
             storagePath: STORAGE_PATH,
+            fileUrl: STORAGE_PATH,
           }),
         })
       )

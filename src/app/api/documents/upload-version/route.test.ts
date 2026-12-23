@@ -134,6 +134,9 @@ describe("POST /api/documents/upload-version — numéro de version (audit A67)"
 
     expect(res.status).toBe(200);
     const data = (prismaMock.document.create.mock.calls[0][0] as { data: { aiStatus: string | null } }).data;
+    const path = upload.mock.calls[0][0];
+    expect(path).toMatch(/^documents\/society-1\/versions\//);
+    expect(data).toMatchObject({ storagePath: path, fileUrl: path });
     expect(data.aiStatus).toBe("pending");
     expect(scheduleDocumentAiReading).toHaveBeenCalledTimes(1);
     expect(scheduleDocumentAiReading).toHaveBeenCalledWith(body.version.id, "documents/upload-version.analyze");

@@ -476,17 +476,32 @@ describe("Confidentialité des pièces bancaires", () => {
     expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
   });
 
+  it("bloque le déclassement individuel et le classement groupé par un gestionnaire", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.document.findFirst.mockResolvedValue(buildDocument({ category: "rib" }) as never);
+    prismaMock.document.findMany.mockResolvedValue([buildDocument()] as never);
+    expect((await updateDocument(SOCIETY_ID, DOC_ID, { category: "autre" })).success).toBe(false);
+    expect((await bulkUpdateCategory(SOCIETY_ID, [DOC_ID], "rib")).success).toBe(false);
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  });
+
   it("masque les échéances bancaires et remplace les liens de la GED", async () => {
     mockAuthSession(UserRole.LECTURE);
     prismaMock.document.findMany.mockResolvedValue([
-      buildDocument({ versions: [{ category: "rib" }] }),
+      buildDocument({ id: "masque", versions: [{ category: "rib" }] }),
       buildDocument({ storagePath: "documents/society-1/bail.pdf" }),
     ] as never);
     const docs = await getDocuments(SOCIETY_ID);
     expect(docs).toHaveLength(1);
     expect(docs[0].fileUrl).toMatch(/^\/api\/storage\/view/);
     const result = await getExpiringDocuments(SOCIETY_ID);
-    expect(result.expired).toHaveLength(1);
-    expect(result.expiringSoon).toHaveLength(1);
+    expect(result.expired).toMatchObject([{ id: DOC_ID }]);
+    expect(result.expiringSoon).toMatchObject([{ id: DOC_ID }]);
+    for (const [query] of prismaMock.document.findMany.mock.calls.slice(-2)) {
+      expect(query).toMatchObject({
+        omit: { fileUrl: true },
+        include: { versions: { select: { category: true } } },
+      });
+    }
   });
 });

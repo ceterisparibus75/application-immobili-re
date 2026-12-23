@@ -25,7 +25,7 @@ describe("GET /api/email-delivery-proofs/export", () => {
         entityId: "invoice-1",
         recipientEmail: "contact@mtg-groupe.fr",
         recipientName: "MTG Groupe",
-        subject: "Facture mai 2026",
+        subject: "=SUM(1,2)",
         provider: "resend",
         providerMessageId: "resend-1",
         sentAt: new Date("2026-05-04T10:00:00.000Z"),
@@ -68,6 +68,7 @@ describe("GET /api/email-delivery-proofs/export", () => {
     const csv = await response.text();
     expect(csv).toContain("Statut,Type,Destinataire email");
     expect(csv).toContain("DELIVERED,INVOICE,contact@mtg-groupe.fr");
+    expect(csv).toContain(`"'=SUM(1,2)"`);
     expect(csv).toContain("pdf-hash");
     expect(createAuditLog).toHaveBeenCalledWith(
       expect.objectContaining({

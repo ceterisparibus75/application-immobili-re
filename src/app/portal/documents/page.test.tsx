@@ -114,6 +114,9 @@ describe("Portail — page Documents (cloisonnement)", () => {
     expect(container.textContent).not.toContain("secret.pdf");
     expect(hrefs()).not.toContain("/api/portal/documents/doc-confidentiel/file");
     expect(hrefs().some((h) => h?.includes("token="))).toBe(false);
+    expect(prismaMock.document.findMany.mock.calls[0][0]?.select).toMatchObject({
+      category: true, versions: { select: { category: true } },
+    });
     // La liste ne charge que les documents originaux (la route sert la dernière version).
     expect(prismaMock.document.findMany.mock.calls[0][0]?.where).toMatchObject({ versionOf: null });
   });
