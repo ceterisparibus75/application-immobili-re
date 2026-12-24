@@ -1,0 +1,372 @@
+import { z } from "zod";
+
+export const types = {
+  rent: "Loyers",
+  arrears: "Impayés",
+  charge: "Charges",
+  works: "Travaux",
+  vat: "TVA",
+  tax: "Taxe foncière",
+  principal: "Capital",
+  interest: "Intérêts",
+  insurance: "Assurance",
+  advance: "Avance",
+  debt: "Dette",
+  withdrawal: "Retrait / cession",
+  distribution: "Distribution",
+  refund: "Remboursement incertain",
+  transfer: "Virement interne",
+  exceptional: "Ponctuel",
+  other: "Autre banque",
+};
+export type Kind = keyof typeof types;
+const cents = z.number().int().min(0).max(1e13);
+const id = z.string().max(128);
+const day = z.string().date();
+const scenario = z
+  .object({
+    vacancy: z.number().min(0).max(100),
+    delay: z.number().int().min(0).max(365),
+    shock: cents,
+    excludeRefunds: z.boolean(),
+  })
+  .strict();
+export const planSchema = z
+  .object({
+    months: z.number().int().min(1).max(6),
+    convention: z.string().trim().max(120),
+    ceiling: cents,
+    base: scenario,
+    stress: scenario,
+    accounts: z.array(z.object({ id, blocked: cents, fixed: cents, default: z.boolean() }).strict()).max(300),
+    events: z
+      .array(
+        z
+          .object({
+            id: id.min(1),
+            kind: z.enum([
+              "withdrawal",
+              "distribution",
+              "transfer",
+              "refund",
+              "advance",
+              "debt",
+              "exceptional",
+              "tax",
+              "vat",
+              "charge",
+              "works",
+            ]),
+            day,
+            account: id.min(1),
+            building: id,
+            amount: z
+              .number()
+              .int()
+              .min(-1e13)
+              .max(1e13)
+              .refine((n) => n !== 0),
+            fees: cents,
+            reserved: z.boolean(),
+            match: id,
+            pair: id,
+            proof: id,
+            label: z.string().trim().min(1).max(100),
+          })
+          .strict(),
+      )
+      .max(500),
+  })
+  .strict()
+  .refine(
+    (p) =>
+      p.accounts.filter((a) => a.default).length <= 1 &&
+      new Set(p.accounts.map((a) => a.id)).size === p.accounts.length &&
+      new Set(p.events.map((e) => e.id)).size === p.events.length &&
+      new Set(p.events.filter((e) => e.match).map((e) => e.account + "|" + e.match)).size ===
+        p.events.filter((e) => e.match).length &&
+      p.events.every(
+        (e) =>
+          (e.kind === "withdrawal" ? e.amount > e.fees && !!e.proof : !e.fees) &&
+          (!(e.kind === "refund" || e.kind === "distribution") || e.amount > 0) &&
+          (!e.reserved || e.amount < 0),
+      ),
+  );
+export type Plan = z.infer<typeof planSchema>;
+export type Scenario = Plan["base"];
+export const defaults: Plan = {
+  months: 3,
+  convention: "",
+  ceiling: 0,
+  accounts: [],
+  events: [],
+  base: { vacancy: 0, delay: 0, shock: 0, excludeRefunds: false },
+  stress: { vacancy: 10, delay: 30, shock: 0, excludeRefunds: true },
+};
+export type Account = {
+  id: string;
+  bank: string;
+  name: string;
+  booked: number | null;
+  reported?: number | null;
+  sync: string | null;
+  imported: string | null;
+  gap: number;
+  warning: boolean;
+};
+export type Row = {
+  id: string;
+  day: string;
+  kind: Kind;
+  label: string;
+  amount: number;
+  account?: string;
+  building?: string;
+  open?: number;
+  actual?: boolean;
+  booking?: string;
+  paid?: string;
+  external?: string;
+  linked?: string;
+  pair?: string;
+  reserved?: boolean;
+  fees?: number;
+  proof?: string;
+  gross?: number;
+  mandatory?: boolean;
+  conflict?: boolean;
+  settled?: boolean;
+};
+export type Entity = {
+  id: string;
+  name: string;
+  accounts: Account[];
+  buildings: { id: string; name: string }[];
+  rows: Row[];
+  debt: number;
+  advances: number;
+  version: number;
+  plan: Plan;
+  edit: boolean;
+  warnings: string[];
+};
+export type Scope = { entity?: string; account?: string; bank?: string; building?: string };
+
+export function shift(day: string, days: number) {
+  const d = new Date(day);
+  d.setUTCDate(d.getUTCDate() + days);
+  return d.toISOString().slice(0, 10);
+}
+export function month(day: string, offset: number) {
+  const d = new Date(day);
+  const target = new Date(Date.UTC(d.getUTCFullYear(), d.getUTCMonth() + offset + 1, 0));
+  target.setUTCDate(Math.min(target.getUTCDate(), d.getUTCDate()));
+  return target.toISOString().slice(0, 10);
+}
+export function windows(start: string, weekly: boolean) {
+  const at = (i: number) => (weekly ? shift(start, i * 7) : month(start, i));
+  return Array.from({ length: weekly ? 13 : 12 }, (_, i) => ({ start: at(i), end: at(i + 1) }));
+}
+
+export function prepare(entity: Entity, today: string) {
+  const { plan } = entity;
+  const defaultId =
+    plan.accounts.find((a) => a.default)?.id ??
+    (entity.accounts.length === 1 ? entity.accounts[0].id : undefined);
+  const rows: Row[] = entity.rows.map((r) => ({ ...r, account: r.account || defaultId }));
+  const used = new Set<string>();
+  for (const e of plan.events) {
+    const net = e.amount - e.fees;
+    const matches = e.match
+      ? rows.filter(
+          (r) => r.actual && r.account === e.account && (r.id === e.match || r.external === e.match),
+        )
+      : [];
+    const tx =
+      matches.length === 1 &&
+      matches[0].amount === net &&
+      !matches[0].linked &&
+      !used.has(matches[0].id) &&
+      matches[0].day <= today
+        ? matches[0]
+        : null;
+    const meta = {
+      kind: e.kind,
+      building: e.building || undefined,
+      proof: e.proof,
+      gross: e.amount,
+      fees: e.fees,
+      mandatory: ["tax", "vat", "charge", "debt"].includes(e.kind),
+      pair: e.pair,
+      account: e.account,
+    };
+    if (tx) {
+      used.add(tx.id);
+      Object.assign(tx, meta, { linked: e.id });
+    }
+    rows.push({
+      ...meta,
+      id: e.id,
+      label: e.label,
+      amount: net,
+      day: e.day,
+      open: tx || e.kind === "withdrawal" ? 0 : net,
+      reserved: e.reserved && !tx,
+      conflict: matches.length > 0 && !tx,
+      settled: !!tx,
+      linked: tx?.id,
+    });
+  }
+  return rows.map((r) => ({ ...r, company: entity.id }));
+}
+
+type Flow = ReturnType<typeof prepare>[number];
+function paired(rows: Flow[]) {
+  const pairs = new Map<string, Flow[]>();
+  for (const r of rows)
+    if (r.kind === "transfer" && r.pair) {
+      const key = String(!!r.actual) + ":" + r.pair;
+      const list = pairs.get(key) ?? [];
+      list.push(r);
+      pairs.set(key, list);
+    }
+  const removed = new Set<Flow>();
+  for (const list of pairs.values()) {
+    const [a, b] = list;
+    if (
+      list.length === 2 &&
+      a.company !== b.company &&
+      a.amount === -b.amount &&
+      (a.actual || ((a.open ?? 0) === -(b.open ?? 0) && !a.reserved && !b.reserved))
+    ) {
+      removed.add(a);
+      removed.add(b);
+    }
+  }
+  return removed;
+}
+
+export function calculate(entities: Entity[], today: string, scope: Scope, stress: boolean, weekly: boolean) {
+  const selected = entities.filter((e) => !scope.entity || e.id === scope.entity);
+  const all = selected.flatMap((e) => prepare(e, today));
+  const accounts = selected.flatMap((e) =>
+    e.accounts
+      .filter((a) => (!scope.account || a.id === scope.account) && (!scope.bank || a.bank === scope.bank))
+      .map((a) => {
+        const cfg = e.plan.accounts.find((x) => x.id === a.id);
+        const reserved = all
+          .filter((r) => r.account === a.id && r.reserved)
+          .reduce((s, r) => s - (r.open ?? 0), 0);
+        const locked = (cfg?.blocked ?? 0) + reserved;
+        return {
+          ...a,
+          company: e.id,
+          locked,
+          fixed: cfg?.fixed ?? 0,
+          available: a.booked === null ? null : a.booked - locked,
+        };
+      }),
+  );
+  const filterAccount = !!(scope.account || scope.bank);
+  const inScope = (r: Flow) =>
+    (!filterAccount || accounts.some((a) => a.id === r.account)) &&
+    (!scope.building || r.building === scope.building);
+  const group = !scope.entity && !filterAccount && !scope.building;
+  const excluded = group ? paired(all) : new Set<Flow>();
+  const visible = all.filter(inScope);
+  const entries = visible.filter((r) => !excluded.has(r));
+  const unknown =
+    !!scope.building ||
+    !accounts.length ||
+    accounts.some((a) => a.available === null) ||
+    (!filterAccount && selected.some((e) => !e.accounts.length));
+  const initial = unknown ? null : accounts.reduce((s, a) => s + (a.available ?? 0), 0);
+  const sum = (rows: { amount: number }[]) => rows.reduce((s, r) => s + r.amount, 0);
+  const config = new Map(selected.map((e) => [e.id, e.plan]));
+  const future = entries
+    .filter((r) => !r.actual && r.open && !r.reserved)
+    .map((r) => {
+      const settings = config.get(r.company)!;
+      const sc = stress ? settings.stress : settings.base;
+      const rent = r.kind === "rent" || r.kind === "arrears";
+      const day = shift(r.day < today ? today : r.day, rent ? sc.delay : 0);
+      const amount =
+        (r.kind === "refund" || r.kind === "arrears") && sc.excludeRefunds
+          ? 0
+          : r.kind === "rent" && !r.linked
+            ? Math.round((r.open! * (100 - sc.vacancy)) / 100)
+            : r.open!;
+      return { ...r, day, amount };
+    })
+    .filter((r) => r.amount);
+  for (const e of selected) {
+    const shock = (stress ? e.plan.stress : e.plan.base).shock;
+    const account =
+      e.plan.accounts.find((a) => a.default)?.id ?? (e.accounts.length === 1 ? e.accounts[0].id : undefined);
+    const row = {
+      id: "shock",
+      account,
+      company: e.id,
+      label: "Imprévu",
+      day: today,
+      amount: -shock,
+      kind: "exceptional" as const,
+    };
+    if (shock && inScope(row)) future.push(row);
+  }
+  future.sort((a, b) => a.day.localeCompare(b.day));
+  const mandatory = future.filter((r) => r.mandatory && r.amount < 0);
+  const reserve = (date: string) => {
+    if (scope.building) return 0;
+    const ends = new Map(selected.map((e) => [e.id, month(date, e.plan.months)]));
+    return (
+      accounts.reduce((s, a) => s + a.fixed * config.get(a.company)!.months, 0) -
+      sum(mandatory.filter((r) => r.day >= date && r.day < ends.get(r.company)!))
+    );
+  };
+  const periods = windows(today, weekly);
+  let balance = initial;
+  const alerts: { day: string; gap: number; cause: string }[] = [];
+  let below = false;
+  let minimumSurplus = initial === null ? null : initial - reserve(today);
+  const threshold = (day: string, amount: number | null, cause: string, effective = day) => {
+    if (amount === null) return;
+    const gap = reserve(effective) - amount;
+    minimumSurplus = Math.min(minimumSurplus ?? -gap, -gap);
+    if (gap > 0 && !below) alerts.push({ day, gap, cause });
+    below = gap > 0;
+  };
+  threshold(today, initial, "Solde disponible initial");
+  const projection = periods.map((p) => {
+    const flows = future.filter((r) => r.day >= p.start && r.day < p.end);
+    const income = sum(flows.filter((r) => r.amount > 0));
+    const expense = -sum(flows.filter((r) => r.amount < 0));
+    const startBalance = balance;
+    for (let day = p.start; day < p.end; day = shift(day, 1)) {
+      const daily = flows.filter((r) => r.day === day);
+      if (balance !== null) balance += sum(daily);
+      const cause = daily.filter((r) => r.amount < 0).sort((a, b) => a.amount - b.amount)[0]?.label;
+      threshold(cause ? day : shift(day, 1), balance, cause ?? "Évolution de la réserve", shift(day, 1));
+    }
+    return { ...p, startBalance, income, expense, balance, reserve: reserve(p.end) };
+  });
+  const comparison = windows(weekly ? shift(today, -90) : month(shift(today, 1), -12), weekly).map((p, i) => {
+    const end = i === periods.length - 1 ? shift(today, 1) : p.end;
+    const rows = entries.filter((r) => r.day >= p.start && r.day < end);
+    const actual = sum(rows.filter((r) => r.actual));
+    const planned = sum(rows.filter((r) => !r.actual && r.kind !== "withdrawal"));
+    return { ...p, end, actual, planned, gap: actual - planned };
+  });
+  return {
+    accounts,
+    initial,
+    minimumSurplus,
+    reserve: reserve(today),
+    projection,
+    alerts,
+    comparison,
+    future,
+    details: visible.map((r) => ({ ...r, eliminated: excluded.has(r) })),
+    unassigned: all.filter((r) => !r.account && r.open).length,
+  };
+}

@@ -552,8 +552,18 @@ enum FixedAssetDepreciationLineStatus {
 // PHASE 1 — SOCLE : UTILISATEURS, SOCIÉTÉS, RBAC, AUDIT
 // ============================================================
 
+/// Paramètres de simulation propres à la société. Aucune écriture comptable.
+model TreasuryPlan {
+  societyId String @id
+  society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
+  version Int @default(1)
+  settings Json
+  updatedAt DateTime @updatedAt
+}
+
 /// Société propriétaire (tenant principal)
 model Society {
+  treasuryPlan TreasuryPlan?
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

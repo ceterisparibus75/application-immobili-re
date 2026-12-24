@@ -423,3 +423,7 @@ Les 16 scénarios d’isolation entre sociétés se lancent avec `npx vitest run
 ### Facturation des régularisations
 
 Depuis Charges → Comptes rendus, générez la facture ou l’avoir à partir du décompte finalisé. La saisie manuelle ne propose plus la régularisation. La validation vérifie le titulaire de la période, le type de document et les montants HT, TVA et TTC. Le contrôle des contrats reconnaît également les PDF déposés depuis la fiche du bail.
+
+## Trésorerie groupe
+
+Voir [Prévisionnel et rapprochement des flux](docs/tresorerie-groupe.md) pour les habilitations, les hypothèses, la migration et la recette fictive.

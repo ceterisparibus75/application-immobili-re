@@ -989,7 +989,7 @@ describe("importBankStatement", () => {
     )
   })
 
-  it("ignore les doublons (empreinte identique)", async () => {
+  it("préserve et signale les opérations sans identifiant malgré une empreinte identique", async () => {
     prismaMock.bankTransaction.findMany.mockResolvedValue([
       {
         transactionDate: new Date("2025-01-15"),
@@ -1003,10 +1003,7 @@ describe("importBankStatement", () => {
       { transactionDate: "2025-01-15", amount: -500, label: "Virement loyer" },
     ])
     expect(r.success).toBe(true)
-    expect(r.data?.imported).toBe(0)
-    expect(r.data?.duplicates).toBe(1)
-    expect(prismaMock.bankTransaction.createMany).not.toHaveBeenCalled()
-    expect(prismaMock.bankAccount.update).not.toHaveBeenCalled()
+    expect(r.data).toMatchObject({imported:1, duplicates:0, possibleDuplicateCount:1})
   })
 
   it("saute les lignes avec des données invalides (label vide)", async () => {

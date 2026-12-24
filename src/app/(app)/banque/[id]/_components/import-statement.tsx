@@ -664,7 +664,7 @@ export default function ImportStatement({
             {result.duplicates > 0 && (
               <p className="text-xs text-muted-foreground mt-3 flex items-center justify-center gap-1">
                 <AlertTriangle className="h-3 w-3" />
-                Doublons écartés : même référence bancaire, ou même date, même montant et même libellé sans références différentes
+                Doublons écartés : même identifiant bancaire sur ce compte
               </p>
             )}
           </div>

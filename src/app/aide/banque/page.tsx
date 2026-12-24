@@ -67,7 +67,7 @@ export default function BanquePage() {
           Les montants sont lus comme sur un relevé français ou anglais (« 1 200,50 », « 1.200,50 », « 1,200.50 », « -45,00 », « (12,00) »). Une cellule de montant illisible (« 12a », « 1.200 » ambigu, plus de deux décimales), une date inexistante ou un libellé vide mettent la ligne en erreur : l&apos;aperçu liste ces lignes avec leur numéro et l&apos;import reste bloqué tant que vous n&apos;avez pas coché <strong>Importer sans les lignes en erreur</strong>. Ces lignes sont alors rejetées avec leur motif dans le compte rendu final. Sinon, corrigez le fichier (ou le choix des colonnes) et relancez l&apos;import. En débit / crédit séparés, une ligne qui renseigne les deux colonnes, ou aucune, est en erreur.
         </p>
         <p>
-          Une opération déjà présente (même référence bancaire, ou même date, même montant et même libellé) est écartée. Deux opérations aux références différentes sont toujours importées. Une opération de même montant et de même libellé qu'une autre à un jour près est importée et signalée « doublon possible » : vérifiez-la et supprimez-la si c'est bien un doublon. Le solde du compte est mis à jour en même temps que les opérations : un import interrompu puis relancé ne fausse pas le solde.
+          Seule une référence bancaire unique déjà présente sur le compte permet d’écarter automatiquement une ligne. Pour rejouer un import, utilisez la colonne de l’identifiant stable du connecteur. Sans cet identifiant, les opérations de même montant et libellé à zéro ou un jour près sont importées et signalées. Vérifiez-les avant de valider la trésorerie.
         </p>
       </HelpSection>
 
@@ -380,7 +380,7 @@ export default function BanquePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment voir le prévisionnel de trésorerie ?</p>
-            <p>Accédez au module <strong>Prévisionnel</strong> dans le menu. Vous y trouverez une vue des flux entrants (loyers attendus) et sortants (charges, échéances d'emprunts) sur les mois à venir, dernier mois affiché compris, pour anticiper votre trésorerie.</p>
+            <p>Ouvrez <strong>Prévisionnel</strong> ou suivez le lien depuis Cash-flow. Comparez les scénarios sur 13 semaines ou 12 mois. Choisissez une société pour régler la réserve et saisir les opérations ponctuelles. Pour un retrait de placement, renseignez le brut, les frais, le justificatif GED et la référence bancaire. Seul le crédit net rapproché entre dans le réel. Un solde inconnu nécessite de vérifier le compte et son historique. Les arbitrages proposés ne déclenchent aucun virement.</p>
           </div>
         </div>
       </HelpSection>

@@ -638,16 +638,14 @@ const MAX_LISTED = 100;
  *
  * Doublons (classement : `classifyStatementRows`, `src/lib/bank-statement-import.ts`) :
  * 1. référence déjà connue du compte (`externalId`, toutes dates) → écartée ;
- * 2. même jour + même montant + même libellé normalisé → écartée, sauf si les
- *    deux opérations ont des références différentes (jamais des doublons) ;
- * 3. même montant + même libellé à ±1 jour → **importée** et signalée
+ * 2. même montant + même libellé à ±1 jour → **importée** et signalée
  *    « doublon possible » (la tolérance de date ne rejette jamais en silence).
  *
  * Solde : chaque lot d'opérations est inséré dans une `prisma.$transaction`
  * qui met aussi le solde à jour — pas d'opération écrite sans son solde.
  * - Compte saisi à la main ou par relevés : `currentBalance` est **recalculé**
  *   (`initialBalance + somme des opérations`, comme `recalculateBankBalance`).
- *   Le recalcul est idempotent : la reprise d'un import interrompu (lignes
+ *   Avec des identifiants stables, la reprise d'un import interrompu (lignes
  *   déjà écrites reconnues comme doublons) donne le même solde qu'un import
  *   d'une traite, et corrige au passage un ancien solde désaccordé.
  * - Compte relié à la banque (Powens, Qonto) : le solde vient de la banque et

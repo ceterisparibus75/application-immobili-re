@@ -22,7 +22,7 @@ describe("importBankStatement — sort de chaque ligne (A237)", () => {
     mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.bankAccount.findFirst.mockResolvedValue({ id: ACCOUNT_ID } as never)
     prismaMock.bankTransaction.findMany.mockResolvedValue([
-      { transactionDate: new Date("2026-02-10T00:00:00Z"), amount: 50, label: "DEJA LA", reference: null, externalId: null, importBatch: "csv-import-1" },
+      { transactionDate: new Date("2026-02-10T00:00:00Z"), amount: 50, label: "DEJA LA", reference: "stable-1", externalId: "stable-1", importBatch: "csv-import-1" },
     ] as never)
     prismaMock.bankTransaction.createMany.mockImplementation((async (args: { data: unknown[] }) => ({
       count: args.data.length,
@@ -39,7 +39,7 @@ describe("importBankStatement — sort de chaque ligne (A237)", () => {
       { transactionDate: "", amount: null, label: "", line: 4 },
       { transactionDate: "2026-02-07", amount: 0, label: "ANNULATION", line: 5 },
       { transactionDate: "", amount: -292.1, label: "Total des opérations", line: 6 },
-      { transactionDate: "2026-02-10", amount: 50, label: "DEJA LA", line: 7 },
+      { transactionDate: "2026-02-10", amount: 50, label: "DEJA LA", reference: "stable-1", line: 7 },
       { transactionDate: "2026-02-08", amount: 30, label: "", line: 8 },
     ]
     const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, rows)

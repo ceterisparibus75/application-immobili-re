@@ -125,12 +125,8 @@ const TOTAL_LINE_RE = /^(?:total|totaux|sous[- ]?total|solde|ancien solde|nouvea
  * - **Invalide** : date absente, illisible, ambiguë ou inexistante, libellé
  *   vide, montant absent, illisible ou nul — rejetée avec le numéro de ligne et
  *   la raison.
- * - **Doublon** (écarté) : référence déjà connue du compte (`externalId`), ou
- *   même jour + même montant + même libellé normalisé, sauf si les deux
- *   opérations portent des références différentes.
- * - **Doublon possible** (importé et signalé) : même montant et même libellé à
- *   un jour près, sans références différentes. La tolérance de date ne rejette
- *   jamais une ligne.
+ * - Doublon écarté uniquement par référence bancaire stable du compte.
+ * - Une ressemblance à zéro ou un jour près est signalée sans fusion.
  * - Deux opérations aux références différentes (ex. A1 le 01/02 et B2 le
  *   02/02, « VIR LOYER », 750 €) ne sont jamais des doublons.
  *
@@ -213,11 +209,7 @@ export function classifyStatementRows(
     const candidates = byAmountAndLabel.get(key) ?? [];
     const comparable = candidates.filter((c) => !referencesConflict(reference, c.reference));
 
-    // 2. Même jour, même montant, même libellé, références compatibles : vrai doublon.
-    if (comparable.some((c) => c.day === day)) return { kind: "duplicate", index, line };
-
-    // 3. Même montant et libellé à un jour près : importée, signalée « doublon possible ».
-    const possibleDuplicate = comparable.some((c) => Math.abs(c.day - day) === 1);
+    const possibleDuplicate = comparable.some((c) => Math.abs(c.day - day) <= 1);
 
     remember(key, { day, reference });
     if (reference) externalIds.add(reference);

@@ -1,0 +1,181 @@
+import { describe, expect, it } from "vitest";
+import { calculate, defaults, month, prepare, windows, type Entity, type Plan } from "./model";
+import { toCents } from "@/lib/money-cents";
+
+function company(id = "A"): Entity {
+  return {
+    id,
+    name: "Fictive " + id,
+    accounts: [
+      {
+        id,
+        bank: "Banque test",
+        name: "Compte",
+        booked: 100000,
+        gap: 0,
+        imported: null,
+        sync: null,
+        warning: false,
+      },
+    ],
+    plan: structuredClone(defaults),
+    rows: [],
+    buildings: [],
+    version: 0,
+    edit: true,
+    debt: 0,
+    advances: 0,
+    warnings: [],
+  };
+}
+function event(id: string, amount: number, account = "A"): Plan["events"][number] {
+  return {
+    id,
+    amount,
+    account,
+    label: "Fictif",
+    day: "2026-01-03",
+    kind: "exceptional",
+    fees: 0,
+    match: id,
+    pair: "",
+    proof: "",
+    building: "",
+    reserved: false,
+  };
+}
+const today = "2026-01-01";
+const forecast = (e: Entity) => calculate([e], today, {}, false, true);
+describe("Prévisionnel de trésorerie", () => {
+  it("écarte le retrait demandé, apure au crédit net et distingue la distribution", () => {
+    const e = company();
+    e.plan.events = [
+      { ...event("ordre", 1000000), fees: 20000, kind: "withdrawal", proof: "test" },
+      { ...event("coupon", 4000), kind: "distribution", day: "2026-01-22" },
+    ];
+    expect(forecast(e).projection[0].income).toBe(0);
+    e.rows = [
+      {
+        id: "tx1",
+        external: "ordre",
+        amount: 980000,
+        account: "A",
+        day: "2026-01-15",
+        actual: true,
+        label: "test",
+        kind: "other",
+      },
+      {
+        id: "tx2",
+        external: "coupon",
+        amount: 4000,
+        account: "A",
+        day: "2026-01-22",
+        actual: true,
+        label: "test",
+        kind: "other",
+      },
+    ];
+    e.accounts[0].booked = 1084000;
+    const r = calculate([e], "2026-01-28", {}, false, true);
+    expect(r.future).toEqual([]);
+    expect(r.details.filter((x) => x.actual).map((x) => [x.kind, x.amount])).toEqual([
+      ["withdrawal", 980000],
+      ["distribution", 4000],
+    ]);
+    expect(r.details.find((x) => x.id === "ordre")).toMatchObject({
+      settled: true,
+      open: 0,
+      gross: 1000000,
+      fees: 20000,
+    });
+    expect(r.comparison.slice(-2).map((p) => p.actual)).toEqual([980000, 4000]);
+    expect(r.projection[0].balance).toBe(1084000);
+  });
+  it("1000 comptabilisés ou 980 disponibles donnent 945 et deux débits distincts", () => {
+    const e = company();
+    e.plan.events = [event("a", -2000), event("b", -3500)];
+    expect(forecast(e).projection[0].balance).toBe(94500);
+    e.plan.events[0].reserved = true;
+    const r = forecast(e);
+    expect(r.initial).toBe(98000);
+    expect(r.projection[0].balance).toBe(94500);
+    e.rows = e.plan.events.map((x) => ({ ...x, day: today, actual: true }));
+    e.accounts[0].booked = 94500;
+    expect(forecast(e).future).toHaveLength(0);
+    expect(forecast(e).initial).toBe(94500);
+    expect(prepare(e, today).filter((x) => x.actual)).toHaveLength(2);
+  });
+  it("ignore les ressemblances et les montants incompatibles", () => {
+    const e = company();
+    e.plan.events = [event("one", -2000)];
+    e.rows = [
+      { ...event("other", -2000), day: today, actual: true },
+      { ...event("one", -2100), day: today, actual: true },
+    ];
+    expect(forecast(e).future).toHaveLength(1);
+    expect(forecast(e).details.some((r) => r.conflict)).toBe(true);
+  });
+  it("élimine seulement deux contreparties explicites opposées en groupe", () => {
+    const a = company(),
+      b = company("B");
+    a.plan.events = [{ ...event("out", -1200), kind: "transfer", pair: "abc" }];
+    b.plan.events = [{ ...event("in", 1200, "B"), kind: "transfer", pair: "abc" }];
+    expect(calculate([a, b], today, {}, false, true).future).toHaveLength(0);
+    expect(calculate([a, b], today, { entity: "A" }, false, true).future[0].amount).toBe(-1200);
+    b.plan.events[0].pair = "";
+    expect(calculate([a, b], today, {}, false, true).future).toHaveLength(2);
+  });
+  it("propage le solde inconnu et maintient les flux affectables", () => {
+    const e = company("B");
+    e.accounts[0].booked = null;
+    expect(calculate([company(), e], today, {}, false, true).projection[1].balance).toBeNull();
+    e.accounts = [];
+    expect(forecast(e).initial).toBeNull();
+  });
+  it("applique vacance et retard, exclut les impayés incertains", () => {
+    const e = company();
+    e.rows = [
+      { id: "a", label: "loyer", amount: 20000, open: 20000, kind: "rent", day: today },
+      { id: "b", label: "retard", amount: 17000, open: 1200, kind: "arrears", day: "2025-12-01" },
+    ];
+    expect(forecast(e).projection[0].income).toBe(21200);
+    const stress = calculate([e], today, {}, true, true);
+    expect(stress.projection[0].income).toBe(0);
+    expect(stress.projection[4].income).toBe(18000);
+  });
+  it("alerte au centime et recalcule la réserve à chaque échéance", () => {
+    const e = company();
+    e.plan.accounts = [{ id: "A", fixed: 10000, blocked: 0, default: true }];
+    e.rows = [
+      {
+        id: "d",
+        label: "Dette",
+        day: "2026-02-01",
+        kind: "principal",
+        mandatory: true,
+        amount: -10000,
+        open: -10000,
+      },
+    ];
+    e.plan.events = [event("x", -60001)];
+    const r = forecast(e);
+    expect(r.reserve).toBe(40000);
+    expect(r.alerts[0]).toEqual({ day: "2026-01-03", gap: 1, cause: "Fictif" });
+    expect(r.projection.at(-1)?.reserve).toBe(30000);
+    expect(toCents(-10.125)).toBe(-1013);
+  });
+  it("limite la marge à son point bas même si elle remonte avant la fin de semaine", () => {
+    const e = company();
+    e.plan.events = [event("out", -90000), { ...event("in", 90000), day: "2026-01-04" }];
+    expect(forecast(e).minimumSurplus).toBe(10000);
+    expect(forecast(e).projection[0].balance).toBe(100000);
+  });
+  it("produit 13 semaines et 12 mois contigus, années bissextiles comprises", () => {
+    expect(month("2024-01-31", 1)).toBe("2024-02-29");
+    expect(windows(today, true)).toHaveLength(13);
+    const periods = windows("2024-01-31", false);
+    expect(periods).toHaveLength(12);
+    expect(periods[1].end).toBe("2024-03-31");
+  });
+});

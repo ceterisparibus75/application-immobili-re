@@ -150,13 +150,13 @@ describe("A237 — chaque ligne a un sort", () => {
   it("vide et total ignorés avec motif, montant nul et illisible rejetés", () => {
     const decisions = classifyStatementRows(
       [
-        { transactionDate: "2026-02-05", amount: -125, label: "VIR", line: 2 },
+        { transactionDate: "2026-02-05", amount: -125, label: "VIR", reference: "test-125", line: 2 },
         { transactionDate: "", amount: null, label: "", line: 3 },
         { transactionDate: "2026-02-05", amount: 0, label: "ANNUL", line: 4 },
         { transactionDate: "", amount: -292.1, label: "Total des opérations", line: 5 },
         { transactionDate: "2026-02-06", amount: null, label: "FRAIS", line: 6, amountError: "montant « 12x34 » illisible" },
         { transactionDate: "", amount: 10, label: "SANS DATE", line: 7 },
-        { transactionDate: "2026-02-05", amount: -125, label: "VIR", line: 8 },
+        { transactionDate: "2026-02-05", amount: -125, label: "VIR", reference: "test-125", line: 8 },
       ],
       [],
     );

@@ -82,12 +82,12 @@ describe("classifyStatementRows — doublons (audit A29)", () => {
     expect(d.kind).toBe("duplicate")
   })
 
-  it("sans référence, même date/montant/libellé : doublon écarté", () => {
+  it("sans référence, même date/montant/libellé : à vérifier", () => {
     const [d] = classifyStatementRows(
       [{ transactionDate: "01/02/2026", amount: 750, label: "VIR LOYER" }],
       [{ ...existingA1, reference: null, externalId: null }]
     )
-    expect(d.kind).toBe("duplicate")
+    expect(d).toMatchObject({kind:"new",possibleDuplicate:true})
   })
 
   it("sans référence à un jour d'écart : importée, signalée doublon possible", () => {
@@ -103,7 +103,7 @@ describe("classifyStatementRows — doublons (audit A29)", () => {
       [{ transactionDate: "01/02/2026", amount: 750, label: "VIR LOYER", reference: "A1" }],
       [{ ...existingA1, reference: "powens-123", externalId: "powens-123", importBatch: "sync-1" }]
     )
-    expect(d.kind).toBe("duplicate")
+    expect(d).toMatchObject({kind:"new",possibleDuplicate:true})
   })
 
   it("lignes invalides : numéro de ligne et raison en français", () => {

@@ -80,9 +80,10 @@ export default function CashflowPage() {
             Suivi des flux financiers et ventilation des recettes et dépenses
           </p>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2">
           {data && (
             <>
+              <Button asChild size="sm"><Link href="/comptabilite/previsionnel">Trésorerie groupe</Link></Button>
               <Button variant="outline" size="sm" className="gap-1.5 rounded-lg" onClick={() => { setShowRecategorize(!showRecategorize); setShowCategorize(false); }}>
                 <Pencil className="h-4 w-4" />
                 Modifier les affectations

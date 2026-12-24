@@ -1,0 +1,516 @@
+"use client";
+
+import { useMemo, useState } from "react";
+import Link from "next/link";
+import { LineChart, Line, CartesianGrid, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend } from "recharts";
+import { Button } from "@/components/ui/button";
+import { formatCurrency } from "@/lib/utils";
+import { calculate, shift, types, type Entity, type Scope, type Plan } from "@/lib/treasury/model";
+import { PlanEditor } from "./plan-editor";
+
+const euros = (n: number | null) => (n === null ? "Inconnu" : formatCurrency(n / 100));
+const day = (s: string) => s.split("-").reverse().join("/");
+const stamp = (s: string | null) =>
+  s
+    ? new Date(s).toLocaleString("fr-FR", {
+        timeZone: "Europe/Paris",
+        dateStyle: "short",
+        timeStyle: "short",
+      })
+    : "Non renseignée";
+const field = "max-w-full rounded-md border bg-background px-3 py-2 text-sm";
+const panel = "rounded-xl border bg-card p-4 space-y-3";
+const table =
+  "w-full whitespace-nowrap text-sm text-right [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_tr]:border-b [&_td:first-child]:text-left [&_th:first-child]:text-left";
+
+export function TreasuryBoard({ initial, today }: { initial: Entity[]; today: string }) {
+  const [entities, setEntities] = useState(initial);
+  const [scope, setScope] = useState<Scope>({});
+  const [weekly, setWeekly] = useState(true);
+  const [stress, setStress] = useState(false);
+  const [limit, setLimit] = useState(40);
+  const [notice, setNotice] = useState("");
+  const selected = entities.filter((e) => !scope.entity || e.id === scope.entity);
+  const entity = scope.entity ? selected[0] : undefined;
+  const report = useMemo(
+    () => calculate(entities, today, scope, stress, weekly),
+    [entities, scope, today, stress, weekly],
+  );
+  const alt = useMemo(
+    () => calculate(entities, today, scope, !stress, weekly),
+    [entities, scope, today, stress, weekly],
+  );
+  const series = report.projection.map((p, i) => ({
+    ...p,
+    name: day(p.start).slice(0, 5),
+    alternative: alt.projection[i].balance,
+  }));
+  const company = (id: string) => entities.find((e) => e.id === id)!.name;
+  const account = (id?: string) => report.accounts.find((a) => a.id === id)?.name ?? "Non affecté";
+  const building = (id?: string) =>
+    selected.flatMap((e) => e.buildings).find((b) => b.id === id)?.name ?? "Non affecté";
+  const drill = useMemo(
+    () =>
+      entities
+        .filter((e) => !scope.entity || e.id === scope.entity)
+        .flatMap((e) => {
+          const scopes: Scope[] = [
+            { entity: e.id },
+            ...e.accounts.map((a) => ({ entity: e.id, account: a.id })),
+          ];
+          return scopes.map((s) => ({ e, s, r: calculate([e], today, s, stress, weekly) }));
+        }),
+    [entities, today, stress, weekly, scope.entity],
+  );
+  const details = [...report.details].sort((a, b) => b.day.localeCompare(a.day));
+  const alert = report.alerts[0];
+  const suggestions: string[] = [];
+  for (const a of drill.filter(
+    (x) => !x.s.account && x.r.alerts.length && x.e.plan.convention && x.e.plan.ceiling,
+  )) {
+    for (const b of drill.filter(
+      (x) =>
+        !x.s.account &&
+        x.e.id !== a.e.id &&
+        x.e.plan.convention === a.e.plan.convention &&
+        x.r.initial !== null &&
+        !x.r.alerts.length,
+    )) {
+      const room = b.r.minimumSurplus ?? 0;
+      const amount = Math.min(room, a.e.plan.ceiling, b.e.plan.ceiling, a.r.alerts[0].gap);
+      if (amount > 0)
+        suggestions.push(
+          b.e.name +
+            " → " +
+            a.e.name +
+            " · Étudier jusqu’à " +
+            euros(amount) +
+            " sous la convention " +
+            a.e.plan.convention +
+            ". Vérifier les disponibilités et autorisations. Options non cumulables.",
+        );
+    }
+  }
+  async function download(xlsx: boolean) {
+    try {
+      const { exportTreasury } = await import("./treasury-export");
+      await exportTreasury(report, entities, stress, weekly, xlsx);
+    } catch {
+      setNotice("Export indisponible.");
+    }
+  }
+  return (
+    <main className="min-w-0 space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <Link href="/cashflow" className="text-sm text-primary">
+            ← Cash-flow
+          </Link>
+          <h1 className="text-2xl font-semibold">Trésorerie groupe</h1>
+          <p className="text-sm text-muted-foreground">
+            Situation au {day(today)} · {entities.length} société(s) habilitée(s) · EUR
+          </p>
+        </div>
+        <div className="flex gap-2">
+          <Button variant="outline" onClick={() => download(false)}>
+            CSV
+          </Button>
+          <Button onClick={() => download(true)}>Excel</Button>
+        </div>
+      </div>
+      <div className="flex flex-wrap gap-2">
+        <select
+          className={field}
+          aria-label="Société"
+          value={scope.entity ?? ""}
+          onChange={(e) => setScope({ entity: e.target.value || undefined })}
+        >
+          <option value="">Groupe consolidé</option>
+          {entities.map((e) => (
+            <option key={e.id} value={e.id}>
+              {e.name}
+            </option>
+          ))}
+        </select>
+        <select
+          className={field}
+          aria-label="Banque"
+          value={scope.bank ?? ""}
+          onChange={(e) => setScope({ ...scope, account: undefined, bank: e.target.value || undefined })}
+        >
+          <option value="">Toutes les banques</option>
+          {[...new Set(selected.flatMap((e) => e.accounts.map((a) => a.bank)))].map((b) => (
+            <option key={b}>{b}</option>
+          ))}
+        </select>
+        <select
+          className={field}
+          aria-label="Compte"
+          value={scope.account ?? ""}
+          onChange={(e) => setScope({ ...scope, account: e.target.value || undefined })}
+        >
+          <option value="">Tous les comptes</option>
+          {selected.flatMap((e) =>
+            e.accounts
+              .filter((a) => !scope.bank || a.bank === scope.bank)
+              .map((a) => (
+                <option key={a.id} value={a.id}>
+                  {e.name} · {a.name}
+                </option>
+              )),
+          )}
+        </select>
+        <select
+          className={field}
+          aria-label="Immeuble"
+          value={scope.building ?? ""}
+          onChange={(e) => setScope({ ...scope, building: e.target.value || undefined })}
+        >
+          <option value="">Tous les immeubles</option>
+          {selected.flatMap((e) =>
+            e.buildings.map((b) => (
+              <option key={b.id} value={b.id}>
+                {e.name} · {b.name}
+              </option>
+            )),
+          )}
+        </select>
+        <select
+          className={field}
+          aria-label="Horizon"
+          value={weekly ? "w" : "m"}
+          onChange={(e) => setWeekly(e.target.value === "w")}
+        >
+          <option value="w">13 semaines</option>
+          <option value="m">12 mois</option>
+        </select>
+        <select
+          className={field}
+          aria-label="Scénario"
+          value={stress ? "s" : "b"}
+          onChange={(e) => setStress(e.target.value === "s")}
+        >
+          <option value="b">Base</option>
+          <option value="s">Dégradé</option>
+        </select>
+      </div>
+      {notice && <p role="status">{notice}</p>}
+      <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
+        {[
+          ["Disponible initial", euros(report.initial)],
+          ["Réserve cible", scope.building ? "Non affectable" : euros(report.reserve)],
+          ["Fin de période", euros(report.projection.at(-1)!.balance)],
+          [
+            "Prochaine tension",
+            alert ? day(alert.day) : report.initial === null ? "Indéterminée" : "Aucune détectée",
+          ],
+        ].map(([label, value]) => (
+          <div className={panel} key={label}>
+            <p className="text-sm text-muted-foreground">{label}</p>
+            <p className="text-xl font-semibold tabular-nums">{value}</p>
+          </div>
+        ))}
+      </div>
+      {alert && (
+        <p className="rounded-lg border border-warning-border p-3 text-sm">
+          Déficit de réserve de {euros(alert.gap)} le {day(alert.day)} · {alert.cause}
+        </p>
+      )}
+      {scope.building && (
+        <p>
+          Seuls les flux affectés à cet immeuble sont présentés. Le solde bancaire reste au niveau du compte.
+        </p>
+      )}
+      {details.some((r) => r.conflict) && (
+        <p role="alert" className="text-warning">
+          Rapprochement ambigu, déjà utilisé ou montant différent. Vérifiez les références signalées dans les
+          sources avant toute décision.
+        </p>
+      )}
+      {report.unassigned > 0 && (
+        <p className="text-sm text-warning">
+          {report.unassigned} échéance(s) sans compte. Incluses au niveau société, exclues des projections par
+          banque et compte.
+        </p>
+      )}
+      {selected.map(
+        (e) =>
+          e.warnings.length > 0 && (
+            <p key={e.id} className="text-sm text-warning">
+              {e.name} · {e.warnings.join(" ")}
+            </p>
+          ),
+      )}
+      <section className={panel}>
+        <h2 className="font-semibold">Trajectoire de trésorerie</h2>
+        {report.initial !== null && (
+          <div className="h-64">
+            <ResponsiveContainer width="100%" height="100%">
+              <LineChart data={series} margin={{ right: 12 }}>
+                <CartesianGrid vertical={false} strokeDasharray="3 4" />
+                <XAxis dataKey="name" fontSize={12} />
+                <YAxis width={80} fontSize={12} tickFormatter={(v) => String(v / 100) + " €"} />
+                <Tooltip formatter={(v) => euros(Number(v))} />
+                <Legend />
+                <Line
+                  dataKey="balance"
+                  name={stress ? "Dégradé" : "Base"}
+                  stroke="#0f766e"
+                  strokeWidth={3}
+                  dot={false}
+                />
+                <Line
+                  dataKey="alternative"
+                  name={stress ? "Base" : "Dégradé"}
+                  stroke="#64748b"
+                  strokeDasharray="5 3"
+                  dot={false}
+                />
+                <Line dataKey="reserve" name="Réserve" stroke="#d97706" dot={false} />
+              </LineChart>
+            </ResponsiveContainer>
+          </div>
+        )}
+        <div className="overflow-auto">
+          <table className={table}>
+            <thead>
+              <tr>
+                {["Période", "Ouverture", "Entrées", "Sorties", "Clôture", "Réserve"].map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {series.map((p) => (
+                <tr key={p.start}>
+                  <td>
+                    {day(p.start)} – {day(shift(p.end, -1))}
+                  </td>
+                  <td>{euros(p.startBalance)}</td>
+                  <td>{euros(p.income)}</td>
+                  <td>{euros(p.expense)}</td>
+                  <td
+                    className={
+                      p.balance !== null && p.balance < p.reserve ? "text-destructive font-medium" : ""
+                    }
+                  >
+                    {euros(p.balance)}
+                  </td>
+                  <td>{scope.building ? "—" : euros(p.reserve)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          Impayés reportés au début de la simulation. Les échéances sans date bancaire sont estimées. Les
+          réservations sont déjà déduites du disponible.
+        </p>
+      </section>
+      <section className={panel}>
+        <h2 className="font-semibold">Soldes et tensions par société et compte</h2>
+        <div className="overflow-auto">
+          <table className={table}>
+            <thead>
+              <tr>
+                {[
+                  "Périmètre",
+                  "Comptabilisé",
+                  "Bloqué / réservé",
+                  "Disponible",
+                  "Écart historique",
+                  "Dernière synchro",
+                  "Dernier relevé importé",
+                  "Première tension",
+                ].map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {drill.map(({ e, s, r }) => {
+                const a = s.account ? r.accounts[0] : null;
+                const risk = r.alerts[0];
+                return (
+                  <tr key={a?.id ?? e.id} className={a ? "" : "bg-muted/50 font-semibold"}>
+                    <td>
+                      <button className="text-primary underline" onClick={() => setScope(s)}>
+                        {a ? a.bank + " · " + a.name : e.name}
+                      </button>
+                      {a?.warning && " · à vérifier"}
+                    </td>
+                    <td>
+                      {euros(
+                        a
+                          ? (a.reported ?? a.booked)
+                          : r.initial === null
+                            ? null
+                            : r.accounts.reduce((v, c) => v + c.booked!, 0),
+                      )}
+                    </td>
+                    <td>{euros(r.accounts.reduce((v, c) => v + c.locked, 0))}</td>
+                    <td>{euros(r.initial)}</td>
+                    <td>{a ? euros(a.gap) : "—"}</td>
+                    <td>{a ? stamp(a.sync) : "—"}</td>
+                    <td>{a ? stamp(a.imported) : "—"}</td>
+                    <td>
+                      {risk
+                        ? day(risk.day) + " · " + euros(risk.gap) + " · " + risk.cause
+                        : r.initial === null
+                          ? "Inconnue"
+                          : "—"}
+                    </td>
+                  </tr>
+                );
+              })}
+            </tbody>
+          </table>
+        </div>
+        {selected.map((e) => (
+          <p className="text-sm" key={e.id}>
+            {e.name} · Capital restant dû {euros(e.debt)} · Comptes courants {euros(e.advances)}
+          </p>
+        ))}
+        {suggestions.map((t) => (
+          <p className="text-sm" key={t}>
+            {t}
+          </p>
+        ))}
+        <p className="text-xs text-muted-foreground">
+          Seules les paires explicites entre sociétés sont éliminées en vue groupe. Aucun ordre bancaire.
+          Sélectionnez une société pour régler ses hypothèses.
+        </p>
+      </section>
+      {entity && (
+        <PlanEditor
+          key={entity.id}
+          entity={entity}
+          today={today}
+          update={(plan: Plan, version = entity.version) =>
+            setEntities((list) => list.map((e) => (e.id === entity.id ? { ...e, plan, version } : e)))
+          }
+        />
+      )}
+      <details className={panel}>
+        <summary className="cursor-pointer font-semibold">Réel et prévu · périodes passées</summary>
+        <p className="text-xs">
+          Échéances reconstituées aux dates prévues comparées aux mouvements en date de valeur. Les prévisions
+          historiques ne sont pas figées.
+        </p>
+        <div className="overflow-auto">
+          <table className={table}>
+            <thead>
+              <tr>
+                <th>Depuis</th>
+                <th>Prévu net</th>
+                <th>Réel net</th>
+                <th>Écart</th>
+              </tr>
+            </thead>
+            <tbody>
+              {report.comparison.map((p) => (
+                <tr key={p.start}>
+                  <td>{day(p.start)}</td>
+                  <td>{euros(p.planned)}</td>
+                  <td>{euros(p.actual)}</td>
+                  <td>{euros(p.gap)}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+      </details>
+      <section className={panel}>
+        <h2 className="font-semibold">Prochaines échéances</h2>
+        {report.future.slice(0, 8).map((r) => (
+          <p className="text-sm" key={r.company + r.id}>
+            {day(r.day)} · {company(r.company)} · {types[r.kind]} · {r.label} · {euros(r.amount)}
+          </p>
+        ))}
+        {!report.future.length && <p>Aucune échéance affectée.</p>}
+      </section>
+      <details className={panel}>
+        <summary className="cursor-pointer font-semibold">
+          Sources et rapprochements ({details.length})
+        </summary>
+        <div className="overflow-auto">
+          <table className={table}>
+            <thead>
+              <tr>
+                {[
+                  "Échéance / valeur",
+                  "Opération",
+                  "Paiement saisi",
+                  "Source",
+                  "Nature",
+                  "Société",
+                  "Compte",
+                  "Immeuble",
+                  "Brut",
+                  "Frais",
+                  "Net",
+                  "État",
+                  "Lien / référence",
+                ].map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {details.slice(0, limit).map((r) => (
+                <tr key={r.company + r.id + String(r.actual)}>
+                  <td>{day(r.day)}</td>
+                  <td>{r.booking && day(r.booking)}</td>
+                  <td>{r.paid}</td>
+                  <td>
+                    {r.label} · {r.id}
+                  </td>
+                  <td>{types[r.kind]}</td>
+                  <td>{company(r.company)}</td>
+                  <td>{account(r.account)}</td>
+                  <td>{building(r.building)}</td>
+                  <td>{euros(r.gross ?? r.amount)}</td>
+                  <td>{euros(r.fees ?? 0)}</td>
+                  <td>{euros(r.amount)}</td>
+                  <td>
+                    {r.conflict
+                      ? "À vérifier"
+                      : r.eliminated
+                        ? "Éliminé"
+                        : r.actual
+                          ? "Réel"
+                          : r.settled
+                            ? "Apuré"
+                            : r.reserved
+                              ? "Réservé"
+                              : r.kind === "withdrawal"
+                                ? "En attente · exclu"
+                                : r.open
+                                  ? "Prévu"
+                                  : "Soldé"}
+                  </td>
+                  <td>
+                    {r.external} {r.linked} {r.pair}{" "}
+                    {r.proof && (
+                      <Link
+                        className="underline"
+                        href={"/documents?documentId=" + encodeURIComponent(r.proof)}
+                      >
+                        Justificatif
+                      </Link>
+                    )}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
+        {limit < details.length && (
+          <Button variant="outline" onClick={() => setLimit(limit + 80)}>
+            Afficher plus
+          </Button>
+        )}
+      </details>
+    </main>
+  );
+}
