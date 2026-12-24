@@ -7,7 +7,7 @@ export function reserveForecast(e: Entity, today: string, stress: boolean, weekl
       e.accounts.length === 1
         ? report
         : calculate([e], today, { entity: e.id, account: a.id }, stress, weekly);
-    return { name: a.name, first: account.alerts[0], margin: account.minimumSurplus };
+    return { id: a.id, name: a.name, first: account.alerts[0], margin: account.minimumSurplus };
   });
   const uncertain =
     report.initial === null ||
@@ -18,6 +18,7 @@ export function reserveForecast(e: Entity, today: string, stress: boolean, weekl
       !e.plan.accounts.some((a) => a.default) &&
       (stress ? e.plan.stress : e.plan.base).shock > 0);
   return {
+    busy: e.busy,
     id: e.id,
     name: e.name,
     convention: e.plan.convention.trim(),
@@ -49,12 +50,14 @@ export function risks(w: Watch) {
 // sur chaque journée dans les deux scénarios, y compris au niveau des comptes.
 export function optionsFor(target: Watch, sources: Watch[], scenario: "base" | "stress") {
   const t = target[scenario];
-  if (!t.first || !t.convention || !t.ceiling || target.base.uncertain || target.stress.uncertain) return [];
+  if (t.busy || !t.first || !t.convention || !t.ceiling || target.base.uncertain || target.stress.uncertain)
+    return [];
   const gap = t.first.gap;
   return sources
     .flatMap((source) => {
       const b = source.base;
       if (
+        b.busy ||
         b.id === t.id ||
         b.convention !== t.convention ||
         !b.ceiling ||
@@ -64,8 +67,17 @@ export function optionsFor(target: Watch, sources: Watch[], scenario: "base" | "
         return [];
       if ([b, source.stress].some((r) => r.accounts.some((a) => a.margin === null || a.margin < 0)))
         return [];
-      const amount = Math.min(gap, t.ceiling, b.ceiling, b.margin ?? 0, source.stress.margin ?? 0);
-      return amount > 0 ? [{ from: b.name, to: t.name, amount, convention: t.convention }] : [];
+      // Une avance part d’un seul compte qui doit rester au-dessus de sa réserve.
+      const capacity = Math.max(
+        0,
+        ...b.accounts.map((a) =>
+          Math.min(a.margin ?? 0, source.stress.accounts.find((x) => x.id === a.id)?.margin ?? 0),
+        ),
+      );
+      const amount = Math.min(gap, capacity, t.ceiling, b.ceiling, b.margin ?? 0, source.stress.margin ?? 0);
+      return amount > 0
+        ? [{ sourceId: b.id, targetId: t.id, from: b.name, to: t.name, amount, convention: t.convention }]
+        : [];
     })
     .sort((a, b) => b.amount - a.amount);
 }

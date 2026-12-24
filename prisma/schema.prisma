@@ -563,6 +563,8 @@ model TreasuryPlan {
 
 /// Société propriétaire (tenant principal)
 model Society {
+  outgoingArbitrages TreasuryArbitrage[] @relation("ArbitrageSource")
+  incomingArbitrages TreasuryArbitrage[] @relation("ArbitrageTarget")
   treasuryPlan TreasuryPlan?
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
@@ -5385,4 +5387,27 @@ model SyndicEvidence {
   version Int @default(1)
   @@unique([buildingId,digest])
   @@index([societyId,buildingId,fiscalYear])
+}
+
+/// Décision de gestion et liens bancaires, sans instruction de paiement.
+model TreasuryArbitrage {
+  id            String @id
+  sourceId      String
+  targetId      String
+  source        Society @relation("ArbitrageSource", fields: [sourceId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  target        Society @relation("ArbitrageTarget", fields: [targetId], references: [id], onDelete: Cascade, onUpdate: NoAction)
+  amount        BigInt
+  convention    String
+  scenario      String
+  due           String
+  state         String @default("PROPOSED")
+  createdAt     DateTime @default(now())
+  decidedAt     DateTime?
+  decidedBy     String?
+  sourceAccount String?
+  targetAccount String?
+  debit         String? @unique
+  credit        String? @unique
+  checkedAt     DateTime?
+  completedAt   DateTime?
 }

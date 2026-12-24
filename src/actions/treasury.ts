@@ -9,6 +9,7 @@ import { toParisDayKey } from "@/lib/paris-date";
 import { z } from "zod";
 
 import { authorize } from "@/lib/treasury/access";
+import { decide, listDeals, type Decision } from "@/lib/treasury/arbitrage";
 
 async function writer(userId: string, societyId: string) {
   await requireSocietyAccess(userId, societyId, {
@@ -79,7 +80,14 @@ export async function treasuryDashboard(activeId: string) {
       entities.push({ ...entity, checkedAt: last?.createdAt.toISOString() });
     }
     if (!entities.some((e) => e.id === activeId)) return null;
-    return { entities, today: toParisDayKey(now) };
+    return {
+      entities,
+      today: toParisDayKey(now),
+      deals: await listDeals(
+        userId,
+        entities.map((e) => e.id),
+      ),
+    };
   } catch (error) {
     if (error instanceof ForbiddenError) return null;
     throw new Error("Trésorerie indisponible. Aucun total partiel n’a été publié.");
@@ -120,6 +128,7 @@ export async function saveTreasuryPlan(societyId: string, version: number, setti
         (row.building && !source.buildings.some((b) => b.id === row.building))
       )
         return invalid;
+      if (/^MG[A-F0-9]{20}$/i.test(row.pair)) return invalid;
       if (!row.match) continue;
       const matches = source.rows.filter(
         (r) => r.actual && r.account === row.account && (r.id === row.match || r.external === row.match),
@@ -153,5 +162,29 @@ export async function saveTreasuryPlan(societyId: string, version: number, setti
     return { error: saved ? "" : "Prévisions modifiées ailleurs. Rechargez la page." };
   } catch {
     return invalid;
+  }
+}
+
+export async function decideTreasuryArbitrage(input: Decision) {
+  const error =
+    "Décision impossible. Vérifiez les deux habilitations, les comptes, la réserve et le rapprochement puis actualisez.";
+  const userId = (await getFullSession())?.user?.id;
+  const parsed = z
+    .object({
+      id: z.string().min(1),
+      action: z.enum(["APPROVE", "REFUSE", "CHECK", "CANCEL", "LINK"]),
+      leg: z.enum(["debit", "credit"]).optional(),
+      transactionId: z.string().min(1).max(128).optional(),
+      sourceAccount: z.string().optional(),
+      targetAccount: z.string().optional(),
+    })
+    .strict()
+    .safeParse(input);
+  if (!parsed.success || !userId) return { error };
+  try {
+    const state = await decide(userId, parsed.data);
+    return { error: "", state };
+  } catch {
+    return { error };
   }
 }

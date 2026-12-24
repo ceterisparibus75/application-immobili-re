@@ -148,6 +148,7 @@ export type Entity = {
   version: number;
   plan: Plan;
   edit: boolean;
+  busy?:boolean;
   checkedAt?: string;
   warnings: string[];
 };

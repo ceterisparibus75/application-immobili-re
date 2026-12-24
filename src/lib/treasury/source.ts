@@ -1,3 +1,5 @@
+import { attachLeg, pending } from "./legs";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
 import { toCents } from "@/lib/money-cents";
 import { toParisDayKey as date } from "@/lib/paris-date";
@@ -18,18 +20,23 @@ const categories = new Map<string, Kind>([
   ["virement_interne", "transfer"],
   ["assurance", "insurance"],
 ]);
-export async function treasurySource(societyId: string, now: Date, edit: boolean): Promise<Entity> {
+export async function treasurySource(
+  societyId: string,
+  now: Date,
+  edit: boolean,
+  db: Prisma.TransactionClient = prisma,
+): Promise<Entity> {
   const today = date(now);
   const end = new Date(month(today, 19));
   const since = new Date(month(today, -13));
   const [society, buildings, bank, loans, leases, invoices, charges, works, vat, supplier] =
     await Promise.all([
-      prisma.society.findFirstOrThrow({
+      db.society.findFirstOrThrow({
         where: { id: societyId, isActive: true },
         select: { name: true, treasuryPlan: true },
       }),
-      prisma.building.findMany({ where: { societyId }, select: { id: true, name: true } }),
-      prisma.bankAccount.findMany({
+      db.building.findMany({ where: { societyId }, select: { id: true, name: true } }),
+      db.bankAccount.findMany({
         where: { societyId, isActive: true },
         select: {
           id: true,
@@ -47,6 +54,10 @@ export async function treasurySource(societyId: string, now: Date, edit: boolean
               transactionDate: true,
               valueDate: true,
               externalId: true,
+              reference: true,
+              label: true,
+              bankAccountId: true,
+              isReconciled: true,
               createdAt: true,
               importBatch: true,
               category: true,
@@ -59,7 +70,7 @@ export async function treasurySource(societyId: string, now: Date, edit: boolean
           },
         },
       }),
-      prisma.loan.findMany({
+      db.loan.findMany({
         where: { societyId, status: "EN_COURS" },
         select: {
           id: true,
@@ -93,7 +104,7 @@ export async function treasurySource(societyId: string, now: Date, edit: boolean
           },
         },
       }),
-      prisma.lease.findMany({
+      db.lease.findMany({
         where: { societyId, deletedAt: null, status: "EN_COURS", lot: { building: { societyId } } },
         select: {
           id: true,
@@ -112,7 +123,7 @@ export async function treasurySource(societyId: string, now: Date, edit: boolean
           vatRate: true,
         },
       }),
-      prisma.invoice.findMany({
+      db.invoice.findMany({
         where: {
           societyId,
           status: { notIn: ["BROUILLON", "ANNULEE"] },
@@ -135,7 +146,7 @@ export async function treasurySource(societyId: string, now: Date, edit: boolean
           creditNotes: { where: { societyId }, select: { totalTTC: true, status: true, invoiceType: true } },
         },
       }),
-      prisma.charge.findMany({
+      db.charge.findMany({
         where: {
           societyId,
           building: { societyId },
@@ -153,7 +164,7 @@ export async function treasurySource(societyId: string, now: Date, edit: boolean
           category: { select: { name: true, societyId: true } },
         },
       }),
-      prisma.maintenance.findMany({
+      db.maintenance.findMany({
         where: {
           building: { societyId },
           scheduledAt: { lt: end },
@@ -161,14 +172,14 @@ export async function treasurySource(societyId: string, now: Date, edit: boolean
         },
         select: { id: true, buildingId: true, scheduledAt: true, cost: true, isPaid: true },
       }),
-      prisma.journalEntryLine.aggregate({
+      db.journalEntryLine.aggregate({
         where: {
           account: { societyId, code: { startsWith: "4455" } },
           journalEntry: { societyId, isValidated: true, entryDate: { lte: now } },
         },
         _sum: { debit: true, credit: true },
       }),
-      prisma.supplierInvoice.findMany({
+      db.supplierInvoice.findMany({
         where: { societyId, status: { in: ["VALIDATED", "PAID"] } },
         select: {
           id: true,
@@ -440,11 +451,30 @@ export async function treasurySource(societyId: string, now: Date, edit: boolean
     warnings.add("Solde créditeur 4455 positionné par prudence ce jour. Vérifier l’échéance.");
   }
   if (!accounts.length) warnings.add("Aucun compte actif. Solde inconnu.");
+  const deals = await db.treasuryArbitrage.findMany({
+    where: { OR: [{ sourceId: societyId }, { targetId: societyId }], state: { in: [...pending, "DONE"] } },
+  });
+  const evidence = bank.flatMap((a) => a.transactions);
+  const claimed = new Set(
+    rows
+      .filter(
+        (r) =>
+          r.actual &&
+          plan.events.some(
+            (e) => e.match && e.account === r.account && (e.match === r.id || e.match === r.external),
+          ),
+      )
+      .map((r) => r.id),
+  );
+  for (const a of deals) attachLeg(a, a.sourceId === societyId, rows, evidence, claimed);
+  if (rows.some((r) => r.conflict))
+    warnings.add("Arbitrage à vérifier. Contrôlez les deux relevés avant toute nouvelle opération.");
   return {
     id: societyId,
     name: society.name,
     accounts,
     buildings,
+    busy: deals.some((a) => pending.includes(a.state)),
     rows,
     plan,
     edit,

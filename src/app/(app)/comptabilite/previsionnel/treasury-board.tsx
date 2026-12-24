@@ -8,6 +8,7 @@ import { formatCurrency } from "@/lib/utils";
 import { calculate, shift, types, type Entity, type Scope, type Plan } from "@/lib/treasury/model";
 import { watchCompany, optionsFor } from "@/lib/treasury/watch";
 import { PlanEditor } from "./plan-editor";
+import { Arbitrages, type Deals } from "./arbitrages";
 
 const euros = (n: number | null) => (n === null ? "Inconnu" : formatCurrency(n / 100));
 const day = (s: string) => s.split("-").reverse().join("/");
@@ -24,7 +25,15 @@ const panel = "rounded-xl border bg-card p-4 space-y-3";
 const table =
   "w-full whitespace-nowrap text-sm text-right [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_tr]:border-b [&_td:first-child]:text-left [&_th:first-child]:text-left";
 
-export function TreasuryBoard({ initial, today }: { initial: Entity[]; today: string }) {
+export function TreasuryBoard({
+  initial,
+  today,
+  deals = [],
+}: {
+  initial: Entity[];
+  today: string;
+  deals?: Deals;
+}) {
   const [entities, setEntities] = useState(initial);
   const [scope, setScope] = useState<Scope>({});
   const [weekly, setWeekly] = useState(true);
@@ -381,6 +390,10 @@ export function TreasuryBoard({ initial, today }: { initial: Entity[]; today: st
           Sélectionnez une société pour régler ses hypothèses.
         </p>
       </section>
+      <Arbitrages
+        entities={entities}
+        deals={deals.filter((d) => !scope.entity || [d.targetId, d.sourceId].includes(scope.entity))}
+      />
       {entity && (
         <PlanEditor
           key={entity.id}

@@ -9,5 +9,5 @@ export default async function TreasuryPage() {
   const societyId = await requirePageSocietyAccess((await headers()).get("x-society-id"));
   const data = societyId ? await treasuryDashboard(societyId) : null;
   if (!data) return <p role="alert">Droits de lecture insuffisants pour le pilotage de trésorerie.</p>;
-  return <TreasuryBoard key={societyId} initial={data.entities} today={data.today} />;
+  return <TreasuryBoard key={societyId} deals={data.deals} initial={data.entities} today={data.today} />;
 }
