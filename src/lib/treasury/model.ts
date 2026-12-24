@@ -148,6 +148,7 @@ export type Entity = {
   version: number;
   plan: Plan;
   edit: boolean;
+  checkedAt?: string;
   warnings: string[];
 };
 export type Scope = { entity?: string; account?: string; bank?: string; building?: string };

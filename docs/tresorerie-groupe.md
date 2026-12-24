@@ -17,3 +17,13 @@ Le groupe correspond aux sociétés actives du profil dans le même univers de d
 ## Recette fictive
 
 Vérifier 1 000 € comptabilisés, deux débits de 20 et 35 € dont le premier réservé, 980 € disponibles puis 945 € après paiement. Rejouer les deux références et vérifier deux lignes sans reliquat. Demander 10 000 € en S1 avec 200 € de frais. Vérifier un seul crédit de 9 800 € en S3 et une distribution de 40 € en S4. Comparer les exports CSV et Excel après filtrage.
+
+## Suivi automatique et courriels
+
+La tâche `/api/cron/treasury-watch` est programmée à 07 h 45 UTC chaque jour, après la synchronisation bancaire prévue à 06 h UTC. Elle nécessite le secret de tâche planifiée et le service de courriel MyGestia. Elle écarte les démonstrations et les sociétés inactives. Elle relit les données des sociétés ayant un plan ou un gestionnaire actif et contrôle chaque journée des 12 prochains mois, y compris les 13 premières semaines. Seules les hypothèses enregistrées s’appliquent.
+
+Le tableau affiche le dernier passage enregistré par société. Les gestionnaires actifs ayant le rôle GESTIONNAIRE et tous les droits de lecture du prévisionnel reçoivent au plus un courriel groupé par jour de Paris tant qu’une tension est détectée. Un administrateur ou un propriétaire sans ce rôle ne reçoit pas de copie. Pour suspendre les courriels, ouvrir Notifications puis Préférences et désactiver le risque de franchissement de la réserve dans Banque. Le contrôle continue. Les incidents de transport sont consignés et le risque est réévalué le lendemain.
+
+Le courriel présente le premier déficit par scénario et par périmètre, sa date et sa cause. Un solde inconnu ne déclenche pas de déficit fictif. Une tension sur un seul compte appelle une vérification interne. Pour un déficit de société, les options privilégient le scénario de base, puis le dégradé si seul celui-ci est touché. Chaque proposition exige une convention commune, deux plafonds et une contrepartie accessible dont les comptes restent au-dessus de leur réserve dans les deux scénarios. Les données bancaires incertaines ou anciennes empêchent le chiffrage. Les montants ne sont pas cumulables. Aucune instruction bancaire n’est émise.
+
+La recette automatisée dans `src/lib/treasury/monitor-postgres.test.ts` utilise une base éphémère et un service de courriel simulé.

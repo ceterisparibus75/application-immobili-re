@@ -30,6 +30,7 @@ export type NotificationPreferenceKey =
   | "TICKET_CREATED"
   | "TICKET_REPLY"
   | "DOCUMENT_RECEIVED"
+  | "TREASURY_RESERVE"
   | "BANK_CONSENT_EXPIRING"
   | "WEBHOOK_DISABLED"
   | "WORKFLOW_MESSAGE";
@@ -90,6 +91,13 @@ export const NOTIFICATION_PREFERENCES: NotificationPreferenceDefinition[] = [
     category: "banque",
     channels: ["inApp"],
     mandatory: "Impayé à traiter",
+  },
+  {
+    key: "TREASURY_RESERVE",
+    label: "Risque de franchissement de la réserve",
+    description: "Bilan quotidien des tensions de trésorerie et des arbitrages possibles pour les gestionnaires habilités",
+    category: "banque",
+    channels: ["email"],
   },
   {
     key: "BANK_CONSENT_EXPIRING",

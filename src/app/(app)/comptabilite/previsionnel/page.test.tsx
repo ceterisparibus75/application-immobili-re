@@ -26,6 +26,7 @@ it("limite le lecteur à la simulation locale et préserve le solde inconnu", as
         id: "a",
         name: "Fictive A",
         edit: false,
+        checkedAt: "2026-03-01T07:45:00Z",
         accounts: [],
         rows: [],
         buildings: [],
@@ -39,6 +40,10 @@ it("limite le lecteur à la simulation locale et préserve le solde inconnu", as
   });
   render(await TreasuryPage());
   expect(treasuryDashboard).toHaveBeenCalledWith("a");
+  expect(screen.getByText(/Dernier contrôle automatique/).textContent).toContain("08:45");
+  expect(screen.getByRole("link", { name: /Régler les alertes/ }).getAttribute("href")).toBe(
+    "/notifications/preferences",
+  );
   expect(screen.getAllByText("Inconnu").length).toBeGreaterThan(0);
   fireEvent.change(screen.getByLabelText("Société"), { target: { value: "a" } });
   fireEvent.change(screen.getByLabelText("Horizon"), { target: { value: "m" } });

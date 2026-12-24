@@ -1,3 +1,4 @@
+import { watchCompany, risks, optionsFor } from "./watch";
 import { describe, expect, it } from "vitest";
 import { calculate, defaults, month, prepare, windows, type Entity, type Plan } from "./model";
 import { toCents } from "@/lib/money-cents";
@@ -177,5 +178,41 @@ describe("Prévisionnel de trésorerie", () => {
     const periods = windows("2024-01-31", false);
     expect(periods).toHaveLength(12);
     expect(periods[1].end).toBe("2024-03-31");
+  });
+});
+
+describe("Suivi des réserves", () => {
+  it("signale un risque uniquement dégradé et plafonne l’avance à la marge dégradée du prêteur", () => {
+    const a = company(),
+      b = company("B");
+    for (const e of [a, b]) {
+      e.plan.convention = "Convention";
+      e.plan.ceiling = 50000;
+    }
+    a.plan.stress.shock = 150000;
+    b.plan.stress.shock = 99001;
+    const target = watchCompany(a, today);
+    expect(risks(target).map((r) => r.scenario)).toEqual(["stress"]);
+    const choices = () => optionsFor(target, [target, watchCompany(b, today)], "stress");
+    expect(choices()[0].amount).toBe(999);
+    b.plan.ceiling = 800;
+    expect(choices()[0].amount).toBe(800);
+    b.accounts[0].warning = true;
+    expect(choices()).toEqual([]);
+    b.accounts[0].warning = false;
+    b.plan.convention = "Autre";
+    expect(choices()).toEqual([]);
+    b.plan.convention = "Convention";
+    b.accounts[0].booked = null;
+    expect(choices()).toEqual([]);
+  });
+  it("détecte le compte en tension même lorsque la société reste excédentaire", () => {
+    const a = company();
+    a.accounts.push(...company("B").accounts);
+    a.plan.events = [event("debit", -105000)];
+    const w = watchCompany(a, today);
+    expect(w.base.first).toBeUndefined();
+    expect(risks(w)[0]).toMatchObject({ scope: "Compte Compte", gap: 5000, day: "2026-01-03" });
+    expect(optionsFor(w, [w], "base")).toEqual([]);
   });
 });

@@ -6,6 +6,7 @@ import { LineChart, Line, CartesianGrid, XAxis, YAxis, ResponsiveContainer, Tool
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/utils";
 import { calculate, shift, types, type Entity, type Scope, type Plan } from "@/lib/treasury/model";
+import { watchCompany, optionsFor } from "@/lib/treasury/watch";
 import { PlanEditor } from "./plan-editor";
 
 const euros = (n: number | null) => (n === null ? "Inconnu" : formatCurrency(n / 100));
@@ -64,33 +65,23 @@ export function TreasuryBoard({ initial, today }: { initial: Entity[]; today: st
   );
   const details = [...report.details].sort((a, b) => b.day.localeCompare(a.day));
   const alert = report.alerts[0];
-  const suggestions: string[] = [];
-  for (const a of drill.filter(
-    (x) => !x.s.account && x.r.alerts.length && x.e.plan.convention && x.e.plan.ceiling,
-  )) {
-    for (const b of drill.filter(
-      (x) =>
-        !x.s.account &&
-        x.e.id !== a.e.id &&
-        x.e.plan.convention === a.e.plan.convention &&
-        x.r.initial !== null &&
-        !x.r.alerts.length,
-    )) {
-      const room = b.r.minimumSurplus ?? 0;
-      const amount = Math.min(room, a.e.plan.ceiling, b.e.plan.ceiling, a.r.alerts[0].gap);
-      if (amount > 0)
-        suggestions.push(
-          b.e.name +
-            " → " +
-            a.e.name +
-            " · Étudier jusqu’à " +
-            euros(amount) +
-            " sous la convention " +
-            a.e.plan.convention +
-            ". Vérifier les disponibilités et autorisations. Options non cumulables.",
-        );
-    }
-  }
+  const suggestions = useMemo(() => {
+    if (scope.entity || scope.account || scope.building || scope.bank) return [];
+    const reports = entities.map((e) => watchCompany(e, today, weekly));
+    return reports.flatMap((t) =>
+      optionsFor(t, reports, stress ? "stress" : "base").map(
+        (o) =>
+          o.from +
+          " → " +
+          o.to +
+          " · Étudier jusqu’à " +
+          euros(o.amount) +
+          " sous la convention " +
+          o.convention +
+          ". Vérifier les disponibilités et autorisations. Options non cumulables.",
+      ),
+    );
+  }, [entities, scope, stress, today, weekly]);
   async function download(xlsx: boolean) {
     try {
       const { exportTreasury } = await import("./treasury-export");
@@ -369,8 +360,17 @@ export function TreasuryBoard({ initial, today }: { initial: Entity[]; today: st
         {selected.map((e) => (
           <p className="text-sm" key={e.id}>
             {e.name} · Capital restant dû {euros(e.debt)} · Comptes courants {euros(e.advances)}
+            <br />
+            Dernier contrôle automatique · {e.checkedAt ? stamp(e.checkedAt) : "Aucun contrôle enregistré"}
           </p>
         ))}
+        <p className="text-sm">
+          Chaque matin, les hypothèses enregistrées sont contrôlées sur 12 mois dans les deux scénarios. En
+          cas de risque, les gestionnaires habilités reçoivent un récapitulatif quotidien.{" "}
+          <Link className="underline" href="/notifications/preferences">
+            Régler les alertes par courriel
+          </Link>
+        </p>
         {suggestions.map((t) => (
           <p className="text-sm" key={t}>
             {t}

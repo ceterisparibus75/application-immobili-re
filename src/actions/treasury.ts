@@ -8,22 +8,8 @@ import { planSchema, type Entity } from "@/lib/treasury/model";
 import { toParisDayKey } from "@/lib/paris-date";
 import { z } from "zod";
 
-async function authorize(userId: string, societyId: string) {
-  for (const feature of [
-    "comptabilite",
-    "banque",
-    "charges",
-    "baux",
-    "patrimoine",
-    "facturation",
-    "documents",
-  ] as const)
-    await requireSocietyAccess(userId, societyId, {
-      minRole: "COMPTABLE",
-      module: feature,
-      permission: "read",
-    });
-}
+import { authorize } from "@/lib/treasury/access";
+
 async function writer(userId: string, societyId: string) {
   await requireSocietyAccess(userId, societyId, {
     minRole: "COMPTABLE",
@@ -54,11 +40,18 @@ export async function treasuryDashboard(activeId: string) {
         OR: [{ ownerId: userId }, { proprietaire: { userId } }, { userSocieties: { some: { userId } } }],
       },
       orderBy: { name: "asc" },
-      select: { id: true },
+      select: {
+        id: true,
+        userSocieties: {
+          where: { role: "GESTIONNAIRE", user: { isActive: true } },
+          select: { id: true },
+          take: 1,
+        },
+      },
     });
     const entities: Entity[] = [];
     const now = new Date();
-    for (const { id } of societies) {
+    for (const { id, userSocieties } of societies) {
       try {
         await authorize(userId, id);
       } catch (error) {
@@ -72,7 +65,18 @@ export async function treasuryDashboard(activeId: string) {
         if (!(error instanceof ForbiddenError)) throw error;
         edit = false;
       }
-      entities.push(await treasurySource(id, now, edit));
+      const entity = await treasurySource(id, now, edit);
+      if (!active.isDemo && !userSocieties.length)
+        entity.warnings.push(
+          "Aucun membre actif au rôle Gestionnaire. Aucune alerte de réserve par courriel.",
+        );
+      if (active.isDemo) entity.warnings.push("Démonstration exclue du suivi automatique.");
+      const last = await prisma.auditLog.findFirst({
+        where: { societyId: id, entity: "TreasuryWatch", entityId: id },
+        orderBy: { createdAt: "desc" },
+        select: { createdAt: true },
+      });
+      entities.push({ ...entity, checkedAt: last?.createdAt.toISOString() });
     }
     if (!entities.some((e) => e.id === activeId)) return null;
     return { entities, today: toParisDayKey(now) };

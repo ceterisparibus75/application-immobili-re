@@ -8,6 +8,7 @@ import { describe, expect, it } from "vitest";
 const ROOT = join(__dirname, "..", "..", "..", "..");
 
 const FILES_WITH_REAL_EFFECTS = [
+  "src/lib/treasury/monitor.ts",
   "src/app/api/cron/generate-drafts/route.ts",
   "src/app/api/cron/invoice-reminder/route.ts",
   "src/app/api/cron/insurance-reminder/route.ts",
