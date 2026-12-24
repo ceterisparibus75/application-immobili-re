@@ -57,7 +57,20 @@ it("fige les conditions, relance et arrête les rappels après rapprochement com
           societyId: id,
           settings: {
             ...defaults,
-            terms: { rateBps: 365, basis: 365, duration: 10, priority: "interest", afterDue: "continue" },
+            terms: {
+              rateBps: 100,
+              basis: 365,
+              duration: 10,
+              priority: "interest",
+              afterDue: "continue",
+              variable: {
+                index: "Fictif",
+                floor: 0,
+                cap: 600,
+                fixings: [{ from: "2026-03-11", until: "2026-03-15", milli: 2650 }],
+              },
+              late: { trigger: "notice", rateBps: 365, first: false, fee: 100, grace: 0 },
+            },
             ceiling: 30000,
             convention: "Test",
             accounts: [{ id, default: true, blocked: 0, fixed: id === "A" ? 40000 : 0 }],
@@ -131,19 +144,42 @@ it("fige les conditions, relance et arrête les rappels après rapprochement com
     await day(3);
     expect(state.send).toHaveBeenCalledTimes(1);
     expect(state.send.mock.calls[0][2]).toContain("sept jours");
+    await day(5);
+    expect((await advance()).balance).toBeNull();
+    expect(state.send.mock.calls.at(-1)?.[2]).toContain("Indice manquant");
+    const fixing = {
+      id,
+      action: "FIXING" as const,
+      fixing: { from: "2026-03-15", until: "2026-04-15", milli: 2650 },
+    };
+    state.user = "one";
+    expect((await decideTreasuryArbitrage(fixing)).error).toBeTruthy();
+    state.user = "m";
+    expect((await decideTreasuryArbitrage(fixing)).error).toBe("");
+    expect((await decideTreasuryArbitrage(fixing)).error).toBeTruthy();
     await day(10);
+    const notice = { id, action: "NOTICE" as const, notice: "2026-03-21" };
+    expect((await decideTreasuryArbitrage({ ...notice, notice: "2026-03-22" })).error).toBeTruthy();
+    expect((await decideTreasuryArbitrage(notice)).error).toBe("");
+    expect((await decideTreasuryArbitrage(notice)).error).toBeTruthy();
     expect((await advance()).balance?.total).toBe(20020);
     const first = (await advance()).next;
     await insert("A", "retour1", -100.2, first);
     expect((await advance()).balance?.principal).toBe(20000);
     await insert("B", "entree1", 100.2, first);
     await day(11);
-    expect((await advance()).balance).toMatchObject({ principal: 10000, interest: 1, paidInterest: 20 });
+    expect((await advance()).balance).toMatchObject({
+      principal: 10000,
+      interest: 1,
+      paidInterest: 20,
+      penalty: 101,
+      total: 10102,
+    });
     expect(state.send.mock.calls.at(-1)?.[2]).toContain("Échéance dépassée");
     const second = (await advance()).next;
     expect(second).not.toBe(first);
-    await insert("A", "retour2", -100.01, second);
-    await insert("B", "entree2", 100.01, "sans-code");
+    await insert("A", "retour2", -101.02, second);
+    await insert("B", "entree2", 101.02, "sans-code");
     expect((await advance()).settled).toBe(false);
     const link = { id, action: "REPAY" as const, repayment: { debit: "retour2", credit: "entree2" } };
     state.user = "one";

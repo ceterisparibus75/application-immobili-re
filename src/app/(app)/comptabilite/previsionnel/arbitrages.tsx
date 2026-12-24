@@ -31,6 +31,7 @@ function Item({ d, from, to }: { d: Deals[number]; from: Entity; to: Entity }) {
     transactionId?: string,
     terms?: Terms,
     repayment?: Decision["repayment"],
+    extra?: Pick<Decision, "fixing" | "notice">,
   ) {
     setBusy(true);
     try {
@@ -43,6 +44,7 @@ function Item({ d, from, to }: { d: Deals[number]; from: Entity; to: Entity }) {
         transactionId,
         terms,
         repayment,
+        ...extra,
       });
       if (!result.error) {
         window.location.reload();
@@ -67,6 +69,9 @@ function Item({ d, from, to }: { d: Deals[number]; from: Entity; to: Entity }) {
       <AdvancePanel
         d={d}
         busy={busy}
+        onUpdate={(extra) =>
+          submit(extra.fixing ? "FIXING" : "NOTICE", undefined, undefined, undefined, undefined, extra)
+        }
         onTerms={(terms) => submit("TERMS", undefined, undefined, terms)}
         onLink={(pair) => submit("REPAY", undefined, undefined, undefined, pair)}
       />

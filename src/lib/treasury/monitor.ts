@@ -76,7 +76,7 @@ function body(
           ? "Échéance ce jour"
           : "Échéance dépassée";
     const detail = b
-      ? `Échéance ${date(b.maturity)} · capital restant ${money(b.principal)} · intérêts non réglés ${money(b.interest)} · total au ${date(today)} ${money(b.total)}`
+      ? `Échéance ${date(b.maturity)} · capital restant ${money(b.principal)} · intérêts non réglés ${money(b.interest)} · dont capitalisés ${money(b.capitalized)} · pénalités non réglées ${money(b.penalty)} · total au ${date(today)} ${money(b.total)}`
       : "Montant à confirmer dans le suivi.";
     return [
       `<li>${name(d.targetId)} → ${name(d.sourceId)} · ${escapeHtml(d.convention)} · avance ${escapeHtml(d.id)} · ${label}<br/>${detail}<br/>${report.issues.length ? escapeHtml(report.issues.join(" · ")) : "Référence du prochain remboursement " + escapeHtml(report.next)}</li>`,

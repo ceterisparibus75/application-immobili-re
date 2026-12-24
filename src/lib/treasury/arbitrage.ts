@@ -1,4 +1,12 @@
-import { advanceReport, linksSchema, termsSchema, sameTerms, type Terms } from "./advance";
+import {
+  savedTermsSchema,
+  type Fixing,
+  advanceReport,
+  linksSchema,
+  termsSchema,
+  sameTerms,
+  type Terms,
+} from "./advance";
 import type { Row } from "./model";
 import { randomUUID } from "node:crypto";
 import type { Prisma, TreasuryArbitrage } from "@/generated/prisma/client";
@@ -172,7 +180,9 @@ export async function reconcile(now: Date) {
 
 export type Decision = {
   id: string;
-  action: "APPROVE" | "REFUSE" | "CANCEL" | "CHECK" | "LINK" | "TERMS" | "REPAY";
+  action: "APPROVE" | "REFUSE" | "CANCEL" | "CHECK" | "LINK" | "TERMS" | "REPAY" | "FIXING" | "NOTICE";
+  fixing?: Fixing;
+  notice?: string;
   repayment?: { debit: string; credit: string };
   terms?: Terms;
   leg?: "credit" | "debit";
@@ -188,9 +198,36 @@ export async function decide(userId: string, input: Decision, now = new Date()) 
   return prisma.$transaction(
     async (db) => {
       const current = await db.treasuryArbitrage.findFirstOrThrow({ where: { id: a.id, ...both } });
+      if (input.action === "FIXING" || input.action === "NOTICE") {
+        if (current.state !== "DONE") throw Error("advance");
+        const saved = savedTermsSchema.parse(current.terms);
+        if (input.action === "FIXING") {
+          if (!saved.variable || !input.fixing) throw Error("index");
+          saved.variable.fixings.push(input.fixing);
+          saved.variable.fixings.sort((a, b) => a.from.localeCompare(b.from));
+        } else {
+          if (
+            saved.late?.trigger !== "notice" ||
+            saved.notice ||
+            !input.notice ||
+            input.notice > toParisDayKey(now)
+          )
+            throw Error("notice");
+          const borrower = await treasurySource(current.targetId, now, false, db);
+          const funding = borrower.rows.find((r) => r.id === current.credit && r.linked === current.id);
+          if (!funding || input.notice < funding.day) throw Error("date");
+          saved.notice = input.notice;
+        }
+        await db.treasuryArbitrage.update({
+          where: { id: current.id },
+          data: { terms: savedTermsSchema.parse(saved) },
+        });
+        await audit(db, current, input.action, userId);
+        return "DONE";
+      }
       if (input.action === "REPAY") {
         if (current.state !== "DONE" || !current.terms || !input.repayment) throw Error("advance");
-        const terms = termsSchema.parse(current.terms);
+        const terms = savedTermsSchema.parse(current.terms);
         const { debit, credit } = input.repayment;
         const read = async () =>
           Promise.all(ids.map(async (id) => (await treasurySource(id, now, false, db)).rows));
@@ -338,7 +375,7 @@ export async function listDeals(userId: string, ids: string[], evidence: Map<str
       ...(state === "DONE" && {
         advance: advanceReport(
           { id, amount, credit, debit, sourceAccount, targetAccount },
-          termsSchema.safeParse(terms).data,
+          savedTermsSchema.safeParse(terms).data,
           evidence.get(sourceId) ?? [],
           evidence.get(targetId) ?? [],
           today,

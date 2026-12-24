@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { type Terms, termsSchema } from "@/lib/treasury/advance";
+import { Clauses, Fixings } from "./advance-clauses";
+import { type Fixing, type Terms, termsSchema } from "@/lib/treasury/advance";
 import type { Deals } from "./arbitrages";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/utils";
@@ -22,10 +23,11 @@ export function TermsFields({ value, onChange }: { value: Terms; onChange: (t: T
       <legend className="font-semibold">Conditions de l’avance</legend>
       <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-3">
         <label>
-          Taux annuel (%)
+          {value.variable ? "Marge (points de %)" : "Taux annuel (%)"}
           <input
             className={field}
             type="number"
+            key={String(!!value.variable)}
             step="0.01"
             min="0"
             max="100"
@@ -79,14 +81,15 @@ export function TermsFields({ value, onChange }: { value: Terms; onChange: (t: T
             value={value.afterDue}
             onChange={(e) => patch({ afterDue: e.target.value === "continue" ? "continue" : "stop" })}
           >
-            <option value="continue">Maintenir le même taux</option>
+            <option value="continue">Poursuivre les intérêts ordinaires</option>
             <option value="stop">Arrêter les intérêts</option>
           </select>
         </label>
       </div>
+      <Clauses value={value} onChange={onChange} />
       <p>
-        Intérêts simples à taux fixe sur le capital restant, à partir de la date de valeur du crédit. Vérifiez
-        chaque condition dans la convention signée. Saisissez explicitement 0 pour une avance gratuite.
+        Les intérêts courent à partir de la date de valeur du crédit. Vérifiez chaque condition dans la
+        convention signée. Saisissez explicitement 0 pour une avance gratuite.
       </p>
     </fieldset>
   );
@@ -95,15 +98,18 @@ export function TermsFields({ value, onChange }: { value: Terms; onChange: (t: T
 export function AdvancePanel({
   d,
   onTerms,
+  onUpdate,
   onLink,
   busy,
 }: {
   d: Deals[number];
+  onUpdate: (extra: { fixing?: Fixing; notice?: string }) => void;
   onTerms: (t: Terms) => void;
   onLink: (pair: { credit: string; debit: string }) => void;
   busy: boolean;
 }) {
   const [terms, setTerms] = useState(blankTerms);
+  const [notice, setNotice] = useState("");
   const a = d.advance;
   if (!a) return null;
   const b = a.balance;
@@ -141,12 +147,47 @@ export function AdvancePanel({
       )}
       {a.terms && (
         <p>
+          {a.terms.variable ? "Marge de " : ""}
           {a.terms.rateBps / 100} % par an · ACT/{a.terms.basis} · {a.terms.duration} jours ·{" "}
           {a.terms.priority === "interest" ? "Intérêts" : "Capital"} en premier ·{" "}
           {a.terms.afterDue === "continue"
-            ? "Taux maintenu après échéance"
+            ? "Intérêts poursuivis après échéance"
             : "Arrêt des intérêts à l’échéance"}
         </p>
+      )}
+      {a.terms?.annual && <p>Capitalisation annuelle à la date anniversaire.</p>}
+      {a.terms?.variable && (
+        <Fixings
+          variable={a.terms.variable}
+          busy={busy}
+          add={d.manage && !a.settled ? (fixing) => onUpdate({ fixing }) : undefined}
+        />
+      )}
+      {a.terms?.late && (
+        <>
+          <p>
+            Retard · {a.terms.late.rateBps / 100} % par an · forfait {eur(a.terms.late.fee)} · franchise{" "}
+            {a.terms.late.grace} j · plafond {a.terms.late.limit ? eur(a.terms.late.limit) : "non fixé"} ·
+            imputé {a.terms.late.first ? "en premier" : "en dernier"}
+          </p>
+          {b?.penaltyStart && <p>Début du calcul des pénalités le {date(b.penaltyStart)}</p>}
+          {a.terms.late.trigger === "notice" && !a.notice && !a.settled && d.manage && (
+            <div className="flex flex-wrap gap-2">
+              <label>
+                Date d’effet vérifiée du retard
+                <input
+                  type="date"
+                  className={field}
+                  value={notice}
+                  onChange={(e) => setNotice(e.target.value)}
+                />
+              </label>
+              <Button disabled={!notice || busy} onClick={() => onUpdate({ notice })}>
+                Confirmer définitivement la date
+              </Button>
+            </div>
+          )}
+        </>
       )}
       {b && (
         <>
@@ -158,6 +199,7 @@ export function AdvancePanel({
               [
                 ["Capital restant", b.principal],
                 ["Intérêts non réglés", b.interest],
+                ["Pénalités restantes", b.penalty],
                 ["Total à ce jour", b.total],
               ] as const
             ).map(([label, n]) => (
@@ -171,10 +213,23 @@ export function AdvancePanel({
             Intérêts courus {eur(b.accrued)} · déjà réglés {eur(b.paidInterest)}
             {b.excess > 0 && " · Excédent " + eur(b.excess)}
           </p>
+          <p>
+            Dont intérêts capitalisés encore dus {eur(b.capitalized)} · pénalités réglées {eur(b.paidPenalty)}
+          </p>
+          <details>
+            <summary className="cursor-pointer">Détail du calcul par période</summary>
+            {b.periods.map((p) => (
+              <p key={p.from}>
+                {date(p.from)} au {date(p.until)} exclu · {p.days} j · assiette {eur(p.base)} ·{" "}
+                {p.rateMilli / 1000} % · intérêts {eur(p.interest)} · retard {eur(p.penalty)} · capitalisation{" "}
+                {eur(p.capitalized)}
+              </p>
+            ))}
+          </details>
           {b.history.map((p) => (
             <p className="break-words" key={p.code}>
               {date(p.day)} · {p.code} · {eur(p.amount)} dont {eur(p.capital)} de capital et {eur(p.interest)}{" "}
-              d’intérêts
+              d’intérêts et {eur(p.penalty)} de pénalités
             </p>
           ))}
           {!a.settled && !a.issues.length && (

@@ -1,6 +1,6 @@
 "use server";
 
-import { termsSchema } from "@/lib/treasury/advance";
+import { fixingSchema, termsSchema } from "@/lib/treasury/advance";
 import { prisma } from "@/lib/prisma";
 import { getFullSession } from "@/lib/auth-session";
 import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
@@ -175,7 +175,9 @@ export async function decideTreasuryArbitrage(input: Decision) {
   const parsed = z
     .object({
       id: z.string().min(1),
-      action: z.enum(["APPROVE", "REFUSE", "CHECK", "CANCEL", "LINK", "TERMS", "REPAY"]),
+      action: z.enum(["APPROVE", "REFUSE", "CHECK", "CANCEL", "LINK", "TERMS", "REPAY", "FIXING", "NOTICE"]),
+      fixing: fixingSchema.optional(),
+      notice: z.string().date().optional(),
       repayment: z
         .object({ debit: z.string().trim().min(1).max(128), credit: z.string().trim().min(1).max(128) })
         .strict()

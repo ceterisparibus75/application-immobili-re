@@ -43,6 +43,28 @@ Appliquer la migration `20261225120000_treasury_arbitrage` en validation et rég
 Appliquer la migration `20261225140000_treasury_advance` en validation puis régénérer Prisma. La tâche de trésorerie existante assure le suivi quotidien.
 
 - Dans les hypothèses de chaque société, cocher « Associer les conditions de remboursement » et reporter les clauses de la convention. La validation vérifie la concordance des deux paramétrages et les fige pour cette avance. Si les deux étaient absents, le gestionnaire commun peut confirmer les conditions une seule fois après le versement. Une absence de taux ne vaut pas gratuité.
-- Le calcul utilise un taux annuel fixe au centième de point, des jours calendaires réels, la base 360 ou 365 et une durée en jours. Il commence au crédit de l’emprunteur et exclut le jour du remboursement crédité chez le prêteur. La date d’opération sert de repli quand la valeur est inconnue. Les fractions de centime restent dans le cumul. Les intérêts sont simples. La convention détermine la priorité entre intérêts et capital et le maintien du taux ou son arrêt à l’échéance. Les taux variables, paliers, pénalités et intérêts composés ne sont pas modélisés.
+- Le calcul part de la date de valeur du crédit de l’emprunteur et exclut le jour du remboursement crédité chez le prêteur. La date d’opération sert de repli quand la valeur est inconnue. La convention indique la durée en jours, la base ACT/360 ou ACT/365, la priorité entre intérêts et capital et le maintien des intérêts ordinaires ou leur arrêt à l’échéance.
 - Dans Suivi des arbitrages, chaque versement utilise une nouvelle référence MR affichée sur l’avance. Les deux opérations importées doivent être opposées, porter le même code et utiliser les comptes d’origine en sens inverse. Si le code manque, le gestionnaire habilité dans les deux sociétés peut lier les identifiants des deux mouvements après contrôle. Un paiement partiel réduit le capital selon la priorité choisie. Le calcul est reconstitué à partir des relevés, sans créer d’écriture comptable.
-- Le récapitulatif de trésorerie prévient le gestionnaire à J−7 puis quotidiennement à partir de l’échéance. Toute anomalie déclenche également un rappel quotidien. Le suivi s’arrête quand le capital et les intérêts sont soldés et les anomalies levées. Une alerte de réserve indépendante peut subsister.
+- Le récapitulatif de trésorerie prévient le gestionnaire à J−7 puis quotidiennement à partir de l’échéance. Toute anomalie déclenche également un rappel quotidien. Le suivi s’arrête quand le capital, les intérêts et les pénalités sont soldés et les anomalies levées. Une alerte de réserve indépendante peut subsister.
+
+## Clauses de calcul
+
+Dans Prévisionnel, ouvrir chaque société puis les hypothèses de la convention. Reporter les mêmes clauses sur les deux sociétés. Les réglages facultatifs restent désactivés pour les conventions à taux fixe simple existantes. La validation fige les clauses pour chaque avance. Les conditions déjà enregistrées ne sont pas remplacées rétroactivement. Les calculs assistent le contrôle du gestionnaire et ne certifient pas la validité juridique d’une clause.
+
+### Révision du taux
+
+Saisir le nom de l’indice, la marge en points de pourcentage et les bornes du taux final. Chaque période d’application inclut le début et exclut la fin. Le gestionnaire renseigne la valeur de l’indice au millième de point, y compris si elle est négative. La marge et les bornes sont au centième de point. Le calcul ajoute la marge puis applique le plancher et le plafond. La plage du taux final est comprise entre 0 et 100 %.
+
+Après le versement, un gestionnaire habilité sur les deux sociétés peut compléter les périodes non couvertes dans Suivi des arbitrages. Vérifier la source et les dates avant confirmation. Les saisies confirmées sont définitives et les chevauchements refusés. Aucun flux de marché n’est connecté. Si une valeur nécessaire manque, le solde chiffré est suspendu et le rappel indique le premier jour manquant. Le calcul reprend à la saisie.
+
+### Capitalisation
+
+Activer uniquement si les intérêts sont échus et capitalisables à chaque anniversaire selon la clause applicable. Vérifier les conditions de [l’article 1343-2 du Code civil](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032035261). La capitalisation intervient après les paiements du jour anniversaire. Un anniversaire du 29 février est ramené au 28 février les années non bissextiles. Les intérêts capitalisés sont compris dans les intérêts restant dus. Ils entrent dans la base de la période suivante et sont imputés en priorité parmi les intérêts réglés. Les fractions de centime restent dans le cumul, arrondi au centime le plus proche à chaque arrêté.
+
+### Retard
+
+Vérifier le fait générateur, la mise en demeure le cas échéant et les conditions de [l’article 1231-5 du Code civil](https://www.legifrance.gouv.fr/codes/article_lc/LEGIARTI000032010131). Par défaut, une pénalité activée attend la confirmation de la date d’effet par le gestionnaire commun. Le mode à échéance exige une sélection explicite. Le début retenu est la date la plus tardive entre la fin de franchise et la date d’effet confirmée. Un règlement à cette date ne supporte aucun jour de retard.
+
+Les pénalités portent sur le capital d’origine restant dû, hors intérêts et pénalités. Le forfait s’ajoute une seule fois après le premier jour écoulé. Le plafond facultatif s’applique au cumul du forfait et du taux annuel de retard, avant déduction des pénalités réglées. Choisir l’imputation en premier ou en dernier. Les pénalités peuvent compléter les intérêts ordinaires ou leur succéder si ces derniers cessent à l’échéance.
+
+Dans le détail par période, vérifier les jours, l’assiette, le taux effectif, les intérêts, les montants capitalisés et les pénalités. Les courriels reprennent les composantes du solde. Aucune facture, écriture ou instruction bancaire n’est générée.
