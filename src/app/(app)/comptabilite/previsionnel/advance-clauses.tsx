@@ -1,4 +1,5 @@
 "use client";
+import { series, cadence, policySchema, type Policy } from "@/lib/treasury/index-policy";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { fixingSchema, type Terms, type Fixing } from "@/lib/treasury/advance";
@@ -66,6 +67,12 @@ export function Fixings({
         Indice {variable.index} · plancher {percent(variable.floor / 100)} · plafond{" "}
         {percent(variable.cap / 100)}
       </p>
+      {variable.policy && (
+        <p>
+          BCE · {series[variable.policy.series][0]} · {cadence[variable.policy.cadence]}{" "}
+          {variable.policy.lag ? "M − " + variable.policy.lag : ""} · seuil {variable.policy.maxJumpBps} pb
+        </p>
+      )}
       {variable.fixings.map((f, i) => (
         <div className="flex flex-wrap gap-2" key={f.from}>
           {fmt(f.from)} inclus au {fmt(f.until)} exclu · {percent(f.milli / 1000)}
@@ -160,11 +167,18 @@ export function Clauses({ value, onChange }: { value: Terms; onChange: (t: Terms
       </label>
       {v && (
         <>
+          <IndexPolicy
+            value={v.policy}
+            change={(policy) =>
+              variable({ policy, index: policy ? series[policy.series][0] : v.policy ? "" : v.index })
+            }
+          />
           <div className={grid}>
             <label>
               Nom de l’indice
               <input
                 className={field}
+                readOnly={!!v.policy}
                 value={v.index}
                 onChange={(e) => variable({ index: e.target.value })}
               />
@@ -270,5 +284,128 @@ export function Clauses({ value, onChange }: { value: Terms; onChange: (t: Terms
         </>
       )}
     </div>
+  );
+}
+
+export function IndexPolicy({ value, change }: { value?: Policy; change: (p?: Policy) => void }) {
+  return (
+    <div className="space-y-2 rounded-md border p-3">
+      <label>
+        Source de l’indice
+        <select
+          className={field}
+          value={value?.series ?? ""}
+          onChange={(e) => {
+            const code = e.target.value as Policy["series"];
+            const monthly = code.startsWith("EUR");
+            change(
+              code
+                ? {
+                    series: code,
+                    cadence: monthly ? "monthly" : "daily",
+                    lag: monthly ? 1 : 0,
+                    maxJumpBps: 100,
+                  }
+                : undefined,
+            );
+          }}
+        >
+          <option value="">Saisie manuelle</option>
+          {Object.entries(series).map(([id, [label]]) => (
+            <option key={id} value={id}>
+              {label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {value && (
+        <>
+          <div className={grid}>
+            <label>
+              Révision calendaire
+              <select
+                className={field}
+                value={value.cadence}
+                onChange={(e) => change({ ...value, cadence: e.target.value as Policy["cadence"] })}
+              >
+                {Object.entries(cadence)
+                  .filter(([id]) => !value.lag || id !== "daily")
+                  .map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            {value.series.startsWith("EUR") && (
+              <label>
+                Mois de référence (M −)
+                <input
+                  className={field}
+                  type="number"
+                  min={1}
+                  max={12}
+                  value={value.lag}
+                  onChange={(e) => change({ ...value, lag: Number(e.target.value) })}
+                />
+              </label>
+            )}
+            <label>
+              Variation maximale (points de base)
+              <input
+                className={field}
+                type="number"
+                min={1}
+                max={10000}
+                value={value.maxJumpBps}
+                onChange={(e) => change({ ...value, maxJumpBps: Number(e.target.value) })}
+              />
+            </label>
+          </div>
+          <p className="text-xs">
+            BCE · {series[value.series][1]}. Première révision au versement puis en début de période civile.{" "}
+            {value.series === "ESTR"
+              ? "Dernière publication TARGET prévue à la date de révision."
+              : value.series === "DFR"
+                ? "Taux du jour de révision."
+                : "Moyenne du mois décalé, jamais une cotation quotidienne."}{" "}
+            Les périodes confirmées restent prioritaires.
+          </p>
+        </>
+      )}
+    </div>
+  );
+}
+
+export function EnableIndex({ apply, busy }: { apply: (policy: Policy) => void; busy: boolean }) {
+  const [draft, setDraft] = useState<Policy>();
+  const [confirmed, setConfirmed] = useState(false);
+  return (
+    <details>
+      <summary className="cursor-pointer">Automatiser les périodes manquantes</summary>
+      <IndexPolicy
+        value={draft}
+        change={(p) => {
+          setConfirmed(false);
+          setDraft(p);
+        }}
+      />
+      {draft && (
+        <>
+          <label className="flex items-start gap-2">
+            <input type="checkbox" checked={confirmed} onChange={(e) => setConfirmed(e.target.checked)} />
+            J’ai vérifié ces clauses. L’activation est définitive et couvre aussi les périodes passées
+            manquantes.
+          </label>
+          <Button
+            type="button"
+            disabled={!confirmed || busy || !policySchema.safeParse(draft).success}
+            onClick={() => apply(draft)}
+          >
+            Confirmer les clauses de révision
+          </Button>
+        </>
+      )}
+    </details>
   );
 }

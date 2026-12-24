@@ -1,5 +1,6 @@
 "use server";
 
+import { policySchema } from "@/lib/treasury/index-policy";
 import { fixingSchema, termsSchema } from "@/lib/treasury/advance";
 import { prisma } from "@/lib/prisma";
 import { getFullSession } from "@/lib/auth-session";
@@ -175,7 +176,19 @@ export async function decideTreasuryArbitrage(input: Decision) {
   const parsed = z
     .object({
       id: z.string().min(1),
-      action: z.enum(["APPROVE", "REFUSE", "CHECK", "CANCEL", "LINK", "TERMS", "REPAY", "FIXING", "NOTICE"]),
+      action: z.enum([
+        "APPROVE",
+        "REFUSE",
+        "CHECK",
+        "CANCEL",
+        "LINK",
+        "TERMS",
+        "REPAY",
+        "FIXING",
+        "NOTICE",
+        "AUTOMATE",
+      ]),
+      policy: policySchema.optional(),
       fixing: fixingSchema.optional(),
       notice: z.string().date().optional(),
       repayment: z

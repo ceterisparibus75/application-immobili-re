@@ -1,3 +1,4 @@
+import { policySchema, syncSchema } from "./index-policy";
 import { z } from "zod";
 import type { Row } from "./model";
 
@@ -25,7 +26,8 @@ export const termsSchema = z
         index: z.string().trim().min(1).max(80),
         floor: rate,
         cap: rate,
-        fixings: z.array(fixingSchema).max(2000),
+        policy: policySchema.optional(),
+        fixings: z.array(fixingSchema).max(40000),
       })
       .strict()
       .refine((v) => v.floor <= v.cap && v.fixings.every((f, i) => !i || v.fixings[i - 1].until <= f.from))
@@ -45,7 +47,10 @@ export const termsSchema = z
       .optional(),
   })
   .strict();
-export const savedTermsSchema = termsSchema.extend({ notice: z.string().date().optional() });
+export const savedTermsSchema = termsSchema.extend({
+  sync: syncSchema.optional(),
+  notice: z.string().date().optional(),
+});
 export type Terms = z.infer<typeof termsSchema>;
 // Zod restitue les propriétés dans l’ordre du schéma, y compris après lecture JSONB.
 export const sameTerms = (a?: Terms, b?: Terms) =>
@@ -225,7 +230,7 @@ type Transfer = {
 };
 export function advanceReport(
   a: Transfer,
-  terms: (Terms & { notice?: string }) | undefined,
+  terms: z.infer<typeof savedTermsSchema> | undefined,
   lender: Row[],
   borrower: Row[],
   today: string,
@@ -286,6 +291,8 @@ export function advanceReport(
   )
     issues.push("Pénalités suspendues en attente de confirmation du déclenchement.");
   if (balance?.excess) issues.push("Excédent à vérifier");
+  if (terms?.sync?.issue && balance?.total !== 0)
+    issues.push(terms.variable?.index + " · " + terms.sync.issue);
   const settled = balance?.total === 0 && !issues.length;
   const next =
     prefix +

@@ -150,13 +150,44 @@ it("fige les conditions, relance et arrête les rappels après rapprochement com
     const fixing = {
       id,
       action: "FIXING" as const,
-      fixing: { from: "2026-03-15", until: "2026-04-15", milli: 2650 },
+      fixing: { from: "2026-03-15", until: "2026-03-16", milli: 2650 },
     };
     state.user = "one";
     expect((await decideTreasuryArbitrage(fixing)).error).toBeTruthy();
     state.user = "m";
     expect((await decideTreasuryArbitrage(fixing)).error).toBe("");
     expect((await decideTreasuryArbitrage(fixing)).error).toBeTruthy();
+    const auto = {
+      id,
+      action: "AUTOMATE" as const,
+      policy: { series: "DFR" as const, cadence: "daily" as const, lag: 0, maxJumpBps: 50 },
+    };
+    state.user = "one";
+    expect((await decideTreasuryArbitrage(auto)).error).toBeTruthy();
+    state.user = "m";
+    expect((await decideTreasuryArbitrage(auto)).error).toBe("");
+    expect((await decideTreasuryArbitrage(auto)).error).toBeTruthy();
+    const request = vi.fn().mockRejectedValue(Error("offline"));
+    vi.stubGlobal("fetch", request);
+    await day(6);
+    expect(request).toHaveBeenCalledTimes(2);
+    expect(state.send.mock.calls.at(-1)?.[2]).toContain("BCE indisponibles");
+    const csv = [
+      "KEY,TIME_PERIOD,OBS_VALUE,UNIT,UNIT_MULT,OBS_STATUS",
+      ...Array.from(
+        { length: 10 },
+        (_, i) => "FM.D.U2.EUR.4F.KR.DFR.LEV,2026-03-" + (16 + i) + ",2.65,PCPA,0,A",
+      ),
+    ].join("\n");
+    request.mockImplementation(async () => new Response(csv));
+    await day(7);
+    await day(7);
+    expect((await advance()).terms?.variable?.fixings).toHaveLength(5);
+    expect((await advance()).terms?.sync?.issue).toBeUndefined();
+    request.mockImplementationOnce(async () => new Response(csv.replace("2.65", "2.66")));
+    await day(8);
+    expect(state.send.mock.calls.at(-1)?.[2]).toContain("Correction BCE");
+    expect((await advance()).terms?.variable?.fixings[2].milli).toBe(2650);
     await day(10);
     const notice = { id, action: "NOTICE" as const, notice: "2026-03-21" };
     expect((await decideTreasuryArbitrage({ ...notice, notice: "2026-03-22" })).error).toBeTruthy();
@@ -198,6 +229,7 @@ it("fige les conditions, relance et arrête les rappels après rapprochement com
     expect((await advance()).balance?.history).toHaveLength(2);
     expect(await db.bankTransaction.count()).toBe(6);
   } finally {
+    vi.unstubAllGlobals();
     vi.useRealTimers();
     await pg.close();
   }

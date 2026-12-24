@@ -1,3 +1,4 @@
+import { updateIndices } from "./index-watch";
 import type { Row } from "./model";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
@@ -233,6 +234,7 @@ export async function runTreasuryWatch(now = new Date()) {
       stats.failed++;
     }
   }
+  stats.failed += await updateIndices(evidence, today, now);
   await propose(reports, now);
   for (const id of recipients) {
     try {

@@ -1,3 +1,4 @@
+import type { Policy } from "./index-policy";
 import {
   savedTermsSchema,
   type Fixing,
@@ -180,7 +181,9 @@ export async function reconcile(now: Date) {
 
 export type Decision = {
   id: string;
-  action: "APPROVE" | "REFUSE" | "CANCEL" | "CHECK" | "LINK" | "TERMS" | "REPAY" | "FIXING" | "NOTICE";
+  action:
+    "APPROVE" | "REFUSE" | "CANCEL" | "CHECK" | "LINK" | "TERMS" | "REPAY" | "FIXING" | "NOTICE" | "AUTOMATE";
+  policy?: Policy;
   fixing?: Fixing;
   notice?: string;
   repayment?: { debit: string; credit: string };
@@ -198,10 +201,13 @@ export async function decide(userId: string, input: Decision, now = new Date()) 
   return prisma.$transaction(
     async (db) => {
       const current = await db.treasuryArbitrage.findFirstOrThrow({ where: { id: a.id, ...both } });
-      if (input.action === "FIXING" || input.action === "NOTICE") {
+      if (input.action === "AUTOMATE" || input.action === "FIXING" || input.action === "NOTICE") {
         if (current.state !== "DONE") throw Error("advance");
         const saved = savedTermsSchema.parse(current.terms);
-        if (input.action === "FIXING") {
+        if (input.action === "AUTOMATE") {
+          if (!saved.variable || saved.variable.policy || !input.policy) throw Error("policy");
+          saved.variable.policy = input.policy;
+        } else if (input.action === "FIXING") {
           if (!saved.variable || !input.fixing) throw Error("index");
           saved.variable.fixings.push(input.fixing);
           saved.variable.fixings.sort((a, b) => a.from.localeCompare(b.from));

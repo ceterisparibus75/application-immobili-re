@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
-import { Clauses, Fixings } from "./advance-clauses";
+import type { Policy } from "@/lib/treasury/index-policy";
+import { Clauses, Fixings, EnableIndex } from "./advance-clauses";
 import { type Fixing, type Terms, termsSchema } from "@/lib/treasury/advance";
 import type { Deals } from "./arbitrages";
 import { Button } from "@/components/ui/button";
@@ -103,7 +104,7 @@ export function AdvancePanel({
   busy,
 }: {
   d: Deals[number];
-  onUpdate: (extra: { fixing?: Fixing; notice?: string }) => void;
+  onUpdate: (extra: { policy?: Policy; fixing?: Fixing; notice?: string }) => void;
   onTerms: (t: Terms) => void;
   onLink: (pair: { credit: string; debit: string }) => void;
   busy: boolean;
@@ -163,6 +164,27 @@ export function AdvancePanel({
           add={d.manage && !a.settled ? (fixing) => onUpdate({ fixing }) : undefined}
         />
       )}
+      {a.terms?.variable && !a.terms.variable.policy && d.manage && !a.settled && (
+        <EnableIndex busy={busy} apply={(policy) => onUpdate({ policy })} />
+      )}
+      {a.terms?.variable?.policy &&
+        (a.terms.sync ? (
+          <details>
+            <summary className="cursor-pointer">
+              Contrôle BCE du{" "}
+              {new Date(a.terms.sync.checkedAt).toLocaleString("fr-FR", { timeZone: "Europe/Paris" })} (Paris)
+            </summary>
+            {Object.entries(a.terms.sync.observations)
+              .sort(([a], [b]) => b.localeCompare(a))
+              .map(([from, o]) => (
+                <p key={from}>
+                  Application au {from} · référence {o.period} · {o.raw} %
+                </p>
+              ))}
+          </details>
+        ) : (
+          <p>En attente du prochain contrôle quotidien.</p>
+        ))}
       {a.terms?.late && (
         <>
           <p>
