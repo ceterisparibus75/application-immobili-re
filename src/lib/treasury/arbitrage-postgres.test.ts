@@ -125,6 +125,20 @@ it("décision bilatérale, deux relevés distincts et extinction du suivi", asyn
     expect(group.details.filter((r) => r.actual && r.eliminated)).toHaveLength(2);
     expect(group.initial).toBe(220000);
     expect(await db.bankTransaction.count()).toBe(3);
+    state.user = "one";
+    const terms = {
+      rateBps: 365,
+      basis: 365 as const,
+      duration: 10,
+      priority: "interest" as const,
+      afterDue: "continue" as const,
+    };
+    expect((await decideTreasuryArbitrage({ id, action: "TERMS", terms })).error).toBeTruthy();
+    state.user = "m";
+    expect((await decideTreasuryArbitrage({ id, action: "TERMS", terms })).error).toBe("");
+    expect((await decideTreasuryArbitrage({ id, action: "TERMS", terms })).error).toBeTruthy();
+    const advance = async () => (await treasuryDashboard("A"))!.deals.find((d) => d.id === id)!.advance!;
+    expect((await advance()).balance?.start).toBe("2026-03-11");
     // Nouvelle tension. Une référence absente exige la sélection explicite du relevé.
     const plan = async (fixed: number) =>
       db.treasuryPlan.update({

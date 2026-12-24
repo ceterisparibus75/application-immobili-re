@@ -95,7 +95,7 @@ export const NOTIFICATION_PREFERENCES: NotificationPreferenceDefinition[] = [
   {
     key: "TREASURY_RESERVE",
     label: "Risque de franchissement de la réserve",
-    description: "Bilan quotidien des tensions de trésorerie et des arbitrages possibles pour les gestionnaires habilités",
+    description: "Alertes de réserve, arbitrages et relances des avances à J−7 puis chaque jour dès l’échéance ou en cas d’anomalie",
     category: "banque",
     channels: ["email"],
   },

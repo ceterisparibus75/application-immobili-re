@@ -5391,6 +5391,8 @@ model SyndicEvidence {
 
 /// Décision de gestion et liens bancaires, sans instruction de paiement.
 model TreasuryArbitrage {
+  repaymentLinks Json?
+  terms         Json?
   id            String @id
   sourceId      String
   targetId      String

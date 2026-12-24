@@ -1,3 +1,4 @@
+import type { Row } from "./model";
 import { createHash } from "node:crypto";
 import { prisma } from "@/lib/prisma";
 import { env } from "@/lib/env";
@@ -62,12 +63,36 @@ function body(
               : "Débit et crédit attendus";
       return `<li>${name(d.sourceId)} → ${name(d.targetId)} · ${money(d.amount)} · échéance ${date(d.due)} · ${status} · ${escapeHtml(d.id)}. Vérifiez la banque avant toute intervention pour éviter un double virement.</li>`;
     });
-  return `<p>Bonjour,</p><p>Contrôle du ${date(today)} · suivi des arbitrages et des réserves sur 12 mois. Les montants ne s’additionnent pas.</p>${tracking.length ? "<h2>Arbitrages en cours</h2><ul>" + tracking.join("") + "</ul>" : ""}${sections.join("")}
+  const advances = deals.flatMap((d) => {
+    const report = d.advance;
+    if (!report?.remind) return [];
+    const name = (id: string) => escapeHtml(visible.find((w) => w.base.id === id)!.base.name);
+    const b = report.balance;
+    const label = report.issues.length
+      ? "À vérifier"
+      : report.remaining === 7
+        ? "Échéance dans sept jours"
+        : report.remaining === 0
+          ? "Échéance ce jour"
+          : "Échéance dépassée";
+    const detail = b
+      ? `Échéance ${date(b.maturity)} · capital restant ${money(b.principal)} · intérêts non réglés ${money(b.interest)} · total au ${date(today)} ${money(b.total)}`
+      : "Montant à confirmer dans le suivi.";
+    return [
+      `<li>${name(d.targetId)} → ${name(d.sourceId)} · ${escapeHtml(d.convention)} · avance ${escapeHtml(d.id)} · ${label}<br/>${detail}<br/>${report.issues.length ? escapeHtml(report.issues.join(" · ")) : "Référence du prochain remboursement " + escapeHtml(report.next)}</li>`,
+    ];
+  });
+  return `<p>Bonjour,</p>${advances.length ? "<h2>Avances à suivre</h2><ul>" + advances.join("") + "</ul><p>Vérifiez les relevés avant toute opération pour éviter un double règlement.</p>" : ""}<p>Contrôle du ${date(today)} · suivi des arbitrages et des réserves sur 12 mois. Les montants ne s’additionnent pas.</p>${tracking.length ? "<h2>Arbitrages en cours</h2><ul>" + tracking.join("") + "</ul>" : ""}${sections.join("")}
   <p>Les propositions sont alternatives. Vérifiez la convention, les autorisations et les fonds disponibles. MyGestia ne déclenche aucun virement.</p>
   <p><a href="${escapeHtml(base)}/comptabilite/previsionnel#arbitrages">Consulter les prévisions</a> · <a href="${escapeHtml(base)}/notifications/preferences">Régler les alertes</a></p>`;
 }
 
-async function notify(userId: string, reports: Map<string, Watch>, today: string) {
+async function notify(
+  userId: string,
+  reports: Map<string, Watch>,
+  today: string,
+  evidence: Map<string, Row[]>,
+) {
   // Limiter les alertes au mandat de gestion actuel. Les contreparties doivent
   // également appartenir au périmètre de lecture de ce destinataire.
   const allowed = await prisma.society.findMany({
@@ -85,7 +110,7 @@ async function notify(userId: string, reports: Map<string, Watch>, today: string
   for (const s of allowed) {
     const w = reports.get(s.id)!;
     const target = s.userSocieties.length > 0 && risks(w).length > 0;
-    if (!target && !w.base.convention && !w.base.busy) continue;
+    if (!target && !w.base.convention && !w.base.busy && !evidence.get(s.id)?.length) continue;
     try {
       await authorize(userId, s.id);
     } catch (error) {
@@ -99,9 +124,11 @@ async function notify(userId: string, reports: Map<string, Watch>, today: string
     await listDeals(
       userId,
       visible.map((w) => w.base.id),
+      evidence,
+      today,
     )
   ).filter((d) => d.manage);
-  if (!targets.length && !deals.some((d) => pending.includes(d.state))) return "skipped";
+  if (!targets.length && !deals.some((d) => pending.includes(d.state) || d.advance?.remind)) return "skipped";
   const user = await prisma.user.findFirst({
     where: { id: userId, isActive: true },
     select: { email: true, notificationPreferences: true },
@@ -121,7 +148,8 @@ async function notify(userId: string, reports: Map<string, Watch>, today: string
       {
         id: key,
         userId,
-        societyId: targets[0]?.base.id ?? deals.find((d) => pending.includes(d.state))!.targetId,
+        societyId:
+          targets[0]?.base.id ?? deals.find((d) => pending.includes(d.state) || d.advance?.remind)!.targetId,
         entity: "TreasuryAlert",
         entityId: key,
         action: "SEND_EMAIL",
@@ -134,7 +162,9 @@ async function notify(userId: string, reports: Map<string, Watch>, today: string
     user.email,
     targets.length
       ? "Risque de franchissement de la réserve · MyGestia"
-      : "Arbitrages en attente de rapprochement · MyGestia",
+      : deals.some((d) => d.advance?.remind)
+        ? "Suivi des remboursements d’avances · MyGestia"
+        : "Arbitrages en attente de rapprochement · MyGestia",
     html,
     undefined,
     undefined,
@@ -154,6 +184,7 @@ export async function runTreasuryWatch(now = new Date()) {
   const today = toParisDayKey(now);
   const stats = { checked: 0, atRisk: 0, incomplete: 0, succeeded: 0, failed: 0, skipped: 0 };
   stats.failed += await reconcile(now);
+  const evidence = new Map<string, Row[]>();
   const reports = new Map<string, Watch>();
   const recipients = new Set<string>();
   const companies = await prisma.society.findMany({
@@ -174,7 +205,10 @@ export async function runTreasuryWatch(now = new Date()) {
   for (const company of companies) {
     try {
       const societyId = company.id;
-      const w = watchCompany(await treasurySource(societyId, now, false), today);
+      const entity = await treasurySource(societyId, now, false);
+      const relevant = entity.rows.filter((r) => r.repayment || r.pair?.startsWith("MG"));
+      evidence.set(societyId, relevant);
+      const w = watchCompany(entity, today);
       const issues = risks(w);
       const incomplete = w.base.uncertain || w.stress.uncertain;
       // Conserver uniquement un état de contrôle par société, sans libellé libre.
@@ -192,7 +226,7 @@ export async function runTreasuryWatch(now = new Date()) {
       stats.checked++;
       if (incomplete) stats.incomplete++;
       if (issues.length) stats.atRisk++;
-      if (issues.length || w.base.busy) {
+      if (issues.length || w.base.busy || relevant.length) {
         company.userSocieties.forEach((m) => recipients.add(m.userId));
       }
     } catch {
@@ -202,7 +236,7 @@ export async function runTreasuryWatch(now = new Date()) {
   await propose(reports, now);
   for (const id of recipients) {
     try {
-      stats[await notify(id, reports, today)]++;
+      stats[await notify(id, reports, today, evidence)]++;
     } catch {
       stats.failed++;
     }

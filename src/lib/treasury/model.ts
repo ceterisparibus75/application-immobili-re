@@ -1,3 +1,4 @@
+import { termsSchema } from "./advance";
 import { z } from "zod";
 
 export const types = {
@@ -36,6 +37,7 @@ export const planSchema = z
     months: z.number().int().min(1).max(6),
     convention: z.string().trim().max(120),
     ceiling: cents,
+    terms: termsSchema.optional(),
     base: scenario,
     stress: scenario,
     accounts: z.array(z.object({ id, blocked: cents, fixed: cents, default: z.boolean() }).strict()).max(300),
@@ -124,6 +126,7 @@ export type Row = {
   building?: string;
   open?: number;
   actual?: boolean;
+  repayment?: string;
   booking?: string;
   paid?: string;
   external?: string;
@@ -148,7 +151,7 @@ export type Entity = {
   version: number;
   plan: Plan;
   edit: boolean;
-  busy?:boolean;
+  busy?: boolean;
   checkedAt?: string;
   warnings: string[];
 };

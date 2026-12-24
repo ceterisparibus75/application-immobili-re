@@ -1,4 +1,5 @@
 "use client";
+import { TermsFields, blankTerms } from "./advance-panel";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { saveTreasuryPlan } from "@/actions/treasury";
@@ -140,6 +141,24 @@ export function PlanEditor({
           </label>
           <Amount label="Plafond indicatif" value={plan.ceiling} update={(ceiling) => patch({ ceiling })} />
         </div>
+        <label className="block">
+          <input
+            type="checkbox"
+            checked={!!plan.terms}
+            onChange={(e) => patch({ terms: e.target.checked ? { ...blankTerms } : undefined })}
+          />{" "}
+          Associer les conditions de remboursement à cette convention
+        </label>
+        {plan.terms && (
+          <>
+            <TermsFields value={plan.terms} onChange={(terms) => patch({ terms })} />
+            <p>
+              Enregistrez les mêmes conditions dans les deux sociétés avant validation. Les avances déjà
+              validées conservent leurs conditions.
+            </p>
+          </>
+        )}
+
         <p>
           La réserve couvre le service de dette et les charges engagées sur la période glissante. Ajoutez
           uniquement les coûts fixes non déjà planifiés. Le compte par défaut reçoit les échéances sans

@@ -1,4 +1,6 @@
 "use client";
+import { AdvancePanel } from "./advance-panel";
+import type { Terms } from "@/lib/treasury/advance";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { decideTreasuryArbitrage } from "@/actions/treasury";
@@ -23,7 +25,13 @@ function Item({ d, from, to }: { d: Deals[number]; from: Entity; to: Entity }) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
   const open = ["APPROVED", "PARTIAL", "REVIEW"].includes(d.state);
-  async function submit(action: Decision["action"], leg?: Decision["leg"], transactionId?: string) {
+  async function submit(
+    action: Decision["action"],
+    leg?: Decision["leg"],
+    transactionId?: string,
+    terms?: Terms,
+    repayment?: Decision["repayment"],
+  ) {
     setBusy(true);
     try {
       const result = await decideTreasuryArbitrage({
@@ -33,6 +41,8 @@ function Item({ d, from, to }: { d: Deals[number]; from: Entity; to: Entity }) {
         targetAccount,
         leg,
         transactionId,
+        terms,
+        repayment,
       });
       if (!result.error) {
         window.location.reload();
@@ -54,10 +64,20 @@ function Item({ d, from, to }: { d: Deals[number]; from: Entity; to: Entity }) {
         Convention {d.convention}
       </p>
       {d.decidedAt && <p>Décision du {stamp(d.decidedAt)}</p>}
+      <AdvancePanel
+        d={d}
+        busy={busy}
+        onTerms={(terms) => submit("TERMS", undefined, undefined, terms)}
+        onLink={(pair) => submit("REPAY", undefined, undefined, undefined, pair)}
+      />
       {d.state === "PROPOSED" &&
         (d.manage ? (
           <details>
             <summary className="cursor-pointer">Examiner la proposition enregistrée</summary>
+            <p>
+              Les conditions d’intérêts enregistrées doivent être identiques dans les deux sociétés. Sans
+              conditions, le calcul restera en attente de confirmation après le versement.
+            </p>
             <div className="my-3 flex flex-wrap gap-3">
               <label>
                 Compte débité{" "}
@@ -99,7 +119,9 @@ function Item({ d, from, to }: { d: Deals[number]; from: Entity; to: Entity }) {
       {(open || d.state === "DONE") && (
         <>
           <p>
-            Référence bancaire à conserver dans le motif du virement{" "}
+            {d.state === "DONE"
+              ? "Référence de l’avance initiale"
+              : "Référence bancaire à conserver dans le motif du virement"}{" "}
             <strong className="break-all">{d.id}</strong>
           </p>
           <p>

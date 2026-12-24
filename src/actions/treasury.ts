@@ -1,5 +1,6 @@
 "use server";
 
+import { termsSchema } from "@/lib/treasury/advance";
 import { prisma } from "@/lib/prisma";
 import { getFullSession } from "@/lib/auth-session";
 import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
@@ -86,6 +87,8 @@ export async function treasuryDashboard(activeId: string) {
       deals: await listDeals(
         userId,
         entities.map((e) => e.id),
+        new Map(entities.map((e) => [e.id, e.rows])),
+        toParisDayKey(now),
       ),
     };
   } catch (error) {
@@ -128,7 +131,7 @@ export async function saveTreasuryPlan(societyId: string, version: number, setti
         (row.building && !source.buildings.some((b) => b.id === row.building))
       )
         return invalid;
-      if (/^MG[A-F0-9]{20}$/i.test(row.pair)) return invalid;
+      if (/^(MG[A-F0-9]{20}|MR[A-F0-9]{20}P[0-9]+)$/i.test(row.pair)) return invalid;
       if (!row.match) continue;
       const matches = source.rows.filter(
         (r) => r.actual && r.account === row.account && (r.id === row.match || r.external === row.match),
@@ -167,12 +170,17 @@ export async function saveTreasuryPlan(societyId: string, version: number, setti
 
 export async function decideTreasuryArbitrage(input: Decision) {
   const error =
-    "Décision impossible. Vérifiez les deux habilitations, les comptes, la réserve et le rapprochement puis actualisez.";
+    "Décision impossible. Vérifiez les deux habilitations, les conditions communes, les comptes, la réserve et le rapprochement puis actualisez.";
   const userId = (await getFullSession())?.user?.id;
   const parsed = z
     .object({
       id: z.string().min(1),
-      action: z.enum(["APPROVE", "REFUSE", "CHECK", "CANCEL", "LINK"]),
+      action: z.enum(["APPROVE", "REFUSE", "CHECK", "CANCEL", "LINK", "TERMS", "REPAY"]),
+      repayment: z
+        .object({ debit: z.string().trim().min(1).max(128), credit: z.string().trim().min(1).max(128) })
+        .strict()
+        .optional(),
+      terms: termsSchema.optional(),
       leg: z.enum(["debit", "credit"]).optional(),
       transactionId: z.string().min(1).max(128).optional(),
       sourceAccount: z.string().optional(),

@@ -18,6 +18,7 @@ fi
 # (héritage db push antérieur ou builds précédents ayant échoué).
 # Ajouter ici toute nouvelle migration qui pourrait tomber dans ce cas.
 FAILED_CANDIDATES=(
+  "20261225140000_treasury_advance"
   "20261225120000_treasury_arbitrage"
   "20261224120000_treasury_plan"
   "20261222180000_charge_bank"

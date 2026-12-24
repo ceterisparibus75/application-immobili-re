@@ -1,3 +1,5 @@
+import { advanceReport, linksSchema, termsSchema, sameTerms, type Terms } from "./advance";
+import type { Row } from "./model";
 import { randomUUID } from "node:crypto";
 import type { Prisma, TreasuryArbitrage } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -170,7 +172,9 @@ export async function reconcile(now: Date) {
 
 export type Decision = {
   id: string;
-  action: "APPROVE" | "REFUSE" | "CANCEL" | "CHECK" | "LINK";
+  action: "APPROVE" | "REFUSE" | "CANCEL" | "CHECK" | "LINK" | "TERMS" | "REPAY";
+  repayment?: { debit: string; credit: string };
+  terms?: Terms;
   leg?: "credit" | "debit";
   transactionId?: string;
   sourceAccount?: string;
@@ -184,6 +188,53 @@ export async function decide(userId: string, input: Decision, now = new Date()) 
   return prisma.$transaction(
     async (db) => {
       const current = await db.treasuryArbitrage.findFirstOrThrow({ where: { id: a.id, ...both } });
+      if (input.action === "REPAY") {
+        if (current.state !== "DONE" || !current.terms || !input.repayment) throw Error("advance");
+        const terms = termsSchema.parse(current.terms);
+        const { debit, credit } = input.repayment;
+        const read = async () =>
+          Promise.all(ids.map(async (id) => (await treasurySource(id, now, false, db)).rows));
+        const [lender, borrower] = await read();
+        const today = toParisDayKey(now);
+        const before = advanceReport(current, terms, lender, borrower, today);
+        const d = borrower.find((r) => r.actual && r.id === debit),
+          c = lender.find((r) => r.actual && r.id === credit);
+        if (
+          !d ||
+          !c ||
+          d.conflict ||
+          c.conflict ||
+          before.settled ||
+          !before.balance ||
+          (d.linked && d.linked !== a.id) ||
+          (c.linked && c.linked !== a.id) ||
+          (d.repayment && c.repayment)
+        )
+          throw Error("pair");
+        const code = d.repayment ?? c.repayment ?? before.next;
+        const links = linksSchema.parse(current.repaymentLinks ?? []);
+        if (links.some((l) => l.code === code || l.debit === debit || l.credit === credit))
+          throw Error("used");
+        await db.treasuryArbitrage.update({
+          where: { id: current.id },
+          data: { repaymentLinks: [...links, { debit, credit, code }] },
+        });
+        const [left, right] = await read();
+        const after = advanceReport(current, terms, left, right, today);
+        if (!after.balance?.history.some((p) => p.code === code) || after.balance.excess)
+          throw Error("mismatch");
+        await audit(db, current, "REPAYMENT_LINKED", userId);
+        return "DONE";
+      }
+      if (input.action === "TERMS") {
+        if (current.state !== "DONE" || current.terms) throw Error("terms");
+        await db.treasuryArbitrage.update({
+          where: { id: current.id },
+          data: { terms: termsSchema.parse(input.terms) },
+        });
+        await audit(db, current, "TERMS_CONFIRMED", userId);
+        return "DONE";
+      }
       if (pending.includes(current.state) && input.action === "LINK") {
         const { leg, transactionId } = input;
         if (!leg || !transactionId || current[leg]) throw Error("link");
@@ -200,11 +251,14 @@ export async function decide(userId: string, input: Decision, now = new Date()) 
         return check(db, current, now, input.action === "CANCEL", userId);
       if (current.state !== "PROPOSED" || !["APPROVE", "REFUSE"].includes(input.action)) throw Error("state");
       const state = input.action === "APPROVE" ? "APPROVED" : "REFUSED";
+      let terms: Terms | undefined;
       if (state === "APPROVED") {
         const today = toParisDayKey(now);
-        const [from, to] = await Promise.all(
-          ids.map(async (id) => watchCompany(await treasurySource(id, now, false, db), today)),
-        );
+        const entities = await Promise.all(ids.map((id) => treasurySource(id, now, false, db)));
+        const [left, right] = entities.map((e) => e.plan.terms);
+        if ((left || right) && !sameTerms(left, right)) throw Error("terms");
+        terms = left;
+        const [from, to] = entities.map((e) => watchCompany(e, today));
         const scenario = current.scenario === "base" ? "base" : "stress";
         const choice = optionsFor(to, [from], scenario)[0];
         if (
@@ -243,6 +297,7 @@ export async function decide(userId: string, input: Decision, now = new Date()) 
           decidedBy: userId,
           decidedAt: now,
           ...(state === "APPROVED" && {
+            terms,
             sourceAccount: input.sourceAccount,
             targetAccount: input.targetAccount,
           }),
@@ -255,7 +310,7 @@ export async function decide(userId: string, input: Decision, now = new Date()) 
   );
 }
 
-export async function listDeals(userId: string, ids: string[]) {
+export async function listDeals(userId: string, ids: string[], evidence: Map<string, Row[]>, today: string) {
   const permitted = await managed(userId, ids);
   const rows = await prisma.treasuryArbitrage.findMany({
     where: { ...both, sourceId: { in: ids }, targetId: { in: ids }, state: { not: "EXPIRED" } },
@@ -278,7 +333,17 @@ export async function listDeals(userId: string, ids: string[]) {
       decidedAt,
       checkedAt,
       completedAt,
+      terms,
     }) => ({
+      ...(state === "DONE" && {
+        advance: advanceReport(
+          { id, amount, credit, debit, sourceAccount, targetAccount },
+          termsSchema.safeParse(terms).data,
+          evidence.get(sourceId) ?? [],
+          evidence.get(targetId) ?? [],
+          today,
+        ),
+      }),
       id,
       sourceId,
       targetId,

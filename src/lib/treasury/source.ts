@@ -1,3 +1,4 @@
+import { linksSchema } from "./advance";
 import { attachLeg, pending } from "./legs";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -467,6 +468,47 @@ export async function treasurySource(
       .map((r) => r.id),
   );
   for (const a of deals) attachLeg(a, a.sourceId === societyId, rows, evidence, claimed);
+  // Le code de remboursement distingue chaque versement de l’avance initiale.
+  const fundingByCode = new Map(
+    deals.filter((d) => d.state === "DONE").map((d) => ["MR" + d.id.slice(2), d]),
+  );
+  const manual = new Map<string, string>();
+  for (const a of fundingByCode.values())
+    for (const link of linksSchema.parse(a.repaymentLinks ?? []))
+      manual.set(a.sourceId === societyId ? link.credit : link.debit, link.code);
+  if (fundingByCode.size)
+    for (const tx of evidence) {
+      const refs = [
+        ...new Set(
+          [tx.reference, tx.externalId, tx.label].flatMap(
+            (v) =>
+              v
+                ?.toUpperCase()
+                .split(/[^A-Z0-9]+/)
+                .filter((code) => /^MR[A-F0-9]{20}P[0-9]{4,8}$/.test(code)) ?? [],
+          ),
+        ),
+      ];
+      const linked = manual.get(tx.id);
+      if (linked && !refs.includes(linked)) refs.push(linked);
+      for (const code of refs) {
+        const a = fundingByCode.get(code.slice(0, 22));
+        const row = byBank.get(tx.id);
+        if (!a || !row || !row.actual) continue;
+        const lender = a.sourceId === societyId;
+        const conflict =
+          refs.length !== 1 ||
+          !tx.importBatch ||
+          tx.isReconciled ||
+          !!row.linked ||
+          claimed.has(tx.id) ||
+          row.account !== (lender ? a.sourceAccount : a.targetAccount) ||
+          (lender ? row.amount <= 0 : row.amount >= 0);
+        row.repayment = code;
+        if (conflict) row.conflict = true;
+        else Object.assign(row, { kind: "transfer", pair: code, linked: a.id });
+      }
+    }
   if (rows.some((r) => r.conflict))
     warnings.add("Arbitrage à vérifier. Contrôlez les deux relevés avant toute nouvelle opération.");
   return {
