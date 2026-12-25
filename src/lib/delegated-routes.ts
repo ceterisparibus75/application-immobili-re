@@ -25,6 +25,7 @@ export const delegatedRoutes = {
     "sync-indices",
     "sync-subscriptions",
     "syndic-collect",
+    "treasury-watch",
     "webhook-deliveries",
     "weekly-digest",
   ],
