@@ -1024,6 +1024,11 @@ Rappels automatiques : tâche `/api/cron/insurance-reminder` (voir « Tâches pl
 
 ## Facturation, quittances, avoirs et relances
 
+### Facturier achats et ventes
+La route `/facturation/facturier` exige les droits de lecture Facturation et Banque, avec au moins le rôle Gestionnaire. Elle réunit les 3 000 derniers achats et les 3 000 dernières ventes hors quittances et prévient si la vue est tronquée. Le statut « Classée » indique la présence d’une référence de fichier sur la fiche. Il ne garantit ni la présence physique du PDF ni un lien GED. Un doublon fournisseur est une suggestion fondée sur le nom et le numéro, limitée à cette vue. Garder les contrôles métier à la validation.
+
+Les administrateurs peuvent lire localement un index produit par `scripts/facturier/index_mail.py`. Vérifier le périmètre de la société et la provenance du fichier. Les noms peuvent contenir des données personnelles. Ne pas les journaliser ni les transmettre. Ne jamais valider automatiquement les pièces proposées. Voir `docs/facturier.md`.
+
 ### Suivi de l’audit du 15 décembre 2026
 
 Les correctifs sont sur la branche locale `codex/correctifs-avoirs`. Avant une intégration, vérifier la présence des commits ou de leurs équivalents dans la branche cible. Cette note ne confirme ni leur déploiement ni une reprise des données historiques.

@@ -18,6 +18,11 @@ export default function FacturationPage() {
       title="Facturation et paiements"
       description="Factures automatiques, enregistrement des paiements, relances, prélèvement SEPA et quittances de loyer."
     >
+      <HelpSection id="facturier" title="Facturier achats et ventes">
+        <p>Depuis Facturation ou Factures fournisseurs, ouvrez le facturier avec les droits de lecture sur ces deux modules. Filtrez par mois, tiers, origine ou statut. Cliquez sur un numéro pour retrouver la fiche. Une quittance ne constitue pas une vente supplémentaire.</p>
+        <p>La vue affiche au plus 3 000 lignes par sens. Les doublons possibles associent un même nom de fournisseur et un même numéro dans la vue. Vérifiez le PDF et les écritures avant toute décision.</p>
+        <p>Les administrateurs peuvent charger un index Apple Mail local. Les propositions reposent sur les noms et objets. Vérifiez la société destinataire avant d’utiliser Importer des achats. Aucun justificatif n’est envoyé par cette consultation.</p>
+      </HelpSection>
       <HelpSection id="protection-factures" title="Protéger les informations imprimées">
         <p>Saisissez les coordonnées bancaires uniquement dans les paramètres bancaires. Confirmez avec votre mot de passe tout changement des mentions légales, du signataire ou du nom affiché du locataire.</p>
         <p>Si un ancien logo est masqué, ouvrez la fiche de la société et choisissez à nouveau le fichier image. Le préfixe des factures accepte jusqu’à dix lettres sans accent, chiffres, tirets ou tirets bas.</p>

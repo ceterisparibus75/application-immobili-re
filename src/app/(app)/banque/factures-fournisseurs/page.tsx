@@ -135,6 +135,9 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
           </p>
         </div>
         <Button asChild className="gap-1.5">
+          <Link href="/facturation/facturier">Facturier achats et ventes</Link>
+        </Button>
+        <Button asChild className="gap-1.5">
           <Link href="/banque/factures-fournisseurs/nouveau">
             <Plus className="h-4 w-4" />
             Importer des factures

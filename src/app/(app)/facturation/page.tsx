@@ -199,6 +199,9 @@ export default async function FacturationPage({ searchParams }: PageProps) {
         </div>
         <div className="flex flex-wrap gap-2">
           <Button asChild>
+            <Link href="/facturation/facturier">Facturier achats et ventes</Link>
+          </Button>
+          <Button asChild>
             <Link href="/facturation/generer">
               <Zap className="h-4 w-4" />
               Générer les appels de loyers

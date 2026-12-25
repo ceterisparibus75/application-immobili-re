@@ -21,6 +21,8 @@ Le test de connexion Chorus Pro est réservé aux administrateurs autorisés à 
 
 ## Protection des factures
 
+Le [facturier achats et ventes](docs/facturier.md) permet de retrouver une pièce par tiers, mois, état, origine ou nature. La présélection Apple Mail se fait sur le Mac, en lecture seule.
+
 Pour modifier les mentions légales, le signataire ou le nom affiché du locataire, saisir le mot de passe actuel. Les coordonnées bancaires restent réservées aux paramètres bancaires. Si un logo historique ne peut pas être associé à la société, le remplacer depuis sa fiche. Le script `npx tsx scripts/review-society-logos.ts` effectue un inventaire en lecture seule par défaut.
 
 Le contrôle indépendant de la veille GitHub prévient contact@mygestia.immo après deux heures sans signal automatique. Vérifier les événements `schedule` du dépôt privé de supervision avant de conclure à une panne du site.
