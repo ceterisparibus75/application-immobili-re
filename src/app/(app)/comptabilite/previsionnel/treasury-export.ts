@@ -7,6 +7,7 @@ export async function exportTreasury(
   stress: boolean,
   weekly: boolean,
   xlsx: boolean,
+  breakdown: { company: string; account: string; report: ReturnType<typeof calculate> }[] = [],
 ) {
   const name = "tresorerie-" + (stress ? "degrade" : "base") + "-" + (weekly ? "13s" : "12m");
   const euro = (n?: number | null) => (n == null ? "" : n / 100);
@@ -60,7 +61,47 @@ export async function exportTreasury(
     ],
     Comparatif: [
       ["Début", "Fin exclue", "Prévu", "Réel", "Écart"],
-      ...data.comparison.map((p) => [p.start, p.end, euro(p.planned), euro(p.actual), euro(p.gap)]),
+      ...data.comparison.map((p) => [
+        p.start,
+        p.end,
+        euro(p.planned),
+        euro(p.actual),
+        euro(p.gap),
+        p.reference ?? "",
+        euro(p.plannedReceipts),
+        euro(p.receipts),
+        euro(p.plannedPaid),
+        euro(p.paid),
+        p.provisional ? "Provisoire" : p.gap === null ? "Incomplet" : "OK",
+      ]),
+    ],
+    "Écarts par compte": [
+      [
+        "Société",
+        "Compte",
+        "Horizon",
+        "Début",
+        "Fin exclue",
+        "Prévision du",
+        "Prévu net",
+        "Réel net",
+        "Écart",
+        "Contrôle",
+      ],
+      ...breakdown.flatMap(({ company, account, report }) =>
+        [report.yesterday, ...report.comparison].map((p, i) => [
+          company,
+          account,
+          i === 0 ? "Hier" : weekly ? "Semaine" : "Mois",
+          p.start,
+          p.end,
+          p.reference ?? "",
+          euro(p.planned),
+          euro(p.actual),
+          euro(p.gap),
+          p.provisional ? "Provisoire" : p.gap === null ? "Incomplet" : "OK",
+        ]),
+      ),
     ],
     Sources: [
       [
@@ -119,8 +160,30 @@ export async function exportTreasury(
       ]),
     ],
     Échéances: [
-      ["Date", "ID", "Nature", "Montant"],
-      ...data.future.map((r) => [r.day, r.id, types[r.kind], euro(r.amount)]),
+      ["Échéance initiale", "Société", "Compte", "ID", "Nature", "État", "Reste signé", "Réservé"],
+      ...data.deadlines.map((r) => [
+        r.day,
+        entities.find((e) => e.id === r.company)!.name,
+        data.accounts.find((a) => a.id === r.account)?.name ?? "Non affecté",
+        r.id,
+        types[r.kind],
+        r.status,
+        euro(r.remaining),
+        r.reserved ? "Oui" : "Non",
+      ]),
+    ],
+    Flux: [
+      ["Date projetée", "Société", "Compte", "ID", "Nature", "Montant"],
+      ...data.future
+        .filter((r) => r.day < data.projection.at(-1)!.end)
+        .map((r) => [
+          r.day,
+          entities.find((e) => e.id === r.company)!.name,
+          r.account ?? "",
+          r.id,
+          types[r.kind],
+          euro(r.amount),
+        ]),
     ],
   };
   let blob: Blob;

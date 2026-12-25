@@ -99,3 +99,9 @@ Le contrôle de 07 h 45 UTC et les reprises ciblées de 14 h 45 et 18 h 45 UTC i
 La Bundesbank est prioritaire. L’historique finlandais puis la dernière publication complètent les dates absentes. Une divergence bloque la nouvelle période. Une correction d’une valeur utilisée est signalée sans écraser l’historique. Une date manquante reste en attente jusqu’au contrôle de l’après-midi du jour TARGET suivant. En particulier J et J−1 peuvent laisser un solde temporairement indisponible. Aucun remplacement par une moyenne, un taux antérieur ou zéro.
 
 En cas d’échec global, de divergence, de publication absente après ce délai ou de dépassement du seuil, l’alerte est intégrée au suivi de trésorerie par courriel des gestionnaires habilités sur les deux sociétés. Une liste d’anomalies identique est dédupliquée pour la journée. Le rétablissement des flux permet de compléter les périodes manquantes au contrôle suivant.
+
+### Suivi du prévisionnel
+
+Le contrôle quotidien enregistre une seule référence par société hors démonstration et par jour dans TreasuryForecast. Il fige les flux de base et dégradés à partir du lendemain pour douze mois, sans libellé bancaire ni document. Une relance le même jour ne remplace jamais cette référence. Une réservation diminue une seule fois le disponible et reste attendue dans le comparatif bancaire jusqu’au débit.
+
+Dans Prévisionnel, choisir la société puis le compte et l’horizon de 13 semaines ou 12 mois. Les échéances ouvertes sont filtrables par retard. L’écart correspond au net bancaire réel moins le net prévu avant le début de la période. Le comparatif s’arrête hier. Une couverture partielle commence le lendemain de la première référence disponible. Sans référence exploitable, aucun écart n’est inventé. Le premier écart de la veille devient donc disponible deux jours après le démarrage. Les simulations ne réécrivent pas l’historique.

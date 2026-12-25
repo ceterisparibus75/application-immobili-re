@@ -38,6 +38,7 @@ export function TreasuryBoard({
   const [scope, setScope] = useState<Scope>({});
   const [weekly, setWeekly] = useState(true);
   const [stress, setStress] = useState(false);
+  const [deadlineFilter, setDeadlineFilter] = useState("all");
   const [limit, setLimit] = useState(40);
   const [notice, setNotice] = useState("");
   const selected = entities.filter((e) => !scope.entity || e.id === scope.entity);
@@ -88,6 +89,13 @@ export function TreasuryBoard({
         }),
     [entities, today, stress, weekly, scope.entity, scope.bank, scope.account],
   );
+  const due = report.deadlines.filter(
+    (r) =>
+      deadlineFilter === "all" ||
+      (deadlineFilter === "overdue" ? r.day < today : r.day >= today && r.day <= shift(today, 7)),
+  );
+  const overdue = report.deadlines.filter((r) => r.day < today);
+  const upcoming = report.deadlines.filter((r) => r.day >= today && r.day <= shift(today, 7));
   const details = [...report.details].sort((a, b) => b.day.localeCompare(a.day));
   const alert = report.alerts[0];
   const localRisk =
@@ -122,7 +130,20 @@ export function TreasuryBoard({
   async function download(xlsx: boolean) {
     try {
       const { exportTreasury } = await import("./treasury-export");
-      await exportTreasury(report, entities, stress, weekly, xlsx);
+      await exportTreasury(
+        report,
+        entities,
+        stress,
+        weekly,
+        xlsx,
+        scope.building
+          ? []
+          : drill.map(({ e, subtotal, r }) => ({
+              company: e.name,
+              account: subtotal ? "Total société filtré" : r.accounts[0].name,
+              report: r,
+            })),
+      );
     } catch {
       setNotice("Export indisponible.");
     }
@@ -385,6 +406,9 @@ export function TreasuryBoard({
                   "Dernière synchro",
                   "Dernier relevé importé",
                   "Première tension",
+                  "En retard",
+                  "Écart hier",
+                  "Écart de la période écoulée",
                 ].map((t) => (
                   <th key={t}>{t}</th>
                 ))}
@@ -430,6 +454,15 @@ export function TreasuryBoard({
                         : r.initial === null
                           ? "Inconnue"
                           : "—"}
+                    </td>
+                    <td>{r.deadlines.filter((d) => d.day < today).length}</td>
+                    <td>
+                      {euros(r.yesterday.gap)}
+                      {r.yesterday.provisional ? " · provisoire" : ""}
+                    </td>
+                    <td>
+                      {euros(r.comparison.at(-1)?.gap ?? null)}
+                      {r.comparison.at(-1)?.provisional ? " · provisoire" : ""}
                     </td>
                   </tr>
                 );
@@ -477,27 +510,57 @@ export function TreasuryBoard({
       )}
       <details className={panel}>
         <summary className="cursor-pointer font-semibold">Réel et prévu · périodes passées</summary>
+        <p>
+          Hier · {day(shift(today, -1))} · prévu {euros(report.yesterday.planned)} · réel bancaire{" "}
+          {euros(report.yesterday.actual)} · écart {euros(report.yesterday.gap)}{" "}
+          {report.yesterday.provisional ? "· provisoire" : ""}
+        </p>
+        <p className="text-sm">
+          Les prévisions du scénario {stress ? "dégradé" : "de base"} sont figées avant la période. Le réel
+          inclut les mouvements bancaires jusqu’à hier. Un écart positif améliore la trésorerie. Les débits
+          réservés sont attendus à leur règlement.
+        </p>
         <p className="text-xs">
-          Échéances reconstituées aux dates prévues comparées aux mouvements en date de valeur. Les prévisions
-          historiques ne sont pas figées.
+          La comparaison commence au lendemain du premier relevé de prévision disponible. Sans référence
+          commune ou avec un solde incomplet, l’écart reste inconnu. Les chiffres marqués « provisoire »
+          nécessitent une vérification bancaire.
         </p>
         <div className="overflow-auto">
           <table className={table}>
             <thead>
               <tr>
-                <th>Depuis</th>
-                <th>Prévu net</th>
-                <th>Réel net</th>
-                <th>Écart</th>
+                {[
+                  "Période",
+                  "Prévision du",
+                  "Entrées prévues",
+                  "Encaissé",
+                  "Sorties prévues",
+                  "Décaissé",
+                  "Prévu net",
+                  "Réel net",
+                  "Écart net",
+                ].map((t) => (
+                  <th key={t}>{t}</th>
+                ))}
               </tr>
             </thead>
             <tbody>
               {report.comparison.map((p) => (
                 <tr key={p.start}>
-                  <td>{day(p.start)}</td>
+                  <td>
+                    {day(p.start)} – {day(shift(p.end, -1))}
+                    {p.provisional ? " · provisoire" : ""}
+                  </td>
+                  <td>{p.reference ? day(p.reference) : "Sans référence"}</td>
+                  <td>{euros(p.plannedReceipts)}</td>
+                  <td>{euros(p.receipts)}</td>
+                  <td>{euros(p.plannedPaid)}</td>
+                  <td>{euros(p.paid)}</td>
                   <td>{euros(p.planned)}</td>
                   <td>{euros(p.actual)}</td>
-                  <td>{euros(p.gap)}</td>
+                  <td className={p.gap !== null && p.gap < 0 ? "font-semibold text-warning" : ""}>
+                    {euros(p.gap)}
+                  </td>
                 </tr>
               ))}
             </tbody>
@@ -505,13 +568,55 @@ export function TreasuryBoard({
         </div>
       </details>
       <section className={panel}>
-        <h2 className="font-semibold">Prochaines échéances</h2>
-        {report.future.slice(0, 8).map((r) => (
-          <p className="text-sm" key={r.company + r.id}>
-            {day(r.day)} · {company(r.company)} · {types[r.kind]} · {r.label} · {euros(r.amount)}
-          </p>
-        ))}
-        {!report.future.length && <p>Aucune échéance affectée.</p>}
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h2 className="font-semibold">Suivi des échéances</h2>
+          <select
+            className={field}
+            aria-label="Filtrer les échéances"
+            value={deadlineFilter}
+            onChange={(ev) => setDeadlineFilter(ev.target.value)}
+          >
+            <option value="all">Toutes ({report.deadlines.length})</option>
+            <option value="overdue">En retard ({overdue.length})</option>
+            <option value="week">Aujourd’hui et 7 prochains jours ({upcoming.length})</option>
+          </select>
+        </div>
+        <p className="text-sm">
+          {overdue.length} en retard · {upcoming.length} sous 7 jours. Dates d’origine avant décalage du
+          scénario. Les réservations sont déjà déduites du disponible.
+        </p>
+        {due.length ? (
+          <div className="max-h-96 overflow-auto">
+            <table className={table}>
+              <thead>
+                <tr>
+                  {["Échéance", "Société", "Compte", "Nature", "Statut", "Reste signé"].map((t) => (
+                    <th key={t}>{t}</th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody>
+                {due.map((r) => (
+                  <tr key={r.company + ":" + r.id}>
+                    <td>{day(r.day)}</td>
+                    <td>{company(r.company)}</td>
+                    <td>{account(r.account)}</td>
+                    <td>
+                      {types[r.kind]} · {r.label}
+                    </td>
+                    <td className={r.day < today ? "text-warning" : ""}>
+                      {r.status}
+                      {r.reserved ? " · réservé" : ""}
+                    </td>
+                    <td>{euros(r.remaining)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        ) : (
+          <p>Aucune échéance pour ce filtre.</p>
+        )}
       </section>
       <details className={panel}>
         <summary className="cursor-pointer font-semibold">

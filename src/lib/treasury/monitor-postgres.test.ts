@@ -1,3 +1,6 @@
+import { loadHistory } from "./forecast-store";
+import { treasurySource } from "./source";
+import { calculate } from "./model";
 // @vitest-environment node
 import { expect, it, vi } from "vitest";
 import { createPgliteDatabase } from "@/test/pglite-database";
@@ -63,6 +66,25 @@ it("contrôle le cron, les accès et préférences, la déduplication et la fin 
           societyId: id,
           settings: {
             ...defaults,
+            events:
+              id === "C"
+                ? [
+                    {
+                      id: "fixture",
+                      kind: "charge",
+                      amount: -2000,
+                      day: "2026-03-11",
+                      account: "C",
+                      label: "Fictif",
+                      building: "",
+                      proof: "",
+                      fees: 0,
+                      match: "",
+                      pair: "",
+                      reserved: true,
+                    },
+                  ]
+                : [],
             ceiling: 12000,
             convention: "Test",
             accounts: [{ id, default: true, blocked: 0, fixed: ["A", "DEMO"].includes(id) ? 40000 : 0 }],
@@ -108,7 +130,25 @@ it("contrôle le cron, les accès et préférences, la déduplication et la fin 
     expect(html).toContain("Fictive &lt;B&gt;");
     expect(html).toContain("120,00");
     expect(html).not.toMatch(/HIDDEN|DEMO|&lt;C&gt;|<A>/);
+    await db.treasuryPlan.update({ where: { societyId: "C" }, data: { settings: defaults } });
     expect((await runTreasuryWatch(now)).succeeded).toBe(0);
+    expect(await db.treasuryForecast.count()).toBe(4);
+    expect(await db.treasuryForecast.count({ where: { societyId: "DEMO" } })).toBe(0);
+    const c = await treasurySource("C", now, false);
+    c.history = await loadHistory("C", "2026-03-12");
+    for (const weekly of [true, false]) {
+      const report = calculate([c], "2026-03-12", { account: "C" }, false, weekly);
+      expect(report.yesterday).toMatchObject({
+        reference: "2026-03-10",
+        planned: -2000,
+        actual: 0,
+        gap: 2000,
+      });
+      expect(report.comparison.at(-1)).toMatchObject({ planned: -2000, start: "2026-03-11", gap: 2000 });
+    }
+    const a = await treasurySource("A", now, false);
+    a.history = await loadHistory("A", "2026-03-12");
+    expect(calculate([a], "2026-03-12", {}, false, true).yesterday.planned).toBe(0);
     expect(state.send).toHaveBeenCalledTimes(1);
     state.send.mockResolvedValueOnce({ success: false });
     expect((await runTreasuryWatch(new Date(+now + 86400000))).failed).toBe(1);

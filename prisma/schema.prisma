@@ -561,11 +561,23 @@ model TreasuryPlan {
   updatedAt DateTime @updatedAt
 }
 
+/// Prévisions journalières de la société, figées au premier contrôle du jour.
+model TreasuryForecast {
+  societyId String
+  society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
+  day String
+  createdAt DateTime @default(now())
+  data Json
+
+  @@id([societyId, day])
+}
+
 /// Société propriétaire (tenant principal)
 model Society {
   outgoingArbitrages TreasuryArbitrage[] @relation("ArbitrageSource")
   incomingArbitrages TreasuryArbitrage[] @relation("ArbitrageTarget")
   treasuryPlan TreasuryPlan?
+  treasuryForecasts TreasuryForecast[]
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

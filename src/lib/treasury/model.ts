@@ -1,3 +1,4 @@
+import type { History } from "./forecast";
 import { termsSchema } from "./advance";
 import { z } from "zod";
 
@@ -171,6 +172,7 @@ export type Entity = {
   edit: boolean;
   busy?: boolean;
   checkedAt?: string;
+  history?: History;
   warnings: string[];
 };
 export type Scope = { entity?: string; account?: string; bank?: string; building?: string };
@@ -296,8 +298,10 @@ export function prepare(entity: Entity, today: string) {
 }
 
 type Flow = ReturnType<typeof prepare>[number];
-function paired(rows: Flow[]) {
-  const pairs = new Map<string, Flow[]>();
+function paired<
+  T extends Pick<Flow, "pair" | "amount" | "kind" | "company" | "actual" | "open" | "reserved">,
+>(rows: T[]) {
+  const pairs = new Map<string, T[]>();
   for (const r of rows)
     if (r.kind === "transfer" && r.pair) {
       const key = String(!!r.actual) + ":" + r.pair;
@@ -305,7 +309,7 @@ function paired(rows: Flow[]) {
       list.push(r);
       pairs.set(key, list);
     }
-  const removed = new Set<Flow>();
+  const removed = new Set<T>();
   for (const list of pairs.values()) {
     const [a, b] = list;
     if (
@@ -319,6 +323,16 @@ function paired(rows: Flow[]) {
     }
   }
   return removed;
+}
+
+// Count backwards from midnight Paris. A common anchor avoids drift on 29–31.
+export function elapsed(today: string, weekly: boolean) {
+  const count = weekly ? 13 : 12;
+  const boundary = (n: number) => (weekly ? shift(today, 7 * n) : month(today, n));
+  return Array.from({ length: count }, (_, i) => ({
+    start: boundary(i - count),
+    end: boundary(i - count + 1),
+  }));
 }
 
 export function calculate(entities: Entity[], today: string, scope: Scope, stress: boolean, weekly: boolean) {
@@ -394,7 +408,8 @@ export function calculate(entities: Entity[], today: string, scope: Scope, stres
       const settings = config.get(r.company)!;
       const sc = stress ? settings.stress : settings.base;
       const rent = r.kind === "rent" || r.kind === "arrears";
-      const day = shift(r.day < today ? today : r.day, rent ? sc.delay : 0);
+      const expected = shift(r.day, rent ? sc.delay : 0);
+      const day = expected < today ? today : expected;
       const amount =
         (r.kind === "refund" || r.kind === "arrears") && sc.excludeRefunds
           ? 0
@@ -455,13 +470,80 @@ export function calculate(entities: Entity[], today: string, scope: Scope, stres
     }
     return { ...p, startBalance, income, expense, balance, reserve: reserve(p.end) };
   });
-  const comparison = windows(weekly ? shift(today, -90) : month(shift(today, 1), -12), weekly).map((p, i) => {
-    const end = i === periods.length - 1 ? shift(today, 1) : p.end;
-    const rows = entries.filter((r) => r.day >= p.start && r.day < end);
-    const actual = sum(rows.filter((r) => r.actual));
-    const planned = sum(rows.filter((r) => !r.actual && r.kind !== "withdrawal"));
-    return { ...p, end, actual, planned, gap: actual - planned };
-  });
+  const deadlines = entries
+    .filter((r) => !r.actual && r.open && !r.conflict && r.day < periods.at(-1)!.end)
+    .map((r) => ({
+      ...r,
+      remaining: r.open!,
+      status:
+        r.day < today
+          ? "En retard"
+          : r.day === today
+            ? "Aujourd’hui"
+            : r.day <= shift(today, 7)
+              ? "Sous 7 jours"
+              : "À venir",
+    }))
+    .sort((a, b) => a.day.localeCompare(b.day));
+  const active = selected.filter((e) => !filterAccount || accounts.some((a) => a.company === e.id));
+  const comparison = [...elapsed(today, weekly), { start: shift(today, -1), end: today }].map(
+    ({ start, end }) => {
+      const refs = active.map((e) => ({ e, s: e.history?.[start + "/" + end] }));
+      const ref = refs[0]?.s?.reference;
+      const complete =
+        !!ref &&
+        refs.every(({ e, s }) => {
+          if (!s || s.reference !== ref) return false;
+          const ids = accounts.filter((a) => a.company === e.id).map((a) => a.id);
+          return (
+            ids.length > 0 &&
+            ids.every((id) => s.accounts.includes(id) && !s.unreliable.includes(id)) &&
+            (filterAccount ? !s.unassigned : ids.length === s.accounts.length)
+          );
+        });
+      const from = complete && ref && ref >= start ? shift(ref, 1) : start;
+      const actualRows = entries.filter((r) => r.actual && r.day >= from && r.day < end);
+      const actual = sum(actualRows);
+      const snapshot = complete
+        ? refs.flatMap(({ e, s }) =>
+            s![stress ? "stress" : "base"].map((r) => ({
+              ...r,
+              company: e.id,
+              kind: r.pair ? ("transfer" as const) : ("other" as const),
+              open: r.amount,
+            })),
+          )
+        : [];
+      const eliminated = group ? paired(snapshot) : new Set();
+      const archived = snapshot.filter(
+        (r) =>
+          !eliminated.has(r) &&
+          r.day >= from &&
+          r.day < end &&
+          (!filterAccount || accounts.some((a) => a.company === r.company && a.id === r.account)) &&
+          (!scope.building || r.building === scope.building),
+      );
+      const planned = complete ? sum(archived) : null;
+      const provisional =
+        accounts.some((a) => a.warning) || !accounts.length || active.some((e) => !e.accounts.length);
+      const gap = planned === null || initial === null ? null : actual - planned;
+      const receipts = sum(actualRows.filter((r) => r.amount > 0));
+      const plannedReceipts = complete ? sum(archived.filter((r) => r.amount > 0)) : null;
+      return {
+        start: from,
+        end,
+        reference: complete ? ref : null,
+        provisional,
+        planned,
+        actual,
+        gap,
+        receipts,
+        paid: receipts - actual,
+        plannedReceipts,
+        plannedPaid: plannedReceipts === null || planned === null ? null : plannedReceipts - planned,
+      };
+    },
+  );
   return {
     accounts,
     orphaned,
@@ -470,7 +552,9 @@ export function calculate(entities: Entity[], today: string, scope: Scope, stres
     reserve: reserve(today),
     projection,
     alerts,
-    comparison,
+    comparison: comparison.slice(0, -1),
+    yesterday: comparison.at(-1)!,
+    deadlines,
     future,
     details: visible.map((r) => ({ ...r, eliminated: excluded.has(r) })),
     unassigned: all.filter((r) => !r.account && r.open).length,

@@ -1,3 +1,4 @@
+import { archiveForecast, previousDay } from "./forecast-store";
 import { dailySeries, isDaily } from "./index-policy";
 import { updateIndices } from "./index-watch";
 import type { Row } from "./model";
@@ -253,6 +254,14 @@ export async function runTreasuryWatch(now = new Date(), dailyOnly = false) {
       const entity = await treasurySource(societyId, now, false);
       const relevant = entity.rows.filter((r) => r.repayment || r.pair?.startsWith("MG"));
       evidence.set(societyId, relevant);
+      if (!dailyOnly) {
+        try {
+          await archiveForecast(entity, today, now);
+          entity.history = await previousDay(societyId, today);
+        } catch {
+          stats.failed++;
+        }
+      }
       const w = watchCompany(entity, today);
       const issues = risks(w);
       const incomplete = w.base.uncertain || w.stress.uncertain;
@@ -265,7 +274,17 @@ export async function runTreasuryWatch(now = new Date(), dailyOnly = false) {
             entity: "TreasuryWatch",
             entityId: societyId,
             action: "CREATE",
-            details: { today, incomplete, first: issues[0]?.day ?? null, count: issues.length },
+            details: {
+              today,
+              incomplete,
+              first: issues[0]?.day ?? null,
+              count: issues.length,
+              overdue: w.base.overdue,
+              upcoming: w.base.upcoming,
+              varianceKnown: w.base.variance !== null,
+              accountsWithVariance: w.base.accounts.filter((a) => a.variance !== null && a.variance !== 0)
+                .length,
+            },
           },
         });
       reports.set(societyId, w);

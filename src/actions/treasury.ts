@@ -1,5 +1,6 @@
 "use server";
 
+import { loadHistory } from "@/lib/treasury/forecast-store";
 import { policySchema } from "@/lib/treasury/index-policy";
 import { fixingSchema, termsSchema } from "@/lib/treasury/advance";
 import { prisma } from "@/lib/prisma";
@@ -69,6 +70,7 @@ export async function treasuryDashboard(activeId: string) {
         edit = false;
       }
       const entity = await treasurySource(id, now, edit);
+      if (!active.isDemo) entity.history = await loadHistory(id, toParisDayKey(now));
       if (!active.isDemo && !userSocieties.length)
         entity.warnings.push(
           "Aucun membre actif au rôle Gestionnaire. Aucune alerte de réserve par courriel.",

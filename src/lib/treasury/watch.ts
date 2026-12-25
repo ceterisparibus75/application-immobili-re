@@ -1,4 +1,4 @@
-import { calculate, type Entity } from "./model";
+import { shift, calculate, type Entity } from "./model";
 
 export function reserveForecast(e: Entity, today: string, stress: boolean, weekly = false) {
   const report = calculate([e], today, { entity: e.id }, stress, weekly);
@@ -7,7 +7,13 @@ export function reserveForecast(e: Entity, today: string, stress: boolean, weekl
       e.accounts.length === 1
         ? report
         : calculate([e], today, { entity: e.id, account: a.id }, stress, weekly);
-    return { id: a.id, name: a.name, first: account.alerts[0], margin: account.minimumSurplus };
+    return {
+      id: a.id,
+      name: a.name,
+      variance: account.yesterday.gap,
+      first: account.alerts[0],
+      margin: account.minimumSurplus,
+    };
   });
   const uncertain =
     report.initial === null ||
@@ -18,6 +24,9 @@ export function reserveForecast(e: Entity, today: string, stress: boolean, weekl
       !e.plan.accounts.some((a) => a.default) &&
       (stress ? e.plan.stress : e.plan.base).shock > 0);
   return {
+    variance: report.yesterday.gap,
+    overdue: report.deadlines.filter((r) => r.day < today).length,
+    upcoming: report.deadlines.filter((r) => r.day >= today && r.day <= shift(today, 7)).length,
     busy: e.busy,
     id: e.id,
     name: e.name,

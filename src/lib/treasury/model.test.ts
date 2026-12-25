@@ -304,3 +304,91 @@ describe("Disponible par compte", () => {
     }
   });
 });
+
+describe("Contrôle des échéances et écarts", () => {
+  it("calcule le retard une seule fois depuis la date d’origine et conserve les montants ouverts", () => {
+    const e = company();
+    e.rows = [
+      {
+        id: "rent",
+        kind: "rent",
+        day: "2025-11-01",
+        amount: 60000,
+        open: 30000,
+        label: "Loyer",
+        linked: "facture",
+      },
+      { id: "done", kind: "charge", day: today, amount: -100, open: 0, label: "Payé" },
+    ];
+    e.plan.events = [
+      { ...event("hold", -1500), reserved: true },
+      event("future", -300),
+      { ...event("later", -500), day: "2026-04-02" },
+    ];
+    const r = calculate([e], today, {}, true, true);
+    expect(r.future[0].day).toBe(today);
+    expect(r.deadlines.map((d) => [d.id, d.status, d.remaining])).toEqual([
+      ["rent", "En retard", 30000],
+      ["hold", "Sous 7 jours", -1500],
+      ["future", "Sous 7 jours", -300],
+    ]);
+    expect(r.projection[0].income).toBe(30000);
+    expect(r.projection[0].expense).toBe(300);
+    expect(calculate([e], today, {}, false, false).deadlines).toHaveLength(4);
+  });
+  it("compare les périodes échues au plan figé, sans inventer de passé ni confondre entrée et sortie", () => {
+    const e = company();
+    e.rows = [
+      {
+        id: "paid",
+        actual: true,
+        amount: 9000,
+        day: "2025-12-31",
+        account: "A",
+        kind: "rent",
+        label: "Crédit",
+      },
+      { id: "later", actual: true, amount: -3000, day: today, account: "A", kind: "charge", label: "Débit" },
+    ];
+    expect(forecast(e).yesterday.gap).toBeNull();
+    e.history = {
+      "2025-12-31/2026-01-01": {
+        accounts: ["A"],
+        unreliable: [],
+        unassigned: false,
+        reference: "2025-12-30",
+        base: [{ amount: 10000, day: "2025-12-31", account: "A" }],
+        stress: [],
+      },
+    };
+    expect(forecast(e).yesterday).toMatchObject({
+      plannedReceipts: 10000,
+      paid: 0,
+      receipts: 9000,
+      gap: -1000,
+    });
+    expect(calculate([e], today, {}, true, false).yesterday.gap).toBe(9000);
+    expect(calculate([e, company("B")], today, {}, false, false).yesterday.gap).toBeNull();
+    expect(calculate([e, company("B")], today, { account: "A" }, false, false).yesterday.gap).toBe(-1000);
+    e.accounts[0].booked = null;
+    expect(forecast(e).yesterday.gap).toBeNull();
+  });
+  it("ne neutralise les transferts identifiés que dans le comparatif de groupe", () => {
+    const entities = ["A", "B"].map((id, i) => {
+      const e = company(id);
+      e.history = {
+        "2025-12-31/2026-01-01": {
+          accounts: [id],
+          unreliable: [],
+          unassigned: false,
+          reference: "2025-12-30",
+          base: [{ amount: i ? 10000 : -10000, day: "2025-12-31", account: id, pair: "t" }],
+          stress: [],
+        },
+      };
+      return e;
+    });
+    expect(calculate(entities, today, {}, false, true).yesterday.plannedReceipts).toBe(0);
+    expect(calculate(entities, today, { entity: "B" }, false, true).yesterday.plannedReceipts).toBe(10000);
+  });
+});
