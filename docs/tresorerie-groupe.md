@@ -14,6 +14,16 @@ Le groupe correspond aux sociétés actives du profil dans le même univers de d
 - Pour chaque opération ponctuelle, indiquer l’identifiant de transaction ou la référence externe stable sur le même compte. Un retrait exige un justificatif GED. Le net doit correspondre au crédit. Les demandes sont exclues des entrées prévues. Saisir les distributions séparément.
 - Pour rejouer un relevé manuel, conserver les identifiants bancaires originaux. Sans référence commune, vérifier manuellement les ressemblances signalées avant import. Aucun rapprochement sur le seul libellé, montant ou jour.
 
+## Vérifier le disponible avant de décider
+
+Dans Prévisionnel, choisir une société puis ouvrir « Hypothèses, réserve et opérations ». Les paramètres sont propres à chaque compte et ne modifient aucune écriture bancaire.
+
+- Par défaut, le montant transmis est le solde comptabilisé. Le disponible correspond au comptabilisé moins les blocages permanents et les réservations encore ouvertes. Une réservation n’est plus déduite dans les sorties futures.
+- Choisir « Solde net des réservations déclarées » uniquement si le montant transmis par la banque les inclut déjà. La somme du solde transmis et de ces réservations doit alors correspondre au solde initial augmenté des mouvements comptabilisés, au centime près. Si l’historique est incomplet ou si cet écart subsiste, le disponible du compte et les totaux qui en dépendent sont inconnus. Les comptes indépendants restent consultables.
+- Pour une dépense déjà prévue, sélectionner « Échéance déjà prévue » sur le flux négatif. Le lien remplace cette seule échéance dans la simulation. Une ligne ne peut couvrir qu’une échéance entière, sur un compte et un immeuble compatibles. Aucun rapprochement automatique par ressemblance.
+- Indiquer la référence bancaire stable pour libérer la réservation au débit. Une réservation sans référence ni échéance reste à vérifier manuellement et suspend les suggestions d’arbitrage. Deux références qui désignent le même débit, un écart de montant ou un lien disparu imposent une vérification.
+- Le tableau des soldes sépare les réservations des autres blocages et respecte les filtres de banque et de compte. Une tension locale antérieure à celle du groupe est signalée en haut du tableau. Les montants des différents niveaux ne se cumulent pas.
+
 ## Recette fictive
 
 Vérifier 1 000 € comptabilisés, deux débits de 20 et 35 € dont le premier réservé, 980 € disponibles puis 945 € après paiement. Rejouer les deux références et vérifier deux lignes sans reliquat. Demander 10 000 € en S1 avec 200 € de frais. Vérifier un seul crédit de 9 800 € en S3 et une distribution de 40 € en S4. Comparer les exports CSV et Excel après filtrage.

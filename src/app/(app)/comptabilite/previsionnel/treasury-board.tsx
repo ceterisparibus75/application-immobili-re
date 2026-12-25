@@ -62,18 +62,46 @@ export function TreasuryBoard({
   const drill = useMemo(
     () =>
       entities
-        .filter((e) => !scope.entity || e.id === scope.entity)
+        .filter(
+          (e) =>
+            (!scope.entity || e.id === scope.entity) &&
+            (!(scope.bank || scope.account) ||
+              e.accounts.some(
+                (a) => (!scope.bank || scope.bank === a.bank) && (!scope.account || scope.account === a.id),
+              )),
+        )
         .flatMap((e) => {
           const scopes: Scope[] = [
-            { entity: e.id },
-            ...e.accounts.map((a) => ({ entity: e.id, account: a.id })),
+            { entity: e.id, bank: scope.bank, account: scope.account },
+            ...e.accounts
+              .filter(
+                (a) => (!scope.bank || scope.bank === a.bank) && (!scope.account || scope.account === a.id),
+              )
+              .map((a) => ({ entity: e.id, account: a.id })),
           ];
-          return scopes.map((s) => ({ e, s, r: calculate([e], today, s, stress, weekly) }));
+          return scopes.map((s, i) => ({
+            e,
+            s,
+            subtotal: i === 0,
+            r: calculate([e], today, s, stress, weekly),
+          }));
         }),
-    [entities, today, stress, weekly, scope.entity],
+    [entities, today, stress, weekly, scope.entity, scope.bank, scope.account],
   );
   const details = [...report.details].sort((a, b) => b.day.localeCompare(a.day));
   const alert = report.alerts[0];
+  const localRisk =
+    scope.building || scope.account
+      ? undefined
+      : drill
+          .filter(({ subtotal }) => !scope.entity || !subtotal)
+          .flatMap(({ e, s, r, subtotal }) =>
+            r.alerts[0]
+              ? [{ ...r.alerts[0], scope: s, label: subtotal ? e.name : e.name + " · " + r.accounts[0].name }]
+              : [],
+          )
+          .sort((a, b) => a.day.localeCompare(b.day))[0];
+  const earlier = localRisk && (!alert || localRisk.day < alert.day) ? localRisk : undefined;
   const suggestions = useMemo(() => {
     if (scope.entity || scope.account || scope.building || scope.bank) return [];
     const reports = entities.map((e) => watchCompany(e, today, weekly));
@@ -202,7 +230,13 @@ export function TreasuryBoard({
           ["Fin de période", euros(report.projection.at(-1)!.balance)],
           [
             "Prochaine tension",
-            alert ? day(alert.day) : report.initial === null ? "Indéterminée" : "Aucune détectée",
+            earlier
+              ? day(earlier.day) + " · " + earlier.label
+              : alert
+                ? day(alert.day)
+                : report.initial === null
+                  ? "Indéterminée"
+                  : "Aucune détectée",
           ],
         ].map(([label, value]) => (
           <div className={panel} key={label}>
@@ -216,11 +250,38 @@ export function TreasuryBoard({
           Déficit de réserve de {euros(alert.gap)} le {day(alert.day)} · {alert.cause}
         </p>
       )}
+      {earlier && (
+        <p className="rounded-lg border border-warning-border p-3 text-sm">
+          Déficit local de {euros(earlier.gap)} le {day(earlier.day)} · {earlier.cause} ·{" "}
+          <button type="button" className="underline" onClick={() => setScope(earlier.scope)}>
+            Voir {earlier.label}
+          </button>
+        </p>
+      )}
       {scope.building && (
         <p>
           Seuls les flux affectés à cet immeuble sont présentés. Le solde bancaire reste au niveau du compte.
         </p>
       )}
+      {report.accounts
+        .filter((a) => a.untracked)
+        .map((a) => (
+          <p className="text-sm text-warning" key={a.id}>
+            {company(a.company)} · {a.name} · {a.untracked} réservation(s) sans référence. Renseignez un
+            identifiant bancaire ou une échéance liée pour éviter de les maintenir après paiement.
+          </p>
+        ))}
+      {report.orphaned > 0 && (
+        <p role="alert">Réservation sur un compte absent ou inactif. Vérifiez son affectation.</p>
+      )}
+      {report.accounts
+        .filter((a) => a.reason)
+        .map((a) => (
+          <p key={a.id} className="text-sm text-warning">
+            {company(a.company)} · {a.bank} · {a.name} · disponible inconnu · {a.reason}
+            {a.gap ? " (" + euros(a.gap) + ")" : ""}
+          </p>
+        ))}
       {details.some((r) => r.conflict) && (
         <p role="alert" className="text-warning">
           Rapprochement ambigu, déjà utilisé ou montant différent. Vérifiez les références signalées dans les
@@ -304,7 +365,7 @@ export function TreasuryBoard({
         </div>
         <p className="text-xs text-muted-foreground">
           Impayés reportés au début de la simulation. Les échéances sans date bancaire sont estimées. Les
-          réservations sont déjà déduites du disponible.
+          réservations sont déjà déduites du disponible et ne figurent pas dans les sorties futures.
         </p>
       </section>
       <section className={panel}>
@@ -315,10 +376,12 @@ export function TreasuryBoard({
               <tr>
                 {[
                   "Périmètre",
+                  "Solde transmis",
                   "Comptabilisé",
-                  "Bloqué / réservé",
+                  "Bloqué hors réservations",
+                  "Réservations en attente",
                   "Disponible",
-                  "Écart historique",
+                  "Écart inexpliqué",
                   "Dernière synchro",
                   "Dernier relevé importé",
                   "Première tension",
@@ -328,8 +391,8 @@ export function TreasuryBoard({
               </tr>
             </thead>
             <tbody>
-              {drill.map(({ e, s, r }) => {
-                const a = s.account ? r.accounts[0] : null;
+              {drill.map(({ e, s, r, subtotal }) => {
+                const a = subtotal ? null : r.accounts[0];
                 const risk = r.alerts[0];
                 return (
                   <tr key={a?.id ?? e.id} className={a ? "" : "bg-muted/50 font-semibold"}>
@@ -340,15 +403,23 @@ export function TreasuryBoard({
                       {a?.warning && " · à vérifier"}
                     </td>
                     <td>
-                      {euros(
-                        a
-                          ? (a.reported ?? a.booked)
-                          : r.initial === null
-                            ? null
-                            : r.accounts.reduce((v, c) => v + c.booked!, 0),
+                      {a ? (
+                        <>
+                          {euros(a.reported)}
+                          {a.netOfHolds ? " · net" : ""}
+                        </>
+                      ) : (
+                        "—"
                       )}
                     </td>
-                    <td>{euros(r.accounts.reduce((v, c) => v + c.locked, 0))}</td>
+                    <td>
+                      {euros(r.initial === null ? null : r.accounts.reduce((v, c) => v + c.booked!, 0))}
+                    </td>
+                    <td>{euros(r.accounts.reduce((v, c) => v + c.blocked, 0))}</td>
+                    <td>
+                      {euros(r.accounts.reduce((v, c) => v + c.reserved, 0))} ·{" "}
+                      {r.accounts.reduce((v, c) => v + c.holdCount, 0)} op.
+                    </td>
                     <td>{euros(r.initial)}</td>
                     <td>{a ? euros(a.gap) : "—"}</td>
                     <td>{a ? stamp(a.sync) : "—"}</td>
@@ -503,7 +574,7 @@ export function TreasuryBoard({
                                   : "Soldé"}
                   </td>
                   <td>
-                    {r.external} {r.linked} {r.pair}{" "}
+                    {r.external} {r.linked} {r.pair} {r.covers && "Échéance " + r.covers}{" "}
                     {r.proof && (
                       <Link
                         className="underline"

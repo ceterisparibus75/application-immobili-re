@@ -216,3 +216,91 @@ describe("Suivi des réserves", () => {
     expect(optionsFor(w, [w], "base")).toEqual([]);
   });
 });
+
+describe("Disponible par compte", () => {
+  it("rapproche le net explicite au centime et refuse un écart inexpliqué", () => {
+    const e = company();
+    Object.assign(e.accounts[0], { booked: null, reported: 98000, gap: -2000, historyComplete: true });
+    e.plan.events = [{ ...event("ref", -2000), reserved: true }, event("autre", -3500)];
+    expect(forecast(e).initial).toBeNull();
+    e.plan.accounts = [{ id: "A", default: true, netOfHolds: true, blocked: 0, fixed: 0 }];
+    expect(forecast(e).accounts[0]).toMatchObject({
+      available: 98000,
+      booked: 100000,
+      gap: 0,
+      reserved: 2000,
+      holdCount: 1,
+    });
+    expect(forecast(e).projection[0].balance).toBe(94500);
+    expect(calculate([e], today, {}, true, false).projection[0].balance).toBe(94500);
+    e.accounts[0].gap = -1999;
+    expect(forecast(e).initial).toBeNull();
+    expect(watchCompany(e, today).base.uncertain).toBe(true);
+    e.accounts[0].gap = -2000;
+    e.accounts[0].historyComplete = false;
+    expect(forecast(e).initial).toBeNull();
+  });
+  it("distingue blocages et réservations sur plusieurs comptes et sociétés", () => {
+    const a = company(),
+      b = company("B");
+    a.accounts.push({ ...a.accounts[0], id: "second", bank: "Autre", booked: 19000 });
+    a.plan.accounts = [{ id: "A", blocked: 500, default: true, fixed: 0 }];
+    a.plan.events = [
+      { ...event("x", -2000), reserved: true },
+      { ...event("y", -3500, "second"), match: "x", reserved: true },
+    ];
+    b.plan.events = [event("x", -2000, "B")];
+    expect(forecast(a).initial).toBe(113000);
+    expect(calculate([a, b], today, { bank: "Autre" }, false, true).initial).toBe(15500);
+    expect(calculate([a, b], today, { entity: "A", account: "A" }, false, true).initial).toBe(97500);
+    expect(calculate([a, b], today, {}, false, true).projection[0].balance).toBe(211000);
+    a.accounts.pop();
+    expect(forecast(a).initial).toBeNull();
+    expect(calculate([a, b], today, { entity: "B" }, false, true).initial).toBe(100000);
+  });
+  it("rattache une réservation à une seule échéance puis libère la retenue au règlement", () => {
+    const a = company();
+    const due = {
+      id: "facture",
+      kind: "charge" as const,
+      day: today,
+      amount: -2000,
+      open: -2000,
+      label: "Fournisseur",
+      mandatory: true,
+    };
+    a.rows = [due, { ...due, id: "autre" }];
+    a.plan.events = [{ ...event("op", -2000), reserved: true, covers: "facture" }];
+    const r = forecast(a);
+    expect(r.future.map((f) => f.id)).toEqual(["autre"]);
+    expect(r.reserve).toBe(2000);
+    expect(r.projection[0].balance).toBe(96000);
+    a.rows[0] = { ...due, linked: "d", open: 0, account: "A" };
+    a.rows.push({
+      ...due,
+      actual: true,
+      id: "d",
+      external: "op",
+      linked: "facture",
+      account: "A",
+      open: undefined,
+    });
+    a.accounts[0].booked = 98000;
+    const paid = forecast(a);
+    expect(paid.accounts[0].reserved).toBe(0);
+    expect(paid.projection[0].balance).toBe(96000);
+    expect(paid.details.find((x) => x.id === "op")?.settled).toBe(true);
+  });
+  it("refuse deux alias d’un débit même si les flux changent d’ordre", () => {
+    const a = company();
+    a.rows = [{ ...event("tx", -2000), external: "alias", actual: true, day: today }];
+    a.plan.events = [event("tx", -2000), { ...event("alias", -2000), reserved: true }];
+    for (let i = 0; i < 2; i++) {
+      const r = forecast(a);
+      expect(r.initial).toBeNull();
+      expect(r.details.filter((x) => x.conflict)).toHaveLength(2);
+      expect(r.future).toHaveLength(0);
+      a.plan.events.reverse();
+    }
+  });
+});

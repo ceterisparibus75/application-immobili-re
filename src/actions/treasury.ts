@@ -6,7 +6,7 @@ import { prisma } from "@/lib/prisma";
 import { getFullSession } from "@/lib/auth-session";
 import { ForbiddenError, requireSocietyAccess } from "@/lib/permissions";
 import { treasurySource } from "@/lib/treasury/source";
-import { planSchema, type Entity } from "@/lib/treasury/model";
+import { prepare, planSchema, type Entity } from "@/lib/treasury/model";
 import { toParisDayKey } from "@/lib/paris-date";
 import { z } from "zod";
 
@@ -116,7 +116,8 @@ export async function saveTreasuryPlan(societyId: string, version: number, setti
     await authorize(userId, societyId);
     await writer(userId, societyId);
     const plan = parsed.data;
-    const source = await treasurySource(societyId, new Date(), true);
+    const now = new Date();
+    const source = await treasurySource(societyId, now, true);
     const proofs = [...new Set(plan.events.map((e) => e.proof).filter(Boolean))];
     if (
       proofs.length &&
@@ -125,7 +126,9 @@ export async function saveTreasuryPlan(societyId: string, version: number, setti
     )
       return invalid;
     if (plan.accounts.some((a) => !source.accounts.some((x) => x.id === a.id))) return invalid;
-    const used = new Set<string>();
+    const preview = prepare({ ...source, plan }, toParisDayKey(now));
+    if (preview.some((r) => !r.actual && r.conflict && plan.events.some((e) => e.id === r.id)))
+      return invalid;
     for (const row of plan.events) {
       if (
         !source.accounts.some((a) => a.id === row.account) ||
@@ -133,14 +136,6 @@ export async function saveTreasuryPlan(societyId: string, version: number, setti
       )
         return invalid;
       if (/^(MG[A-F0-9]{20}|MR[A-F0-9]{20}P[0-9]+)$/i.test(row.pair)) return invalid;
-      if (!row.match) continue;
-      const matches = source.rows.filter(
-        (r) => r.actual && r.account === row.account && (r.id === row.match || r.external === row.match),
-      );
-      if (matches.length > 1) return invalid;
-      const tx = matches[0];
-      if (tx && (used.has(tx.id) || tx.linked || tx.amount !== row.amount - row.fees)) return invalid;
-      if (tx) used.add(tx.id);
     }
     const saved = await prisma.$transaction(async (tx) => {
       const result =

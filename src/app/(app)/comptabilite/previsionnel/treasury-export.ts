@@ -16,8 +16,14 @@ export async function exportTreasury(
         "Société",
         "Banque",
         "Compte",
+        "Solde transmis",
+        "Base",
         "Comptabilisé",
-        "Bloqué / réservé",
+        "Bloqué hors réservations",
+        "Réservations",
+        "Nombre de réservations",
+        "Écart inexpliqué",
+        "Contrôle",
         "Disponible",
         "Synchronisation",
         "Import",
@@ -26,8 +32,14 @@ export async function exportTreasury(
         entities.find((e) => e.id === a.company)!.name,
         a.bank,
         a.name,
-        euro(a.reported ?? a.booked),
-        euro(a.locked),
+        euro(a.reported),
+        a.netOfHolds ? "Net des réservations" : "Comptabilisé",
+        euro(a.booked),
+        euro(a.blocked),
+        euro(a.reserved),
+        a.holdCount,
+        euro(a.gap),
+        a.reason || (a.warning ? "À vérifier" : "OK"),
         euro(a.available),
         a.sync ?? "",
         a.imported ?? "",
@@ -67,6 +79,8 @@ export async function exportTreasury(
         "Ouvert",
         "Lien",
         "Paire",
+        "Référence bancaire",
+        "Échéance liée",
         "GED",
         "Éliminé",
       ],
@@ -79,23 +93,27 @@ export async function exportTreasury(
         r.booking ?? "",
         r.paid ?? "",
         types[r.kind],
-        r.actual
-          ? "Réel"
-          : r.settled
-            ? "Apuré"
-            : r.reserved
-              ? "Réservé"
-              : r.kind === "withdrawal"
-                ? "En attente"
-                : r.open
-                  ? "Prévu"
-                  : "Soldé",
+        r.conflict
+          ? "À vérifier"
+          : r.actual
+            ? "Réel"
+            : r.settled
+              ? "Apuré"
+              : r.reserved
+                ? "Réservé"
+                : r.kind === "withdrawal"
+                  ? "En attente"
+                  : r.open
+                    ? "Prévu"
+                    : "Soldé",
         euro(r.amount),
         euro(r.gross),
         euro(r.fees),
         euro(r.open),
         r.linked ?? "",
         r.pair ?? "",
+        r.external ?? "",
+        r.covers ?? "",
         r.proof ?? "",
         r.eliminated ? "Oui" : "Non",
       ]),

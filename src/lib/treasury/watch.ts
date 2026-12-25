@@ -11,7 +11,7 @@ export function reserveForecast(e: Entity, today: string, stress: boolean, weekl
   });
   const uncertain =
     report.initial === null ||
-    e.accounts.some((a) => a.warning) ||
+    report.accounts.some((a) => a.warning) ||
     report.unassigned > 0 ||
     report.details.some((r) => r.conflict) ||
     (e.accounts.length > 1 &&

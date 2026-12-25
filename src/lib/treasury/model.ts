@@ -40,7 +40,19 @@ export const planSchema = z
     terms: termsSchema.optional(),
     base: scenario,
     stress: scenario,
-    accounts: z.array(z.object({ id, blocked: cents, fixed: cents, default: z.boolean() }).strict()).max(300),
+    accounts: z
+      .array(
+        z
+          .object({
+            id,
+            netOfHolds: z.boolean().optional(),
+            blocked: cents,
+            fixed: cents,
+            default: z.boolean(),
+          })
+          .strict(),
+      )
+      .max(300),
     events: z
       .array(
         z
@@ -71,6 +83,7 @@ export const planSchema = z
             fees: cents,
             reserved: z.boolean(),
             match: id,
+            covers: id.min(1).optional(),
             pair: id,
             proof: id,
             label: z.string().trim().min(1).max(100),
@@ -87,11 +100,14 @@ export const planSchema = z
       new Set(p.events.map((e) => e.id)).size === p.events.length &&
       new Set(p.events.filter((e) => e.match).map((e) => e.account + "|" + e.match)).size ===
         p.events.filter((e) => e.match).length &&
+      new Set(p.events.filter((e) => e.covers).map((e) => e.covers)).size ===
+        p.events.filter((e) => e.covers).length &&
       p.events.every(
         (e) =>
           (e.kind === "withdrawal" ? e.amount > e.fees && !!e.proof : !e.fees) &&
           (!(e.kind === "refund" || e.kind === "distribution") || e.amount > 0) &&
-          (!e.reserved || e.amount < 0),
+          (!e.reserved || e.amount < 0) &&
+          (!e.covers || (e.amount < 0 && !e.pair && e.kind !== "transfer")),
       ),
   );
 export type Plan = z.infer<typeof planSchema>;
@@ -111,6 +127,7 @@ export type Account = {
   name: string;
   booked: number | null;
   reported?: number | null;
+  historyComplete?: boolean;
   sync: string | null;
   imported: string | null;
   gap: number;
@@ -133,6 +150,7 @@ export type Row = {
   linked?: string;
   pair?: string;
   reserved?: boolean;
+  covers?: string;
   fees?: number;
   proof?: string;
   gross?: number;
@@ -173,56 +191,108 @@ export function windows(start: string, weekly: boolean) {
   return Array.from({ length: weekly ? 13 : 12 }, (_, i) => ({ start: at(i), end: at(i + 1) }));
 }
 
+// Only stable, individual outflows may be covered. Never link an aggregate (e.g. VAT).
+export function canCover(r: Row, e: { amount: number; account: string; building: string }) {
+  return (
+    !r.actual &&
+    ["principal", "interest", "insurance", "charge", "tax", "works"].includes(r.kind) &&
+    e.amount < 0 &&
+    r.amount === e.amount &&
+    (!r.open || r.open === e.amount) &&
+    (!r.account || r.account === e.account) &&
+    (!r.building || !e.building || r.building === e.building)
+  );
+}
 export function prepare(entity: Entity, today: string) {
   const { plan } = entity;
   const defaultId =
     plan.accounts.find((a) => a.default)?.id ??
     (entity.accounts.length === 1 ? entity.accounts[0].id : undefined);
   const rows: Row[] = entity.rows.map((r) => ({ ...r, account: r.account || defaultId }));
-  const used = new Set<string>();
-  for (const e of plan.events) {
+  // Index both identifiers within their own account, before applying any matches.
+  const bank = new Map<string, Map<string, Row[]>>();
+  const dues = new Map<string, Row[]>();
+  for (const [i, row] of rows.entries()) {
+    if (row.actual && row.account) {
+      const refs = bank.get(row.account) ?? new Map<string, Row[]>();
+      bank.set(row.account, refs);
+      for (const id of new Set([row.id, row.external])) if (id) refs.set(id, [...(refs.get(id) ?? []), row]);
+    } else if (!row.actual) {
+      const original = entity.rows[i];
+      dues.set(original.id, [...(dues.get(original.id) ?? []), original]);
+    }
+  }
+  const claims = new Map<Row, number>();
+  const pending = plan.events.map((e) => {
+    const candidates = bank.get(e.account)?.get(e.match) ?? [];
+    const sources = e.covers ? dues.get(e.covers) : undefined;
+    const due = sources?.length === 1 && canCover(sources[0], e) ? sources[0] : undefined;
+    const linked = due?.linked
+      ? bank
+          .get(e.account)
+          ?.get(due.linked)
+          ?.find((r) => r.id === due.linked)
+      : undefined;
+    const tx = candidates.length === 1 ? candidates[0] : undefined;
+    for (const hit of candidates) claims.set(hit, (claims.get(hit) ?? 0) + 1);
+    const inconsistent = !!(
+      due?.linked &&
+      (!linked || (e.match && tx !== linked) || linked.amount !== e.amount)
+    );
+    return { e, due, tx, ambiguous: candidates.length > 1 || inconsistent };
+  });
+  const replaced = new Set<Row>();
+  for (const { e, due, tx, ambiguous } of pending) {
     const net = e.amount - e.fees;
-    const matches = e.match
-      ? rows.filter(
-          (r) => r.actual && r.account === e.account && (r.id === e.match || r.external === e.match),
-        )
-      : [];
-    const tx =
-      matches.length === 1 &&
-      matches[0].amount === net &&
-      !matches[0].linked &&
-      !used.has(matches[0].id) &&
-      matches[0].day <= today
-        ? matches[0]
-        : null;
+    const bankConflict = !!tx && claims.get(tx)! > 1;
+    const invalid = !!(
+      ambiguous ||
+      (e.covers && !due) ||
+      (due && !due.open && !due.linked && !tx) ||
+      (tx &&
+        (bankConflict ||
+          tx.amount !== net ||
+          tx.day > today ||
+          (tx.linked && !(due?.linked === tx.id && tx.linked === due.id)) ||
+          (due?.linked && due.linked !== tx.id)))
+    );
+    const settled = !invalid && !!(tx || due?.linked);
+    if (due) replaced.add(due);
     const meta = {
-      kind: e.kind,
-      building: e.building || undefined,
+      kind: due?.kind ?? e.kind,
+      building: due?.building || e.building || undefined,
       proof: e.proof,
       gross: e.amount,
       fees: e.fees,
-      mandatory: ["tax", "vat", "charge", "debt"].includes(e.kind),
+      mandatory: due?.mandatory ?? ["tax", "vat", "charge", "debt"].includes(e.kind),
       pair: e.pair,
       account: e.account,
     };
-    if (tx) {
-      used.add(tx.id);
-      Object.assign(tx, meta, { linked: e.id });
-    }
+    if (tx && settled && !tx.linked) Object.assign(tx, meta, { linked: e.id });
     rows.push({
       ...meta,
       id: e.id,
       label: e.label,
       amount: net,
       day: e.day,
-      open: tx || e.kind === "withdrawal" ? 0 : net,
-      reserved: e.reserved && !tx,
-      conflict: matches.length > 0 && !tx,
-      settled: !!tx,
-      linked: tx?.id,
+      covers: e.covers,
+      external: e.match || undefined,
+      paid: due?.paid,
+      open:
+        settled ||
+        e.kind === "withdrawal" ||
+        (invalid && (!!e.covers || e.reserved || ambiguous || bankConflict))
+          ? 0
+          : net,
+      reserved: e.reserved && !settled && !invalid,
+      conflict: invalid,
+      settled,
+      linked: settled ? (tx?.id ?? due?.linked) : undefined,
     });
   }
-  return rows.map((r) => ({ ...r, company: entity.id }));
+  return rows
+    .filter((_, i) => i >= entity.rows.length || !replaced.has(entity.rows[i]))
+    .map((r) => ({ ...r, company: entity.id }));
 }
 
 type Flow = ReturnType<typeof prepare>[number];
@@ -259,32 +329,62 @@ export function calculate(entities: Entity[], today: string, scope: Scope, stres
       .filter((a) => (!scope.account || a.id === scope.account) && (!scope.bank || a.bank === scope.bank))
       .map((a) => {
         const cfg = e.plan.accounts.find((x) => x.id === a.id);
-        const reserved = all
-          .filter((r) => r.account === a.id && r.reserved)
-          .reduce((s, r) => s - (r.open ?? 0), 0);
-        const locked = (cfg?.blocked ?? 0) + reserved;
+        const local = all.filter((r) => r.company === e.id && r.account === a.id);
+        const holds = local.filter((r) => r.reserved && r.open && r.open < 0);
+        const reserved = holds.reduce((n, r) => n - r.open!, 0);
+        const blocked = cfg?.blocked ?? 0;
+        const netOfHolds = !!cfg?.netOfHolds;
+        const reported = a.reported ?? a.booked;
+        // Normalize the reported balance only on explicit instruction. The entire
+        // difference must reconcile to the independently reconstructed ledger.
+        const gap = a.gap + (netOfHolds ? reserved : 0);
+        const conflict = local.some((r) => r.conflict && !r.actual);
+        const complete = a.historyComplete ?? a.booked !== null;
+        const reason =
+          !complete || reported === null
+            ? "Historique incomplet"
+            : conflict
+              ? "Rapprochement à vérifier"
+              : gap
+                ? "Écart inexpliqué"
+                : "";
+        const booked = reason || reported === null ? null : reported + (netOfHolds ? reserved : 0);
         return {
           ...a,
           company: e.id,
-          locked,
+          reported,
+          booked,
+          reason,
+          netOfHolds,
+          blocked,
+          reserved,
+          holdCount: holds.length,
+          gap,
+          untracked: holds.filter((r) => !r.external && !r.covers).length,
+          warning: a.warning || !!reason || holds.some((r) => !r.external && !r.covers),
+          locked: blocked + reserved,
           fixed: cfg?.fixed ?? 0,
-          available: a.booked === null ? null : a.booked - locked,
+          available: booked === null ? null : booked - blocked - reserved,
         };
       }),
   );
   const filterAccount = !!(scope.account || scope.bank);
   const inScope = (r: Flow) =>
-    (!filterAccount || accounts.some((a) => a.id === r.account)) &&
+    (!filterAccount || accounts.some((a) => a.id === r.account && a.company === r.company)) &&
     (!scope.building || r.building === scope.building);
   const group = !scope.entity && !filterAccount && !scope.building;
   const excluded = group ? paired(all) : new Set<Flow>();
   const visible = all.filter(inScope);
   const entries = visible.filter((r) => !excluded.has(r));
+  const orphaned = all.filter(
+    (r) =>
+      r.reserved && !selected.some((e) => e.id === r.company && e.accounts.some((a) => a.id === r.account)),
+  ).length;
   const unknown =
     !!scope.building ||
     !accounts.length ||
     accounts.some((a) => a.available === null) ||
-    (!filterAccount && selected.some((e) => !e.accounts.length));
+    (!filterAccount && (orphaned > 0 || selected.some((e) => !e.accounts.length)));
   const initial = unknown ? null : accounts.reduce((s, a) => s + (a.available ?? 0), 0);
   const sum = (rows: { amount: number }[]) => rows.reduce((s, r) => s + r.amount, 0);
   const config = new Map(selected.map((e) => [e.id, e.plan]));
@@ -364,6 +464,7 @@ export function calculate(entities: Entity[], today: string, scope: Scope, stres
   });
   return {
     accounts,
+    orphaned,
     initial,
     minimumSurplus,
     reserve: reserve(today),

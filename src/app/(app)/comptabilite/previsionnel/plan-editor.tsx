@@ -3,7 +3,7 @@ import { TermsFields, blankTerms } from "./advance-panel";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { saveTreasuryPlan } from "@/actions/treasury";
-import { types, planSchema, type Entity, type Plan } from "@/lib/treasury/model";
+import { canCover, types, planSchema, type Entity, type Plan } from "@/lib/treasury/model";
 import { toCents } from "@/lib/money-cents";
 
 type Event = Plan["events"][number];
@@ -183,7 +183,24 @@ export function PlanEditor({
           }
           return (
             <div className="grid gap-3 sm:grid-cols-4 items-center" key={a.id}>
-              <strong>{a.name}</strong>
+              <strong>
+                {a.bank} · {a.name}
+              </strong>
+              <label className="sm:col-span-4">
+                Base du solde transmis · {a.name}
+                <select
+                  className={field}
+                  value={cfg.netOfHolds ? "net" : "booked"}
+                  onChange={(ev) => set({ netOfHolds: ev.target.value === "net" })}
+                >
+                  <option value="booked">Solde comptabilisé avant réservations</option>
+                  <option value="net">Solde net des réservations déclarées</option>
+                </select>
+                <span className="text-xs">
+                  Choisissez le net uniquement si la banque a déjà déduit les réservations et si elles
+                  expliquent exactement l’écart avec l’historique.
+                </span>
+              </label>
               <Amount
                 label="Bloqué hors réservations"
                 value={cfg.blocked}
@@ -218,7 +235,14 @@ export function PlanEditor({
               <select
                 className={field}
                 value={e.kind}
-                onChange={(v) => change(e.id, { kind: v.target.value as Event["kind"], fees: 0, pair: "" })}
+                onChange={(v) =>
+                  change(e.id, {
+                    kind: v.target.value as Event["kind"],
+                    fees: 0,
+                    pair: "",
+                    covers: undefined,
+                  })
+                }
               >
                 {(
                   [
@@ -263,7 +287,7 @@ export function PlanEditor({
               <select
                 className={field}
                 value={e.account}
-                onChange={(v) => change(e.id, { account: v.target.value, match: "" })}
+                onChange={(v) => change(e.id, { account: v.target.value, match: "", covers: undefined })}
               >
                 {accounts.map((a) => (
                   <option key={a.id} value={a.id}>
@@ -291,7 +315,9 @@ export function PlanEditor({
               label="Montant brut signé"
               signed
               value={e.amount}
-              update={(amount) => change(e.id, { amount, reserved: amount < 0 && e.reserved })}
+              update={(amount) =>
+                change(e.id, { amount, covers: undefined, reserved: amount < 0 && e.reserved })
+              }
             />
             {e.kind === "withdrawal" && (
               <Amount label="Frais" value={e.fees} update={(fees) => change(e.id, { fees })} />
@@ -329,7 +355,38 @@ export function PlanEditor({
                   checked={e.reserved}
                   onChange={(v) => change(e.id, { reserved: v.target.checked })}
                 />{" "}
-                Réservation déjà déduite du disponible
+                Montant réservé par la banque
+              </label>
+            )}
+            {e.amount < 0 && e.kind !== "transfer" && (
+              <label className="sm:col-span-2">
+                Échéance déjà prévue
+                <select
+                  className={field}
+                  value={e.covers ?? ""}
+                  onChange={(ev) => change(e.id, { covers: ev.target.value || undefined })}
+                >
+                  <option value="">Aucune · dépense distincte</option>
+                  {e.covers && !entity.rows.some((r) => r.id === e.covers && canCover(r, e)) && (
+                    <option value={e.covers}>Lien à vérifier · {e.covers}</option>
+                  )}
+                  {entity.rows
+                    .filter(
+                      (r) =>
+                        canCover(r, e) &&
+                        (r.open || r.id === e.covers) &&
+                        !plan.events.some((other) => other.id !== e.id && other.covers === r.id),
+                    )
+                    .map((r) => (
+                      <option key={r.id} value={r.id}>
+                        {r.day} · {r.label} · {r.id}
+                      </option>
+                    ))}
+                </select>
+                <span className="text-xs">
+                  Sélectionnez la même dépense pour la compter une seule fois. Seuls les montants identiques
+                  et les comptes compatibles sont proposés.
+                </span>
               </label>
             )}
             <Button

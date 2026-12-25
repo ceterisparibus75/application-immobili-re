@@ -247,12 +247,13 @@ export async function treasurySource(
     const balance = toCents(a.currentBalance);
     const gap = balance - total;
     const known = !!a.lastSyncAt || !!a.transactions.length || balance !== 0 || a.initialBalance !== 0;
-    if (gap) warnings.add("Écart entre solde et historique. Vérifier le rapprochement avant décision.");
+
     if (!known || a.syncResumeOffset !== null) warnings.add("Solde absent ou synchronisation incomplète.");
     return {
       id: a.id,
       bank: a.bankName,
       name: a.accountName,
+      historyComplete: known && !futureValue && a.syncResumeOffset === null,
       booked: known && !futureValue && a.syncResumeOffset === null && !gap ? balance : null,
       reported: known ? balance : null,
       gap,
@@ -262,8 +263,7 @@ export async function treasurySource(
         futureValue ||
         !!a.lastSyncError ||
         !a.lastSyncAt ||
-        now.getTime() - a.lastSyncAt.getTime() > 48 * 3600000 ||
-        !!gap,
+        now.getTime() - a.lastSyncAt.getTime() > 48 * 3600000,
     };
   });
   const planRow = (r: Row, paid = false, tx?: string | null) => {

@@ -113,3 +113,82 @@ it.each([true, false])("présente les commandes selon le double mandat (%s)", as
     expect.objectContaining({ id: "test", sourceAccount: "b", targetAccount: "a", action: "APPROVE" }),
   );
 });
+
+it("rend visible une tension locale malgré l’excédent du groupe et recalcule le net par compte", async () => {
+  const entities = ["A", "B"].map((id) => ({
+    id,
+    name: "Société " + id,
+    edit: false,
+    debt: 0,
+    advances: 0,
+    buildings: [],
+    version: 0,
+    warnings: [],
+    accounts: [
+      {
+        id,
+        bank: "Banque " + id,
+        name: "Courant",
+        booked: id === "A" ? null : 100000,
+        reported: id === "A" ? 98000 : 100000,
+        gap: id === "A" ? -2000 : 0,
+        warning: false,
+        historyComplete: true,
+        sync: null,
+        imported: null,
+      },
+    ],
+    rows:
+      id === "A"
+        ? [
+            {
+              id: "due",
+              kind: "charge" as const,
+              day: "2026-03-01",
+              label: "Échéance",
+              amount: -2000,
+              open: -2000,
+            },
+          ]
+        : [],
+    plan: {
+      ...defaults,
+      accounts: [{ id, blocked: 0, fixed: id === "A" ? 40000 : 0, netOfHolds: id === "A", default: true }],
+      events:
+        id === "A"
+          ? [
+              {
+                id: "op",
+                kind: "charge" as const,
+                day: "2026-03-01",
+                account: id,
+                label: "Débit",
+                amount: -2000,
+                reserved: true,
+                covers: "due",
+                match: "ref",
+                building: "",
+                proof: "",
+                fees: 0,
+                pair: "",
+              },
+            ]
+          : [],
+    },
+  }));
+  vi.mocked(treasuryDashboard).mockResolvedValue({ today: "2026-03-01", deals: [], entities });
+  render(await TreasuryPage());
+  const balance = () => screen.getByText("Disponible initial").parentElement?.textContent?.replace(/\s/g, "");
+  expect(balance()).toContain("1980,00");
+  fireEvent.click(screen.getByText("Voir Société A"));
+  expect(balance()).toContain("980,00");
+  fireEvent.click(screen.getByText(/Hypothèses, réserve/));
+  const basis = screen.getByLabelText(/Base du solde transmis/);
+  fireEvent.change(basis, { target: { value: "booked" } });
+  expect(balance()).toContain("Inconnu");
+  fireEvent.change(basis, { target: { value: "net" } });
+  expect(balance()).toContain("980,00");
+  expect(screen.getByText("Fin de période").parentElement?.textContent).toContain("980,00");
+  fireEvent.change(screen.getByLabelText(/Échéance déjà prévue/), { target: { value: "" } });
+  expect(screen.getByText("Fin de période").parentElement?.textContent).toContain("960,00");
+});
