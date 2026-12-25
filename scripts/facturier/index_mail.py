@@ -18,7 +18,14 @@ def classify(subject, filename, company):
         return None
     target = normal(company)
     text = normal(subject + " " + filename)
-    if len(target) < 5 or " " + target + " " not in " " + text + " ":
+    # La raison sociale doit apparaître intégralement dans un seul champ.
+    words = target.split()
+    if len(target.replace(" ", "")) < 5 or len(words) > 20:
+        return None
+    pattern = r"\b" + r" *".join(map(re.escape, words)) + r"(?:sas|sarl|sasu|sci)?\b"
+    if not any(re.search(pattern, normal(f)) for f in (subject, filename)):
+        return None
+    if re.search(r"\b(mtg *france *invest|mtg *holding|aj *hold)\b", text) and target == "mtg oi invest":
         return None
     if re.search(r"\b(devis|proforma|pro forma|commande|relance|rib|quittance|echeancier|releve|duplicata|annexe|bon de livraison)\b", text):
         return "À examiner"
