@@ -167,18 +167,21 @@ export function AdvancePanel({
       {a.terms?.variable && !a.terms.variable.policy && d.manage && !a.settled && (
         <EnableIndex busy={busy} apply={(policy) => onUpdate({ policy })} />
       )}
+      {a.terms?.sync?.pending && (
+        <p>Publication différée attendue pour le {a.terms.sync.pending}. Calcul en attente.</p>
+      )}
       {a.terms?.variable?.policy &&
         (a.terms.sync ? (
           <details>
             <summary className="cursor-pointer">
-              Contrôle BCE du{" "}
+              Contrôle des indices du{" "}
               {new Date(a.terms.sync.checkedAt).toLocaleString("fr-FR", { timeZone: "Europe/Paris" })} (Paris)
             </summary>
             {Object.entries(a.terms.sync.observations)
               .sort(([a], [b]) => b.localeCompare(a))
               .map(([from, o]) => (
                 <p key={from}>
-                  Application au {from} · référence {o.period} · {o.raw} %
+                  Application au {from} · référence {o.period} · {o.raw} % · {o.source ?? "BCE"}
                 </p>
               ))}
           </details>

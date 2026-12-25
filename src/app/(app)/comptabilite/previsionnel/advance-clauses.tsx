@@ -1,5 +1,5 @@
 "use client";
-import { series, cadence, policySchema, type Policy } from "@/lib/treasury/index-policy";
+import { isDaily, series, cadence, policySchema, type Policy } from "@/lib/treasury/index-policy";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { fixingSchema, type Terms, type Fixing } from "@/lib/treasury/advance";
@@ -69,8 +69,14 @@ export function Fixings({
       </p>
       {variable.policy && (
         <p>
-          BCE · {series[variable.policy.series][0]} · {cadence[variable.policy.cadence]}{" "}
-          {variable.policy.lag ? "M − " + variable.policy.lag : ""} · seuil {variable.policy.maxJumpBps} pb
+          {isDaily(variable.policy.series) ? "TARGET" : "BCE"} · {series[variable.policy.series][0]} ·{" "}
+          {cadence[variable.policy.cadence]}{" "}
+          {isDaily(variable.policy.series)
+            ? "J − " + variable.policy.lag
+            : variable.policy.lag
+              ? "M − " + variable.policy.lag
+              : ""}{" "}
+          · seuil {variable.policy.maxJumpBps} pb
         </p>
       )}
       {variable.fixings.map((f, i) => (
@@ -303,7 +309,7 @@ export function IndexPolicy({ value, change }: { value?: Policy; change: (p?: Po
                 ? {
                     series: code,
                     cadence: monthly ? "monthly" : "daily",
-                    lag: monthly ? 1 : 0,
+                    lag: isDaily(code) ? 2 : monthly ? 1 : 0,
                     maxJumpBps: 100,
                   }
                 : undefined,
@@ -329,7 +335,7 @@ export function IndexPolicy({ value, change }: { value?: Policy; change: (p?: Po
                 onChange={(e) => change({ ...value, cadence: e.target.value as Policy["cadence"] })}
               >
                 {Object.entries(cadence)
-                  .filter(([id]) => !value.lag || id !== "daily")
+                  .filter(([id]) => !value.series.startsWith("EUR") || id !== "daily")
                   .map(([id, label]) => (
                     <option key={id} value={id}>
                       {label}
@@ -337,14 +343,14 @@ export function IndexPolicy({ value, change }: { value?: Policy; change: (p?: Po
                   ))}
               </select>
             </label>
-            {value.series.startsWith("EUR") && (
+            {(isDaily(value.series) || value.series.startsWith("EUR")) && (
               <label>
-                Mois de référence (M −)
+                {isDaily(value.series) ? "Jours TARGET de recul (J −)" : "Mois de référence (M −)"}
                 <input
                   className={field}
                   type="number"
-                  min={1}
-                  max={12}
+                  min={isDaily(value.series) ? 0 : 1}
+                  max={isDaily(value.series) ? 5 : 12}
                   value={value.lag}
                   onChange={(e) => change({ ...value, lag: Number(e.target.value) })}
                 />
@@ -363,12 +369,15 @@ export function IndexPolicy({ value, change }: { value?: Policy; change: (p?: Po
             </label>
           </div>
           <p className="text-xs">
-            BCE · {series[value.series][1]}. Première révision au versement puis en début de période civile.{" "}
-            {value.series === "ESTR"
-              ? "Dernière publication TARGET prévue à la date de révision."
-              : value.series === "DFR"
-                ? "Taux du jour de révision."
-                : "Moyenne du mois décalé, jamais une cotation quotidienne."}{" "}
+            {isDaily(value.series) ? "Euribor ACT/360" : "BCE"} · {series[value.series][1]}. Première révision
+            au versement puis en début de période civile.{" "}
+            {isDaily(value.series)
+              ? "Jour TARGET précédent si fermé, puis recul choisi. Diffusion différée par la Bundesbank et la Banque de Finlande. Licence EMMI requise sur le serveur."
+              : value.series === "ESTR"
+                ? "Dernière publication TARGET prévue à la date de révision."
+                : value.series === "DFR"
+                  ? "Taux du jour de révision."
+                  : "Moyenne du mois décalé, jamais une cotation quotidienne."}{" "}
             Les périodes confirmées restent prioritaires.
           </p>
         </>

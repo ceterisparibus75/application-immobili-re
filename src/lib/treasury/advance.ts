@@ -280,7 +280,7 @@ export function advanceReport(
       balance = advanceBalance(Number(a.amount), start, today, terms, payments, notice);
   } catch (error) {
     if (!(error instanceof CalculationIssue)) throw error;
-    issues.push(error.message);
+    if (!terms?.sync?.pending || !error.message.startsWith("Indice manquant")) issues.push(error.message);
   }
   if (
     balance &&

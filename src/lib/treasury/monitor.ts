@@ -1,3 +1,4 @@
+import { dailySeries, isDaily } from "./index-policy";
 import { updateIndices } from "./index-watch";
 import type { Row } from "./model";
 import { createHash } from "node:crypto";
@@ -93,6 +94,7 @@ async function notify(
   reports: Map<string, Watch>,
   today: string,
   evidence: Map<string, Row[]>,
+  dailyOnly: boolean,
 ) {
   // Limiter les alertes au mandat de gestion actuel. Les contreparties doivent
   // également appartenir au périmètre de lecture de ce destinataire.
@@ -119,7 +121,7 @@ async function notify(
       throw error;
     }
     visible.push(w);
-    if (target) targets.push(w);
+    if (target && !dailyOnly) targets.push(w);
   }
   const deals = (
     await listDeals(
@@ -129,6 +131,13 @@ async function notify(
       today,
     )
   ).filter((d) => d.manage);
+  const anomalies = deals.filter(
+    (d) =>
+      d.advance?.remind &&
+      d.advance.terms?.sync?.issue &&
+      isDaily(d.advance.terms.variable?.policy?.series ?? ""),
+  );
+  if (dailyOnly && !anomalies.length) return "skipped";
   if (!targets.length && !deals.some((d) => pending.includes(d.state) || d.advance?.remind)) return "skipped";
   const user = await prisma.user.findFirst({
     where: { id: userId, isActive: true },
@@ -136,11 +145,24 @@ async function notify(
   });
   if (!user?.email || !shouldNotify(user.notificationPreferences, "TREASURY_RESERVE", "email"))
     return "skipped";
-  const html = body(targets, visible, today, deals);
+  const html = body(targets, visible, today, dailyOnly ? anomalies : deals);
   const key =
     "treasury-" +
     createHash("sha256")
-      .update(JSON.stringify([userId, today]))
+      .update(
+        JSON.stringify(
+          anomalies.length
+            ? [
+                userId,
+                today,
+                "euribor",
+                anomalies
+                  .map((d) => [d.id, d.advance?.terms?.sync?.issue])
+                  .sort(([a], [b]) => String(a).localeCompare(String(b))),
+              ]
+            : [userId, today],
+        ),
+      )
       .digest("hex");
   // Aucune donnée des autres sociétés dans le journal de la première.
   const claim = await prisma.auditLog.createMany({
@@ -150,7 +172,9 @@ async function notify(
         id: key,
         userId,
         societyId:
-          targets[0]?.base.id ?? deals.find((d) => pending.includes(d.state) || d.advance?.remind)!.targetId,
+          targets[0]?.base.id ??
+          anomalies[0]?.targetId ??
+          deals.find((d) => pending.includes(d.state) || d.advance?.remind)!.targetId,
         entity: "TreasuryAlert",
         entityId: key,
         action: "SEND_EMAIL",
@@ -163,9 +187,11 @@ async function notify(
     user.email,
     targets.length
       ? "Risque de franchissement de la réserve · MyGestia"
-      : deals.some((d) => d.advance?.remind)
-        ? "Suivi des remboursements d’avances · MyGestia"
-        : "Arbitrages en attente de rapprochement · MyGestia",
+      : anomalies.length
+        ? "Alerte cotation Euribor · MyGestia"
+        : deals.some((d) => d.advance?.remind)
+          ? "Suivi des remboursements d’avances · MyGestia"
+          : "Arbitrages en attente de rapprochement · MyGestia",
     html,
     undefined,
     undefined,
@@ -181,17 +207,35 @@ async function notify(
   return result.success ? "succeeded" : "failed";
 }
 
-export async function runTreasuryWatch(now = new Date()) {
+export async function runTreasuryWatch(now = new Date(), dailyOnly = false) {
   const today = toParisDayKey(now);
   const stats = { checked: 0, atRisk: 0, incomplete: 0, succeeded: 0, failed: 0, skipped: 0 };
-  stats.failed += await reconcile(now);
+  if (!dailyOnly) stats.failed += await reconcile(now);
   const evidence = new Map<string, Row[]>();
   const reports = new Map<string, Watch>();
   const recipients = new Set<string>();
+  let scope: string[] | undefined;
+  if (dailyOnly) {
+    const active = { isActive: true, isDemo: false };
+    const pairs = await prisma.treasuryArbitrage.findMany({
+      where: {
+        state: "DONE",
+        source: active,
+        target: active,
+        OR: Object.keys(dailySeries).map((code) => ({
+          terms: { path: ["variable", "policy", "series"], equals: code },
+        })),
+      },
+      select: { sourceId: true, targetId: true },
+    });
+    if (!pairs.length) return stats;
+    scope = [...new Set(pairs.flatMap((a) => [a.sourceId, a.targetId]))];
+  }
   const companies = await prisma.society.findMany({
     where: {
       isActive: true,
       isDemo: false,
+      ...(scope ? { id: { in: scope } } : {}),
       OR: [
         { treasuryPlan: { isNot: null } },
         { userSocieties: { some: { role: "GESTIONNAIRE", user: { isActive: true } } } },
@@ -213,16 +257,17 @@ export async function runTreasuryWatch(now = new Date()) {
       const issues = risks(w);
       const incomplete = w.base.uncertain || w.stress.uncertain;
       // Conserver uniquement un état de contrôle par société, sans libellé libre.
-      await prisma.auditLog.create({
-        data: {
-          societyId,
-          createdAt: now,
-          entity: "TreasuryWatch",
-          entityId: societyId,
-          action: "CREATE",
-          details: { today, incomplete, first: issues[0]?.day ?? null, count: issues.length },
-        },
-      });
+      if (!dailyOnly)
+        await prisma.auditLog.create({
+          data: {
+            societyId,
+            createdAt: now,
+            entity: "TreasuryWatch",
+            entityId: societyId,
+            action: "CREATE",
+            details: { today, incomplete, first: issues[0]?.day ?? null, count: issues.length },
+          },
+        });
       reports.set(societyId, w);
       stats.checked++;
       if (incomplete) stats.incomplete++;
@@ -234,11 +279,11 @@ export async function runTreasuryWatch(now = new Date()) {
       stats.failed++;
     }
   }
-  stats.failed += await updateIndices(evidence, today, now);
-  await propose(reports, now);
+  stats.failed += await updateIndices(evidence, today, now, dailyOnly);
+  if (!dailyOnly) await propose(reports, now);
   for (const id of recipients) {
     try {
-      stats[await notify(id, reports, today, evidence)]++;
+      stats[await notify(id, reports, today, evidence, dailyOnly)]++;
     } catch {
       stats.failed++;
     }

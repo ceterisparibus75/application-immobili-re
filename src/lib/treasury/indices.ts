@@ -1,16 +1,21 @@
 import Papa from "papaparse";
 import type { z } from "zod";
 import type { savedTermsSchema, Fixing } from "./advance";
-import { series, type Policy } from "./index-policy";
+import { isDaily, series, type Policy } from "./index-policy";
 
 type Code = Policy["series"];
-type Feed = Map<string, string>;
+export type Feed = Map<string, string> & {
+  sources?: Map<string, string>;
+  conflicts?: Set<string>;
+  error?: string;
+  expectedAfter?: string;
+};
 type Saved = z.infer<typeof savedTermsSchema>;
 const iso = (d: number) => new Date(d).toISOString().slice(0, 10);
 const shift = (day: string, n: number) => iso(Date.parse(day) + n * 86400000);
 
 // Gregorian Easter (Meeus). TARGET closes on Good Friday and Easter Monday.
-function open(day: string) {
+export function open(day: string) {
   const y = Number(day.slice(0, 4)),
     a = y % 19,
     b = Math.floor(y / 100),
@@ -33,7 +38,14 @@ export function reset(p: Policy, from: string, start = from) {
   const until = months ? iso(Date.UTC(year, month - (month % months) + months, 1)) : shift(from, 1);
   const boundary = months ? iso(Date.UTC(year, month - (month % months), 1)) : from;
   let period = boundary < start ? start : boundary;
-  if (p.lag)
+  if (isDaily(p.series)) {
+    while (!open(period)) period = shift(period, -1);
+    for (let n = 0; n < p.lag; n++) {
+      do {
+        period = shift(period, -1);
+      } while (!open(period));
+    }
+  } else if (p.lag)
     period = iso(Date.UTC(Number(period.slice(0, 4)), Number(period.slice(5, 7)) - 1 - p.lag, 1)).slice(0, 7);
   if (p.series === "ESTR") {
     while (!open(period)) period = shift(period, -1);
@@ -69,6 +81,7 @@ export function parseFeed(code: Code, csv: string) {
   return feed;
 }
 export async function download(code: Code, start: string, today: string) {
+  if (isDaily(code)) throw Error("Série hors BCE");
   const key = series[code][1].replace(".", "/");
   const size = code.startsWith("EUR") ? 7 : 10;
   const url =
@@ -110,14 +123,21 @@ export function refresh(saved: Saved, start: string, day: string, now: Date, fee
   const observations = { ...saved.sync?.observations };
   const added: Fixing[] = [];
   let warning: string | undefined;
-  function finish(problem?: string) {
+  const provider = isDaily(p.series) ? "Euribor" : "BCE";
+  function finish(problem?: string, pending?: string) {
     const issue = [warning, problem].filter(Boolean).join(" · ");
     return {
       ...saved,
       variable: { ...v!, fixings: [...v!.fixings, ...added].sort((a, b) => a.from.localeCompare(b.from)) },
-      sync: { checkedAt: now.toISOString(), observations, ...(issue ? { issue } : {}) },
+      sync: {
+        checkedAt: now.toISOString(),
+        observations,
+        ...(pending ? { pending } : {}),
+        ...(issue ? { issue } : {}),
+      },
     };
   }
+  if (feed?.error) return finish(feed.error);
   const end = shift(start, saved.duration);
   let cursor = start,
     i = 0,
@@ -127,18 +147,24 @@ export function refresh(saved: Saved, start: string, day: string, now: Date, fee
     const fixed = v.fixings[i];
     if (fixed?.from <= cursor) {
       const ref = observations[fixed.from];
-      if (ref && (!feed || !feed.has(ref.period)))
-        warning ??= "BCE indisponible ou valeur absente pour " + ref.period;
+      if (ref && feed?.conflicts?.has(ref.period)) warning ??= "Sources Euribor divergentes le " + ref.period;
+      else if (ref && (!feed || !feed.has(ref.period)))
+        warning ??= provider + " indisponible ou valeur absente pour " + ref.period;
       else if (ref && Number(feed?.get(ref.period)) !== Number(ref.raw))
-        warning ??= "Correction BCE du " + ref.period + " à vérifier. Valeur initiale conservée.";
+        warning ??=
+          "Correction " + provider + " du " + ref.period + " à vérifier. Valeur initiale conservée.";
       cursor = fixed.until;
       continue;
     }
     const { period, until } = reset(p, cursor, start);
     if (!feed)
-      return finish("Données BCE indisponibles ou invalides. Nouvelle tentative au prochain contrôle.");
+      return finish(
+        "Données " + provider + " indisponibles ou invalides. Nouvelle tentative au prochain contrôle.",
+      );
+    if (feed.conflicts?.has(period)) return finish("Sources Euribor divergentes le " + period);
     const raw = feed.get(period);
-    if (!raw) return finish("Publication BCE manquante pour " + period);
+    if (!raw && feed.expectedAfter && period >= feed.expectedAfter) return finish(undefined, period);
+    if (!raw) return finish("Publication " + provider + " manquante pour " + period);
     const value = milli(raw);
     if (previous !== undefined && Math.abs(value - previous) > p.maxJumpBps * 10)
       return finish(
@@ -152,7 +178,8 @@ export function refresh(saved: Saved, start: string, day: string, now: Date, fee
       );
     if (v.fixings.length + added.length >= 40000) return finish("Limite de périodes atteinte.");
     const next = fixed && fixed.from < until ? fixed.from : until;
-    observations[cursor] = { period, raw };
+    const source = feed.sources?.get(period);
+    observations[cursor] = { period, raw, ...(source ? { source } : {}) };
     added.push({ from: cursor, until: next, milli: value });
     previous = value;
     cursor = next;

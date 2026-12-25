@@ -188,6 +188,54 @@ it("fige les conditions, relance et arrête les rappels après rapprochement com
     await day(8);
     expect(state.send.mock.calls.at(-1)?.[2]).toContain("Correction BCE");
     expect((await advance()).terms?.variable?.fixings[2].milli).toBe(2650);
+    // Simuler une convention quotidienne distincte sur la même fixture bancaire.
+    const original = (await advance()).terms!;
+    const daily = {
+      ...original,
+      variable: {
+        ...original.variable!,
+        policy: { ...auto.policy, series: "FIX3M", lag: 2 },
+        fixings: original.variable!.fixings.slice(0, 2),
+      },
+      sync: { checkedAt: new Date().toISOString(), observations: {} },
+    };
+    await db.treasuryArbitrage.update({ where: { id }, data: { terms: daily } });
+    vi.stubEnv("EURIBOR_DAILY_LICENSED", "false");
+    state.send.mockClear();
+    const afternoon = new Date("2026-03-20T14:45:00Z");
+    await runTreasuryWatch(afternoon, true);
+    await runTreasuryWatch(afternoon, true);
+    expect(state.send).toHaveBeenCalledTimes(1);
+    expect(state.send.mock.calls[0][0]).toBe("m@example.invalid");
+    expect(state.send.mock.calls[0][2]).toContain("licence EMMI");
+    vi.stubEnv("EURIBOR_DAILY_LICENSED", "true");
+    const key = "BBIG1.D.D0.EUR.MMKT.EURIBOR.M03.BID._Z";
+    const rates = [
+      "," + key + "," + key + "_FLAGS",
+      "unit,% p.a.,",
+      "unit multiplier,One,",
+      ...[12, 13, 16, 17, 18].map((d) => "2026-03-" + d + ",2.650,"),
+    ].join("\n");
+    request.mockImplementation(
+      async (url: string) =>
+        new Response(
+          url.includes("bundesbank")
+            ? rates
+            : '<Report Name="euribor_korot_' +
+                (url.includes("today_xml") ? "today_xml" : "xml_short") +
+                '_en"><data><period_Collection><period value="2026-03-18"><' +
+                (url.includes("today_xml") ? "matrix1_Title_Collection" : "col_grp_currency_Collection") +
+                '><rate name="3 month (act/360)"><intr value="2.650"/></rate></' +
+                (url.includes("today_xml") ? "matrix1_Title_Collection" : "col_grp_currency_Collection") +
+                "></period></period_Collection></data></Report>",
+        ),
+    );
+    await runTreasuryWatch(new Date("2026-03-20T18:45:00Z"), true);
+    expect((await advance()).terms?.sync?.issue).toBeUndefined();
+    expect((await advance()).terms?.sync?.observations["2026-03-16"].source).toBe("Bundesbank");
+    expect(state.send).toHaveBeenCalledTimes(1);
+    await db.treasuryArbitrage.update({ where: { id }, data: { terms: original } });
+    request.mockImplementation(async () => new Response(csv));
     await day(10);
     const notice = { id, action: "NOTICE" as const, notice: "2026-03-21" };
     expect((await decideTreasuryArbitrage({ ...notice, notice: "2026-03-22" })).error).toBeTruthy();
@@ -229,6 +277,7 @@ it("fige les conditions, relance et arrête les rappels après rapprochement com
     expect((await advance()).balance?.history).toHaveLength(2);
     expect(await db.bankTransaction.count()).toBe(6);
   } finally {
+    vi.unstubAllEnvs();
     vi.unstubAllGlobals();
     vi.useRealTimers();
     await pg.close();

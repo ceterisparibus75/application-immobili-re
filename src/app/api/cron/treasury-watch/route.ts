@@ -10,7 +10,8 @@ export async function GET(req: Request) {
   if (!verifyCronSecret(req.headers.get("authorization")))
     return Response.json({ error: "UNAUTHORIZED" }, { status: 401 });
   try {
-    const stats = await runTreasuryWatch();
+    const now = new Date();
+    const stats = await runTreasuryWatch(now, now.getUTCHours() >= 14);
     return cronJsonResponse(stats, stats);
   } catch {
     return Response.json({ error: "Suivi de trésorerie indisponible" }, { status: 500 });
