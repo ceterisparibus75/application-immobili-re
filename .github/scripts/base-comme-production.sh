@@ -36,6 +36,17 @@ $PSQL -c 'CREATE UNIQUE INDEX "JournalEntry_fiscalYearId_fecEcritureNum_key"
   ON "JournalEntry" ("fiscalYearId", "fecEcritureNum")
   WHERE "fecEcritureNum" IS NOT NULL'
 
+# La base complète possède aussi les deux index partiels d'arbitrage.
+# Les définir indépendamment de la migration pour détecter toute dérive.
+$PSQL <<'SQL'
+CREATE UNIQUE INDEX "TreasuryArbitrage_pending"
+  ON public."TreasuryArbitrage" ("sourceId", "targetId")
+  WHERE "state" = 'PROPOSED';
+CREATE UNIQUE INDEX "TreasuryArbitrage_active"
+  ON public."TreasuryArbitrage" ("targetId")
+  WHERE "state" IN ('APPROVED', 'PARTIAL', 'REVIEW');
+SQL
+
 echo "2. État de la production : index tronqué, RLS sur toutes les tables"
 $PSQL -c 'ALTER INDEX "InvoiceGenerationExclusion_societyId_leaseId_periodStart_pe_key" RENAME TO "InvoiceGenerationExclusion_societyId_leaseId_periodStart_period"'
 $PSQL -c "DO \$\$ DECLARE t text; BEGIN FOR t IN SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t); END LOOP; END \$\$"
