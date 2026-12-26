@@ -43,6 +43,7 @@ export function RoomOperations({ room, societyId, tier }: Props) {
       try {
         setReport(await participantReport(societyId, room.id));
       } catch {
+        setReport(undefined);
         toast.error("Rapport indisponible");
       }
     });
@@ -57,13 +58,19 @@ export function RoomOperations({ room, societyId, tier }: Props) {
           </Button>
         </div>
         <p className="my-2 text-muted-foreground">
-          Les ouvertures et téléchargements indiquent des demandes de fichiers. Le temps actif est estimé uniquement
-          avec l’accord de l’invité.
+          Les ouvertures et téléchargements indiquent des demandes de fichiers. Le temps actif est estimé
+          uniquement avec l’accord de l’invité.
         </p>
         {report && (
           <>
             {report.truncated && <p>500 dernières invitations uniquement.</p>}
-            <CommercialDashboard rows={report.rows} rules={cfg.followUps} update={update} pending={pending} />
+            <CommercialDashboard
+              offers={report.offers}
+              rows={report.rows}
+              rules={cfg.followUps}
+              update={update}
+              pending={pending}
+            />
             <div className="flex gap-2">
               <Input
                 value={query}
@@ -135,10 +142,18 @@ export function RoomOperations({ room, societyId, tier }: Props) {
             className="space-y-2"
             onSubmit={(e) => {
               e.preventDefault();
-              update({ kind: "comment", ...Object.fromEntries(new FormData(e.currentTarget)) }, e.currentTarget);
+              update(
+                { kind: "comment", ...Object.fromEntries(new FormData(e.currentTarget)) },
+                e.currentTarget,
+              );
             }}
           >
-            <select name="documentId" required className="w-full rounded-md border p-2" aria-label="Document concerné">
+            <select
+              name="documentId"
+              required
+              className="w-full rounded-md border p-2"
+              aria-label="Document concerné"
+            >
               <option value="">Choisir une pièce</option>
               {[...files].map(([id, title]) => (
                 <option key={id} value={id}>
@@ -170,7 +185,9 @@ export function RoomOperations({ room, societyId, tier }: Props) {
           </form>
           {cfg.comments
             .slice()
-            .sort((a, b) => Number(a.done) - Number(b.done) || (a.due || "9999").localeCompare(b.due || "9999"))
+            .sort(
+              (a, b) => Number(a.done) - Number(b.done) || (a.due || "9999").localeCompare(b.due || "9999"),
+            )
             .map((c) => (
               <article key={c.id} className="border-t pt-3">
                 <p className="text-muted-foreground">
@@ -211,8 +228,8 @@ export function RoomOperations({ room, societyId, tier }: Props) {
                 Autoriser les questions IA sur les PDF téléchargeables
               </label>
               <p className="text-xs text-muted-foreground">
-                Chaque requête utilise le quota IA de la société. Les extraits sont transmis au fournisseur IA. Les
-                versions masquées sont exclues.
+                Chaque requête utilise le quota IA de la société. Les extraits sont transmis au fournisseur
+                IA. Les versions masquées sont exclues.
               </p>
               <label>
                 Langue initiale du portail{" "}
@@ -268,8 +285,8 @@ export function RoomOperations({ room, societyId, tier }: Props) {
                 </Button>
               )}
               <p className="text-xs text-muted-foreground">
-                Le contact et la couverture sont visibles avant identification. Le logo et les textes français se
-                règlent dans Accès.
+                Le contact et la couverture sont visibles avant identification. Le logo et les textes français
+                se règlent dans Accès.
               </p>
             </>
           ) : (

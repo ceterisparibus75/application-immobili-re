@@ -1,6 +1,8 @@
 "use client";
 import { useState } from "react";
 import Link from "next/link";
+import Image from "next/image";
+import { getTransferBrand } from "@/actions/transfers";
 import { UploadCloud, X } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -15,6 +17,7 @@ import { accept, addresses, selectionIssue, fileInput } from "./upload";
 type Sources = Awaited<ReturnType<typeof getTransferSources>>;
 type Draft = Parameters<typeof createTransfer>[1];
 type Props = {
+  societyId?: string;
   maxDays: number;
   maxBytes: number;
   sources: Sources;
@@ -28,17 +31,28 @@ function toggle(ids: string[], id: string) {
   return ids.includes(id) ? ids.filter((i) => i !== id) : [...ids, id];
 }
 
-export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, prepare }: Props) {
+export function Compose({ societyId, maxDays, maxBytes, sources, room, initialIds, busy, prepare }: Props) {
   const [collection, setCollection] = useState(false);
   const [color, setColor] = useState<keyof typeof palette>("lagoon");
   const [showLogo, setShowLogo] = useState(false);
   const [contact, setContact] = useState("");
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof getTransferBrand>>>();
+  const [loading, setLoading] = useState(false);
   const [custom, setCustom] = useState(false);
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [days, setDays] = useState(Math.min(14, maxDays));
   const [building, setBuilding] = useState("");
   const [unit, setUnit] = useState("");
+  function append(incoming: FileList | null) {
+    if (!incoming?.length || busy) return;
+    if (files.length + ids.length + incoming.length > 50) {
+      setError("Cet ajout dépasserait 50 fichiers. Votre sélection précédente est conservée.");
+      return;
+    }
+    setError("");
+    setFiles([...files, ...Array.from(incoming)]);
+  }
   const [files, setFiles] = useState<File[]>([]);
   const [query, setQuery] = useState("");
   const [ids, setIds] = useState(() =>
@@ -97,7 +111,7 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
         e.preventDefault();
         submit();
       }}
-      onChange={() => setError("")}
+      onChangeCapture={() => setError("")}
     >
       <fieldset className="min-w-0 space-y-4" disabled={busy}>
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -128,7 +142,8 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
         {collection && (
           <p className="text-sm text-muted-foreground">
             Un seul déposant par lien. Après vérification par code e-mail, il pourra déposer des documents
-            pendant 48 h. Importez les pièces vérifiées dans la GED avant l’échéance.
+            pendant 48 h, dans la limite de 2 Go par fichier. Importez les pièces vérifiées dans la GED avant
+            l’échéance.
           </p>
         )}
         {room && (
@@ -184,7 +199,7 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
               onDragOver={(e) => e.preventDefault()}
               onDrop={(e) => {
                 e.preventDefault();
-                if (!busy) setFiles([...files, ...e.dataTransfer.files]);
+                append(e.dataTransfer.files);
               }}
             >
               <UploadCloud className="size-6 text-primary" />
@@ -199,7 +214,7 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
                 multiple
                 accept={accept}
                 onChange={(e) => {
-                  setFiles([...files, ...Array.from(e.target.files ?? [])]);
+                  append(e.target.files);
                   e.target.value = "";
                 }}
               />
@@ -212,7 +227,7 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
                 multiple
                 {...{ webkitdirectory: "" }}
                 onChange={(e) => {
-                  setFiles([...files, ...Array.from(e.target.files ?? [])]);
+                  append(e.target.files);
                   e.target.value = "";
                 }}
               />
@@ -228,7 +243,7 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
                       size="icon"
                       className="size-7"
                       type="button"
-                      aria-label={"Retirer " + file.name}
+                      aria-label={"Retirer " + relativeName(fileInput(file))}
                       onClick={() => setFiles(files.filter((_, idx) => idx !== i))}
                     >
                       <X />
@@ -306,6 +321,39 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
           Message facultatif
           <Textarea maxLength={2000} rows={2} value={message} onChange={(e) => setMessage(e.target.value)} />
         </label>
+        {collection && (
+          <fieldset className="space-y-2 rounded-lg border p-3 text-sm">
+            <legend className="px-1 font-medium">Ajouter une liste de pièces au message</legend>
+            <div className="flex flex-wrap gap-2">
+              {[
+                "Baux et avenants",
+                "État locatif à jour",
+                "Plans des lots",
+                "Diagnostics en cours de validité",
+                "Justificatifs de charges",
+              ].map((piece) => (
+                <Button
+                  key={piece}
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  disabled={
+                    message.split("\n").includes("• " + piece) || message.length + piece.length + 3 > 2000
+                  }
+                  onClick={() =>
+                    setMessage((old) => [old.trimEnd(), "• " + piece].filter(Boolean).join("\n"))
+                  }
+                >
+                  {piece}
+                </Button>
+              ))}
+            </div>
+            <p className="text-xs text-muted-foreground">
+              Relisez la liste dans le message avant de préparer la demande. Les documents bancaires sont
+              exclus.
+            </p>
+          </fieldset>
+        )}
         <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={custom} onChange={(e) => setCustom(e.target.checked)} />
           Personnaliser la page après vérification
@@ -316,6 +364,50 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
             style={{ borderColor: palette[color].color }}
           >
             <p>La raison sociale sera visible après saisie du code.</p>
+            <section
+              aria-label="Aperçu de la page après vérification"
+              className="space-y-2 rounded-lg border bg-card p-3 break-words"
+            >
+              <p className="text-xs font-medium text-muted-foreground">Aperçu après saisie du code</p>
+              <p className="rounded px-3 py-2 text-white" style={{ backgroundColor: palette[color].color }}>
+                {showLogo && preview?.logo && (
+                  <Image
+                    src={preview.logo}
+                    width={72}
+                    height={48}
+                    alt=""
+                    className="mb-2 rounded bg-white object-contain p-1"
+                    unoptimized
+                  />
+                )}
+                {preview?.name ?? "Votre société"}
+              </p>
+              <p className="font-semibold">
+                {title.trim() || (collection ? "Demande de fichiers" : "Votre transfert")}
+              </p>
+              {message && <p className="whitespace-pre-wrap">{message}</p>}
+              {societyId && (
+                <Button
+                  type="button"
+                  variant="outline"
+                  size="sm"
+                  disabled={loading}
+                  onClick={async () => {
+                    setLoading(true);
+                    try {
+                      setPreview(await getTransferBrand(societyId, showLogo));
+                    } catch {
+                      setError("Aperçu de la société indisponible.");
+                    } finally {
+                      setLoading(false);
+                    }
+                  }}
+                >
+                  {loading ? "Chargement…" : "Actualiser l’aperçu de la société"}
+                </Button>
+              )}
+              {contact.trim() && <p className="break-all">{contact.trim()}</p>}
+            </section>
             <label className="flex items-center gap-2">
               <input type="checkbox" checked={showLogo} onChange={(e) => setShowLogo(e.target.checked)} />
               Afficher le logo de la société si disponible

@@ -4,6 +4,7 @@ import {
   hasCollision,
   proposedCategory,
   usageFor,
+  usageByClient,
   presentationSchema,
 } from "./transfer-details";
 it.each([
@@ -45,4 +46,31 @@ it("ne facture pas fictivement la GED, les dépôts non confirmés et les transf
   ).toEqual({ active: 1, received: 1, total: 3e9, stored: 1e9, monthly: 0.12, pending: 2 });
   expect(proposedCategory("DPE - studio.pdf")).toBe("diagnostic");
   expect(proposedCategory("divers.pdf")).toBe("autre");
+});
+
+it("répartit le stockage actif par adresse sans compter deux fois un envoi partagé", () => {
+  const file = { size: 101, uploaded: true, documentId: null, status: "CLEAN" };
+  const row = {
+    status: "READY",
+    expiresAt: new Date(100),
+    collection: false,
+    files: [file],
+    recipients: [
+      { email: "A@example.com", downloads: 2 },
+      { email: "b@example.com", downloads: 1 },
+    ],
+  };
+  const usage = usageByClient(
+    [
+      row,
+      { ...row, collection: true, recipients: [row.recipients[0]] },
+      { ...row, status: "REVOKED" },
+      { ...row, expiresAt: new Date(10) },
+    ],
+    50,
+  );
+  expect(usage).toEqual([
+    { client: "a@example.com", transfers: 2, collections: 1, requests: 4, declared: 152, stored: 152 },
+    { client: "b@example.com", transfers: 1, collections: 0, requests: 1, declared: 50, stored: 50 },
+  ]);
 });

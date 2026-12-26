@@ -81,3 +81,23 @@ it("n’autorise que les invitations vérifiées indépendamment, sans révéler
   expect((await (await open(b, cookie + "invalid")).json()).rooms).toHaveLength(1);
   expect((await open(b, cookie, true, "forget")).cookies.get("mg-room-list")?.maxAge).toBe(0);
 });
+
+it("regroupe à la demande les seules invitations envoyées à cette adresse vérifiée dans la société", async () => {
+  expect((await open(a, "", false, "sent")).status).toBe(403);
+  expect(db.dataroomInvitation.findMany).not.toHaveBeenCalled();
+  const res = await open(a, "", true, "sent");
+  const payload = await res.json();
+  expect(payload.rooms.map((r: { name: string }) => r.name)).toEqual(["A", "B"]);
+  expect(Object.keys(payload.rooms[1]).sort()).toEqual(["current", "id", "name", "until"]);
+  expect(res.cookies.get("mg-room-list")).toBeUndefined();
+  expect(db.dataroomInvitation.findMany).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({
+        email: a.email,
+        delivery: "SENT",
+        revokedAt: null,
+        room: expect.objectContaining({ societyId: "s", status: "ACTIF" }),
+      }),
+    }),
+  );
+});

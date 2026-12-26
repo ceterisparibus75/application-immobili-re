@@ -520,3 +520,10 @@ Avant un dépôt, les invités peuvent retirer en une fois les fichiers bloqués
 Si la confirmation d’une collecte se perd, l’invité peut vérifier le dépôt avant de renvoyer le fichier.
 
 Dans les navigateurs compatibles, un destinataire peut [suspendre et reprendre l’enregistrement d’un dossier](docs/dataroom-lot-13.md#reprendre-un-téléchargement-par-dossier) dans le même onglet.
+
+## Dataroom, Transfert et offres professionnelles
+
+- [Pilotage commercial et portail acquéreur](docs/dataroom-commercial.md) pour les lots 14 à 19.
+- [Contrôles avant vente et indexations locatives](docs/dataroom-diligence.md) et [assistant documentaire avec citations](docs/dataroom-assistant.md) pour les lots 20 à 24. Les calculs internes utilisent les données des baux. L’agent invité se limite aux PDF partagés admissibles.
+- [Transferts, collecte et recette de capacité](docs/dataroom-lot-13.md) pour les lots 25 à 30. Les essais locaux ne déclenchent aucune augmentation des plafonds.
+- [Démonstration, simulateur et devis professionnels](docs/dataroom-solutions.md) pour les lots 40 à 44.

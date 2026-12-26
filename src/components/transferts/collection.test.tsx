@@ -176,3 +176,16 @@ it("libère la sélection après 30 secondes sans réponse à la réservation", 
   expect((screen.getByText("Déposer les fichiers") as HTMLButtonElement).disabled).toBe(false);
   expect(uploadFile).not.toHaveBeenCalled();
 });
+
+it.each([2, 10, 25])("applique le plafond cumulé de %i Go, y compris les réservations", (cap) => {
+  const reserved = Array.from({ length: cap }, (_, i) => ({
+    id: String(i),
+    name: i + ".pdf",
+    size: 1e9,
+    uploaded: true,
+  }));
+  expect(collectionPlan(reserved, [file], cap * 1e9).issue).toContain("plafond");
+  expect(collectionPlan(reserved.slice(1), [file], cap * 1e9).issue).toBe("");
+  render(<Collection token="test" session="s" files={[]} maxBytes={cap * 1e9} />);
+  expect(screen.getByText(new RegExp(cap + " Go au total"))).toBeTruthy();
+});

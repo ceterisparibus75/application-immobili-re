@@ -64,13 +64,41 @@ export function dueTasks(items: { done: boolean; due: string; body: string }[], 
     .map((t) => ({ ...t, late: !!t.due && t.due < now.toISOString().slice(0, 10) }))
     .sort((a, b) => Number(b.late) - Number(a.late) || (a.due || "9999").localeCompare(b.due || "9999"));
 }
+const assistantFields = {
+  specialist: z.literal("indexation").optional(),
+  ids: z
+    .array(z.string().min(1).max(128))
+    .min(1)
+    .max(4)
+    .refine((ids) => new Set(ids).size === ids.length),
+  question: z.string().trim().min(4).max(900),
+  previous: z.array(z.string().trim().min(4).max(900)).max(3).default([]),
+  scope: z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .optional(),
+};
 export const guestOperation = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("load") }),
-  z.object({
-    kind: z.literal("query"),
-    ids: z.array(z.string().max(128)).min(1).max(4),
-    question: z.string().trim().min(4).max(900),
-  }),
+  z
+    .object({
+      kind: z.literal("query"),
+      ...assistantFields,
+      references: z
+        .array(
+          z
+            .object({
+              id: z.string().min(1).max(128),
+              page: z.number().int().min(1).max(60),
+              quote: z.string().trim().min(6).max(240),
+            })
+            .strict(),
+        )
+        .max(8)
+        .default([]),
+    })
+    .strict(),
+  z.object({ kind: z.literal("rank"), ...assistantFields }).strict(),
   z.object({ kind: z.literal("pulse"), documentId: z.string().min(1).max(128) }),
   z.object({
     kind: z.literal("save"),

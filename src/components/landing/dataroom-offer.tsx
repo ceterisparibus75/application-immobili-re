@@ -120,7 +120,9 @@ export function DataroomPricing() {
       <div className="mt-7 flex flex-wrap gap-4 rounded-xl border bg-white p-5 text-sm font-semibold underline underline-offset-4">
         <Link href="/pricing/solutions#demo">Essayer la démo de vente</Link>
         <Link href="/pricing/solutions#simulateur">Estimer mon budget</Link>
-        <Link href="/pricing/solutions#projets">Offres autonomes et marque blanche sur demande</Link>
+        <Link href="/pricing/solutions?offre=dataroom">Dataroom seule sur devis</Link>
+        <Link href="/pricing/solutions?offre=transfert">Transfert seul sur devis</Link>
+        <Link href="/pricing/solutions?offre=marque">Marque blanche pour les professionnels</Link>
       </div>
     </section>
   );

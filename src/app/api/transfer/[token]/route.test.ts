@@ -46,6 +46,7 @@ vi.mock("@/lib/prisma", () => {
 });
 vi.mock("@/lib/transfer", () => ({
   transferEnabled: m.enabled,
+  transferLimits: async () => ({ maxBytes: 10e9 }),
   TRANSFER_BUCKET: "private",
   transferRevision: m.revision,
   transferStorage: () => ({ storage: { from: m.bucket } }),
@@ -312,7 +313,7 @@ it("autorise le code pour une demande vide mais refuse les téléchargements au 
   r.transfer.status = "DRAFT";
   r.transfer.files = [];
   const data = await (await call("verify", { code: await code() })).json();
-  expect(data).toMatchObject({ ok: true, collection: true, files: [] });
+  expect(data).toMatchObject({ ok: true, collection: true, maxBytes: 10e9, files: [] });
   expect((await call("download", { session: data.session, fileId: "f" })).status).toBe(403);
   expect((await call("confirm", { session: "invalide", fileId: "f" })).status).toBe(401);
   expect(m.sign).not.toHaveBeenCalled();

@@ -122,7 +122,7 @@ describe("Accès personnel et IA de l’invité", () => {
       .mockResolvedValueOnce("ENTERPRISE")
       .mockResolvedValueOnce("BUSINESS");
     expect((await call(payload)).status).toBe(403);
-    expect(f.ai).toHaveBeenCalledTimes(2);
+    expect(f.ai).not.toHaveBeenCalled();
   });
   it.each(["pulse", "save"])(
     "revalide la salle et le groupe sous verrou avant %s",
@@ -171,6 +171,7 @@ describe("Accès personnel et IA de l’invité", () => {
   it("écarte toute réponse après révocation", async () => {
     f.viewer
       .mockResolvedValueOnce(access())
+      .mockResolvedValueOnce(access())
       .mockResolvedValueOnce(NextResponse.json({}, { status: 403 }));
     expect((await call(payload)).status).toBe(403);
     expect(f.ai).toHaveBeenCalledOnce();
@@ -205,4 +206,86 @@ it("revérifie l’activation après la lecture PDF", async () => {
   f.enabled.mockResolvedValueOnce(true).mockResolvedValue(false);
   expect((await call(payload)).status).toBe(403);
   expect(f.ai).not.toHaveBeenCalled();
+});
+
+describe("Recherche et contexte de l’assistant de dataroom", () => {
+  async function scope() {
+    return (await (await call({kind:"load"})).json()).assistantScope;
+  }
+  it("classe une pièce éligible sans transmettre le texte ou consommer une analyse",async()=>{
+    const rank = {...payload,kind:"rank",scope:await scope(),question:"Quelle échéance ?"};
+    const response=await call(rank);
+    expect(response.status).toBe(200);
+    const data=await response.json();
+    expect(data.hits).toHaveLength(1);
+    expect(data.hits[0].score).toBeGreaterThan(0);
+    expect(JSON.stringify(data)).not.toContain("Bail à échéance");
+    expect((await call({...rank,ids:["secret"]})).status).toBe(403);
+    expect(f.download).toHaveBeenCalledOnce();
+    expect(f.quota).not.toHaveBeenCalled();
+    expect(f.ai).not.toHaveBeenCalled();
+  });
+  it("invalide l’historique si une pièce a changé avant la question suivante",async()=>{
+    const signature=await scope();
+    const updated=access();
+    updated.dataroom.documents[0].document.storagePath="nouveau";
+    f.viewer.mockResolvedValue(updated);
+    expect((await call({...payload,scope:signature,previous:["Quel loyer ?"]})).status).toBe(403);
+    expect(f.quota).not.toHaveBeenCalled();
+    expect(f.download).not.toHaveBeenCalled();
+    expect(f.ai).not.toHaveBeenCalled();
+  });
+  it("écarte toute réponse si le groupe perd le téléchargement après l’analyse",async()=>{
+    const revoked=access();
+    revoked.group.permission="VIEW";
+    f.viewer.mockResolvedValueOnce(access()).mockResolvedValueOnce(access()).mockResolvedValueOnce(revoked);
+    expect((await call(payload)).status).toBe(403);
+    expect(f.ai).toHaveBeenCalledOnce();
+  });
+  it("ne transmet pas les noms internes, les notes ou un IBAN des questions précédentes",async()=>{
+    const iban="FR7630006000011234567890189";
+    const continuation={...payload,scope:await scope(),previous:["Quel est le loyer ?","IBAN "+iban]};
+    expect((await call({...continuation,note:"secret"})).status).toBe(400);
+    expect((await call({...continuation,previous:Array(4).fill("un loyer")})).status).toBe(400);
+    const result=await call({...continuation,references:[
+      {id:"p",page:2,quote:"Bail à échéance"},
+      {id:"p",page:1,quote:"Bail à échéance"},
+      {id:"p",page:2,quote:"Texte non vérifié"},
+      {id:"secret",page:2,quote:"Bail à échéance"},
+    ]});
+    expect((await result.json()).analysed).toEqual(["p"]);
+    expect(f.ai).toHaveBeenCalledOnce();
+    expect(f.quota).toHaveBeenCalledOnce();
+    const sent=JSON.stringify(f.ai.mock.calls[0]);
+    expect(sent).toContain("Quel est le loyer");
+    expect(sent).not.toContain("bail.pdf");
+    expect(sent).not.toContain(iban);
+    expect(sent).not.toContain(continuation.scope);
+    expect(sent).not.toContain("Texte non vérifié");
+    expect(f.ai.mock.calls[0][1]).toContain('"extraitsPrecedents":[{"fichier":1,"page":2,"citation":"Bail à échéance"}]');
+  });
+  it("écarte les scans sans texte et ne classe pas une pièce après modification des droits",async()=>{
+    const rank = {...payload,kind:"rank",scope:await scope()};
+    f.read.mockResolvedValueOnce([""," "]);
+    expect(await (await call(rank)).json()).toEqual({hits:[{id:"p",score:0,readable:false}]});
+    f.viewer.mockResolvedValueOnce(access()).mockResolvedValueOnce(access(true));
+    expect((await call(rank)).status).toBe(403);
+    expect(f.ai).not.toHaveBeenCalled();
+  });
+});
+
+it("l’agent Indexations repère les clauses sans transférer les extraits avant analyse et respecte le périmètre",async()=>{
+ const scope=(await (await call({kind:"load"})).json()).assistantScope;
+ const req={...payload,scope,specialist:"indexation"};
+ f.read.mockResolvedValue(["Avenant de révision annuelle · I.L.A.T. du 3e trimestre avec plafond, bail 8888","Bail à échéance"]);
+ expect((await call({...req,kind:"rank",scope:undefined})).status).toBe(403);
+ expect((await call({...req,kind:"rank",ids:["secret"]})).status).toBe(403);
+ const result=await (await call({...req,kind:"rank"})).json();
+ expect(result.hits[0].markers).toEqual([{page:1,indices:["ILAT"],signals:["clause","période","limite","avenant"]}]);
+ expect(JSON.stringify(result)).not.toContain("8888");
+ expect(f.ai).not.toHaveBeenCalled();
+ expect(f.quota).not.toHaveBeenCalled();
+ expect((await call(req)).status).toBe(200);
+ expect(f.ai.mock.calls[0][1]).toContain("agent documentaire Indexations");
+ expect(f.quota).toHaveBeenCalledOnce();
 });

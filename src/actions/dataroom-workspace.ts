@@ -1,5 +1,6 @@
 "use server";
 import { randomUUID } from "node:crypto";
+import { requireInvestmentAccess } from "@/lib/dataroom-invest-access";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext } from "@/lib/action-society";
@@ -11,6 +12,7 @@ import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 const input = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("followUp"), id: z.string().uuid(), value: followUp.nullable() }),
+  z.object({ kind: z.literal("schedule"), values: z.array(followUp).min(1).max(20) }),
   z.object({ kind: z.literal("settings"), value: presentation }),
   z.object({
     kind: z.literal("comment"),
@@ -32,13 +34,21 @@ export async function saveWorkspace(societyId: string, id: string, revision: num
     const row = await tx.dataroom.findFirstOrThrow({ where: { id, societyId }, select: { workspace: true } });
     const cfg = readWorkspace(row.workspace);
     if (cfg.revision !== revision) throw Error("Actualisez le dossier");
-    if (op.kind === "followUp") {
-      const remaining = cfg.followUps.filter((f) => f.id !== op.id);
-      if (op.value) {
-        if (op.value.id !== op.id || remaining.length >= 100) throw Error("Relance invalide");
-        const invite = await tx.dataroomInvitation.findFirstOrThrow({
+    if (op.kind === "followUp" || op.kind === "schedule") {
+      const remaining = op.kind === "followUp" ? cfg.followUps.filter((f) => f.id !== op.id) : cfg.followUps;
+      const changes = op.kind === "schedule" ? op.values : op.value ? [op.value] : [];
+      const ids = new Set(changes.map((f) => f.id));
+      if (
+        (op.kind === "followUp" && op.value && op.value.id !== op.id) ||
+        ids.size !== changes.length ||
+        changes.length + remaining.length > 100 ||
+        remaining.some((f) => ids.has(f.id))
+      )
+        throw Error("Relance invalide");
+      if (changes.length) {
+        const invites = await tx.dataroomInvitation.findMany({
           where: {
-            id: op.id,
+            id: { in: [...ids] },
             dataroomId: id,
             revokedAt: null,
             delivery: "SENT",
@@ -50,16 +60,25 @@ export async function saveWorkspace(societyId: string, id: string, revision: num
               societyId,
               status: "ACTIF",
               expiresAt: { gt: new Date() },
+              password: { not: null },
               society: { isDemo: false, isActive: true },
             },
           },
-          select: { groupId: true, room: { select: { groups: true, templateKey: true } } },
+          select: {
+            id: true,
+            email: true,
+            groupId: true,
+            room: { select: { groups: true, templateKey: true } },
+          },
         });
-        if (!externalGroups(invite.room).some((g) => g.id === invite.groupId))
-          throw Error("Groupe indisponible");
-        remaining.push(op.value);
+        if (
+          invites.length !== changes.length ||
+          new Set(invites.map((i) => i.email.toLowerCase())).size !== changes.length ||
+          invites.some((i) => !ids.has(i.id) || !externalGroups(i.room).some((g) => g.id === i.groupId))
+        )
+          throw Error("Relance indisponible");
       }
-      cfg.followUps = remaining;
+      cfg.followUps = [...remaining, ...changes];
     } else if (op.kind === "settings") {
       cfg.presentation =
         tier === "ENTERPRISE" ? op.value : { ...cfg.presentation, tracking: op.value.tracking };
@@ -102,7 +121,14 @@ export async function saveWorkspace(societyId: string, id: string, revision: num
 
 export async function participantReport(societyId: string, id: string) {
   await requireSocietyActionContext(societyId, policy);
-  if ((await dataroomTier(societyId)) === "PRO") throw Error("Business requis");
+  const tier = await dataroomTier(societyId);
+  if (tier === "PRO") throw Error("Business requis");
+  const financial =
+    tier === "ENTERPRISE" &&
+    (await requireInvestmentAccess(societyId).then(
+      () => true,
+      () => false,
+    ));
   const room = await prisma.dataroom.findFirstOrThrow({
     where: { id, societyId },
     include: {
@@ -123,6 +149,18 @@ export async function participantReport(societyId: string, id: string) {
       },
     },
   });
+  const offers = financial
+    ? await prisma.dataroomBid.findMany({
+        where: {
+          kind: "ACQUISITION",
+          invitationId: { in: room.invitations.slice(0, 500).map((i) => i.id) },
+          invitation: { dataroomId: id, room: { societyId } },
+        },
+        distinct: ["invitationId"],
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        select: { invitationId: true, amount: true, status: true, createdAt: true },
+      })
+    : null;
   const groups = externalGroups(room);
   const events = await prisma.dataroomEvent.groupBy({
     by: ["invitationId", "documentId", "kind"],
@@ -135,6 +173,7 @@ export async function participantReport(societyId: string, id: string) {
   });
   const byInvite = Map.groupBy(events, (e) => e.invitationId);
   return {
+    offers: offers?.map(({ amount, ...bid }) => ({ ...bid, amount: Number(amount) })) ?? null,
     truncated: room.invitations.length > 500,
     rows: room.invitations.slice(0, 500).map((i) => {
       const group = groups.find((g) => g.id === i.groupId);

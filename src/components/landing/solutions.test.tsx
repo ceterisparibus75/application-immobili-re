@@ -15,6 +15,8 @@ it("simule les droits du visiteur, une offre et une clôture sans transmettre de
   click("Simuler le code et la signature");
   expect(screen.getByText("État locatif")).toBeTruthy();
   expect(screen.queryByText("Baux commerciaux")).toBeNull();
+  click("Demander au vendeur la date de visite");
+  expect(screen.getByText(/Réponse simulée du vendeur/)).toBeTruthy();
   click("Voir les offres du vendeur");
   expect(screen.getByRole("button", { name: "Simuler la clôture" })).toHaveProperty("disabled", true);
   fireEvent.click(screen.getByText("Foncière du Parc"));
@@ -120,4 +122,26 @@ it("désactive la saisie et les commandes du simulateur tant que les scripts ne 
   render(<SolutionSimulator />);
   expect(screen.queryByText(/Chargement du simulateur/)).toBeNull();
   expect((screen.getByText("Réinitialiser") as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("prépare un devis autonome par métier sans transmettre de tarifs ni de texte libre", () => {
+  render(<SolutionSimulator offer="marque" />);
+  fireEvent.change(screen.getByLabelText(/Votre profession/), { target: { value: "mandataire" } });
+  fireEvent.change(screen.getByLabelText("Dossiers actifs"), { target: { value: "17" } });
+  fireEvent.click(screen.getByLabelText("Nom de domaine dédié"));
+  const url = () =>
+    new URL(
+      screen.getByRole("link", { name: /Préparer ma demande/ }).getAttribute("href")!,
+      "https://example.invalid",
+    );
+  const message = contactDefaults(url().searchParams)?.message;
+  expect(message).toContain("Mandataire judiciaire");
+  expect(message).toContain("Nom de domaine dédié");
+  expect(message).toContain("Dossiers actifs · 17");
+  fireEvent.change(screen.getByLabelText(/Votre besoin/), { target: { value: "transfert" } });
+  expect(url().searchParams.has("metier")).toBe(false);
+  expect(contactDefaults(url().searchParams)?.message).toContain("sans abonnement");
+  expect(
+    contactDefaults(new URLSearchParams("offre=marque&metier=inconnu&volume=123abc"))?.message,
+  ).not.toMatch(/inconnu|123abc/);
 });

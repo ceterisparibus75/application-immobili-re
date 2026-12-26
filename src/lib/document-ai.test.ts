@@ -39,6 +39,8 @@ describe("analyzeDocument", () => {
     expect(result.summary).toBe("Contrat de bail pour appartement T3");
     expect(result.tags).toEqual(["bail", "2025", "logement"]);
     expect(result.metadata).toMatchObject({ loyer: 800, surface: 65 });
+    expect(JSON.stringify(mockMessagesCreate.mock.calls[0][0])).toContain("type_indice");
+    expect(JSON.stringify(mockMessagesCreate.mock.calls[0][0])).toContain("page_indexation");
   });
 
   it("retourne des valeurs par défaut si le JSON est absent", async () => {

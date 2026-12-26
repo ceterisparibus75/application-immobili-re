@@ -1,8 +1,13 @@
 "use client";
-import { compareAcquisitions } from "@/lib/dataroom-commercial";
+import { evaluateAcquisitions } from "@/lib/dataroom-commercial";
 import type { Brochure } from "@/lib/dataroom-invest-pdf";
 import { useEffect, useState } from "react";
-import { investmentDesk, type DeskCommand, type InvestmentState } from "@/actions/dataroom-invest";
+import {
+  investmentDesk,
+  publishedBrochure,
+  type DeskCommand,
+  type InvestmentState,
+} from "@/actions/dataroom-invest";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -83,7 +88,24 @@ function comparison({ bids }: InvestmentState) {
   );
 }
 function Bids({ data, run }: Controls) {
-  const acquisitions = compareAcquisitions(data.bids, data.revision);
+  const [floor, setFloor] = useState("");
+  const [days, setDays] = useState("");
+  const [funds, setFunds] = useState("");
+  const [priority, setPriority] = useState("price");
+  const invalid =
+    +floor < 0 ||
+    +floor > 999999999999.99 ||
+    (+days && (!Number.isInteger(+days) || +days < 1 || +days > 730)) ||
+    days === "0";
+  const targeted = !invalid && !!(+floor || +days || funds);
+  const acquisitions = evaluateAcquisitions(data.bids, data.revision, {
+    floor: invalid ? 0 : +floor,
+    days: invalid ? 0 : +days,
+    financing: invalid ? "" : funds,
+  });
+  if (priority === "speed")
+    acquisitions.sort((a, b) => (a.closingDays ?? Infinity) - (b.closingDays ?? Infinity));
+  if (priority === "targets") acquisitions.sort((a, b) => a.gaps.length - b.gaps.length);
   const [latest, setLatest] = useState(true);
   const seen = new Set<string>();
   const shown = data.bids.filter((b) => {
@@ -109,6 +131,50 @@ function Bids({ data, run }: Controls) {
             Dernière proposition par adresse, hors offres écartées. Écarts calculés par rapport au prix le
             plus élevé. Vérifiez le financement, les délais et les réserves avant toute décision.
           </p>
+          <div className="grid gap-2 sm:grid-cols-2 xl:grid-cols-4">
+            <label>
+              Prix minimum (€)
+              <Input
+                type="number"
+                min={0}
+                step="0.01"
+                value={floor}
+                onChange={(e) => setFloor(e.target.value)}
+              />
+            </label>
+            <label>
+              Délai maximum (jours)
+              <Input type="number" min={1} max={730} value={days} onChange={(e) => setDays(e.target.value)} />
+            </label>
+            <label>
+              Financement souhaité
+              <select className={select} value={funds} onChange={(e) => setFunds(e.target.value)}>
+                <option value="">Tous</option>
+                {["Fonds propres", "Emprunt", "Mixte"].map((label) => (
+                  <option key={label}>{label}</option>
+                ))}
+              </select>
+            </label>
+            <label>
+              Ordre de comparaison
+              <select className={select} value={priority} onChange={(e) => setPriority(e.target.value)}>
+                <option value="price">Prix décroissant</option>
+                <option value="speed">Délai le plus court</option>
+                <option value="targets">Moins d’écarts aux critères</option>
+              </select>
+            </label>
+          </div>
+          {!!invalid && (
+            <p role="alert">
+              Vérifiez le prix et indiquez un délai entier entre 1 et 730 jours ou laissez ce champ vide.
+            </p>
+          )}
+          {targeted && (
+            <p role="status">
+              {acquisitions.filter((b) => !b.gaps.length).length} / {acquisitions.length} offres respectent
+              les critères saisis. Les conditions suspensives restent à examiner.
+            </p>
+          )}
           <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
             {acquisitions.map(
               (b) =>
@@ -117,11 +183,21 @@ function Bids({ data, run }: Controls) {
                     <p className="break-all text-xs">{b.email}</p>
                     <p className="text-lg font-semibold tabular-nums">{eur(b.amount)}</p>
                     <p className="text-xs font-medium text-primary">
-                      {b.difference ? eur(b.difference) + " de moins" : "Prix le plus élevé"}
+                      {b.difference
+                        ? eur(b.difference) +
+                          " de moins (" +
+                          b.discount.toLocaleString("fr-FR", { maximumFractionDigits: 2 }) +
+                          " %)"
+                        : "Prix le plus élevé"}
                     </p>
                     <p>
                       {b.financing} · {b.closingDays ? b.closingDays + " jours" : "Délai non précisé"}
                     </p>
+                    {targeted && <p className="font-medium">{b.gaps.join(" · ") || "Critères respectés"}</p>}
+                    <p className="text-xs font-medium">Conditions suspensives et réserves</p>
+                    {!!b.topics.length && (
+                      <p className="text-xs">Mentions à relire · {b.topics.join(" · ")}</p>
+                    )}
                     <p className="whitespace-pre-line break-words text-xs text-muted-foreground">
                       {b.conditions || "Aucune réserve renseignée"}
                     </p>
@@ -606,17 +682,29 @@ function Desk({ societyId, dataroomId, brochure }: Props) {
               <h3 className="font-semibold">Présentation commerciale</h3>
               <p>
                 Cette présentation reprend la synthèse publiée le {date(data.published.issuedAt)}, avec la
-                couleur du dossier. Vérifiez les données avant toute diffusion externe.
+                couleur du dossier, le nom de la société, son logo PNG ou JPEG si disponible et le contact
+                configuré. Vérifiez les données avant toute diffusion externe.
               </p>
               <Button
                 size="sm"
                 type="button"
                 variant="outline"
-                onClick={() =>
-                  void pdf(data.published!.summary, brochure).catch(() =>
-                    setError("Présentation indisponible."),
-                  )
-                }
+                disabled={busy}
+                onClick={async () => {
+                  setBusy(true);
+                  try {
+                    const { summary, ...identity } = await publishedBrochure(
+                      societyId,
+                      dataroomId,
+                      data.revision,
+                    );
+                    await pdf(summary, { ...brochure, ...identity });
+                  } catch {
+                    setError("Présentation indisponible. Actualisez le dossier.");
+                  } finally {
+                    setBusy(false);
+                  }
+                }}
               >
                 Télécharger la présentation PDF
               </Button>

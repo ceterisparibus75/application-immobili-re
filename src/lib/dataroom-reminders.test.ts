@@ -97,3 +97,19 @@ it("conserve un envoi incertain pour contrôle humain", async () => {
   expect(await sendInactiveReminders(now)).toBe(1);
   expect(db.dataroomInvitation.updateMany).toHaveBeenCalledTimes(1);
 });
+
+it("diffère le rappel après une consultation, y compris si elle arrive juste après la réservation", async () => {
+  db.dataroomEvent.findFirst.mockResolvedValueOnce({ id: "recent" } as never);
+  expect(await sendInactiveReminders(now)).toBe(0);
+  expect(db.dataroomInvitation.updateMany).toHaveBeenLastCalledWith(
+    expect.objectContaining({ data: { delivery: "SENT", reminderCount: 0 } }),
+  );
+  expect(db.dataroomInvitation.updateMany).toHaveBeenCalledWith(
+    expect.objectContaining({
+      where: expect.objectContaining({
+        events: { none: { createdAt: { gt: new Date(+now - 2 * 86400000) } } },
+      }),
+    }),
+  );
+  expect(sendMail).not.toHaveBeenCalled();
+});

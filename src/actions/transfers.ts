@@ -496,3 +496,14 @@ export async function downloadCollectedFile(societyId: string, id: string, fileI
   });
   return url;
 }
+
+export async function getTransferBrand(societyId: string, withLogo: boolean) {
+  await manager(societyId);
+  const society = await prisma.society.findUniqueOrThrow({
+    where: { id: societyId },
+    select: { name: true, logoUrl: true },
+  });
+  const { loadSocietyLogoDataUrl } = await import("@/lib/society-logo");
+  const logo = withLogo === true ? await loadSocietyLogoDataUrl(society.logoUrl, societyId) : null;
+  return { name: society.name, logo };
+}

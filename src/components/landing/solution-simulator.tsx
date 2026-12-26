@@ -7,7 +7,10 @@ import { ArrowRight } from "lucide-react";
 import { plans } from "./data";
 import {
   bounds,
-  contactLink,
+  projectLink,
+  profiles,
+  branding,
+  type Project,
   managementPlan,
   solutions,
   validNumbers,
@@ -36,10 +39,13 @@ const euro = new Intl.NumberFormat("fr-FR", {
 
 const initial = { companies: "1", lots: "12", storage: "10", signatures: "0" };
 
-export function SolutionSimulator() {
+const blankProject: Project = { profile: "immobilier", options: [], volume: "", guests: "" };
+export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = {}) {
+  const [project, setProject] = useState<Project>(blankProject);
+  const defaults = offer === "gestion" ? initial : { ...initial, lots: "0" };
   const ready = useInteractive();
-  const [solution, choose] = useState<Solution>("gestion");
-  const [inputs, update] = useState(initial);
+  const [solution, choose] = useState<Solution>(offer);
+  const [inputs, update] = useState(defaults);
   const [storageRate, storagePrice] = useState("");
   const [signatureRate, signaturePrice] = useState("");
   const [notice, setNotice] = useState("");
@@ -57,6 +63,8 @@ export function SolutionSimulator() {
       : 0;
   const extra = (estimateStorage + estimateSignature) / 100;
   const valid =
+    (solution === "gestion" ||
+      [project.volume, project.guests].every((value) => !value || /^[1-9]\d{0,5}$/.test(value))) &&
     validNumbers(needs) &&
     Object.values(inputs).every(Boolean) &&
     [needs.storage ? storageRate : "", needs.signatures ? signatureRate : ""].every(
@@ -68,6 +76,15 @@ export function SolutionSimulator() {
   async function copyEstimate() {
     const summary = [
       solution === "gestion" ? "MyGestia " + plan.name : solutions[solution],
+      ...(solution !== "gestion" && project.volume
+        ? [project.volume + (solution === "transfert" ? " envois par mois" : " dossiers actifs")]
+        : []),
+      ...(solution !== "gestion" && project.guests
+        ? [project.guests + " destinataires par dossier ou envoi"]
+        : []),
+      ...(solution === "marque"
+        ? [profiles[project.profile], ...project.options.map((key) => branding[key])]
+        : []),
       "Simulation indicative sans engagement · montants HT à confirmer par devis",
       needs.companies + " société(s) · jusqu’à " + needs.lots + " lots par société",
       "Stockage souhaité · " +
@@ -110,7 +127,14 @@ export function SolutionSimulator() {
         <fieldset disabled={!ready} className="min-w-0 space-y-5" aria-label="Paramètres du simulateur">
           <label className="block text-sm font-medium">
             Votre besoin
-            <select className={field} value={solution} onChange={(e) => choose(e.target.value as Solution)}>
+            <select
+              className={field}
+              value={solution}
+              onChange={(e) => {
+                choose(e.target.value as Solution);
+                setProject(blankProject);
+              }}
+            >
               {Object.entries(solutions).map(([id, title]) => (
                 <option key={id} value={id}>
                   {title}
@@ -134,6 +158,79 @@ export function SolutionSimulator() {
               </label>
             ))}
           </div>
+          {solution !== "gestion" && (
+            <div className="space-y-4 rounded-xl border bg-white p-4 text-sm">
+              <p className="font-semibold">
+                {solution === "marque"
+                  ? "Votre identité visuelle"
+                  : "Module seul, sans abonnement de gestion locative"}
+              </p>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label>
+                  {solution === "transfert" ? "Envois par mois" : "Dossiers actifs"}
+                  <input
+                    className={field}
+                    type="number"
+                    min="1"
+                    max="999999"
+                    placeholder="Facultatif"
+                    value={project.volume}
+                    onChange={(e) => setProject({ ...project, volume: e.target.value })}
+                  />
+                </label>
+                <label>
+                  Destinataires par {solution === "transfert" ? "envoi" : "dossier"}
+                  <input
+                    className={field}
+                    type="number"
+                    min="1"
+                    max="999999"
+                    placeholder="Facultatif"
+                    value={project.guests}
+                    onChange={(e) => setProject({ ...project, guests: e.target.value })}
+                  />
+                </label>
+              </div>
+              {solution === "marque" && (
+                <>
+                  <label className="block">
+                    Votre profession
+                    <select
+                      className={field}
+                      value={project.profile}
+                      onChange={(e) =>
+                        setProject({ ...project, profile: e.target.value as Project["profile"] })
+                      }
+                    >
+                      {Object.entries(profiles).map(([key, title]) => (
+                        <option key={key} value={key}>
+                          {title}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <p>Options à étudier sur devis</p>
+                  {(Object.keys(branding) as (keyof typeof branding)[]).map((key) => (
+                    <label key={key} className="flex items-center gap-2">
+                      <input
+                        type="checkbox"
+                        checked={project.options.includes(key)}
+                        onChange={(e) =>
+                          setProject({
+                            ...project,
+                            options: e.target.checked
+                              ? [...project.options, key]
+                              : project.options.filter((k) => k !== key),
+                          })
+                        }
+                      />
+                      {branding[key]}
+                    </label>
+                  ))}
+                </>
+              )}
+            </div>
+          )}
           {(needs.storage > 0 || needs.signatures > 0) && (
             <details className="text-sm">
               <summary className="cursor-pointer font-semibold">Ajouter vos propres coûts unitaires</summary>
@@ -220,6 +317,18 @@ export function SolutionSimulator() {
                         ? " · " + euro.format(estimateSignature / 100) + "/mois"
                         : " · coût non inclus")}
                   </p>
+                  {base.length > 0 && (
+                    <details>
+                      <summary className="cursor-pointer underline">Voir le budget sur deux ans</summary>
+                      <p className="mt-2">Année 1 · {show(12)} HT</p>
+                      <p>Année 2 · {show(12)} HT</p>
+                      <p>Total sur 24 mois · {show(24)} HT</p>
+                      <p className="mt-2">
+                        À tarifs et volumes constants, hors coûts non renseignés. Les besoins en stockage et
+                        signatures sont chiffrés séparément du forfait.
+                      </p>
+                    </details>
+                  )}
                   {needs.signatures > 0 && <p>La disponibilité de DocuSign reste à confirmer.</p>}
                 </div>
               </>
@@ -230,10 +339,19 @@ export function SolutionSimulator() {
               </p>
             )}
           </div>
-          {!ready && <p role="status" className="mb-4 text-sm">Chargement du simulateur…</p>}
+          {!ready && (
+            <p role="status" className="mb-4 text-sm">
+              Chargement du simulateur…
+            </p>
+          )}
           <div className="mb-4 flex flex-wrap gap-4 text-sm">
             {valid && (
-              <button type="button" disabled={!ready} className="underline disabled:opacity-60" onClick={copyEstimate}>
+              <button
+                type="button"
+                disabled={!ready}
+                className="underline disabled:opacity-60"
+                onClick={copyEstimate}
+              >
                 Copier l’estimation
               </button>
             )}
@@ -242,8 +360,9 @@ export function SolutionSimulator() {
               disabled={!ready}
               className="underline disabled:opacity-60"
               onClick={() => {
-                choose("gestion");
-                update(initial);
+                choose(offer);
+                update(defaults);
+                setProject(blankProject);
                 storagePrice("");
                 signaturePrice("");
                 setNotice("Simulation réinitialisée.");
@@ -259,7 +378,7 @@ export function SolutionSimulator() {
           )}
           {valid && (
             <Link
-              href={contactLink(solution, needs)}
+              href={projectLink(solution, needs, project)}
               prefetch={false}
               className="inline-flex min-h-11 items-center gap-2 rounded-xl bg-white px-4 py-3 text-sm font-semibold text-primary"
             >

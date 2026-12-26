@@ -1,18 +1,22 @@
 "use client";
 import { useEffect, useState } from "react";
 import { participantProgress } from "@/lib/dataroom-workspace";
+import { GuestAssistant } from "./guest-assistant";
 import { Button } from "@/components/ui/button";
 
 type Entry = { documentId: string; updatedAt: string; note: string; reviewed: boolean; favorite: boolean };
-type Data = { personal: Entry[]; tracking: boolean; searchable: string[] };
+type Data = { personal: Entry[]; tracking: boolean; assistantScope?: string; searchable: string[] };
 type Piece = { id: string; fileName: string };
 type Props = { token: string; headers: Record<string, string>; documents: Piece[]; en: boolean };
+class ClosedSession extends Error {}
 async function request(url: string, headers: Record<string, string>, payload: unknown) {
   const result = await fetch(url, {
     headers: { ...headers, "Content-Type": "application/json" },
     method: "POST",
     body: JSON.stringify(payload),
   });
+  if ([401, 403, 404, 410].includes(result.status))
+    throw new ClosedSession("Session expirée ou accès retiré.");
   const data = await result.json();
   if (!result.ok) throw Error(data.error || "Opération impossible");
   return data;
@@ -26,7 +30,8 @@ function monitorActivity(pulse: () => void) {
     active = performance.now();
   };
   const beat = () => {
-    if (document.visibilityState === "visible" && document.hasFocus() && performance.now() - active < 45000) pulse();
+    if (document.visibilityState === "visible" && document.hasFocus() && performance.now() - active < 45000)
+      pulse();
   };
   window.addEventListener("scroll", update);
   window.addEventListener("keydown", update);
@@ -40,69 +45,85 @@ function monitorActivity(pulse: () => void) {
     window.removeEventListener("pointerdown", update);
   };
 }
-export function GuestWorkspace({ token, headers, documents, en }: Props) {
+export function GuestWorkspace(props: Props) {
+  return <ScopedWorkspace key={JSON.stringify([props.token, props.headers])} {...props} />;
+}
+function ScopedWorkspace({ token, headers, documents, en }: Props) {
   const url = "/api/dataroom/" + encodeURIComponent(token) + "/workspace";
   const [data, setData] = useState<Data>();
   const [error, setError] = useState("");
   const [chosen, setChosen] = useState("");
   const [mode, setMode] = useState("all");
   const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState<{ citations: {id:string; page:number; quote:string; answer:string}[] }>();
   const [record, setRecord] = useState(false);
   const translate = (fr: string, eng: string) => (en ? eng : fr);
   const serialized = JSON.stringify(headers);
   useEffect(() => {
     let alive = true;
+    const start = Date.now();
+    let end = Infinity;
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    function check() {
+      if (alive && Date.now() >= end) {
+        setData(undefined);
+        setError(en ? "Session expired. Reload your room." : "Session expirée. Rechargez votre dossier.");
+      }
+    }
     request(url, JSON.parse(serialized), { kind: "load" })
       .then((x) => {
-        if (alive) setData(x);
+        if (!alive) return;
+        end = start + (Number.isFinite(x.validForMs) ? x.validForMs : 0);
+        if (Date.now() >= end) return check();
+        timer = setTimeout(check, end - Date.now());
+        document.addEventListener("visibilitychange", check);
+        setData(x);
       })
       .catch(() => {
         if (alive) setError("Espace personnel indisponible.");
       });
     return () => {
       alive = false;
+      clearTimeout(timer);
+      document.removeEventListener("visibilitychange", check);
     };
-  }, [url, serialized]);
+  }, [url, serialized, en]);
   const entries = new Map(data?.personal.map((d) => [d.documentId, d]));
   const shown = documents.filter(
-    (d) => mode === "all" || (mode === "favorite" ? entries.get(d.id)?.favorite : !entries.get(d.id)?.reviewed),
+    (d) =>
+      mode === "all" || (mode === "favorite" ? entries.get(d.id)?.favorite : !entries.get(d.id)?.reviewed),
   );
   const id = shown.find((d) => d.id === chosen)?.id ?? shown[0]?.id;
   const current = entries.get(id);
   useEffect(() => {
     if (!record || !id || !data?.tracking) return;
     return monitorActivity(() => {
-      void request(url, JSON.parse(serialized), { kind: "pulse", documentId: id }).catch(() => setRecord(false));
+      void request(url, JSON.parse(serialized), { kind: "pulse", documentId: id }).catch((error) => {
+        setRecord(false);
+        if (error instanceof ClosedSession) setData(undefined);
+      });
     });
   }, [data?.tracking, record, id, url, serialized]);
   if (!data) return error ? <p role="alert">{error}</p> : null;
   const progress = participantProgress(documents.length, data.personal.filter((p) => p.reviewed).length);
-  async function submit(form: FormData, query: boolean) {
+  async function submit(form: FormData) {
     setBusy(true);
     setError("");
     try {
-      if (query) {
-        setAnswer(undefined);
-        setAnswer(
-          await request(url, headers, { kind: "query", ids: form.getAll("source"), question: form.get("question") }),
-        );
-      } else {
-        const entry: Entry = await request(url, headers, {
-          kind: "save",
-          documentId: id,
-          note: form.get("note"),
-          favorite: form.has("favorite"),
-          reviewed: form.has("reviewed"),
-          revision: current?.updatedAt ?? null,
-        });
-        setData((prev) =>
-          prev
-            ? { ...prev, personal: [...prev.personal.filter((e) => e.documentId !== entry.documentId), entry] }
-            : prev,
-        );
-      }
+      const entry: Entry = await request(url, headers, {
+        kind: "save",
+        documentId: id,
+        note: form.get("note"),
+        favorite: form.has("favorite"),
+        reviewed: form.has("reviewed"),
+        revision: current?.updatedAt ?? null,
+      });
+      setData((prev) =>
+        prev
+          ? { ...prev, personal: [...prev.personal.filter((e) => e.documentId !== entry.documentId), entry] }
+          : prev,
+      );
     } catch (err) {
+      if (err instanceof ClosedSession) setData(undefined);
       setError(err instanceof Error ? err.message : "Erreur");
     } finally {
       setBusy(false);
@@ -155,7 +176,7 @@ export function GuestWorkspace({ token, headers, documents, en }: Props) {
             className="mt-3 space-y-3"
             onSubmit={(e) => {
               e.preventDefault();
-              void submit(new FormData(e.currentTarget), false);
+              void submit(new FormData(e.currentTarget));
             }}
           >
             <textarea
@@ -196,62 +217,16 @@ export function GuestWorkspace({ token, headers, documents, en }: Props) {
           </label>
         )}
       </details>
-      {!!data.searchable.length && (
-        <details>
-          <summary className="cursor-pointer font-semibold">
-            {translate("Interroger les PDF", "Ask about the PDFs")}
-          </summary>
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              void submit(new FormData(e.currentTarget), true);
-            }}
-            className="mt-3 space-y-2"
-          >
-            <p>
-              {translate(
-                "Choisissez 1 à 4 PDF téléchargeables. Les extraits sont transmis à l’IA du dossier. Vérifiez la réponse sur les originaux.",
-                "Select 1–4 downloadable PDFs. Text excerpts are sent to the AI service. Check answers against source documents.",
-              )}
-            </p>
-            <div className="max-h-44 overflow-auto">
-              {documents
-                .filter((d) => data.searchable.includes(d.id))
-                .map((d) => (
-                  <label key={d.id} className="block">
-                    <input name="source" type="checkbox" value={d.id} /> {d.fileName}
-                  </label>
-                ))}
-            </div>
-            <textarea
-              name="question"
-              required
-              minLength={4}
-              maxLength={900}
-              aria-label="Question IA"
-              className="w-full rounded border p-2"
-              placeholder={translate("Que disent les baux sur l’indexation ?", "How is rent indexed?")}
-            />
-            <Button size="sm" disabled={busy}>
-              {translate("Analyser", "Analyse")}
-            </Button>
-          </form>
-          {answer && (
-            <div aria-live="polite" className="mt-3 space-y-3">
-              {answer.citations.map((c,index) => {
-                const doc=documents.find(d=>d.id===c.id);
-                return doc && <article key={index} className="space-y-1 break-words rounded-lg border p-3">
-                  <p>{c.answer}</p>
-                  <blockquote className="border-l-2 pl-3 text-muted-foreground">« {c.quote} »</blockquote>
-                  <button type="button" onClick={()=>jump(c.id)} className="text-primary underline">
-                    {doc.fileName} · p. {c.page}
-                  </button>
-                </article>;
-              })}
-              <p className="text-xs text-muted-foreground">{translate("Extraits vérifiés dans la limite de 60 pages et 25 000 caractères par pièce. L’interprétation reste à contrôler.","Excerpts verified within 60 pages and 25,000 characters per document. Check the interpretation.")}</p>
-            </div>
-          )}
-        </details>
+      {!!data.searchable.length && data.assistantScope && (
+        <GuestAssistant
+          key={data.assistantScope}
+          url={url}
+          headers={headers}
+          en={en}
+          scope={data.assistantScope}
+          jump={jump}
+          documents={documents.filter((d) => data.searchable.includes(d.id))}
+        />
       )}
       {error && <p role="alert">{error}</p>}
     </div>

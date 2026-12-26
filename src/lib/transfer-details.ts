@@ -95,3 +95,44 @@ export function usageFor(rows: UsageRow[], now: number, eurosPerGbMonth: number)
     monthly: (stored / 1e9) * eurosPerGbMonth,
   };
 }
+
+export function usageByClient(
+  rows: (UsageRow & { recipients: { email: string; downloads: number }[] })[],
+  now: number,
+) {
+  const clients = new Map<
+    string,
+    {
+      client: string;
+      transfers: number;
+      collections: number;
+      stored: number;
+      declared: number;
+      requests: number;
+    }
+  >();
+  for (const row of rows) {
+    if (row.status === "REVOKED" || +new Date(row.expiresAt) <= now || !row.recipients.length) continue;
+    const audience = row.recipients.length;
+    const usage = usageFor([row], now, 0);
+    row.recipients.forEach(({ email, downloads }, index) => {
+      const client = email.toLowerCase().trim();
+      const entry = clients.get(client) ?? {
+        client,
+        transfers: 0,
+        collections: 0,
+        stored: 0,
+        declared: 0,
+        requests: 0,
+      };
+      entry.transfers++;
+      entry.collections += Number(row.collection);
+      entry.requests += downloads;
+      const share = (bytes: number) => Math.floor(bytes / audience) + Number(index < bytes % audience);
+      entry.stored += share(usage.stored);
+      entry.declared += share(usage.total);
+      clients.set(client, entry);
+    });
+  }
+  return [...clients.values()].sort((a, b) => b.stored - a.stored || a.client.localeCompare(b.client));
+}

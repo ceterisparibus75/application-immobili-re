@@ -92,10 +92,154 @@ it("vérifie l’extrait à la page exacte, sans exposer les identifiants au fou
 }, 15000);
 
 it("réserve la classe générique aux diagnostics DPE explicites", () => {
-  const check = (type: string) => findings({
-    ...file, lot: { area: 22, dpeClass: "C" },
-    aiMetadata: { type_diagnostic: type, classe_ou_resultat: "A" },
-  }, now).join(" ");
+  const check = (type: string) =>
+    findings(
+      {
+        ...file,
+        lot: { area: 22, dpeClass: "C" },
+        aiMetadata: { type_diagnostic: type, classe_ou_resultat: "A" },
+      },
+      now,
+    ).join(" ");
   expect(check("DPE")).toContain("Classe DPE");
   expect(check("amiante")).not.toContain("Classe DPE");
+});
+
+it("repère les cases cochées sans justificatif et distingue le DPE de l’amiante", () => {
+  const report = diligence(
+    [
+      { ...file, fileName: "Diagnostic amiante.pdf", expiresAt: new Date("2026-02-03") },
+      {
+        ...file,
+        fileName: "Diagnostic amiante 2.pdf",
+        createdAt: new Date("2026-01-20"),
+        expiresAt: new Date("2026-02-08"),
+      },
+    ],
+    null,
+    now,
+    ["Diagnostic amiante", "Diagnostic DPE"].map((label) => ({
+      label,
+      section: "Technique",
+      required: true,
+      done: true,
+    })),
+  );
+  expect(report.checks[0]).toMatchObject({
+    source: "Diagnostic amiante.pdf",
+    count: 2,
+    review: false,
+    renewing: true,
+  });
+  expect(report.checks[1]).toMatchObject({ source: null, review: true, renewing: false });
+});
+
+it("respecte les centimes et le calendrier parisien pour un bail annuel", () => {
+  const lease = {
+    paymentFrequency: "ANNUEL",
+    currentRentHT: 12000,
+    baseRentHT: 11000,
+    startDate: new Date("2025-03-31T22:00:00Z"),
+    endDate: new Date("2029-01-01"),
+  };
+  const data = { date_debut_bail: "01/04/2025", loyer_mensuel_ht: "1 000,01 €" };
+  expect(findings({ ...file, lease, aiMetadata: data }, now)).toEqual([]);
+  expect(findings({ ...file, lease, aiMetadata: { ...data, loyer_mensuel_ht: 1000.02 } }, now)).toHaveLength(
+    1,
+  );
+  expect(
+    findings(
+      { ...file, lease, aiMetadata: { ...data, loyer_mensuel_ht: 500, date_etat: "2035-09-10" } },
+      now,
+    ).join(),
+  ).not.toContain("500");
+});
+
+it("classe les nouveaux types sans traiter comme bail une annexe ou une attestation", () => {
+  expect(suggestion({ ...file, fileName: "Extrait KBIS.pdf" })?.category).toBe("kbis");
+  expect(suggestion({ ...file, fileName: "Procès verbal d’assemblée générale.pdf" })?.category).toBe("pv_ag");
+  expect(suggestion({ ...file, fileName: "annexe au bail.pdf" })).toBeNull();
+  expect(suggestion({ ...file, fileName: "attestation de bail.pdf" })).toBeNull();
+});
+
+it("ne valide pas une demande de bail initial avec un avenant seul", () => {
+  const report = diligence(
+    [{ ...file, category: "avenant", fileName: "Avenant au bail.pdf" }],
+    null,
+    now,
+    ["Bail initial", "Baux en cours", "Avenant au bail"].map((label) => ({
+      label,
+      section: "Location",
+      required: true,
+    })),
+  );
+  expect(report.checks.map((c) => c.source)).toEqual([null, null, "Avenant au bail.pdf"]);
+});
+
+it("classe les scans grâce au type extrait sans confondre avis, bail et diagnostic", () => {
+  const scan = { ...file, fileName: "scan-003.pdf", aiMetadata: { type_document: "avis d’indexation" } };
+  expect(suggestion(scan)?.category).toBe("courrier");
+  expect(suggestion({ ...scan, fileName: "Bail.pdf" })).toBeNull();
+  const diagnostic = { ...scan, id: "dpe", aiMetadata: { type_diagnostic: "DPE" } };
+  expect(suggestion(diagnostic)?.category).toBe("diagnostic");
+  const report = diligence(
+    [diagnostic, scan],
+    null,
+    now,
+    ["DPE", "Bail", "Avis d’indexation"].map((label) => ({ label, section: "Pièces", required: true })),
+  );
+  expect(report.checks.map((item) => !!item.source)).toEqual([true, false, true]);
+});
+
+it("distingue la clause du bail initial, un avenant daté et le loyer actuel", () => {
+  const lease = {
+    paymentFrequency: "MENSUEL",
+    indexType: "ILC",
+    initialIndexQuarter: "T2 2024",
+    revisionFrequency: 12,
+    startDate: new Date("2024-01-01"),
+    endDate: new Date("2031-01-01"),
+    baseRentHT: 900,
+    currentRentHT: 1100,
+    rentAt: (at: Date) => (at < new Date("2026-01-01") ? 1000 : 1100),
+  };
+  const aiMetadata = {
+    type_indice: "ILAT",
+    periodicite_mois: 36,
+    trimestre_reference: "T1",
+    annee_reference: 2023,
+    loyer_mensuel_ht: 900,
+  };
+  const initial = findings({ ...file, category: "bail", aiMetadata, lease }, now);
+  expect(initial).toHaveLength(3);
+  expect(initial.join(" ")).toContain("Bail initial · Indice relevé ILAT, indice enregistré ILC");
+  const amendment = { ...file, fileName: "Avenant.pdf", category: "avenant", lease };
+  const atDate = findings(
+    { ...amendment, aiMetadata: { ...aiMetadata, loyer_mensuel_ht: 1000, date_effet: "01/07/2025" } },
+    now,
+  );
+  expect(atDate).toHaveLength(2);
+  expect(atDate.join(" ")).toContain("Avenant · Indice relevé ILAT");
+  expect(findings({ ...amendment, aiMetadata: { loyer_mensuel_ht: 1000 } }, now).join(" ")).toContain(
+    "sans date",
+  );
+  expect(findings({ ...file, category: "bail", aiMetadata }, now)).toEqual([]);
+});
+
+it("signale le taux fixe avec la page indiquée sans afficher une valeur extraite libre", () => {
+  const lease = {
+    paymentFrequency: "MENSUEL",
+    indexType: "ICC",
+    startDate: now,
+    endDate: new Date("2031-01-01"),
+    baseRentHT: 900,
+    currentRentHT: 900,
+  };
+  const check = (index: string) =>
+    findings(
+      { ...file, category: "bail", aiMetadata: { type_indice: index, page_indexation: 7 }, lease },
+      now,
+    );
+  expect(check("POURCENTAGE_FIXE").join()).toContain("page indiquée 7");
+  expect(check("autre valeur")).toEqual([]);
 });

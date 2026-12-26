@@ -60,3 +60,14 @@ it("masque les coordonnées bancaires du texte OCR avant retour et enregistremen
  expect((await read()).answer).not.toContain(iban);
  expect(prismaMock.document.updateMany.mock.calls[0][0].data.fullText).not.toContain(iban);
 });
+
+it("établit l’état locatif au loyer en vigueur et en dates civiles de Paris",async()=>{
+  const {roomLeaseInventory}=await import("./dataroom-preparation");
+  prismaMock.lease.findMany.mockResolvedValue([{
+    leaseNumber:"B1",startDate:new Date("2025-03-31T22:00:00Z"),endDate:new Date("2031-12-31T23:00:00Z"),
+    paymentFrequency:"MENSUEL",lot:{number:"1",building:{name:"Résidence"}},_count:{leaseLots:1},
+    currentRentHT:900,rentRevisions:[],amendments:[{effectiveDate:new Date("2099-01-01"),previousRentHT:750,newRentHT:900}]
+  }] as never);
+  const [item]=await roomLeaseInventory("s","dr",["immeuble"],[]);
+  expect(item).toMatchObject({start:"2025-04-01",end:"2032-01-01",rent:750});
+});

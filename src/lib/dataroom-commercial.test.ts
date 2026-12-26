@@ -1,5 +1,11 @@
 import { describe, it, expect } from "vitest";
-import { engagement, compareAcquisitions, followUpDue } from "./dataroom-commercial";
+import {
+  conditionTopics,
+  evaluateAcquisitions,
+  engagement,
+  compareAcquisitions,
+  followUpDue,
+} from "./dataroom-commercial";
 import { proposal, type Bid } from "./dataroom-invest";
 import { readWorkspace, followUp } from "./dataroom-workspace";
 
@@ -70,4 +76,45 @@ describe("Suivi commercial", () => {
     for (const patch of [{ revokedAt: before }, { expiresAt: now }, { reminderCount: 3 }, { openedAt: null }])
       expect(followUpDue({ ...invite, ...patch }, 7, now)).toBe(false);
   });
+});
+
+it("rend vérifiables les points de l’indice et les écarts aux objectifs", () => {
+  const item = engagement(
+    { opened: before, total: 4, viewed: 3, downloads: 1, contributions: 2, lastRequest: now },
+    now,
+  );
+  expect(item.points).toEqual({
+    ouverture: 10,
+    consultation: 30,
+    téléchargement: 15,
+    dépôt: 15,
+    récence: 20,
+  });
+  const result = evaluateAcquisitions(
+    [
+      bid,
+      {
+        ...bid,
+        email: "b@example.invalid",
+        amount: 1400,
+        kind: "ACQUISITION",
+        financing: "Fonds propres",
+        closingDays: 60,
+      },
+    ],
+    2,
+    { floor: 1300, days: 60, financing: "Fonds propres" },
+  );
+  expect(result[0].gaps).toEqual([]);
+  expect(result[1].gaps).toEqual(["Sous le prix cible", "Délai non précisé", "Financement différent"]);
+});
+
+it("signale les mentions même négatives sans interpréter une clause", () => {
+  expect(conditionTopics("Sans prêt. Permis, départ du locataire et audit amiante.")).toEqual([
+    "Financement",
+    "Urbanisme",
+    "Occupation",
+    "Expertise",
+  ]);
+  expect(conditionTopics("Montant à préciser")).toEqual([]);
 });

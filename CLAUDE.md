@@ -1961,3 +1961,9 @@ Collecte — pour les fichiers bancaires, appliquer isBankDocument au nom et au 
 Collecte — une nouvelle confirmation exige une collecte ouverte et une version de stockage identique. Ne jamais reprogrammer un scan déjà prévu. Le délai de 30 secondes concerne chaque réservation et confirmation, y compris manuelle. L’envoi TUS conserve son propre mécanisme de reprise.
 
 Téléchargement de dossier — garder le répertoire et le nombre de fichiers terminés uniquement en mémoire pendant la session. À la reprise, demander un lien neuf et ne compter le fichier qu’après contrôle de la taille et fermeture du flux. Fermer la session sur 401 ou 403 de l’API de transfert.
+
+## Dataroom et Transfert — lots 14 à 30, 40 à 44
+
+Conserver la séparation entre [pilotage](docs/dataroom-commercial.md), [rapport interne](docs/dataroom-diligence.md) et [conversation invitée](docs/dataroom-assistant.md). Vérifier les droits Baux avant tout rapprochement. Le calcul des écarts annualisés repose sur le moteur de révision et les indices importés. Ne jamais comptabiliser deux fois un bail, transformer un écart en créance ou transmettre ce rapport à l’agent invité. Relire les droits et versions avant chaque analyse ou export. Pour le classement, garder la confirmation et la vérification du brouillon.
+
+Les [outils de capacité](docs/dataroom-lot-13.md) utilisent des données synthétiques ou des mesures fournies. Préserver les plafonds de réservation et le contrôle antivirus par fichier. Les [parcours de devis](docs/dataroom-solutions.md) ne créent aucun abonnement. Tester les trois offres sans envoyer le formulaire.

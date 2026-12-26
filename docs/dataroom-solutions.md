@@ -21,3 +21,17 @@ Le paramètre offre de la page contact accepte gestion, dataroom, transfert et m
 Exécuter les suites Vitest solutions, dataroom-offer, site-vitrine, parcours-public, sitemap et contact/actions. Les essais de contact simulent le prestataire. Vérifier également sur mobile les trois profils, les deux offres, la remise à zéro, les tarifs simulés et les champs préremplis avant toute publication.
 
 Le formulaire du simulateur et les boutons de copie et de réinitialisation attendent le chargement des scripts. Le lien vers le devis reste disponible pendant ce délai.
+
+## Parcours sur devis des lots 40 à 44
+
+Dans la vente fictive, l’invité peut demander une visite après la simulation de signature. À la clôture, télécharger le bilan texte pour retrouver les fiches consultées, la visite et les termes de l’offre choisie. Le fichier est créé localement. Le simulateur détaille aussi les deux premières années à hypothèses constantes.
+
+Les trois liens peuvent être envoyés directement à un prospect.
+
+- [Dataroom autonome](/pricing/solutions?offre=dataroom) prépare le nombre de dossiers et les invités.
+- [Transfert autonome](/pricing/solutions?offre=transfert) précise la fréquence mensuelle et le nombre de destinataires par envoi.
+- [Marque blanche](/pricing/solutions?offre=marque) distingue les professionnels de l’immobilier, administrateurs et mandataires judiciaires. L’identité du portail, le domaine dédié et les courriels sont des options à chiffrer. La demande sépare le coût initial et le récurrent.
+
+Le formulaire accepte zéro lot pour les modules seuls. Les options et la profession sont limitées à une liste connue. Le lien du formulaire transmet aussi les décomptes facultatifs de 1 à 999 999. Aucune saisie libre ni hypothèse de prix n’y figure. Le visiteur valide lui-même l’envoi.
+
+Ces parcours commerciaux n’accordent aucun droit, ne créent aucun produit de paiement et ne provisionnent ni domaine ni messagerie. Un devis et la validation du périmètre contractuel restent nécessaires avant toute mise en service autonome.

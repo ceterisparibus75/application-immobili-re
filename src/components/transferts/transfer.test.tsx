@@ -7,6 +7,8 @@ import { addresses, selectionIssue } from "./upload";
 import { getTransfers, sendTransfer, revokeTransfer, confirmTransferUpload } from "@/actions/transfers";
 vi.mock("@/actions/transfers", () => ({
   getTransfers: vi.fn(),
+  importCollectedFile: vi.fn(),
+  getTransferBrand: vi.fn(),
   confirmTransferUpload: vi.fn(),
   createTransfer: vi.fn(),
   sendTransfer: vi.fn(),
@@ -362,4 +364,45 @@ it.each([401, 403])("ferme la sauvegarde par dossier quand le lien renvoie %s", 
   expect(screen.queryByText("Maison/Plan.pdf")).toBeNull();
   expect(screen.queryByText("Reprendre l’enregistrement")).toBeNull();
   expect(network).toHaveBeenCalledTimes(3);
+});
+
+it("sélectionne uniquement les pièces saines importables et respecte le classement choisi", async () => {
+  const { importCollectedFile } = await import("@/actions/transfers");
+  const input = structuredClone(data);
+  const row = input.rows[0];
+  row.collection = true;
+  row.recipients = row.recipients.slice(0, 1);
+  row.recipients[0].sentAt = new Date();
+  const base = { ...row.files[0], status: "CLEAN", documentId: null };
+  row.files = [
+    base,
+    { ...base, id: "f2", name: "Bail.pdf" },
+    { ...base, id: "f3", status: "REJECTED" },
+    { ...base, id: "f4", size: 60e6 },
+    { ...base, id: "f5", imported: true },
+  ];
+  vi.mocked(getTransfers).mockResolvedValue(input);
+  render(<Transfers societyId="soc" initial={input} sources={sources} initialIds={[]} />);
+  fireEvent.click(screen.getByText("Tout sélectionner pour la GED (2)"));
+  fireEvent.change(screen.getAllByLabelText("Classement proposé")[0], { target: { value: "facture" } });
+  fireEvent.click(screen.getByText("Importer la sélection (2)"));
+  await waitFor(() => expect(importCollectedFile).toHaveBeenCalledTimes(2));
+  expect(importCollectedFile).toHaveBeenNthCalledWith(1, "soc", "draft", "file", "facture");
+  expect(importCollectedFile).toHaveBeenNthCalledWith(2, "soc", "draft", "f2", "bail");
+});
+
+it("prévisualise la marque et prépare la liste de pièces sans envoyer", async () => {
+  const { getTransferBrand } = await import("@/actions/transfers");
+  vi.mocked(getTransferBrand).mockResolvedValue({ name: "Cabinet fictif", logo: null });
+  render(<Compose {...form} societyId="soc" initialIds={[]} />);
+  fireEvent.click(screen.getByText("Demander des fichiers"));
+  fireEvent.click(screen.getByText("Plans des lots"));
+  expect((screen.getByLabelText("Message facultatif") as HTMLTextAreaElement).value).toContain(
+    "• Plans des lots",
+  );
+  fireEvent.click(screen.getByText("Personnaliser la page après vérification"));
+  fireEvent.click(screen.getByText("Actualiser l’aperçu de la société"));
+  await screen.findByText("Cabinet fictif");
+  expect(getTransferBrand).toHaveBeenCalledWith("soc", false);
+  expect(prepare).not.toHaveBeenCalled();
 });

@@ -11,7 +11,7 @@ import {
 } from "./dataroom-invest";
 import { sameFigures } from "./dataroom-invest-server";
 import { investorPdf } from "./dataroom-invest-pdf";
-import { PDFDocument } from "pdf-lib";
+import { PDFDocument, PDFName } from "pdf-lib";
 
 const inputs: Scenario = {
   price: 100000,
@@ -153,4 +153,16 @@ it("prépare la présentation publiée avec une couverture et sans charger d’i
   );
   expect(branded.getPageCount()).toBe(ordinary.getPageCount() + 1);
   expect(branded.getPage(0).getWidth()).toBe(595);
+});
+
+it("intègre un logo PNG de société dans la couverture et conserve le PDF sans logo lisible", async () => {
+  const brand = { organization: "Société test", name: "Bureaux", contact: "test@example.invalid" };
+  const logo =
+    "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+  const branded = await PDFDocument.load(await investorPdf(sample, { ...brand, logo }));
+  const missing = await PDFDocument.load(
+    await investorPdf(sample, { ...brand, logo: "data:image/jpeg;base64,AAAA" }),
+  );
+  expect(branded.getPage(0).node.Resources()?.get(PDFName.of("XObject"))?.toString()).toContain("Image");
+  expect(missing.getPageCount()).toBe(branded.getPageCount());
 });

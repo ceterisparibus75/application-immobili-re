@@ -33,12 +33,14 @@ const offers = [
 
 export function TransactionDemo() {
   const ready = useInteractive();
+  const [asked, ask] = useState(false);
   const [step, setStep] = useState(0);
   const [role, setRole] = useState<Role>("Acquéreur");
   const [agreement, setAgreement] = useState(false);
   const [selection, setSelection] = useState("");
   const [viewed, setViewed] = useState<number[]>([]);
   function reset() {
+    ask(false);
     setStep(0);
     setRole("Acquéreur");
     setAgreement(false);
@@ -171,6 +173,22 @@ export function TransactionDemo() {
                     Ouvrez une fiche pour consulter un extrait fictif. Les pièces masquées ont disparu de la
                     liste.
                   </p>
+                  <div className="rounded-xl border p-4 text-sm">
+                    <button
+                      type="button"
+                      className="text-left font-semibold underline"
+                      disabled={asked}
+                      onClick={() => ask(true)}
+                    >
+                      Demander au vendeur la date de visite
+                    </button>
+                    {asked && (
+                      <p role="status" className="mt-2">
+                        Réponse simulée du vendeur · La visite est prévue le 12 juin à 10 h, à l’entrée
+                        principale.
+                      </p>
+                    )}
+                  </div>
                   {visible.map(({ label, text, i }) => (
                     <details
                       key={label}
@@ -236,8 +254,37 @@ export function TransactionDemo() {
                 <li>
                   Accord simulé · {viewed.length} fiche(s) consultée(s) sur {visible.length}
                 </li>
+                <li>{asked ? "Visite proposée le 12 juin à 10 h" : "Aucune visite demandée"}</li>
+                <li>
+                  {selected.terms} · {selected.delay}
+                </li>
                 <li>Accès fictif révoqué à la clôture</li>
               </ul>
+              <button
+                type="button"
+                className="underline text-sm font-semibold"
+                onClick={() => {
+                  const text = [
+                    "Simulation fictive · Résidence des Tilleuls",
+                    role,
+                    "Accord simulé",
+                    ...visible.filter((item) => viewed.includes(item.i)).map((item) => item.label),
+                    asked ? "Visite demandée" : "Pas de visite demandée",
+                    selected.name,
+                    selected.price,
+                    selected.terms,
+                    selected.delay,
+                    "Accès fictif révoqué",
+                  ].join("\n");
+                  const link = document.createElement("a");
+                  link.href = URL.createObjectURL(new Blob([text], { type: "text/plain;charset=utf-8" }));
+                  link.download = "vente-fictive-tilleuls.txt";
+                  link.click();
+                  setTimeout(() => URL.revokeObjectURL(link.href), 1000);
+                }}
+              >
+                Télécharger le bilan fictif
+              </button>
               <p className="text-sm text-muted-foreground">
                 Aucun engagement n’a été pris. Dans une vente réelle, préparez l’archive avant de fermer les
                 accès.

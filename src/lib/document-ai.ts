@@ -61,6 +61,8 @@ Reponds avec ce JSON (et rien d autre) :
 
 Pour les tags : utilise des mots cles courts et pertinents (categorie, type, annee, entite concernee).
 Pour metadata : inclus uniquement les informations cles extraites du document (dates, montants, noms importants).
+Indique le type principal dans metadata.type_document (par exemple bail, avenant au bail, diagnostic, avis d’indexation, état locatif). Pour un diagnostic, renseigne type_diagnostic.
+Pour les baux et avenants, relève uniquement les paramètres explicites de la clause d’indexation dans metadata : type_indice (IRL, ILC, ILAT, ICC ou POURCENTAGE_FIXE), trimestre_reference (1 à 4), annee_reference, periodicite_mois, date_premiere_revision, plafond_pct, plancher_pct et page_indexation. Si plusieurs indices sont cités sans choix clair, omets le type et précise l’ambiguïté dans le résumé. Ne déduis aucune règle de droit et ne calcule aucun montant.
 Si une information n est pas dans le document, ne l inclus pas.`;
 
   const start = Date.now();

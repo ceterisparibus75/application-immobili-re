@@ -41,7 +41,7 @@ Les transferts rattachés suivent la fusion des lots et des immeubles dans la so
 
 ## Collecte et suivi des transferts (phase B, lots 25 à 30)
 
-Le plafond des envois reste piloté par `TRANSFERS_CAP_GB` et la formule. Conserver la valeur 2 tant que le débit, le coût des sorties, le coût du stockage et le temps de scan n’ont pas été validés sur un jeu de charge. La collecte est limitée à 2 Go cumulés même sur les paliers supérieurs.
+Le plafond des envois reste piloté par `TRANSFERS_CAP_GB` et la formule. Conserver la valeur 2 tant que le débit, le coût des sorties, le coût du stockage et le temps de scan n’ont pas été validés sur un jeu de charge. La collecte suit le même plafond cumulé que les envois.
 
 Dans Transferts, choisir **Demander des fichiers**, indiquer une adresse, préciser dans le message les pièces attendues et, au besoin, sélectionner l’immeuble et le lot. Confirmer l’envoi dans le suivi. L’invité sans compte reçoit son lien personnel puis un code par e-mail. Une collecte est ouverte pendant 48 heures à partir de sa préparation. Un accès de collecte ne permet aucun téléchargement. En cas d’interruption, vérifier le dépôt ou sélectionner à nouveau le fichier d’origine. Une réservation compte dans la limite de 50 pièces et dans le volume disponible. Les pièces bancaires identifiées par leur nom sont refusées.
 
@@ -65,7 +65,7 @@ Le bouton de renvoi indique les 30 secondes d’attente après confirmation d’
 
 Dans un navigateur compatible, « Ajouter un dossier et ses sous-dossiers » conserve les chemins relatifs. On peut compléter la sélection avec des fichiers isolés. Deux fichiers de même nom peuvent coexister dans des dossiers différents. Si un ajout porte la sélection au-delà de 50 fichiers, il est refusé en entier et la sélection précédente reste disponible.
 
-Avant de déposer, vérifier la liste et la capacité restante. Les réservations comptent dans la limite de 50 fichiers et 2 Go par collecte. « Vider la sélection » laisse les dépôts et les réservations en place.
+Avant de déposer, vérifier la liste et la capacité restante. Les réservations comptent dans la limite de 50 fichiers et dans le plafond cumulé de la collecte. « Vider la sélection » laisse les dépôts et les réservations en place.
 
 La progression indique le fichier en cours et les octets transmis pour la sélection. Après une interruption, les fichiers confirmés restent déposés. Vérifier le fichier interrompu avant de relancer le dépôt. En cas de nouvelle sélection, conserver le même chemin relatif. La confirmation précède l’analyse antivirus. Une réponse 401 ou 403 lors de la réservation ou de la confirmation ferme la vue de collecte.
 
@@ -86,3 +86,29 @@ Quand un transfert comporte des sous-dossiers et que le navigateur propose un s�
 « Suspendre » puis « Reprendre l’enregistrement » permet de continuer dans le même onglet et la même session. Le fichier interrompu repart du début avec un nouveau lien. Les fichiers terminés sont ignorés, même si vous les avez déplacés entre-temps. Un fichier non vide trouvé à la place du fichier à reprendre bloque l’écriture.
 
 « Oublier la reprise » permet de choisir une nouvelle destination et de recommencer le lot. Cette commande laisse les fichiers déjà écrits en place. Recharger la page, fermer la session ou perdre l’accès efface également la progression en mémoire.
+
+## Lots 25 à 30 · Recette et exploitation
+
+### Mesurer avant d’ouvrir un palier
+
+Le plafond cumulé de collecte est calculé par société comme pour un envoi. Le serveur le transmet après le code et le recalcule à chaque réservation. Un changement de plafond ne modifie pas les fichiers déjà déposés. Conserver 2 Go en production pendant la recette. Chaque fichier reste limité à 2 Go pour le scanner.
+
+1. Lancer `node scripts/transfers-capacity.mjs 2 10 25`. Le serveur HTTP éphémère écoute uniquement sur 127.0.0.1. Il traite des blocs de 6 Mio en mémoire, vérifie les décalages et compare les empreintes des octets transmis. Cela ne teste ni le service TUS distant ni le scanner ni les coûts.
+2. En préproduction isolée, prévoir pour chaque palier un envoi et une collecte. Mesurer de bout en bout avec de vrais PDF fictifs, les coûts en euros HT et le temps de scan inclus dans la durée totale. Contrôler le refus au-delà du plafond et avant analyse, interrompre et reprendre, comparer les empreintes, révoquer et constater la purge. Ne jamais copier d’adresse, de lien signé ou de secret dans le relevé.
+3. Vérifier le relevé hors ligne avec `node scripts/transfers-preflight.mjs releve.json 25 SECONDES_MAX EUROS_HT_MAX`. Utiliser les objectifs retenus pour chaque essai. Pour évaluer 10 Go, passer 10 au lieu de 25. Le vérificateur exige aussi les paliers précédents et les deux parcours. Il ne modifie aucun réglage et ne certifie pas les données saisies.
+
+Structure du relevé avec un seul essai fictif, volontairement incomplet pour une validation de palier :
+
+```json
+{"environment":"preproduction","runs":[{"gb":2,"flow":"send","bytes":2000000000,"files":2,"clean":2,"scanSeconds":30,"seconds":100,"costEur":0.2,"privateStorage":true,"digestMatch":true,"resumed":true,"oversizeRejected":true,"beforeScanBlocked":true,"revoked":true,"purged":true}]}
+```
+
+Utiliser `send` pour l’envoi et `collect` pour la collecte.
+
+### Préparer et suivre les échanges
+
+Dans la demande de fichiers, les raccourcis ajoutent des lignes modifiables au message. La sélection de dossiers préserve les chemins et refuse un ajout dépassant 50 pièces sans effacer les précédentes. Pour prévisualiser le nom et le logo configurés, choisir la personnalisation puis actualiser l’aperçu.
+
+Pour l’import groupé, cocher les fichiers vérifiés de 50 Mio au maximum. Relire les catégories et confirmer. Chaque pièce est vérifiée et journalisée séparément. Le premier échec arrête la suite. Les copies terminées restent classées et le suivi est actualisé avant reprise.
+
+La ventilation par adresse concerne les transferts actifs de la société sélectionnée. L’envoi à plusieurs destinataires répartit équitablement les octets entre les adresses initiales, y compris les accès retirés individuellement. Les coûts simulés utilisent les octets confirmés hors GED. Le CSV reprend le filtre et contient les adresses, à conserver dans un emplacement autorisé. Il ne constitue pas une facture.

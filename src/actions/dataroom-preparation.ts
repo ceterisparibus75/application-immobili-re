@@ -1,6 +1,8 @@
 "use server";
 import {visionRules,publication} from "@/lib/dataroom-vision";
 import {maskIbansInText} from "@/lib/iban-text-mask";
+import { rentInForce, rentAmendmentsInForceSelect, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { toParisDayKey } from "@/lib/paris-date";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext } from "@/lib/action-society";
 import { bankSelection, isBankDocument } from "@/lib/bank-document";
@@ -228,19 +230,22 @@ export async function roomLeaseInventory(societyId: string, id: string, building
       startDate: true,
       endDate: true,
       currentRentHT: true,
+      rentRevisions: rentRevisionsInForceSelect,
+      amendments: rentAmendmentsInForceSelect,
       paymentFrequency: true,
       lot: { select: { number: true, building: { select: { name: true } } } },
       _count: { select: { leaseLots: true } },
     },
     orderBy: [{ lot: { building: { name: "asc" } } }, { lot: { number: "asc" } }, { id: "asc" }],
   });
+  const at = new Date();
   return rows.map((r) => ({
     building: r.lot.building.name,
     lot: r.lot.number,
     lease: r.leaseNumber ?? "—",
-    start: r.startDate.toISOString().slice(0, 10),
-    end: r.endDate.toISOString().slice(0, 10),
-    rent: r.currentRentHT,
+    start: toParisDayKey(r.startDate),
+    end: toParisDayKey(r.endDate),
+    rent: rentInForce(r, at),
     frequency: r.paymentFrequency,
     multiple: r._count.leaseLots > 1,
   }));

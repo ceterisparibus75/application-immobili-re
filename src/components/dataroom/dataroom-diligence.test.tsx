@@ -15,7 +15,22 @@ vi.mock("@/actions/dataroom-diligence", () => ({
       { section: "Technique", label: "DPE", source: null, expired: true },
       { section: "Baux", label: "Avenant", source: null, expired: false },
     ],
-    pieces: [{ id: "p", name: "interne.pdf", version: 1, findings: ["Donnée interne"] }],
+    pieces: [
+      {
+        id: "p",
+        name: "interne.pdf",
+        version: 1,
+        findings: ["Donnée interne"],
+        proposal: { name: "Diagnostic.pdf", label: "Diagnostic", category: "diagnostic" },
+      },
+      {
+        id: "ok",
+        name: "Bail.pdf",
+        version: 1,
+        findings: [],
+        proposal: { name: "Bail-2026.pdf", label: "Bail", category: "bail" },
+      },
+    ],
   }),
 }));
 afterEach(() => {
@@ -33,4 +48,14 @@ it("ne copie que les exigences manquantes ou échues, sans les pièces ni les no
   fireEvent.click(screen.getByText("Copier la liste des pièces à demander"));
   await screen.findByText(/Liste copiée/);
   expect(writeText).toHaveBeenCalledWith("• Technique · DPE (version à jour)\n• Baux · Avenant");
+});
+
+it("automatise le contrôle à l’ouverture et réserve la présélection aux pièces sans alerte", async () => {
+  render(<Diligence societyId="soc" dataroomId="dossier" />);
+  fireEvent.click(screen.getByText("Complétude et rapport de due diligence"));
+  fireEvent.click(await screen.findByText("Présélectionner sans alerte (1)"));
+  expect((screen.getByLabelText(/Bail-2026/) as HTMLInputElement).checked).toBe(true);
+  expect((screen.getByLabelText(/Diagnostic.pdf/) as HTMLInputElement).checked).toBe(false);
+  fireEvent.click(screen.getByText("Tout désélectionner"));
+  expect((screen.getByLabelText(/Bail-2026/) as HTMLInputElement).checked).toBe(false);
 });

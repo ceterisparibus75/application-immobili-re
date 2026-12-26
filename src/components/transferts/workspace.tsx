@@ -86,6 +86,7 @@ function matches(row: Row, scope: string, query: string, now: number, enabled: b
 }
 
 export function Transfers({ societyId, initial, sources, room, initialIds }: Props) {
+  const [picked, setPicked] = useState<string[]>([]);
   const [tags, setTags] = useState<Record<string, string>>({});
   const [data, setData] = useState(initial);
   const [query, setQuery] = useState("");
@@ -269,6 +270,48 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
     }
     void run(() => upload(row.id, [{ id: source.id, file }]), "Reprise impossible.");
   }
+  async function batchImport(row: Row, files: Row["files"]) {
+    const items = files.map((file) => ({ file, category: tags[file.id] ?? proposedCategory(file.name) }));
+    if (
+      !items.length ||
+      busy ||
+      !(await confirm({
+        title: "Importer dans la GED ?",
+        description: (
+          <span className="block max-h-64 overflow-auto break-all">
+            {items.map(({ file, category }) => (
+              <span key={file.id} className="block">
+                {relativeName(file)} · {gedCategories[category as keyof typeof gedCategories]}
+              </span>
+            ))}
+            Chaque copie conservera les rattachements de la collecte. Les copies terminées resteront dans la
+            GED en cas d’interruption.
+          </span>
+        ),
+        confirmLabel: "Importer la sélection",
+        destructive: false,
+      }))
+    )
+      return;
+    await run(async () => {
+      let done = 0;
+      for (const { file, category } of items) {
+        setNotice("Import GED · " + done + " / " + items.length + " · " + relativeName(file));
+        try {
+          await importCollectedFile(societyId, row.id, file.id, category);
+        } catch {
+          setNotice(done + " copie(s) confirmée(s).");
+          setError(
+            "Arrêt sur " + relativeName(file) + ". Vérifiez la GED et la collecte avant de reprendre.",
+          );
+          return;
+        }
+        setPicked((old) => old.filter((id) => id !== file.id));
+        done++;
+      }
+      setNotice(done + " copie(s) importée(s) dans la GED.");
+    }, "Import interrompu. Vérifiez la GED avant de reprendre.");
+  }
   async function act(row: Row, mode: "send" | "revoke", person?: Row["recipients"][number]) {
     const revoke = mode === "revoke";
     const audience =
@@ -338,6 +381,7 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
         {sources && data.enabled && (
           <Compose
             key={key}
+            societyId={societyId}
             sources={sources}
             maxDays={data.maxDays}
             maxBytes={data.maxBytes}
@@ -448,6 +492,11 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
           {visible.map((row) => {
             const expired = +new Date(row.expiresAt) <= now;
             const active = row.status !== "REVOKED" && !expired;
+            const eligible =
+              active && data.enabled && row.collection
+                ? row.files.filter((f) => !f.imported && f.status === "CLEAN" && f.size <= gedLimit)
+                : [];
+            const batch = eligible.filter((f) => picked.includes(f.id));
             const sendable = data.enabled && active && canSend(row);
             const unsent = row.recipients.filter((r) => !r.revokedAt && !r.sentAt);
             return (
@@ -469,9 +518,51 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
                     {row.files.length} fichier(s) ·{" "}
                     {formatFileSize(row.files.reduce((n, f) => n + f.size, 0))}
                   </summary>
+                  {eligible.length > 1 && (
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      <label className="flex gap-2">
+                        <input
+                          type="checkbox"
+                          disabled={busy}
+                          checked={eligible.length === batch.length}
+                          onChange={(e) => {
+                            const ids = eligible.map((f) => f.id);
+                            setPicked(
+                              e.target.checked
+                                ? [...new Set([...picked, ...ids])]
+                                : picked.filter((id) => !ids.includes(id)),
+                            );
+                          }}
+                        />
+                        Tout sélectionner pour la GED ({eligible.length})
+                      </label>
+                      <Button
+                        size="sm"
+                        disabled={busy || !batch.length}
+                        onClick={() => batchImport(row, batch)}
+                      >
+                        Importer la sélection ({batch.length})
+                      </Button>
+                    </div>
+                  )}
                   <ul className="mt-1 divide-y">
                     {row.files.map((file) => (
                       <li key={file.id} className="flex flex-wrap items-center gap-2 py-2">
+                        {eligible.length > 1 && eligible.includes(file) && (
+                          <input
+                            type="checkbox"
+                            disabled={busy}
+                            aria-label={"Sélection GED " + relativeName(file)}
+                            checked={picked.includes(file.id)}
+                            onChange={(e) =>
+                              setPicked(
+                                e.target.checked
+                                  ? [...picked, file.id]
+                                  : picked.filter((id) => id !== file.id),
+                              )
+                            }
+                          />
+                        )}
                         <span className="min-w-0 flex-1 break-words">{relativeName(file)}</span>
                         <span className="text-xs text-muted-foreground">
                           {file.status === "CLEAN"

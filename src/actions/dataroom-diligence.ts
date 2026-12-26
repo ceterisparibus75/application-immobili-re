@@ -7,7 +7,9 @@ import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext, getOptionalSocietyActionContext } from "@/lib/action-society";
 import { bankSelection, isBankDocument } from "@/lib/bank-document";
 import { hasDataroomTier } from "@/lib/dataroom-entitlements";
-import { diligence, unmasked } from "@/lib/dataroom-diligence";
+import { rentInForce, rentAmendmentsInForceSelect, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
+import { auditIndexations } from "@/lib/dataroom-diligence-indexation";
+import { diligence, rentRoll, indexedRentRoll, isRentRoll, unmasked } from "@/lib/dataroom-diligence";
 
 async function authorize(societyId: string) {
   const context = await requireSocietyActionContext(societyId, {
@@ -48,6 +50,7 @@ async function inventory(
               versionNumber: true,
               versionOf: true,
               aiMetadata: true,
+              buildingId: true,
               leaseId: true,
               lotId: true,
               _count: {
@@ -74,39 +77,129 @@ async function inventory(
         select: { id: true, area: true, dpeClass: true },
       })
     : [];
+  const statements = new Map(rows.map(({ document: d }) => [d.id, leases ? rentRoll(d) : []]));
+  // Lecture bornée du texte GED existant. Ne pas solliciter de fournisseur externe.
+  const pending = leases
+    ? rows.filter(
+        ({ document: d }) =>
+          isRentRoll(d) &&
+          !statements.get(d.id)?.length &&
+          (d.leaseId || (property && (d.buildingId || d.lotId))),
+      )
+    : [];
+  for (let start = 0; start < pending.length; start += 10) {
+    const ids = pending.slice(start, start + 10).map(({ document: d }) => d.id);
+    const texts = await db.document.findMany({
+      where: {
+        societyId,
+        deletedAt: null,
+        id: { in: ids },
+        bankRestricted: false,
+        dataroomDocuments: { some: { dataroomId: id, accessLevel: { not: "HIDDEN" } } },
+      },
+      select: { id: true, fullText: true, versionNumber: true },
+    });
+    for (const d of texts) {
+      if (
+        !d.fullText ||
+        !pending.some((row) => row.document.id === d.id && row.document.versionNumber === d.versionNumber)
+      )
+        continue;
+      statements.set(d.id, indexedRentRoll(d.fullText));
+    }
+  }
+  const lines = [...statements.values()].flat();
+  if (lines.length > 500) throw RangeError("Limite de 500 lignes d’états locatifs par contrôle.");
+  const references = [...new Set(lines.flatMap((row) => row.ref ?? []))];
   const contracts = leases
     ? await db.lease.findMany({
-        where: { societyId, deletedAt: null, id: { in: rows.flatMap((r) => r.document.leaseId ?? []) } },
+        where: {
+          societyId,
+          deletedAt: null,
+          lot: { building: { societyId } },
+          OR: [
+            { id: { in: rows.flatMap((r) => r.document.leaseId ?? []) } },
+            ...(property && references.length ? [{ leaseNumber: { in: references } }] : []),
+          ],
+        },
         select: {
           id: true,
+          lotId: true,
+          lot: { select: { buildingId: true } },
+          leaseNumber: true,
+          indexType: true,
+          initialIndexQuarter: true,
+          revisionFrequency: true,
           paymentFrequency: true,
           baseRentHT: true,
           currentRentHT: true,
           startDate: true,
           endDate: true,
+          exitDate: true,
+          rentRevisions: rentRevisionsInForceSelect,
+          amendments: rentAmendmentsInForceSelect,
         },
       })
     : [];
-  const docs = rows.map(({ vision, document: d }) => ({
-    ...d,
-    lot: lots.find((l) => l.id === d.lotId) ?? null,
-    lease: contracts.find((l) => l.id === d.leaseId) ?? null,
-    editable:
-      room.status === "BROUILLON" &&
-      !vision &&
-      !d.versionOf &&
-      !d.versions.length &&
-      !d.syndicEvidence &&
-      !d.thirdPartyStatement &&
-      d._count.dataroomDocuments === 1 &&
-      !d._count.journalEntries &&
-      !d._count.leaseAmendments &&
-      !d._count.leaseTenantHistoryTransfers,
+  const indexed = contracts.map((contract) => ({
+    ...contract,
+    rentAt: (at: Date) => rentInForce(contract, at),
   }));
+  const byId = new Map(indexed.map((c) => [c.id, c]));
+  const byNumber = new Map(indexed.map((c) => [c.leaseNumber, c]));
+  const docs = rows.map(({ vision, document: d }) => {
+    const linked = d.leaseId ? byId.get(d.leaseId) : undefined;
+    const roll = statements.get(d.id)?.map((line) => {
+      const match = line.ref ? byNumber.get(line.ref) : undefined;
+      // Éviter les rapprochements sur le seul numéro extrait sans périmètre GED fiable.
+      const scoped =
+        match &&
+        (d.leaseId ? linked?.id === match.id : property && (d.lotId || d.buildingId)) &&
+        (!d.lotId || d.lotId === match.lotId) &&
+        (!d.buildingId || d.buildingId === match.lot.buildingId);
+      return { ...line, lease: scoped ? match : null };
+    });
+    return {
+      ...d,
+      lot: lots.find((l) => l.id === d.lotId) ?? null,
+      lease: linked ?? null,
+      roll: leases ? roll : undefined,
+      editable:
+        room.status === "BROUILLON" &&
+        !vision &&
+        !d.versionOf &&
+        !d.versions.length &&
+        !d.syndicEvidence &&
+        !d.thirdPartyStatement &&
+        d._count.dataroomDocuments === 1 &&
+        !d._count.journalEntries &&
+        !d._count.leaseAmendments &&
+        !d._count.leaseTenantHistoryTransfers,
+    };
+  });
   const checklist = z
-    .array(z.object({ required: z.boolean(), section: z.string(), label: z.string() }))
+    .array(
+      z.object({
+        required: z.boolean(),
+        done: z.boolean().optional(),
+        section: z.string(),
+        label: z.string(),
+      }),
+    )
     .safeParse(room.checklist).data;
-  return { name: room.name, property, leases, ...diligence(docs, room.templateKey, new Date(), checklist) };
+  const now = new Date();
+  const related = docs.flatMap((d) => [
+    ...(d.lease ? [d.lease.id] : []),
+    ...(d.roll?.flatMap((line) => (line.lease ? [line.lease.id] : [])) ?? []),
+  ]);
+  const indexation = leases ? await auditIndexations(db, societyId, related, property, now) : null;
+  return {
+    name: room.name,
+    property,
+    leases,
+    indexation,
+    ...diligence(docs, room.templateKey, now, checklist),
+  };
 }
 
 export async function getDiligence(societyId: string, id: string) {

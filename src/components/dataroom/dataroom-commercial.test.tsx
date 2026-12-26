@@ -74,3 +74,54 @@ it("filtre les invitations actives par groupe et activité sans envoyer de relan
   expect(screen.getByText(/Aucune invitation ne correspond/)).toBeTruthy();
   expect(update).not.toHaveBeenCalled();
 });
+
+it("sélectionne uniquement les invitations à relancer, avec un texte par personne", () => {
+  const update = vi.fn();
+  const offer = { invitationId: "second", amount: 430000, status: "RECEIVED", createdAt: new Date() };
+  render(
+    <CommercialDashboard
+      rows={[row, { ...row, id: "second", email: "bid@example.com" }]}
+      offers={[offer]}
+      rules={[]}
+      update={update}
+      pending={false}
+    />,
+  );
+  expect(screen.getByText("Offre reçue")).toBeTruthy();
+  expect(screen.queryByLabelText("Sélectionner bid@example.com")).toBeNull();
+  fireEvent.click(screen.getByLabelText("Sélectionner " + row.email));
+  expect(update).not.toHaveBeenCalled();
+  fireEvent.change(screen.getByLabelText("Message pour " + row.email), {
+    target: { value: "Rendez-vous ?" },
+  });
+  fireEvent.click(screen.getByText("Planifier 1 relance"));
+  expect(update).toHaveBeenCalledWith({
+    kind: "schedule",
+    values: [{ id: row.id, days: 7, message: "Rendez-vous ?" }],
+  });
+});
+
+it("ouvre sur demande l’annuaire paginé et trie par échéance sans mettre les liens en favoris", async () => {
+  const fetcher = vi
+    .fn()
+    .mockResolvedValueOnce(
+      Response.json({
+        rooms: [
+          { id: row.id, name: "Résidence", current: false, until: "2099-01-01" },
+          { id: "next", name: "Bureaux", current: false, until: "2098-01-01" },
+        ],
+        after: row.id,
+      }),
+    )
+    .mockResolvedValueOnce(Response.json({ rooms: [] }));
+  vi.stubGlobal("fetch", fetcher);
+  render(<CommercialPortal token="i-current" headers={{ "x-viewer-token": "test" }} en={false} />);
+  fireEvent.click(screen.getByText("Mes dossiers acquéreur"));
+  fireEvent.click(screen.getByText(/Toutes mes invitations/));
+  expect((await screen.findAllByText("Ouvrir"))[0].getAttribute("href")).toMatch(/i-next$/);
+  fireEvent.change(screen.getByLabelText("Rechercher sur cette page"), { target: { value: "Rési" } });
+  expect(screen.getAllByText("Ouvrir")).toHaveLength(1);
+  fireEvent.click(screen.getByText("Page suivante"));
+  expect(await screen.findByText("Aucune invitation sur cette page.")).toBeTruthy();
+  expect(fetcher.mock.calls[1][1].headers).toMatchObject({ "x-portfolio": "sent", "x-after": row.id });
+});

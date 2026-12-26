@@ -15,7 +15,13 @@ import {
 import { safeEqual, signValues } from "@/lib/signed-token";
 import { isSocietyStoragePath } from "@/lib/society-storage";
 import { isSafeStoragePath } from "@/lib/storage-paths";
-import { transferEnabled, transferStorage, transferRevision, TRANSFER_BUCKET } from "@/lib/transfer";
+import {
+  transferLimits,
+  transferEnabled,
+  transferStorage,
+  transferRevision,
+  TRANSFER_BUCKET,
+} from "@/lib/transfer";
 import { notifyTransferDownload, sendTransferCode } from "@/lib/transfer-mail";
 import { validateTransferSources } from "@/lib/transfer-source";
 
@@ -147,6 +153,7 @@ async function verify(
   return response({
     ok: true,
     collection: !!t.collection,
+    ...(t.collection ? { maxBytes: (await transferLimits(t.societyId)).maxBytes } : {}),
     brand,
     validForMs: Math.max(0, exp - Date.now()),
     session: exp + "." + sign(r, "session", exp),

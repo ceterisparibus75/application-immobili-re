@@ -50,7 +50,7 @@ export async function collectGrant(t: Transfer, r: TransferRecipient, input: z.i
     const current = await tx.transfer.findFirstOrThrow({ where: open(t, r), include: { files: true } });
     const reserved = current.files.find((f) => fileKey(f) === fileKey(input));
     const total = current.files.reduce((sum, f) => sum + Number(f.size), reserved ? 0 : input.size);
-    if (total > Math.min(2e9, maxBytes)) throw denied();
+    if (total > maxBytes) throw denied();
     if (reserved) {
       if (
         !validUploadPath(t, reserved) ||

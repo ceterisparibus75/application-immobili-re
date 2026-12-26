@@ -63,6 +63,49 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     res.cookies.set(cookie, "", { ...options, maxAge: 0 });
     return res;
   }
+  // Annuaire demandé explicitement, dans la même société. Ne fournit que les
+  // informations de l'invitation envoyée et aucun droit de consulter les pièces.
+  if (req.headers.get("x-portfolio") === "sent") {
+    const after = req.headers.get("x-after");
+    if (after && !z.string().uuid().safeParse(after).success) return denied();
+    const now = new Date();
+    const rows = await prisma.dataroomInvitation.findMany({
+      where: {
+        ...(after ? { id: { gt: after } } : {}),
+        email: viewerEmail,
+        delivery: "SENT",
+        revokedAt: null,
+        expiresAt: { gt: now },
+        room: {
+          societyId: dataroom.societyId,
+          society: { isActive: true, isDemo: false },
+          status: "ACTIF",
+          expiresAt: { gt: now },
+          password: { not: null },
+        },
+      },
+      orderBy: { id: "asc" },
+      take: 51,
+      select: {
+        id: true,
+        groupId: true,
+        expiresAt: true,
+        room: { select: { name: true, groups: true, templateKey: true, expiresAt: true } },
+      },
+    });
+    const rooms = rows.slice(0, 50).flatMap((item) => {
+      if (!item.room.expiresAt || !externalGroups(item.room).some((g) => g.id === item.groupId)) return [];
+      return [
+        {
+          id: item.id,
+          name: item.room.name,
+          current: item.id === invite.id,
+          until: new Date(Math.min(+item.expiresAt, +item.room.expiresAt)).toISOString(),
+        },
+      ];
+    });
+    return json({ rooms, after: rows.length > 50 ? rows[49].id : null });
+  }
   if (req.headers.get("x-portfolio") !== "list") return denied();
   const now = new Date();
   const previous = parse(req.cookies.get(cookie)?.value)

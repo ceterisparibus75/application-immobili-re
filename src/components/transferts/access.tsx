@@ -16,6 +16,7 @@ type Access = {
   endsAt: number;
   files: SharedFile[];
   collection?: boolean;
+  maxBytes?: number;
   brand?: { name: string; color: keyof typeof palette; logo?: string; contact?: string };
 };
 
@@ -289,6 +290,7 @@ export function TransferAccess({ token }: { token: string }) {
                 <Collection
                   token={token}
                   session={access.session}
+                  maxBytes={access.maxBytes}
                   files={access.files}
                   onAccessLost={(expired) => {
                     reset();

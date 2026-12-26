@@ -8,8 +8,7 @@ import { formatFileSize } from "@/lib/file-size";
 
 export type SharedFile = { id: string; name: string; directory?: string; size: number; uploaded?: boolean };
 
-const capacity = 2_000_000_000;
-export function collectionPlan(entries: SharedFile[], selected: File[]) {
+export function collectionPlan(entries: SharedFile[], selected: File[], capacity = 2e9) {
   const reserved = new Map(entries.map((entry) => [fileKey(entry), entry]));
   const used = entries.reduce((sum, entry) => sum + entry.size, 0);
   const added = selected.filter((item) => !reserved.has(fileKey(fileInput(item))));
@@ -42,13 +41,16 @@ export function Collection({
   files,
   token,
   session,
+  maxBytes = 2e9,
   onAccessLost,
 }: {
   files: SharedFile[];
   token: string;
   session: string;
+  maxBytes?: number;
   onAccessLost?: (expired: boolean) => void;
 }) {
+  const capacity = [2e9, 10e9, 25e9].includes(maxBytes) ? maxBytes : 2e9;
   const [entries, setEntries] = useState(files);
   const [selected, setSelected] = useState<File[]>([]);
   const [notice, setNotice] = useState("");
@@ -62,7 +64,7 @@ export function Collection({
     },
     [],
   );
-  const { issue, used, projected, count, blocked, duplicates } = collectionPlan(entries, selected);
+  const { issue, used, projected, count, blocked, duplicates } = collectionPlan(entries, selected, capacity);
   function addFiles(event: ChangeEvent<HTMLInputElement>) {
     const list = event.target.files;
     if (busy || !list?.length) return;
@@ -189,8 +191,8 @@ export function Collection({
   return (
     <div className="space-y-4 text-sm">
       <p>
-        Déposez jusqu’à 50 fichiers et 2 Go au total. PDF, Word, JPEG, PNG et WebP. Les documents bancaires
-        sont exclus.
+        Déposez jusqu’à 50 fichiers et {capacity / 1e9} Go au total, avec 2 Go maximum par fichier. PDF, Word,
+        JPEG, PNG et WebP. Les documents bancaires sont exclus.
       </p>
       <div className="space-y-1 rounded-lg border p-3" aria-live="polite">
         <p>

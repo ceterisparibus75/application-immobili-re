@@ -1,7 +1,14 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { eur, date, totals, type Summary } from "./dataroom-invest";
 
-export type Brochure = { name: string; heading?: string; color?: string };
+export type Brochure = {
+  name: string;
+  heading?: string;
+  color?: string;
+  logo?: string | null;
+  organization?: string;
+  contact?: string;
+};
 export async function investorPdf(summary: Summary, brochure?: Brochure) {
   const doc = await PDFDocument.create();
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
@@ -63,7 +70,27 @@ export async function investorPdf(summary: Summary, brochure?: Brochure) {
         ? brochure.heading.trim()
         : brochure.name;
     page.drawRectangle({ x: 0, y: 808, width: 595, height: 34, color: accent });
-    text("MYGESTIA     /     PRÉSENTATION CONFIDENTIELLE", 40, 760, 515, 11, true, true);
+    text(brochure.organization || "MYGESTIA", 40, 765, 345, 14, true, true);
+    text("PRÉSENTATION CONFIDENTIELLE", 40, 743, 345, 10, true);
+    if (
+      brochure.logo &&
+      brochure.logo.length <= 4_000_000 &&
+      /^data:image\/(png|jpeg);base64,/.test(brochure.logo)
+    ) {
+      try {
+        const image = brochure.logo.startsWith("data:image/png;")
+          ? await doc.embedPng(brochure.logo)
+          : await doc.embedJpg(brochure.logo);
+        const dimensions = image.scaleToFit(144, 64);
+        page.drawImage(image, { x: 555 - dimensions.width, y: 731, ...dimensions });
+      } catch {
+        // La marque textuelle demeure si le fichier n'est pas exploitable.
+      }
+    }
+    if (brochure.contact) {
+      text("Contact", 40, 143, 515, 12, true, true);
+      text(brochure.contact, 40, 121, 515, 11);
+    }
     text(heading, 40, 663, 515, 26, true);
     text(heading === brochure.name ? label : brochure.name, 40, 630, 515, 14);
     text("Synthèse publiée   ·   Chiffres au " + date(summary.at), 40, 594, 515, 12);

@@ -11,7 +11,7 @@ import { dueReminder, externalGroups, invitationActive } from "./dataroom-policy
 export async function deliverInvitation(
   id: string,
   reminder = false,
-  followUp?: { openedAt: Date; updatedAt: Date },
+  followUp?: { openedAt: Date; updatedAt: Date; inactiveSince: Date; previousCount: number },
 ) {
   const invite = await prisma.dataroomInvitation.findUnique({
     where: { id },
@@ -43,6 +43,19 @@ export async function deliverInvitation(
       (await prisma.dataroomBid.findFirst({ where: { invitationId: id }, select: { id: true } }))
     )
       return false;
+    if (
+      await prisma.dataroomEvent.findFirst({
+        where: { invitationId: id, createdAt: { gt: followUp.inactiveSince } },
+        select: { id: true },
+      })
+    ) {
+      // Aucun envoi tenté. Libérer uniquement cette réservation pour le prochain délai.
+      await prisma.dataroomInvitation.updateMany({
+        where: { id, revokedAt: null, delivery: "PENDING", reminderCount: 3, openedAt: invite.openedAt },
+        data: { delivery: "SENT", reminderCount: followUp.previousCount },
+      });
+      return true;
+    }
     note = "<p>" + escapeHtml(item.message).replace(/\r?\n/g, "<br>") + "</p>";
   }
   const url = new URL("/dataroom/share/i-" + id, env.AUTH_URL);
@@ -164,14 +177,23 @@ export async function sendInactiveReminders(now: Date) {
       for (const row of invites) {
         const rule = rules.find((r) => r.id === row.id);
         if (!rule || !row.openedAt || !followUpDue(row, rule.days, now)) continue;
+        const inactiveSince = new Date(+now - rule.days * 86400000);
         const claimed = await prisma.dataroomInvitation.updateMany({
-          where: { ...where, id: row.id, openedAt: row.openedAt, reminderCount: row.reminderCount },
+          where: {
+            ...where,
+            id: row.id,
+            openedAt: row.openedAt,
+            reminderCount: row.reminderCount,
+            events: { none: { createdAt: { gt: inactiveSince } } },
+          },
           data: { reminderCount: 3, delivery: "PENDING" },
         });
         if (
           claimed.count &&
           !(await deliverInvitation(row.id, true, {
             openedAt: row.openedAt,
+            inactiveSince,
+            previousCount: row.reminderCount,
             updatedAt: room.updatedAt,
           }).catch(() => false))
         )

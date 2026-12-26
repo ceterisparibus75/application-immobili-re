@@ -2,9 +2,9 @@
 
 import { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
-import { requireSocietyActionContext } from "@/lib/action-society";
-import { requireModulePermission } from "@/lib/permissions";
-import { hasDataroomTier } from "@/lib/dataroom-entitlements";
+import { requireInvestmentAccess } from "@/lib/dataroom-invest-access";
+import { loadSocietyLogoDataUrl } from "@/lib/society-logo";
+import { readWorkspace } from "@/lib/dataroom-workspace";
 import { externalGroups } from "@/lib/dataroom-policy";
 import { investmentModes, stages, summarySchema } from "@/lib/dataroom-invest";
 import { asBid, publishedSummary, sameFigures, invitationStages } from "@/lib/dataroom-invest-server";
@@ -242,17 +242,7 @@ async function applyCommand(
 
 export async function investmentDesk(societyId: string, dataroomId: string, raw: DeskCommand) {
   const cmd = commands.parse(raw);
-  const { userId } = await requireSocietyActionContext(societyId, {
-    minRole: "ADMIN_SOCIETE",
-    module: "documents",
-    permission: "write",
-  });
-  if (!(await hasDataroomTier(societyId, "ENTERPRISE"))) throw Error("Enterprise requis.");
-  await Promise.all(
-    (["patrimoine", "baux", "charges", "facturation", "banque"] as const).map((module) =>
-      requireModulePermission(userId, societyId, module, "read"),
-    ),
-  );
+  const userId = await requireInvestmentAccess(societyId);
   const data = await prisma.$transaction((tx) => applyCommand(tx, userId, societyId, dataroomId, cmd), {
     isolationLevel: "RepeatableRead",
     timeout: 15000,
@@ -262,3 +252,23 @@ export async function investmentDesk(societyId: string, dataroomId: string, raw:
 }
 
 export type InvestmentState = Awaited<ReturnType<typeof investmentDesk>>;
+
+export async function publishedBrochure(societyId: string, dataroomId: string, revision: number) {
+  await requireInvestmentAccess(societyId);
+  const room = await prisma.dataroom.findFirstOrThrow({
+    where: { id: dataroomId, societyId, investment: { revision } },
+    select: {
+      society: { select: { name: true, logoUrl: true } },
+      workspace: true,
+      investment: { select: { published: true } },
+    },
+  });
+  const published = publishedSummary.parse(room.investment?.published);
+  const { contact } = readWorkspace(room.workspace).presentation;
+  return {
+    summary: published.summary,
+    organization: room.society.name,
+    logo: await loadSocietyLogoDataUrl(room.society.logoUrl, societyId),
+    contact,
+  };
+}

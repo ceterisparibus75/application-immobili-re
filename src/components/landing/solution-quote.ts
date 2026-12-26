@@ -57,12 +57,23 @@ export function contactDefaults(params: Pick<URLSearchParams, "get">) {
     "Je souhaite connaître les conditions et le tarif de la solution " + solutions[solution] + ".",
     ...(valid
       ? [
-          "Notre projet concerne " + needs.companies + (needs.companies === 1 ? " société" : " sociétés") + ".",
-          "Nous prévoyons jusqu’à " + needs.lots + (needs.lots === 1 ? " lot" : " lots") + " par société et " + needs.storage + " Go de stockage.",
-          "Nous estimons le volume mensuel à " + needs.signatures + (needs.signatures === 1 ? " enveloppe de signature." : " enveloppes de signature."),
+          "Notre projet concerne " +
+            needs.companies +
+            (needs.companies === 1 ? " société" : " sociétés") +
+            ".",
+          "Nous prévoyons jusqu’à " +
+            needs.lots +
+            (needs.lots === 1 ? " lot" : " lots") +
+            " par société et " +
+            needs.storage +
+            " Go de stockage.",
+          "Nous estimons le volume mensuel à " +
+            needs.signatures +
+            (needs.signatures === 1 ? " enveloppe de signature." : " enveloppes de signature."),
           ...(needs.signatures ? ["Merci de distinguer les frais du prestataire de signature."] : []),
         ]
       : []),
+    ...projectDetails(solution, params),
     "Merci de me recontacter pour préciser ces besoins.",
   ].join("\n");
   return {
@@ -82,4 +93,56 @@ export function contactDefaults(params: Pick<URLSearchParams, "get">) {
                 : "200+"
         : "",
   };
+}
+
+export const profiles = {
+  immobilier: "Professionnel de l’immobilier",
+  administrateur: "Administrateur judiciaire",
+  mandataire: "Mandataire judiciaire",
+};
+export const branding = {
+  portail: "Identité visuelle du portail",
+  domaine: "Nom de domaine dédié",
+  courriels: "Courriels personnalisés",
+};
+export type Project = {
+  profile: keyof typeof profiles;
+  options: (keyof typeof branding)[];
+  volume: string;
+  guests: string;
+};
+export function projectLink(solution: Solution, needs: Needs, project: Project) {
+  const [path] = contactLink(solution, needs).split("#");
+  const extra = new URLSearchParams();
+  if (solution !== "gestion") {
+    if (project.volume) extra.set("volume", project.volume);
+    if (project.guests) extra.set("invites", project.guests);
+    if (solution === "marque") {
+      extra.set("metier", project.profile);
+      for (const option of project.options) extra.set(option, "1");
+    }
+  }
+  return path + (extra.size ? "&" + extra.toString() : "") + "#demande";
+}
+function projectDetails(solution: Solution, params: Pick<URLSearchParams, "get">) {
+  if (solution === "gestion") return [];
+  const count = params.get("volume") ?? "";
+  const guests = params.get("invites") ?? "";
+  const profile = params.get("metier") ?? "";
+  const options = Object.entries(branding)
+    .filter(([key]) => params.get(key) === "1")
+    .map(([, label]) => label);
+  return [
+    solution === "marque"
+      ? "Merci de chiffrer séparément la mise en place et les frais récurrents."
+      : "Nous souhaitons utiliser ce module seul, sans abonnement à la gestion locative.",
+    ...(/^[1-9]\d{0,5}$/.test(count)
+      ? [(solution === "transfert" ? "Envois par mois" : "Dossiers actifs") + " · " + count]
+      : []),
+    ...(/^[1-9]\d{0,5}$/.test(guests) ? ["Destinataires par dossier ou envoi · " + guests] : []),
+    ...(solution === "marque" && Object.hasOwn(profiles, profile)
+      ? [profiles[profile as keyof typeof profiles]]
+      : []),
+    ...(solution === "marque" && options.length ? ["Options à étudier · " + options.join(", ")] : []),
+  ];
 }
