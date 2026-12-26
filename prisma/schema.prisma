@@ -738,6 +738,7 @@ model Society {
   gdprRequests             GdprRequest[]
   signatureRequests        SignatureRequest[]
   notifications            Notification[]
+  workItemStates           WorkItemState[]
   fiscalYears              FiscalYear[]
   datarooms                Dataroom[]
   subscription             Subscription?
@@ -974,6 +975,7 @@ model User {
   sessions          Session[]
   auditLogs         AuditLog[]
   notifications     Notification[]
+  workItemStates    WorkItemState[]
   validatedEntries  JournalEntry[]   @relation("JournalEntryValidator")
   closedFiscalYears FiscalYear[]     @relation("FiscalYearCloser")
   datarooms         Dataroom[]
@@ -5659,4 +5661,58 @@ model SignatureWorkspace {
   oauthUserId String?
   oauthExpiresAt DateTime?
   updatedAt DateTime @updatedAt
+}
+
+// ============================================================
+// MODULE « À TRAITER » (26/12/2026)
+// ============================================================
+
+/// État de suivi d'un item de la file de travail « À traiter » (vues calculées,
+/// src/lib/work-queue.ts). L'item lui-même n'est JAMAIS stocké ici : il est recalculé
+/// depuis sa source (facture, bail, ticket…) à chaque lecture ; cette table ne conserve
+/// que le suivi (traité / ignoré / assigné).
+///
+/// Sémantique de `userId` selon `status` :
+/// - DONE / IGNORED : état PERSONNEL de l'utilisateur `userId` (un impayé ignoré par
+///   Jean reste visible pour Marie — décision DSI du 26/12/2026) ;
+/// - ASSIGNED : `userId` = l'assigné, `assignedById` = l'auteur de l'assignation ;
+///   une seule ligne ASSIGNED par (societyId, itemKey) (les précédentes sont supprimées
+///   dans la même transaction lors d'une réassignation).
+/// L'état personnel et l'assignation sont des lignes INDÉPENDANTES. Les invariants
+/// « au plus une ligne ASSIGNED par item » et « au plus un état personnel
+/// (DONE/IGNORED) par utilisateur et item » sont garantis par des INDEX UNIQUES
+/// PARTIELS créés en SQL brut dans la migration 20261227060000_work_item_state
+/// (non exprimables en Prisma — précédent : index partiel de RentRevision,
+/// migration 20261208110000_revision_model_v2). ATTENTION : ne jamais laisser
+/// `prisma migrate dev` générer une migration qui supprime ces index (drift) —
+/// ils portent les invariants WQ-15/16. Les actions maintiennent aussi
+/// ces invariants par suppression puis création en transaction.
+///
+/// `itemKey` est une clé stable dérivée de la source (ex. "invoice:<id>",
+/// "lease:end:<id>") : toute écriture la re-vérifie dans la société active AVANT
+/// d'écrire (src/actions/work-items.ts, règle « identifiant prouvé dans la société »).
+model WorkItemState {
+  id        String   @id @default(cuid())
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+
+  societyId String
+  itemKey   String
+  /// Type d'item : invoice_overdue | rent_revision | lease_expiring |
+  /// diagnostic_expiring | ticket_open | candidate_active (src/lib/work-queue.ts).
+  itemType  String
+  userId    String
+  /// DONE | IGNORED | ASSIGNED ou ARCHIVED_DONE | ARCHIVED_IGNORED après réassignation.
+  status    String
+  /// Motif d'ignorance (status IGNORED), saisies par l'utilisateur.
+  reason    String?  @db.Text
+  /// Auteur de l'assignation (status ASSIGNED).
+  assignedById String?
+
+  society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([societyId, itemKey])
+  @@index([societyId, itemKey, userId])
+  @@index([userId])
 }

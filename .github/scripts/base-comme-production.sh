@@ -47,6 +47,16 @@ CREATE UNIQUE INDEX "TreasuryArbitrage_active"
   WHERE "state" IN ('APPROVED', 'PARTIAL', 'REVIEW');
 SQL
 
+# La file « À traiter » utilise deux index partiels absents du schéma Prisma.
+$PSQL <<'SQL'
+CREATE UNIQUE INDEX "WorkItemState_one_assigned_per_item"
+  ON public."WorkItemState" ("societyId", "itemKey")
+  WHERE "status" = 'ASSIGNED';
+CREATE UNIQUE INDEX "WorkItemState_one_personal_state_per_user"
+  ON public."WorkItemState" ("societyId", "itemKey", "userId")
+  WHERE "status" IN ('DONE', 'IGNORED');
+SQL
+
 echo "2. État de la production : index tronqué, RLS sur toutes les tables"
 $PSQL -c 'ALTER INDEX "InvoiceGenerationExclusion_societyId_leaseId_periodStart_pe_key" RENAME TO "InvoiceGenerationExclusion_societyId_leaseId_periodStart_period"'
 $PSQL -c "DO \$\$ DECLARE t text; BEGIN FOR t IN SELECT relname FROM pg_class WHERE relnamespace = 'public'::regnamespace AND relkind = 'r' LOOP EXECUTE format('ALTER TABLE %I ENABLE ROW LEVEL SECURITY', t); END LOOP; END \$\$"

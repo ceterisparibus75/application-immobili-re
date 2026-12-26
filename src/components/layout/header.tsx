@@ -9,6 +9,7 @@ import { MobileSidebar } from "./mobile-sidebar";
 import { useSociety } from "@/providers/society-provider";
 import { GlobalSearch } from "@/components/global-search";
 import { NotificationBell } from "@/components/notifications/notification-bell";
+import { WorkQueueBadge } from "@/components/layout/work-queue-badge";
 import Link from "next/link";
 import { clearAllDrafts } from "@/lib/form-draft";
 import { clearAllSearchHistory } from "@/lib/search-history";
@@ -73,6 +74,7 @@ export function Header({
             <Search className="h-4 w-4" />
           </Button>
           <ThemeToggle />
+          <WorkQueueBadge />
           <NotificationBell />
 
           {session?.user && (

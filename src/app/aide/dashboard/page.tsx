@@ -15,9 +15,10 @@ export default function DashboardPage() {
       description="Visualisez vos indicateurs clés en temps réel, analysez les tendances et générez des rapports détaillés."
     >
       <HelpSection id="a-traiter" title="Ouvrir les éléments à traiter">
-        <p>Les factures échues avec un compte soldé ou créditeur apparaissent dans « Factures à rapprocher ». Le montant indiqué reste à rapprocher sur la facture. Un crédit locataire à affecter est un trop-versé déjà inclus dans le solde. Vérifiez le compte locataire avant de relancer. Aucune écriture n’est modifiée.</p>
-        <p>Cliquez sur une ligne pour consulter la facture, le bail ou l’immeuble dans la bonne société. Une révision ouvre directement l’onglet Loyer.</p>
-        <p>Cliquez sur le titre de la rubrique pour accéder à sa liste. Si plusieurs sociétés sont concernées, choisissez celle à consulter.</p>
+        <p>Dans le menu ou sur le tableau de bord, ouvrez <strong>À traiter</strong> pour consulter les tâches de la société active. Le compteur indique votre total sur toutes les pages. Chaque page contient jusqu’à 50 tâches, classées par urgence puis par échéance.</p>
+        <p>La liste regroupe les factures échues avec un reste à payer, les révisions proposées, les baux et diagnostics qui arrivent à échéance d’ici 90 jours, les tickets ouverts ou en attente et les candidatures actives. Une révision ouvre l’onglet Loyer du bail. Une candidature ouvre le dossier concerné.</p>
+        <p>Le montant affiché pour une facture est le reste sur cette facture. Vérifiez le solde du locataire avant de le relancer. Un crédit à affecter peut déjà couvrir cette somme.</p>
+        <p>Dans la vue multi-sociétés du propriétaire, le titre propose de choisir la société si nécessaire. Les factures échues dont le compte est soldé ou créditeur apparaissent dans « Factures à rapprocher ».</p>
       </HelpSection>
 
       <HelpSection id="kpi" title="Indicateurs clés (KPI)">
@@ -106,22 +107,10 @@ export default function DashboardPage() {
         </div>
       </HelpSection>
 
-      <HelpSection id="taches" title="Tâches du jour">
-        <p>
-          La section <strong>Tâches du jour</strong> affiche les actions urgentes nécessitant votre attention : factures à valider, relances à envoyer, diagnostics expirant, baux à renouveler, etc.
-        </p>
-        <p>
-          Chaque tâche est cliquable et vous redirige vers l'écran correspondant pour agir immédiatement.
-        </p>
-        <p>
-          Sur téléphone, les blocs <strong>Actions du jour</strong> et <strong>Échéances</strong> s'affichent en premier, avant les graphiques ; sur ordinateur, ils restent dans la colonne de droite.
-        </p>
-        <div className="rounded-lg border p-4 bg-muted/20">
-          <p className="text-sm text-foreground mb-2 font-semibold">Exemple concret :</p>
-          <p className="text-sm">
-            En arrivant le matin, votre tableau de bord affiche : &laquo; 3 brouillons de factures à valider &raquo; (clic → page Facturation), &laquo; 1 diagnostic DPE expire dans 45 jours &raquo; (clic → fiche immeuble), &laquo; 2 factures impayées de plus de 30 jours &raquo; (clic → page Relances). Vous traitez chaque tâche en quelques clics sans chercher dans les menus.
-          </p>
-        </div>
+      <HelpSection id="taches" title="Traiter ou assigner une tâche">
+        <p>Avec les droits de modification du module concerné, choisissez <strong>Traité</strong> ou <strong>Ignorer</strong> avec un motif. Ce choix ne vaut que pour vous. Il ne modifie ni la fiche source, ni le suivi de vos collègues. Pour revenir sur votre décision, ouvrez <strong>Voir mes traités/ignorés</strong> puis choisissez <strong>Rouvrir</strong>.</p>
+        <p>Vous pouvez assigner une tâche à un membre ou au propriétaire qui peut consulter le module. La tâche revient dans la liste ouverte du destinataire même s’il l’avait déjà traitée ou ignorée. Les autres membres la voient toujours. Aucun message automatique n’est envoyé.</p>
+        <p>Si un collègue a changé l’affectation entre-temps, rechargez la page pour voir le responsable actuel avant de réessayer.</p>
       </HelpSection>
 
       <HelpSection id="digest-quotidien" title="Digest quotidien par email">

@@ -10,6 +10,7 @@ import {
 /** Toutes les adresses présentes dans le menu avant le regroupement du 14/12/2026 (barre, tiroir, menu du profil). */
 const ENTREES_EXISTANTES = [
   "/dashboard",
+  "/a-traiter",
   "/patrimoine", "/proprietaire", "/societes", "/patrimoine/immeubles", "/patrimoine/lots",
   "/patrimoine/evaluations", "/copropriete", "/saisonnier",
   "/location", "/location/mise-en-location", "/baux", "/baux/import", "/baux/modeles", "/locataires",
@@ -33,10 +34,11 @@ function hrefsOf(groupId: string, flags = allOn) {
   return group.items.map((item) => item.href);
 }
 
-describe("navigation-config — 6 rubriques", () => {
-  it("expose exactement les 6 rubriques décidées, dans l'ordre", () => {
+describe("navigation-config — 6 rubriques + entrée « À traiter » (26/12/2026)", () => {
+  it("expose exactement les rubriques décidées, dans l'ordre", () => {
     expect(NAV_RUBRIQUES.map((g) => g.title)).toEqual([
       "Tableau de bord",
+      "À traiter",
       "Patrimoine",
       "Locatif",
       "Finances",
@@ -96,6 +98,7 @@ describe("navigation-config — 6 rubriques", () => {
       href: "/parametres/facturation",
     });
     expect(findActiveNav("/dashboard", groups)).toEqual({ groupId: "tableau-de-bord", href: "/dashboard" });
+    expect(findActiveNav("/a-traiter", groups)).toEqual({ groupId: "a-traiter", href: "/a-traiter" });
   });
 
   it("rattache à sa rubrique une page sans entrée dédiée", () => {

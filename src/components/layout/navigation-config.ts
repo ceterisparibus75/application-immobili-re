@@ -45,7 +45,8 @@
 import type { ComponentType } from "react";
 
 /**
- * Menu de l'application en 6 rubriques (décision du 14/12/2026).
+ * Menu de l'application (6 rubriques du 14/12/2026 + entrée directe « À traiter »
+ * ajoutée le 26/12/2026, décision DSI — file de travail unifiée, src/lib/work-queue.ts).
  * Source unique pour la barre horizontale (top-nav.tsx) et le tiroir mobile
  * (mobile-sidebar.tsx). Toute nouvelle page se range dans une de ces rubriques.
  */
@@ -95,6 +96,14 @@ export const NAV_RUBRIQUES: NavGroup[] = [
     direct: true,
     items: [DASHBOARD_ITEM],
     roots: ["/dashboard"],
+  },
+  {
+    id: "a-traiter",
+    title: "À traiter",
+    icon: ClipboardCheck,
+    direct: true,
+    items: [{ name: "À traiter", href: "/a-traiter", icon: ClipboardCheck }],
+    roots: ["/a-traiter"],
   },
   {
     id: "patrimoine",
