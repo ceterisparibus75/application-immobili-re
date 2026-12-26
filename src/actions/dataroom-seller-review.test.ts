@@ -71,3 +71,9 @@ it("n’affiche pas une analyse incomplète ou devenue obsolète", async () => {
     .mockResolvedValueOnce({ documents: [] } as never);
   expect((await run()).error).toMatch(/changé/);
 });
+it("traite les caractères de motif comme du texte dans le nom de section", async () => {
+  await searchSellerInventory("s", "dr", { question: "Quelles échéances ?", section: "Lot_100%", publishedOnly: true });
+  expect(prismaMock.dataroom.findFirstOrThrow.mock.calls[0][0]).toMatchObject({
+    select: { documents: { where: { section: { equals: String.raw`Lot\_100\%`, mode: "insensitive" } } } },
+  });
+});

@@ -149,7 +149,7 @@ export function FolderTree({ societyId, dataroomId }: Props) {
                       setMessage("Vérifiez la sélection puis confirmez le déplacement.");
                     }}
                   >
-                    <Icon className="size-4 shrink-0 text-amber-600" />
+                    <Icon className="size-4 shrink-0 text-warning" />
                     <span className="truncate">{folder.split("/").at(-1)}</span>
                     <span className="text-muted-foreground ml-auto">{count}</span>
                   </button>

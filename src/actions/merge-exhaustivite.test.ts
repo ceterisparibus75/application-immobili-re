@@ -52,6 +52,8 @@ function foreignKeysTo(target: string): string[] {
       if (!field) continue;
       const fieldName = field[1];
       const relatedModel = relationFields.get(fieldName);
+      // Les transferts appellent le lot « unit » et n'ont pas de relation Prisma vers Lot.
+      if (target === "Lot" && name === "Transfer" && fieldName === "unitId") keys.add("Transfer.unitId");
       if (relatedModel === target) keys.add(`${name}.${fieldName}`);
       else if (!relatedModel && idName.test(fieldName) && name !== target) keys.add(`${name}.${fieldName}`);
     }

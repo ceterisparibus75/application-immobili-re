@@ -103,6 +103,10 @@ describe("fusions — conservation des données (audit A100-A103)", () => {
         { id: SOURCE, buildingId: "bld-1", number: "A01" },
         { id: TARGET, buildingId: "bld-1", number: "A01 bis" },
       ],
+      transfer: [
+        { id: "local", societyId: SOCIETY_ID, unitId: SOURCE },
+        { id: "autre", societyId: "autre", unitId: SOURCE },
+      ],
       lotOwnership: [
         { id: "own-nu", lotId: SOURCE, proprietaireId: "p-1", type: "NUE_PROPRIETE", share: 1 },
         { id: "own-usu", lotId: SOURCE, proprietaireId: "p-2", type: "USUFRUIT", share: 1, isViager: true },
@@ -111,6 +115,7 @@ describe("fusions — conservation des données (audit A100-A103)", () => {
 
     expect(await mergeLots(SOCIETY_ID, SOURCE, TARGET)).toEqual({ success: true });
     expect(db.lot.map((l) => l.id)).toEqual([TARGET]);
+    expect(db.transfer.map(t => t.unitId)).toEqual([TARGET, SOURCE]);
     expect(db.lotOwnership).toEqual([
       { id: "own-nu", lotId: TARGET, proprietaireId: "p-1", type: "NUE_PROPRIETE", share: 1 },
       { id: "own-usu", lotId: TARGET, proprietaireId: "p-2", type: "USUFRUIT", share: 1, isViager: true },

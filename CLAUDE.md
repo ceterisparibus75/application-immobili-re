@@ -1884,3 +1884,5 @@ Le script scripts/transfers-storage.ts prépare le stockage privé. Garder les t
 Ne pas activer les transferts avant la vérification du service permanent décrit dans ops/transfers/README.md. Recompiler le site et les menus à chaque changement de TRANSFERS_ENABLED. La recette de dépôt doit exercer /storage/v1/upload/resumable/sign et vérifier la suppression du témoin.
 
 Conserver /api/cron/transfers-purge à la minute 17 dans vercel.json et cron-config.test.ts. Les segments demo et transferts figurent dans les libellés de navigation.
+
+Fusions et dataroom. Transfer.unitId désigne le lot, Transfer.buildingId désigne l’immeuble. Maintenir les deux rattachements dans la transaction de fusion par société. Les recherches par section doivent protéger les caractères de motif et le lecteur doit employer les couleurs sémantiques.

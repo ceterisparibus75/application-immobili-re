@@ -1,5 +1,6 @@
 "use server";
 
+import { escapeLikeWildcards } from "@/lib/prisma-like";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext } from "@/lib/action-society";
@@ -48,7 +49,7 @@ async function inventory(societyId: string, id: string, q: z.infer<typeof queryS
         where: {
           document: { societyId, deletedAt: null },
           ...(q.publishedOnly ? { accessLevel: { not: "HIDDEN" } } : {}),
-          ...(q.section ? { section: { equals: q.section, mode: "insensitive" as const } } : {}),
+          ...(q.section ? { section: { equals: escapeLikeWildcards(q.section), mode: "insensitive" as const } } : {}),
         },
         select: {
           section: true,

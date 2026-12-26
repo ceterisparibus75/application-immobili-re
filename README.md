@@ -443,3 +443,5 @@ Le [guide du stockage et de l’antivirus](docs/dataroom-lot-13.md) décrit le p
 Voir [la préparation du service antivirus](ops/transfers/README.md). Les dépôts directs utilisent le point d’entrée signé de Supabase. L’activation des transferts nécessite une nouvelle compilation des menus.
 
 Le fil d’Ariane couvre les pages Démonstration et Transferts. La purge horaire des transferts s’exécute à la minute 17.
+
+Lors d’une fusion, les transferts de la société suivent l’immeuble ou le lot cible. Les noms de sections sont recherchés littéralement dans la revue vendeur.

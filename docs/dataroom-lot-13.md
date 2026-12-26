@@ -36,3 +36,5 @@ Avec les variables Supabase du projet cible déjà chargées côté serveur, ex�
 Le dépôt TUS signé utilise /storage/v1/upload/resumable/sign. Le menu et les boutons de dépôt suivent TRANSFERS_ENABLED lors de la compilation. Voir [le service antivirus dédié](../ops/transfers/README.md).
 
 La page principale Documents masque aussi le bouton « Gros fichiers » quand le service est désactivé.
+
+Les transferts rattachés suivent la fusion des lots et des immeubles dans la société active.

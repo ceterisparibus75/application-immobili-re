@@ -33,6 +33,7 @@ export type MergeRule = {
 export type MergeRelationMap = Record<string, MergeRule>;
 
 export const BUILDING_MERGE_RELATIONS: MergeRelationMap = {
+  "Transfer.buildingId": { action: "transfert", libelle: "transferts de fichiers" },
   "Lot.buildingId": {
     action: "fusion",
     libelle: "lots",
@@ -61,6 +62,7 @@ export const BUILDING_MERGE_RELATIONS: MergeRelationMap = {
 };
 
 export const LOT_MERGE_RELATIONS: MergeRelationMap = {
+  "Transfer.unitId": { action: "transfert", libelle: "transferts de fichiers" },
   "LotOwnership.lotId": {
     action: "fusion",
     libelle: "propriétaires (quotes-parts, démembrement, usufruit)",

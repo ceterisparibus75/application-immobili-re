@@ -47,7 +47,7 @@ export function DataroomVision(props: Props) {
       <div className="flex items-center justify-between gap-3 flex-wrap">
         <div>
           <h3 className="flex items-center gap-2 font-semibold">
-            <ShieldCheck className="size-5 text-emerald-700" />
+            <ShieldCheck className="size-5 text-success" />
             Protection des pièces
           </h3>
           <p className="text-muted-foreground mt-1">Versions, masquage et ouverture progressive par invité</p>
@@ -151,7 +151,7 @@ function RulesPanel({ data, save }: { data: Data; save: (r: Rules) => void }) {
           </span>
         </label>
         {data.rules.review && !rules.review && (
-          <p className="text-amber-700">
+          <p className="text-warning">
             Les pièces publiées sans validation redeviendront accessibles selon les droits historiques.
           </p>
         )}
@@ -352,7 +352,7 @@ function EditorPanel({
   return (
     <div className="space-y-3">
       {item.publication && !current && (
-        <p className="text-amber-700">
+        <p className="text-warning">
           Changer de version remplace tous les masques précédents. Contrôlez à nouveau chaque page.
         </p>
       )}
@@ -363,7 +363,7 @@ function EditorPanel({
       ) : (
         <>
           {view.warnings.length > 0 && (
-            <ul className="bg-amber-50 text-amber-900 p-3 rounded-lg">
+            <ul className="bg-warning-soft text-warning p-3 rounded-lg">
               {view.warnings.map((w) => (
                 <li key={w}>{w}</li>
               ))}

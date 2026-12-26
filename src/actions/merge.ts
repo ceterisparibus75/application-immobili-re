@@ -140,6 +140,7 @@ export async function mergeBuildings(
       await tx.thirdPartyStatement.updateMany(move);
       await tx.supplierInvoice.updateMany(move);
       await tx.fixedAsset.updateMany(move);
+      await tx.transfer.updateMany({ where: { societyId, buildingId: sourceId }, data: { buildingId: targetId } });
 
       // Copropriété : reprise par la cible si elle n'en a pas.
       if (source.coproprieteId && !target.coproprieteId) {
@@ -276,6 +277,7 @@ export async function mergeLots(
       await tx.ticket.updateMany(move);
       await tx.seasonalProperty.updateMany(move);
       await tx.candidate.updateMany(move);
+      await tx.transfer.updateMany({ where: { societyId, unitId: sourceId }, data: { unitId: targetId } });
 
       const where = { lotId: sourceId };
       await assertNothingLeft([
