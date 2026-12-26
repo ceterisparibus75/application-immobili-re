@@ -112,7 +112,7 @@ export default async function SignatureCenter({ searchParams }: { searchParams: 
           <p className="text-sm text-muted-foreground">
             {data.documents} pour les documents · {data.agreements} pour les accords
           </p>
-          {usage.quotaHit && <strong className="text-sm text-amber-800">Seuil d’enveloppes atteint</strong>}
+          {usage.quotaHit && <strong className="text-sm text-warning">Seuil d’enveloppes atteint</strong>}
         </article>
         <article className="rounded-xl border bg-card p-4">
           <h2 className="text-sm">Accords par code e-mail</h2>
@@ -129,7 +129,7 @@ export default async function SignatureCenter({ searchParams }: { searchParams: 
                 ? "Budget facultatif"
                 : "Réservée aux administrateurs"}
           </p>
-          {usage.budgetHit && <strong className="text-sm text-amber-800">Budget atteint</strong>}
+          {usage.budgetHit && <strong className="text-sm text-warning">Budget atteint</strong>}
         </article>
       </section>
       <p className="text-sm text-muted-foreground">

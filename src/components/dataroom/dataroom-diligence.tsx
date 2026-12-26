@@ -1,6 +1,7 @@
 "use client";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { applyDiligence, getDiligence } from "@/actions/dataroom-diligence";
 
@@ -45,6 +46,7 @@ function download(r: Report) {
 }
 export function Diligence({ societyId, dataroomId }: { societyId: string; dataroomId: string }) {
   const router = useRouter();
+  const confirm = useConfirm();
   const [report, setReport] = useState<Report>();
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
@@ -57,11 +59,12 @@ export function Diligence({ societyId, dataroomId }: { societyId: string; dataro
     if (
       apply &&
       (!changes.length ||
-        !window.confirm(
-          "Modifier le nom et la catégorie dans la GED pour " +
-            changes.length +
-            " pièce(s) ? Les fichiers originaux ne seront pas déplacés.",
-        ))
+        !(await confirm({
+          title: "Confirmer le classement dans la GED",
+          description: "Modifier le nom et la catégorie de " + changes.length +
+            " pièce(s) ? Les fichiers originaux resteront à leur emplacement.",
+          confirmLabel: "Appliquer le classement",
+        })))
     )
       return;
     setBusy(true);

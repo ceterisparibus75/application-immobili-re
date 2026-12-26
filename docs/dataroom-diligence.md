@@ -22,3 +22,5 @@ Les tests simulent Prisma, les autorisations, le stockage et le fournisseur IA. 
 ```sh
 node_modules/.bin/vitest run dataroom-diligence dataroom-seller-review document-fulltext 'src/app/api/dataroom/[token]/workspace/route.test.ts'
 ```
+
+Le classement groupé demande confirmation dans la GED. La boîte de dialogue indique le nombre de pièces concernées avant la modification de leurs noms et catégories.

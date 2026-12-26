@@ -32,7 +32,7 @@ export default async function DataroomHealthPage() {
         {services.map((s) => (
           <section key={s.service} className="rounded-xl border bg-card p-4">
             <h2 className="font-medium">{titles[s.service]}</h2>
-            <p className={s.state === "ok" ? "text-emerald-700" : "text-amber-700"}>{labels[s.state]}</p>
+            <p className={s.state === "ok" ? "text-success" : "text-warning"}>{labels[s.state]}</p>
             <p className="text-sm text-muted-foreground">
               {s.checkedAt ? date(s.checkedAt) : "En attente du premier contrôle"}
             </p>
@@ -50,7 +50,7 @@ export default async function DataroomHealthPage() {
           contrôle
         </p>
         {incidents.bursts.map((item) => (
-          <p key={item.id} className="text-amber-700 break-all">
+          <p key={item.id} className="text-warning break-all">
             {item.name} · {item.email} · {item.count} demandes de téléchargement en 10 minutes
           </p>
         ))}
