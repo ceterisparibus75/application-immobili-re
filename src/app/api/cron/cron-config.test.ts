@@ -5,6 +5,7 @@ const expectedBusinessCrons = new Map([
   ["/api/cron/treasury-watch", "45 7,14,18 * * *"],
   ["/api/cron/syndic-collect", "*/5 * * * *"],
   ["/api/cron/document-monitor", "*/5 * * * *"],
+  ["/api/cron/cloud-drive", "*/15 * * * *"],
   ["/api/cron/security-monitor", "*/5 * * * *"],
   ["/api/cron/ai-retry", "0 * * * *"],
   ["/api/cron/bank-watch", "40 * * * *"],

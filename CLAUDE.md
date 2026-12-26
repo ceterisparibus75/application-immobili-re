@@ -1024,6 +1024,12 @@ Rappels automatiques : tâche `/api/cron/insurance-reminder` (voir « Tâches pl
 
 ## Facturation, quittances, avoirs et relances
 
+### Mon Drive
+
+Depuis Documents ou le facturier, un administrateur autorisé choisit un compte et un sous-dossier dédié par société. Voir docs/facturier.md. Google reste en mode test privé. Ne jamais publier le client, connecter de compte ou activer une copie sans accord. Les secrets OAuth restent côté serveur. Les paramètres de connexion chiffrés sont séparés par société. La réservation du chemin utilise les empreintes des identifiants de dossier.
+
+Le cron /api/cron/cloud-drive passe toutes les 15 minutes. Conserver la comparaison avant activation, les contrôles de droits à chaque passage, le traitement manuel des conflits et l’absence de suppression ou d’écrasement. Tester le parcours avec deux sociétés fictives, les doublons, les conflits, la pause et la déconnexion. Ne jamais lancer ces essais avec les identifiants réels.
+
 ### Facturier achats et ventes
 La route `/facturation/facturier` exige les droits de lecture Facturation et Banque, avec au moins le rôle Gestionnaire. Elle réunit les 3 000 derniers achats et les 3 000 dernières ventes hors quittances et prévient si la vue est tronquée. Le statut « Classée » indique la présence d’une référence de fichier sur la fiche. Il ne garantit ni la présence physique du PDF ni un lien GED. Un doublon fournisseur est une suggestion fondée sur le nom et le numéro, limitée à cette vue. Garder les contrôles métier à la validation.
 

@@ -112,6 +112,7 @@ export default async function Facturier() {
         <Link href="/banque/factures-fournisseurs/nouveau">
           Importer des achats
         </Link>
+        {admin && <Link href="/documents/drive">Mon Drive</Link>}
         <Link href="/facturation">Facturation et quittances</Link>
       </div>
       {(achats.length > limite || ventes.length > limite) && (

@@ -1,0 +1,665 @@
+import { prisma } from "@/lib/prisma";
+import { encrypt, decrypt } from "@/lib/encryption";
+import { requireSocietyAccess } from "@/lib/permissions";
+import {
+  downloadSocietyStorageFile,
+  isSocietyStoragePath,
+} from "@/lib/society-storage";
+import { createClient } from "@supabase/supabase-js";
+import { env } from "@/lib/env";
+import { isBankDocument, bankSelection } from "@/lib/bank-document";
+import {
+  verifyDocumentMagicBytes,
+  validateDocumentUploadMetadata,
+} from "@/lib/document-upload-security";
+import {
+  config,
+  exchange,
+  hash,
+  nonce,
+  supported,
+  upload,
+  list,
+  download,
+  max,
+  type Remote,
+  type Provider,
+} from "./providers";
+
+export type Connection = {
+  societyId: string;
+  userId: string;
+  provider: Provider;
+  refresh: string;
+  since: string;
+  run: string;
+  checked?: string;
+  issue?: boolean;
+  root?: Folder;
+  browser?: Browser;
+  scan?: Scan;
+  cache?: Record<string, string>;
+  active?: boolean;
+  review?: Pair[];
+  ignored?: string[];
+  known?: string[];
+  copies?: number;
+};
+const prefix = "cloud-drive:v1:";
+export const keyFor = (society: string) => prefix + society;
+export function decode(key: string, value: string) {
+  const c = JSON.parse(decrypt(value)) as Connection;
+  if (
+    !supported(c.provider) ||
+    key !== keyFor(c.societyId) ||
+    !c.refresh ||
+    !c.userId ||
+    !c.run ||
+    !Number.isFinite(Date.parse(c.since))
+  )
+    throw Error();
+  return c;
+}
+export async function allowed(user: string, society: string) {
+  await requireSocietyAccess(user, society, {
+    module: "documents",
+    permission: "write",
+    minRole: "ADMIN_SOCIETE",
+  });
+  for (const moduleName of ["banque", "facturation"] as const)
+    await requireSocietyAccess(user, society, {
+      module: moduleName,
+      permission: "read",
+    });
+  const u = await prisma.user.findFirst({
+    where: { id: user, isActive: true },
+    select: { id: true },
+  });
+  if (
+    !u ||
+    !(await prisma.society.count({ where: { id: society, isDemo: false } }))
+  )
+    throw Error();
+}
+export async function connect(
+  societyId: string,
+  userId: string,
+  provider: Provider,
+  refresh: string,
+) {
+  await allowed(userId, societyId);
+  const c: Connection = {
+    societyId,
+    userId,
+    provider,
+    refresh,
+    since: new Date().toISOString(),
+    run: nonce(),
+  };
+  await prisma.$transaction([
+    prisma.appSetting.create({
+      data: { key: keyFor(societyId), value: encrypt(JSON.stringify(c)) },
+    }),
+    prisma.auditLog.create({
+      data: {
+        societyId,
+        userId,
+        entity: "CloudDrive",
+        entityId: societyId,
+        action: "CREATE",
+        details: { provider, since: c.since },
+      },
+    }),
+  ]);
+}
+const reservation = "cloud-root:v1:";
+export function overlaps(a: string[], b: string[]) {
+  return a.includes(b[b.length - 1]) || b.includes(a[a.length - 1]);
+}
+export async function disconnect(societyId: string, userId: string) {
+  await allowed(userId, societyId);
+  await prisma.$transaction([
+    prisma.appSetting.deleteMany({ where: { key: keyFor(societyId) } }),
+    prisma.appSetting.deleteMany({
+      where: { key: reservation + hash(societyId) },
+    }),
+    prisma.auditLog.create({
+      data: {
+        societyId,
+        userId,
+        entity: "CloudDrive",
+        entityId: societyId,
+        action: "UPDATE",
+        details: { event: "DISCONNECT" },
+      },
+    }),
+  ]);
+}
+
+type Folder = {
+  ancestors?: string[];
+  id: string;
+  name: string;
+  cursor?: string;
+};
+type Browser = { folder: Folder; dirs: Folder[]; next?: string };
+export type FileRef = Remote & {
+  path: string;
+  side: "Drive" | "GED";
+  sha: string;
+};
+type Scan = {
+  queue: Folder[];
+  items: FileRef[];
+  skipped: number;
+  read: number;
+  ready?: boolean;
+  matched?: number;
+  blocked?: string;
+};
+export type Pair = {
+  key: string;
+  file: FileRef;
+  conflict: boolean;
+  against?: string;
+};
+const clean = (s: string) => s.normalize("NFC").toLowerCase().trim();
+const logical = (s: string) => {
+  const label = clean(s).replace(/_[a-f0-9]{12}_[a-f0-9]{20}\.pdf$/, ".pdf");
+  const invoice = label.match(/^([a-z0-9]{2,16}-20\d\d-\d{4,})(?:\W|_|$)/);
+  return (
+    invoice?.[1] ??
+    label
+      .normalize("NFKD")
+      .replace(/[\u0300-\u036f]/g, "")
+      .replace(/[^a-z0-9]+/g, " ")
+  );
+};
+export function identity(x: FileRef) {
+  return hash(JSON.stringify([x.side, x.id, x.rev, x.size, x.path]));
+}
+export function compare(
+  items: FileRef[],
+  known: string[] = [],
+  ignored: string[] = [],
+) {
+  const pairs: Pair[] = [],
+    matched = new Set<string>(),
+    seen = new Set<string>();
+  const sides = new Map<string, Set<string>>(),
+    names = new Map<string, FileRef[]>();
+  for (const x of items) {
+    const group = sides.get(x.sha) ?? new Set<string>();
+    group.add(x.side);
+    sides.set(x.sha, group);
+    const k = logical(x.name);
+    const g = names.get(k) ?? [];
+    g.push(x);
+    names.set(k, g);
+  }
+  for (const x of items) {
+    if (sides.get(x.sha)!.size > 1) {
+      matched.add(x.sha);
+      continue;
+    }
+    if (seen.has(x.sha)) continue;
+    seen.add(x.sha);
+    const other = names.get(logical(x.name))!.filter((y) => y.sha !== x.sha);
+    const key = hash(
+      JSON.stringify([identity(x), x.sha, other.map((y) => y.sha).sort()]),
+    );
+    if (!ignored.includes(key))
+      pairs.push({
+        key,
+        file: x,
+        conflict: other.length > 0 || known.includes(x.sha),
+        against: other[0]?.path,
+      });
+  }
+  return { pairs, matched: [...matched] };
+}
+export async function ged(societyId: string) {
+  const docs = await prisma.document.findMany({
+    where: { societyId, deletedAt: null },
+    select: {
+      ...bankSelection,
+      id: true,
+      storagePath: true,
+      fileName: true,
+      fileSize: true,
+      createdAt: true,
+      versionOf: true,
+      versionNumber: true,
+    },
+  });
+  const latest = new Map<string, (typeof docs)[number]>();
+  const roots = new Set(docs.filter((x) => !x.versionOf).map((x) => x.id));
+  for (const d of docs) {
+    const ref = d.versionOf ?? d.id;
+    if (
+      roots.has(ref) &&
+      (latest.get(ref)?.versionNumber ?? -1) < d.versionNumber
+    )
+      latest.set(ref, d);
+  }
+  const out: FileRef[] = [];
+  for (const d of latest.values()) {
+    const path = d.storagePath;
+    if (
+      !path ||
+      !isSocietyStoragePath(path, societyId) ||
+      !["invoices", "documents", "quittances"].includes(path.split("/")[0]) ||
+      path.includes("/reprise-interne-") ||
+      isBankDocument(d)
+    )
+      continue;
+    out.push({
+      id: d.id,
+      name: d.fileName,
+      dir: false,
+      size: Number(d.fileSize),
+      rev: d.createdAt.toISOString(),
+      path,
+      side: "GED",
+      sha: "",
+    });
+  }
+  return out;
+}
+export function eligible(x: Remote) {
+  return (
+    !!x.rev &&
+    x.size > 0 &&
+    x.size <= max &&
+    /\.pdf$/i.test(x.name) &&
+    !/[\/\\\x00-\x1f]/.test(x.name) &&
+    !isBankDocument({ fileName: x.name })
+  );
+}
+async function bytes(c: Connection, access: string, x: FileRef) {
+  const b =
+    x.side === "GED"
+      ? (await downloadSocietyStorageFile(x.path, c.societyId))?.buffer
+      : await download(c.provider, access, x);
+  if (
+    !b ||
+    b.length !== x.size ||
+    !verifyDocumentMagicBytes(b.subarray(0, 16), "application/pdf") ||
+    !validateDocumentUploadMetadata({
+      fileName: x.name,
+      fileSize: b.length,
+      mimeType: "application/pdf",
+    }).ok
+  )
+    throw Error();
+  return b;
+}
+async function transfer(c: Connection, access: string, pair: Pair) {
+  const { societyId, userId, provider } = c,
+    x = pair.file;
+  if (!c.root || !eligible(x)) throw Error();
+  if (
+    x.side === "GED" &&
+    !(await ged(societyId)).some((d) => identity(d) === identity(x))
+  )
+    throw Error();
+  const b = await bytes(c, access, x);
+  if (hash(b) !== x.sha) throw Error();
+  const latest = await prisma.appSetting.findUnique({
+    where: { key: keyFor(societyId) },
+  });
+  if (!latest || decode(latest.key, latest.value).run !== c.run) throw Error();
+  if (x.side === "GED") {
+    const stem =
+      x.name
+        .slice(0, -4)
+        .normalize("NFKD")
+        .replace(/[^a-zA-Z0-9_ -]/g, "_")
+        .trim()
+        .slice(0, 75) || "Document";
+    const filename =
+      stem + "_" + hash(x.id).slice(0, 12) + "_" + x.sha.slice(0, 20);
+    const remote = await upload(
+      provider,
+      access,
+      c.root.id,
+      ["MyGestia", societyId, "GED"],
+      filename,
+      b,
+    );
+    await prisma.auditLog.create({
+      data: {
+        societyId,
+        userId,
+        entity: "CloudDrive",
+        entityId: x.id,
+        action: "EXPORT",
+        details: {
+          provider,
+          sha256: x.sha,
+          remote: hash(remote),
+          conflict: pair.conflict,
+        },
+      },
+    });
+  } else {
+    const path = "documents/" + societyId + "/cloud/" + x.sha + ".pdf";
+    if (
+      await prisma.document.count({ where: { societyId, storagePath: path } })
+    )
+      throw Error();
+    const bucket = createClient(
+      env.NEXT_PUBLIC_SUPABASE_URL!,
+      env.SUPABASE_SERVICE_ROLE_KEY!,
+    ).storage.from(env.SUPABASE_STORAGE_BUCKET ?? "documents");
+    const { error } = await bucket.upload(path, b, {
+      contentType: "application/pdf",
+      upsert: false,
+    });
+    if (error && !/already exists|duplicate/i.test(error.message))
+      throw Error();
+    const copy = await downloadSocietyStorageFile(path, societyId);
+    if (!copy || hash(copy.buffer) !== x.sha) throw Error();
+    await prisma.$transaction(async (tx) => {
+      const d = await tx.document.create({
+        data: {
+          societyId,
+          fileName: pair.conflict
+            ? x.name.slice(0, -4).slice(0, 180) +
+              "_Drive_" +
+              x.sha.slice(0, 12) +
+              ".pdf"
+            : x.name,
+          fileSize: b.length,
+          fileUrl: path,
+          storagePath: path,
+          mimeType: "application/pdf",
+          category: "autre",
+          userTags: ["Drive", "À classer"],
+        },
+      });
+      await tx.auditLog.create({
+        data: {
+          societyId,
+          userId,
+          entity: "Document",
+          entityId: d.id,
+          action: "CREATE",
+          details: {
+            provider,
+            sha256: x.sha,
+            source: "Drive",
+            conflict: pair.conflict,
+          },
+        },
+      });
+    });
+  }
+  c.copies = (c.copies || 0) + 1;
+  c.known = [...new Set([...(c.known || []), x.sha])];
+}
+function start(c: Connection) {
+  if (!c.root) throw Error();
+  c.scan = { queue: [{ ...c.root }], items: [], skipped: 0, read: 0 };
+  c.review = undefined;
+}
+async function advance(c: Connection, access: string, deadline: number) {
+  if (!c.scan || c.scan.ready) start(c);
+  const scan = c.scan!;
+  for (let i = 0; i < 20 && scan.queue.length && Date.now() < deadline; i++) {
+    const f = scan.queue[0];
+    const page = await list(c.provider, access, f.id, f.cursor);
+    for (const x of page.items) {
+      const path = f.name + "/" + x.name;
+      if (x.dir) {
+        if (!isBankDocument({ fileName: x.name }))
+          scan.queue.push({ id: x.id, name: path });
+        else scan.skipped++;
+      } else if (eligible(x))
+        scan.items.push({ ...x, side: "Drive", path, sha: "" });
+      else scan.skipped++;
+    }
+    if (page.next) f.cursor = page.next;
+    else scan.queue.shift();
+    if (scan.items.length > 20000 || scan.queue.length > 5000) {
+      start(c);
+      throw Error();
+    }
+    if (!scan.queue.length) {
+      for (const x of await ged(c.societyId)) {
+        if (eligible(x)) scan.items.push(x);
+        else scan.skipped++;
+      }
+    }
+  }
+  if (scan.queue.length) return;
+  const cache = (c.cache ??= {});
+  let work = 0;
+  while (scan.read < scan.items.length && Date.now() < deadline && work < 24) {
+    const x = scan.items[scan.read],
+      k = identity(x);
+    if (!cache[k]) {
+      scan.blocked = x.name;
+      cache[k] = hash(await bytes(c, access, x));
+      scan.blocked = undefined;
+      work++;
+    }
+    x.sha = cache[k];
+    scan.read++;
+  }
+  if (scan.read !== scan.items.length) return;
+  c.cache = Object.fromEntries(scan.items.map((x) => [identity(x), x.sha]));
+  const { pairs, matched } = compare(scan.items, c.known, c.ignored);
+  c.known = [...new Set([...(c.known || []), ...matched])];
+  scan.matched = matched.length;
+  c.review = pairs;
+  scan.ready = true;
+  if (c.active) {
+    for (const pair of pairs.filter((p) => !p.conflict).slice(0, 5)) {
+      if (Date.now() > deadline) break;
+      await transfer(c, access, pair);
+      c.review = c.review.filter((p) => p.key !== pair.key);
+    }
+  }
+}
+export async function operate(
+  sid: string,
+  user: string | null,
+  op: string,
+  arg = "",
+) {
+  const key = keyFor(sid),
+    lock = "cloud-lock:" + sid,
+    owner = nonce();
+  await prisma.appSetting.deleteMany({
+    where: { key: lock, createdAt: { lt: new Date(Date.now() - 120000) } },
+  });
+  if (
+    !(
+      await prisma.appSetting.createMany({
+        data: [{ key: lock, value: owner }],
+        skipDuplicates: true,
+      })
+    ).count
+  )
+    return false;
+  try {
+    const active = await prisma.appSetting.findUnique({ where: { key } });
+    if (!active) return false;
+    const c = decode(key, active.value);
+    if (user !== null && user !== c.userId) throw Error();
+    if (user === null && (!c.root || (!c.active && c.scan?.ready))) return true;
+    let version = active.value;
+    const save = async () => {
+      const value = encrypt(JSON.stringify(c));
+      if (
+        !(
+          await prisma.appSetting.updateMany({
+            where: { key, value: version },
+            data: { value },
+          })
+        ).count
+      )
+        throw Error();
+      version = value;
+    };
+    try {
+      const { userId, societyId, provider } = c;
+      if (!config(provider)) throw Error();
+      await allowed(userId, societyId);
+      if (op === "pause") {
+        c.active = false;
+        await save();
+        return true;
+      }
+      const token = await exchange(provider, { refresh: c.refresh });
+      c.refresh = token.refresh;
+      await save();
+      if (!c.root && ["browse", "next", "select"].includes(op)) {
+        const b = c.browser;
+        if (arg && arg !== hash(JSON.stringify(b))) throw Error();
+        const folder = b?.folder ?? { id: "", name: "" };
+        if (op === "select") {
+          if (!b || !folder.id) throw Error();
+          // Reserve the selected subtree and persist selection atomically.
+          const chain = [...(folder.ancestors ?? []), folder.id].map((id) =>
+            hash(provider + "|" + id),
+          );
+          const value = encrypt(
+            JSON.stringify({ ...c, root: folder, browser: undefined }),
+          );
+          await prisma.$transaction(
+            async (tx) => {
+              const roots = await tx.appSetting.findMany({
+                where: { key: { startsWith: reservation } },
+                select: { value: true },
+              });
+              if (roots.some((row) => overlaps(chain, JSON.parse(row.value))))
+                throw Error();
+              await tx.appSetting.create({
+                data: {
+                  key: reservation + hash(sid),
+                  value: JSON.stringify(chain),
+                },
+              });
+              if (
+                !(
+                  await tx.appSetting.updateMany({
+                    where: { key, value: version },
+                    data: { value },
+                  })
+                ).count
+              )
+                throw Error();
+            },
+            { isolationLevel: "Serializable" },
+          );
+          version = value;
+          c.root = { ...folder, cursor: undefined };
+          c.browser = undefined;
+          start(c);
+        } else {
+          const data = await list(
+            provider,
+            token.access,
+            folder.id,
+            op === "next" ? b?.next : undefined,
+          );
+          c.browser = {
+            folder,
+            dirs: data.items
+              .filter((x) => x.dir)
+              .map((x) => ({
+                ancestors: [...(folder.ancestors ?? []), folder.id].filter(
+                  Boolean,
+                ),
+                id: x.id,
+                name: folder.name + "/" + x.name,
+              })),
+            next: data.next,
+          };
+        }
+      } else if (!c.root && op === "open" && c.browser) {
+        const folder = c.browser.dirs.find(
+          (f) => hash(JSON.stringify(f)) === arg,
+        );
+        if (!folder) throw Error();
+        const data = await list(provider, token.access, folder.id);
+        c.browser = {
+          folder,
+          dirs: data.items
+            .filter((x) => x.dir)
+            .map((x) => ({
+              ancestors: [...(folder.ancestors ?? []), folder.id].filter(
+                Boolean,
+              ),
+              id: x.id,
+              name: folder.name + "/" + x.name,
+            })),
+          next: data.next,
+        };
+      } else if (!c.root && op === "root") {
+        c.browser = undefined;
+      } else if (c.root && op === "restart") {
+        c.active = false;
+        start(c);
+      } else if (c.root && op === "skip" && c.scan?.blocked && !c.active) {
+        const x = c.scan.items[c.scan.read];
+        if (!x || identity(x) !== arg) throw Error();
+        c.scan.items.splice(c.scan.read, 1);
+        c.scan.skipped++;
+        c.scan.blocked = undefined;
+      } else if (c.root && op === "scan")
+        await advance(c, token.access, Date.now() + 25000);
+      else if (c.root && op === "activate" && c.scan?.ready && c.review) {
+        c.active = true;
+        await prisma.auditLog.create({
+          data: {
+            societyId,
+            userId,
+            entity: "CloudDrive",
+            entityId: sid,
+            action: "UPDATE",
+            details: { event: "ACTIVATE", provider, folder: hash(c.root.id) },
+          },
+        });
+      } else if (c.review && (op === "copy" || op === "ignore")) {
+        const pair = c.review.find((x) => x.key === arg);
+        if (!pair) throw Error();
+        if (op === "copy") await transfer(c, token.access, pair);
+        else c.ignored = [...(c.ignored ?? []), arg];
+        c.review = c.review.filter((x) => x.key !== arg);
+      } else throw Error();
+      c.issue = false;
+      c.checked = new Date().toISOString();
+      await save();
+      return true;
+    } catch {
+      c.issue = true;
+      c.checked = new Date().toISOString();
+      await save();
+      return false;
+    }
+  } finally {
+    await prisma.appSetting.deleteMany({ where: { key: lock, value: owner } });
+  }
+}
+export async function runCloud() {
+  const time = Date.now();
+  const keys = await prisma.appSetting.findMany({
+    where: { key: { startsWith: prefix } },
+    select: { key: true },
+    orderBy: { key: "asc" },
+  });
+  let ok = true;
+  const offset = keys.length ? Math.floor(time / 900000) % keys.length : 0;
+  for (const { key } of [...keys.slice(offset), ...keys.slice(0, offset)]) {
+    if (Date.now() - time > 20000) break;
+    try {
+      if (!(await operate(key.slice(prefix.length), null, "scan"))) ok = false;
+    } catch {
+      ok = false;
+    }
+  }
+  return ok;
+}

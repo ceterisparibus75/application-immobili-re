@@ -38,3 +38,14 @@ Tests locaux avec Python 3, Node et Poppler depuis la racine du dépôt.
 python3 -m unittest discover -s scripts/facturier
 node scripts/facturier/controle-ventes.mjs
 ```
+
+## Mon Drive
+
+Ouvrir Documents → Mon Drive ou le lien du facturier. Un administrateur de société disposant de l’écriture documentaire et de la lecture banque et facturation peut connecter un compte. Le mot de passe MyGestia est redemandé pour connecter, activer et déconnecter. Le compte autorisé par le fournisseur doit être celui de la société. Seul l’administrateur qui a établi la connexion pilote les échanges.
+
+1. En mode test Google, utiliser le seul compte invité. Le droit demandé couvre tout le Drive. Choisir un sous-dossier privé exclusivement consacré à la société. Ne pas déplacer ni partager le dossier après sélection. Une autorisation de test peut nécessiter un renouvellement après sept jours.
+2. Examiner l’inventaire avant d’autoriser les copies. Le périmètre comprend les PDF admissibles de toute la GED et du dossier choisi, jusqu’à 15 Mio par pièce. Les contrôles par nom et métadonnées ne garantissent pas la détection de données confidentielles dans le contenu.
+3. Les fichiers identiques sont reconnus par empreinte. Examiner les conflits individuellement. Les copies conservent les originaux. Les imports arrivent dans la GED à classer, sans écriture comptable. Les exports utilisent MyGestia/<identifiant de société>/GED dans le dossier choisi.
+4. Si la synchronisation est activée, le serveur traite jusqu’à cinq copies sans conflit par passage, toutes les quinze minutes. Un inventaire volumineux peut nécessiter plusieurs passages. La pause suspend les copies automatiques. Après déconnexion, révoquer également l’accès chez le fournisseur si nécessaire.
+
+Configurer côté serveur CLOUD_DRIVE_ORIGIN et les variables ID et SECRET du fournisseur. Déclarer le retour HTTPS /api/cloud-drive/google, /api/cloud-drive/microsoft ou /api/cloud-drive/dropbox sur cette origine. Les fournisseurs non configurés restent indisponibles. Le pilote Apple Mail et Documents est indépendant.

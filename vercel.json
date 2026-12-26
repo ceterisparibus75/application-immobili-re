@@ -7,6 +7,7 @@
     { "path": "/api/cron/treasury-watch", "schedule": "45 7,14,18 * * *" },
     {"path": "/api/cron/syndic-collect", "schedule": "*/5 * * * *"},
     { "path": "/api/cron/document-monitor", "schedule": "*/5 * * * *" },
+    { "path": "/api/cron/cloud-drive", "schedule": "*/15 * * * *" },
     { "path": "/api/cron/security-monitor", "schedule": "*/5 * * * *" },
     {
       "path": "/api/cron/ai-retry",

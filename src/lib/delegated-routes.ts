@@ -10,6 +10,7 @@ export const delegatedRoutes = {
     "data-retention-cleanup",
     "document-alerts",
     "document-monitor",
+    "cloud-drive",
     "extract-document-text",
     "generate-drafts",
     "insurance-reminder",
