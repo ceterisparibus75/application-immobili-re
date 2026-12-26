@@ -1029,6 +1029,8 @@ La route `/facturation/facturier` exige les droits de lecture Facturation et Ban
 
 Le tri reconnaît la raison sociale avec ou sans espaces. Le pilote MTG OI INVEST écarte les mentions concurrentes de MTG France Invest, MTG Holding et AJ Hold. Les administrateurs peuvent lire localement un index produit par `scripts/facturier/index_mail.py`. Vérifier le périmètre de la société et la provenance du fichier. Les noms peuvent contenir des données personnelles. Ne pas les journaliser ni les transmettre. Ne jamais valider automatiquement les pièces proposées. Voir `docs/facturier.md`.
 
+Le pilote local décrit dans `docs/facturier.md` complète cet inventaire. Respecter les dossiers existants de Documents/Sociétés, le destinataire explicite et l’exercice de chaque société. Garder les ambiguïtés en revue et ne remplacer aucune version. Pour chaque changement, tester la collecte, la déduplication et la conservation des originaux. Le déploiement web ne met pas à jour l’agent Mac. Garder son état hors Git.
+
 ### Suivi de l’audit du 15 décembre 2026
 
 Les correctifs sont sur la branche locale `codex/correctifs-avoirs`. Avant une intégration, vérifier la présence des commits ou de leurs équivalents dans la branche cible. Cette note ne confirme ni leur déploiement ni une reprise des données historiques.
