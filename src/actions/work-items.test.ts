@@ -38,6 +38,7 @@ function unpaidInvoiceRow() {
 
 describe("setWorkItemState — chaîne de contrôle", () => {
   beforeEach(() => {
+    vi.mocked(prismaMock.emailDeliveryProof.groupBy).mockResolvedValue([] as never);
     prismaMock.invoice.findFirst.mockResolvedValue(unpaidInvoiceRow() as never);
   });
 
@@ -177,6 +178,7 @@ describe("setWorkItemState — chaîne de contrôle", () => {
 
 describe("assignWorkItem — chaîne de contrôle", () => {
   beforeEach(() => {
+    vi.mocked(prismaMock.emailDeliveryProof.groupBy).mockResolvedValue([] as never);
     prismaMock.invoice.findFirst.mockResolvedValue(unpaidInvoiceRow() as never);
   });
 
@@ -317,4 +319,21 @@ describe("assignWorkItem — chaîne de contrôle", () => {
     expect(prismaMock.workItemState.deleteMany).not.toHaveBeenCalled();
     expect(prismaMock.workItemState.create).not.toHaveBeenCalled();
   });
+});
+
+it("évite d’affecter un impayé masqué par un envoi chez le destinataire", async () => {
+  mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+  prismaMock.userSociety.findUnique.mockImplementation((async (args: {
+    where: { userId_societyId: { userId: string } };
+  }) => {
+    const userId = args.where.userId_societyId.userId;
+    return userId === ACTOR_ID ? buildMembership(UserRole.GESTIONNAIRE, {
+      userId, societyId: SOCIETY_ID,
+      modulePermissions: { ...getDefaultPermissions(UserRole.GESTIONNAIRE), facturation: [] },
+    }) : membershipOf(userId);
+  }) as never);
+  prismaMock.invoice.findFirst.mockResolvedValue({ ...unpaidInvoiceRow(), status: "VALIDEE", sentAt: null } as never);
+  const result = await assignWorkItem(SOCIETY_ID, { itemKey: ITEM_KEY, expectedAssignmentId: null, assigneeId: ASSIGNEE_ID });
+  expect(result.error).toContain("file du destinataire");
+  expect(prismaMock.workItemState.create).not.toHaveBeenCalled();
 });

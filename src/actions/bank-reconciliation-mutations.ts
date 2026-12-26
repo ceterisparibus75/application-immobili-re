@@ -37,6 +37,7 @@ import {
   findLoanComponentMatch,
   findOwnPaymentJournalEntry,
   resolvePaymentReconciliationJournalEntry,
+  reserveSinglePayment,
   isLoanLineFullyPaidAfterMatch,
   RECONCILIATION_PAYMENT_NOTE,
   roundCents,
@@ -80,16 +81,14 @@ function nonReconcilableInvoiceError(invoice: {
 // arrêter le lot ; elle reste à traiter à la main.
 async function reconcileOrSkipConflict(
   run: () => Promise<void>,
-  options: { skipPaymentConflict?: boolean } = {},
 ): Promise<boolean> {
   try {
     await run();
     return true;
   } catch (error) {
     if (error instanceof BankEntryConflictError) return false;
-    // Passe groupée : un conflit relu sous verrou (règlement ou transaction
-    // modifiés entre-temps) écarte le groupe sans interrompre les autres.
-    if (options.skipPaymentConflict && error instanceof PaymentConflictError) return false;
+    // Une ligne modifiée entre-temps ne bloque pas le reste du lot.
+    if (error instanceof PaymentConflictError) return false;
     throw error;
   }
 }
@@ -255,7 +254,6 @@ export async function autoReconcile(
       if (group) {
         if (!(await reconcileOrSkipConflict(
           () => createGroupedReconciliation(societyId, tx, group, context.userId),
-          { skipPaymentConflict: true },
         ))) continue;
         for (const p of group) usedPaymentIds.add(p.id);
         usedTransactionIds.add(tx.id);
@@ -363,13 +361,7 @@ export async function manualReconcile(
     }
 
     await prisma.$transaction(async (tx) => {
-      // Verrou + reste relu sous verrou (anomalies A03/A05, 17/12/2026).
-      const locked = await lockBankTransaction(tx, parsed.data.transactionId);
-      if (locked.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
-      const consumed = await bankTransactionConsumed(tx, parsed.data.transactionId);
-      if (toCents(consumed) + toCents(payment.amount) > toCents(locked.amount) + 1) {
-        throw new PaymentConflictError("Cette transaction a déjà été affectée entre-temps : rechargez la page.");
-      }
+      await reserveSinglePayment(tx, societyId, transaction, payment.id, payment.amount, payment.invoiceId);
       await tx.bankReconciliation.create({
         data: {
           transactionId: parsed.data.transactionId,
@@ -390,10 +382,6 @@ export async function manualReconcile(
       await tx.bankTransaction.update({
         where: { id: parsed.data.transactionId },
         data: { isReconciled: true, journalEntryId },
-      });
-      await tx.payment.update({
-        where: { id: parsed.data.paymentId },
-        data: { isReconciled: true },
       });
     });
 
@@ -1804,7 +1792,7 @@ export async function reconcileTransactionWithAllocations(
   societyId: string,
   transactionId: string,
   allocations: AllocationInput[],
-  options?: { creditExcessToTenant?: boolean }
+  options?: { creditExcessToTenant?: boolean; expectedRemainingCents?: number }
 ): Promise<ActionResult<{ paymentIds: string[]; balanceAdjustmentId: string | null }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
@@ -1898,6 +1886,10 @@ export async function reconcileTransactionWithAllocations(
       await lockInvoices(tx, allocations.map((a) => a.invoiceId));
       const consumed = await bankTransactionConsumed(tx, transactionId);
       const available = round2(locked.amount - consumed);
+      if (options?.expectedRemainingCents !== undefined &&
+          (toCents(available) !== options.expectedRemainingCents || transaction.isReconciled !== locked.isReconciled)) {
+        throw new PaymentConflictError("Le reste disponible a changé. Fermez puis rouvrez la ventilation pour vérifier le nouveau montant.");
+      }
       if (locked.isReconciled) {
         const share = (await loadBankTransactionShares([locked], societyId, tx)).get(transactionId);
         const residual = tenantResidual(share);

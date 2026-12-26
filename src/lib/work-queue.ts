@@ -1,8 +1,11 @@
+import { needsSending } from "./invoice-queue-filters";
 import { parisMidnight } from "@/lib/accounting-dates";
 import { getParisDateParts } from "@/lib/paris-date";
 import { prisma } from "@/lib/prisma";
 import type { Module } from "@/lib/permissions-shared";
-import { getEffectivePermissions } from "@/lib/permissions";
+import type { UserRole } from "@/generated/prisma/client";
+import { tenantName, TENANT_SELECT, extraSources, extraTypes, failedProofs, readExtraPage, type ExtraType } from "./work-queue-sources";
+import { getEffectivePermissions, hasMinRole } from "@/lib/permissions";
 import {
   INVOICE_REMAINING_DUE_SELECT,
   UNPAID_EPSILON,
@@ -17,7 +20,7 @@ import { CANDIDATE_STATUS_LABELS } from "@/lib/labels/candidate-status";
  *
  * Principe : les items sont des VUES CALCULÉES depuis leurs sources (factures,
  * baux, tickets…) — jamais stockés. Seuls les états de suivi (traité / ignoré /
- * assigné) sont persistés dans `WorkItemState` (migration 20261226220000,
+ * assigné) sont persistés dans `WorkItemState` (migration 20261227060000,
  * script scripts/20261226_work_item_state.sql à jouer en prod AVANT le deploy).
  *
  * Règles de sécurité :
@@ -44,6 +47,7 @@ export const WORK_ITEM_TYPES = [
   "diagnostic_expiring",
   "ticket_open",
   "candidate_active",
+  ...extraTypes,
 ] as const;
 
 export type WorkItemType = (typeof WORK_ITEM_TYPES)[number];
@@ -54,6 +58,7 @@ export type WorkItemUrgency = "urgent" | "action" | "info";
 export type WorkItemStatus = "DONE" | "IGNORED" | "ASSIGNED";
 
 export interface WorkItemTypeConfig {
+  minRole?: UserRole;
   label: string;
   /** Module RBAC dont la permission « write » autorise les actions sur l'item. */
   sourceModule: Module;
@@ -61,6 +66,7 @@ export interface WorkItemTypeConfig {
 }
 
 export const WORK_ITEM_TYPE_CONFIG: Record<WorkItemType, WorkItemTypeConfig> = {
+  ...extraSources,
   invoice_overdue: { label: "Reste sur facture", sourceModule: "relances", urgency: "urgent" },
   rent_revision: { label: "Révision à valider", sourceModule: "baux", urgency: "action" },
   lease_expiring: { label: "Bail expirant", sourceModule: "baux", urgency: "action" },
@@ -68,6 +74,16 @@ export const WORK_ITEM_TYPE_CONFIG: Record<WorkItemType, WorkItemTypeConfig> = {
   ticket_open: { label: "Ticket locataire", sourceModule: "patrimoine", urgency: "action" },
   candidate_active: { label: "Candidature active", sourceModule: "locataires", urgency: "action" },
 };
+
+type Access = Awaited<ReturnType<typeof getEffectivePermissions>>;
+
+export function canReadWorkItem(access: Access, type: WorkItemType): boolean {
+  const { minRole, sourceModule } = WORK_ITEM_TYPE_CONFIG[type];
+  if (!access?.permissions[sourceModule]?.includes("read")) return false;
+  if (minRole && !hasMinRole(access.role, minRole)) return false;
+  // Les assistants de reprise d’import exigent l’écriture dans le module cible.
+  return !type.startsWith("import_") || access.permissions[sourceModule].includes("write");
+}
 
 export interface WorkItem {
   itemKey: string;
@@ -191,26 +207,6 @@ export function mergeWorkItemStates(
 
 // ─── Lectures serveur ─────────────────────────────────────────────────────────
 
-type TenantNameSelect = {
-  firstName: string | null;
-  lastName: string | null;
-  companyName: string | null;
-  entityType: string;
-};
-
-function tenantName(t: TenantNameSelect | null | undefined): string {
-  if (!t) return "Locataire";
-  if (t.entityType === "PERSONNE_MORALE") return t.companyName ?? "Locataire";
-  return `${t.firstName ?? ""} ${t.lastName ?? ""}`.trim() || "Locataire";
-}
-
-const TENANT_SELECT = {
-  firstName: true,
-  lastName: true,
-  companyName: true,
-  entityType: true,
-} as const;
-
 function deadlineWindow(now: Date) {
   const { year, month, day } = getParisDateParts(now);
   return { gte: parisMidnight(year, month, day), lt: parisMidnight(year, month, day + 91) };
@@ -235,13 +231,15 @@ async function scanQueue(
   const effective = await getEffectivePermissions(userId, societyId);
   const permissions = effective?.permissions ?? null;
   if (!permissions) return 0;
+  const billing = canReadWorkItem(effective, "invoice_send");
+  const failures = billing ? await failedProofs(societyId) : new Map<string, string>();
 
   async function scan<T extends { id: string }>(
     type: WorkItemType,
     read: (page: { orderBy: { id: "asc" }; take: number }, after: { id?: { gt: string } }) => Promise<T[]>,
     toItem: (row: T) => WorkItem | null,
   ): Promise<number> {
-    if (!permissions?.[WORK_ITEM_TYPE_CONFIG[type].sourceModule]?.includes("read")) return 0;
+    if (!canReadWorkItem(effective, type)) return 0;
     let lastId: string | undefined;
     let open = 0;
     for (;;) {
@@ -261,7 +259,17 @@ async function scanQueue(
     }
   }
 
+  const deliveries = failures.entries();
   const counts = await Promise.all([
+    ...extraTypes.map(type => scan(type,
+      (page, after) => readExtraPage(type, societyId, now, page, after, failures, deliveries),
+      ({ id, stateId, task }) => task ? {
+        type, itemKey: buildItemKey(type, stateId ?? id), entityId: id,
+        sourceModule: extraSources[type].sourceModule, urgency: extraSources[type].urgency,
+        dueDate: null, amountCents: null, personalStatus: null, personalReason: null, assignedTo: null,
+        ...task,
+      } : null,
+    )),
     scan("invoice_overdue", (page, after) => prisma.invoice.findMany({
         ...page,
         where: { ...unpaidInvoiceWhere({ societyId, overdueAt: now, excludeStatuses: ["LITIGIEUX"] }), ...after },
@@ -270,11 +278,13 @@ async function scanQueue(
           invoiceNumber: true,
           dueDate: true,
           invoiceType: true,
+          sentAt: true,
           status: true,
           ...INVOICE_REMAINING_DUE_SELECT,
           tenant: { select: TENANT_SELECT },
         },
       }), (row) => {
+        if (billing && (needsSending(row) || failures.has(row.id))) return null;
         const remaining = invoiceRemainingDue(row);
         if (!Number.isFinite(remaining) || remaining <= UNPAID_EPSILON) return null;
         const config = WORK_ITEM_TYPE_CONFIG.invoice_overdue;
@@ -501,6 +511,7 @@ export function countOpenWorkItems(societyId: string, userId: string): Promise<n
 export async function proveWorkItemInSociety(
   societyId: string,
   itemKey: string,
+  billing = false,
 ): Promise<{ type: WorkItemType; entityId: string } | null> {
   const parsed = parseItemKey(itemKey);
   if (!parsed) return null;
@@ -518,12 +529,14 @@ export async function proveWorkItemInSociety(
         select: {
           id: true,
           invoiceType: true,
+          sentAt: true,
           status: true,
           dueDate: true,
           ...INVOICE_REMAINING_DUE_SELECT,
         },
       });
       if (!row) return null;
+      if (billing && (needsSending(row) || (await failedProofs(societyId, row.id)).has(row.id))) return null;
       // Le reste dû se calcule en JS (paiements + avoirs) : même règle que la source.
       return invoiceRemainingDue(row) > UNPAID_EPSILON ? { type, entityId } : null;
     }
@@ -561,6 +574,21 @@ export async function proveWorkItemInSociety(
         select: { id: true },
       });
       return found ? { type, entityId } : null;
+    }
+    default: {
+      const extra: ExtraType = type;
+      let failures = new Map<string, string>();
+      if (extra === "invoice_send") failures = await failedProofs(societyId, entityId);
+      if (extra === "invoice_delivery") {
+        const proof = await prisma.emailDeliveryProof.findFirst({
+          where: { societyId, id: entityId }, select: { invoiceId: true },
+        });
+        if (!proof?.invoiceId) return null;
+        failures = await failedProofs(societyId, proof.invoiceId);
+      }
+      const sourceId = extra === "gdpr_request" ? entityId.replace(/~(processing|interrupted)~\d+$/, "") : entityId;
+      const [row] = await readExtraPage(extra, societyId, now, { orderBy: { id: "asc" }, take: 1 }, { id: sourceId }, failures);
+      return row?.task && (row.stateId ?? row.id) === entityId ? { type, entityId: row.id } : null;
     }
   }
 }

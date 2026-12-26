@@ -18,6 +18,8 @@ export const GDPR_REQUEST_STATUS_LABELS = {
 /** Statut d'une demande dont le traitement a échoué après une opération irréversible. */
 export const GDPR_INTERRUPTED_STATUS = "interrupted";
 
+export const GDPR_STALE_MS = 15 * 60 * 1000;
+
 export type GdprRequestStatus = keyof typeof GDPR_REQUEST_STATUS_LABELS;
 
 export const GDPR_REQUEST_STATUS_TONES: Record<GdprRequestStatus, StatusTone> = {

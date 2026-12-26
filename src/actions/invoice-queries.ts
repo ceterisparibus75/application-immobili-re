@@ -1,5 +1,6 @@
 "use server";
 
+import { invoicesToSendWhere } from "@/lib/invoice-queue-filters";
 import { prisma } from "@/lib/prisma";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import type { Prisma } from "@/generated/prisma/client";
@@ -94,12 +95,7 @@ export async function getFacturationOverview(societyId: string) {
   const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return null;
 
-  const toSendWhere: Prisma.InvoiceWhereInput = {
-    societyId,
-    invoiceType: { not: "QUITTANCE" },
-    status: { in: ["VALIDEE", "EN_ATTENTE"] },
-    sentAt: null,
-  };
+  const toSendWhere = invoicesToSendWhere(societyId);
   const draftsWhere: Prisma.InvoiceWhereInput = { societyId, status: "BROUILLON" };
 
   const [invoiceCount, billed, drafts, draftsCount, toSend, toSendCount, toSendKpiCount] = await Promise.all([

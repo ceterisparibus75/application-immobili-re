@@ -257,6 +257,7 @@ export async function bulkImportJournalEntries(
     let skipped = 0;
     const errors: string[] = [];
     const skippedDetails: SkippedImportJournalEntry[] = [];
+    let duplicates = 0;
 
     const recordSkipped = (entry: ImportJournalEntryInput, reason: string) => {
       skipped++;
@@ -380,6 +381,7 @@ export async function bulkImportJournalEntries(
           return true;
         });
         if (!created) {
+          duplicates++;
           recordSkipped(entry, "Écriture déjà présente");
           continue;
         }
@@ -397,7 +399,7 @@ export async function bulkImportJournalEntries(
       action: "CREATE",
       entity: "JournalEntry",
       entityId: societyId,
-      details: { action: "BULK_IMPORT_ECRITURES", imported, skipped },
+      details: { action: "BULK_IMPORT_ECRITURES", imported, skipped, errorCount: skipped - duplicates },
     });
 
     revalidatePath("/comptabilite");

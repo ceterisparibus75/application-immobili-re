@@ -5,6 +5,12 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Landmark,
+  Receipt,
+  FileWarning,
+  Shield,
+  Mail,
+  MailWarning,
   Calendar,
   Check,
   FileText,
@@ -39,6 +45,16 @@ export interface WorkItemRowData {
 
 const TYPE_ICONS: Record<WorkItemType, React.ElementType> = {
   invoice_overdue: AlertTriangle,
+  invoice_draft: FileText,
+  invoice_send: Mail,
+  invoice_delivery: MailWarning,
+  bank_reconcile: Landmark,
+  charge_review: Receipt,
+  gdpr_request: Shield,
+  import_property: FileWarning,
+  import_contact: FileWarning,
+  import_tenant: FileWarning,
+  import_journal: FileWarning,
   rent_revision: TrendingUp,
   lease_expiring: Calendar,
   diagnostic_expiring: FileText,

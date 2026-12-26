@@ -56,15 +56,33 @@ function toRowData(item: WorkItem, now: Date, currentUserId: string): WorkItemRo
 }
 
 const URGENCY_SECTIONS: { urgency: WorkItemUrgency; title: string; description: string }[] = [
-  { urgency: "urgent", title: "Urgent", description: "Factures échues et tickets urgents" },
-  { urgency: "action", title: "À planifier", description: "Échéances et validations à traiter" },
+  { urgency: "urgent", title: "Urgent", description: "Retards, envois en échec et traitements à reprendre" },
+  { urgency: "action", title: "À planifier", description: "Échéances, contrôles et opérations à terminer" },
   { urgency: "info", title: "Pour information", description: "" },
 ];
+
+const groups = {
+  facturation: "Facturation",
+  banque: "Banque",
+  charges: "Charges",
+  imports: "Imports",
+  rgpd: "RGPD",
+  locatif: "Location et patrimoine",
+};
+
+function workGroup({ type }: WorkItem): keyof typeof groups {
+  if (type.startsWith("invoice_")) return "facturation";
+  if (type.startsWith("import_")) return "imports";
+  if (type === "gdpr_request") return "rgpd";
+  if (type === "bank_reconcile") return "banque";
+  if (type === "charge_review") return "charges";
+  return "locatif";
+}
 
 export default async function WorkQueuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ inclus?: string; page?: string }>;
+  searchParams: Promise<{ inclus?: string; page?: string; volet?: string }>;
 }) {
   const headersList = await headers();
   // WQ-9 (revue 26/12/2026) : même garde que /api/work-queue/count
@@ -113,9 +131,18 @@ export default async function WorkQueuePage({
   }
 
   const now = new Date();
-  const open = items.filter(isWorkItemOpen);
-  const closed = items.filter((item) => !isWorkItemOpen(item));
   const params = await searchParams;
+  const counts = new Map<string, number>();
+  for (const item of items) {
+    const group = workGroup(item);
+    counts.set(group, (counts.get(group) ?? 0) + Number(isWorkItemOpen(item)));
+  }
+  const group = params.volet && counts.has(params.volet) ? params.volet : null;
+  const suffix = group ? `&volet=${group}` : "";
+  const filtered = group ? items.filter(item => workGroup(item) === group) : items;
+  const open = filtered.filter(isWorkItemOpen);
+  const closed = filtered.filter((item) => !isWorkItemOpen(item));
+  const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
   const showClosed = params.inclus === "traites" && closed.length > 0;
   const size = 50;
   const totalPages = Math.ceil((open.length + (showClosed ? closed.length : 0)) / size);
@@ -124,7 +151,7 @@ export default async function WorkQueuePage({
   const start = (page - 1) * size;
   const visibleOpen = open.slice(start, start + size);
   const visibleClosed = closed.slice(Math.max(0, start - open.length), Math.max(0, start + size - open.length));
-  const pageLink = (n: number) => `/a-traiter?page=${n}${showClosed ? "&inclus=traites" : ""}`;
+  const pageLink = (n: number) => `/a-traiter?page=${n}${showClosed ? "&inclus=traites" : ""}${suffix}`;
 
   const canAct = (item: WorkItem) =>
     Boolean(permissions?.[item.sourceModule]?.includes("write"));
@@ -137,12 +164,12 @@ export default async function WorkQueuePage({
             À traiter
           </h1>
           <p className="text-sm text-muted-foreground mt-1">
-            {open.length} tâche{open.length > 1 ? "s" : ""} ouverte{open.length > 1 ? "s" : ""} dans cette société
+            {total} tâche{total > 1 ? "s" : ""} ouverte{total > 1 ? "s" : ""} dans cette société
           </p>
         </div>
         {closed.length > 0 && (
           <Link
-            href={showClosed ? "/a-traiter" : `/a-traiter?inclus=traites&page=${Math.floor(open.length / size) + 1}#traites`}
+            href={showClosed ? (group ? `/a-traiter?volet=${group}` : "/a-traiter") : `/a-traiter?inclus=traites&page=${Math.floor(open.length / size) + 1}${suffix}#traites`}
             className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-4"
           >
             {showClosed ? "Masquer les traités" : `Voir mes traités/ignorés (${closed.length})`}
@@ -150,6 +177,17 @@ export default async function WorkQueuePage({
         )}
       </div>
 
+      {counts.size > 1 && (
+        <nav aria-label="Filtrer les tâches" className="flex flex-wrap gap-2">
+          {[["", "Toutes"], ...Object.entries(groups).filter(([id]) => counts.has(id))].map(([id, label]) => (
+            <Link key={id} href={id ? `/a-traiter?volet=${id}` : "/a-traiter"} prefetch={false}
+              aria-current={(group ?? "") === id ? "page" : undefined}
+              className="rounded-full border px-3 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground">
+              {label} ({id ? counts.get(id) : total})
+            </Link>
+          ))}
+        </nav>
+      )}
       {open.length === 0 && !showClosed && (
         <Card className="border-0 shadow-brand bg-card rounded-xl">
           <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
@@ -158,8 +196,7 @@ export default async function WorkQueuePage({
             </div>
             <p className="font-medium">Rien à traiter pour le moment</p>
             <p className="text-sm text-muted-foreground max-w-md">
-              Les factures échues, révisions à valider, baux et diagnostics expirant,
-              tickets ouverts et candidatures actives apparaîtront ici automatiquement.
+              {group ? "Aucune tâche ouverte dans ce volet." : "Les nouvelles tâches apparaîtront ici automatiquement."}
             </p>
           </CardContent>
         </Card>

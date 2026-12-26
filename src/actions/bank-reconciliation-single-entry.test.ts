@@ -206,6 +206,7 @@ beforeEach(() => {
   prismaMock.invoice.update.mockResolvedValue({} as never);
   prismaMock.payment.create.mockResolvedValue({ ...payment } as never);
   prismaMock.payment.findFirst.mockResolvedValue(payment as never);
+  prismaMock.payment.updateMany.mockResolvedValue({ count: 1 });
   prismaMock.payment.update.mockResolvedValue({} as never);
   prismaMock.payment.aggregate.mockResolvedValue({ _sum: { amount: 0 } } as never);
   prismaMock.bankReconciliation.create.mockResolvedValue({ id: RECONCILIATION_ID } as never);

@@ -2,7 +2,7 @@
 
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
-import { ForbiddenError, getEffectivePermissions, hasModulePermission } from "@/lib/permissions";
+import { ForbiddenError, getEffectivePermissions } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
@@ -11,6 +11,7 @@ import {
   UnauthenticatedActionError,
 } from "@/lib/action-society";
 import {
+  canReadWorkItem,
   parseItemKey,
   proveWorkItemInSociety,
   WORK_ITEM_TYPE_CONFIG,
@@ -78,22 +79,18 @@ async function authorizeWorkItemAction(societyId: string, itemKey: string) {
   const parsed = parseItemKey(itemKey);
   if (!parsed) throw new WorkItemProofError();
   const config = WORK_ITEM_TYPE_CONFIG[parsed.type];
-  const allowed = await hasModulePermission(
-    context.userId,
-    societyId,
-    config.sourceModule,
-    "write",
-  );
-  if (!allowed) {
+  const access = await getEffectivePermissions(context.userId, societyId);
+  if (!canReadWorkItem(access, parsed.type) || !access?.permissions[config.sourceModule]?.includes("write")) {
     throw new ForbiddenError(
       "Action refusée : droits d'écriture requis sur le module concerné",
     );
   }
 
-  const proof = await proveWorkItemInSociety(societyId, itemKey);
+  const billing = canReadWorkItem(access, "invoice_send");
+  const proof = await proveWorkItemInSociety(societyId, itemKey, billing);
   if (!proof) throw new WorkItemProofError();
 
-  return { context, proof, config };
+  return { context, proof, billing };
 }
 
 function actionError(error: unknown, label: string): ActionResult {
@@ -237,7 +234,7 @@ export async function assignWorkItem(
       };
     }
     const { itemKey, assigneeId, expectedAssignmentId } = parsed.data;
-    const { context, proof, config } = await authorizeWorkItemAction(societyId, itemKey);
+    const { context, proof, billing } = await authorizeWorkItemAction(societyId, itemKey);
 
     if (assigneeId) {
       const assignable = await findAssignableMember(prisma, societyId, assigneeId);
@@ -246,7 +243,11 @@ export async function assignWorkItem(
       }
       // WQ-7 : l'assigné doit pouvoir voir l'item (read du module source).
       const assigneeAccess = await getEffectivePermissions(assigneeId, societyId);
-      if (!assigneeAccess?.permissions[config.sourceModule]?.includes("read")) {
+      if (proof.type === "invoice_overdue" && !billing && canReadWorkItem(assigneeAccess, "invoice_send") &&
+          !await proveWorkItemInSociety(societyId, itemKey, true)) {
+        return { success: false, error: "Cette tâche ne figure pas dans la file du destinataire." };
+      }
+      if (!canReadWorkItem(assigneeAccess, proof.type)) {
         return {
           success: false,
           error: "Ce membre n'a pas accès en lecture au module concerné",

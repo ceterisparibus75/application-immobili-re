@@ -211,9 +211,11 @@ export default function ReconciliationClient({
     .filter((p) => checkedPaymentIds.includes(p.id))
     .reduce((sum, p) => sum + Math.round(p.amount * 100), 0);
   const selectedTxCents = selectedTx ? Math.round(selectedTx.amount * 100) : 0;
+  const remainingCents = selectedTx ? toCents(selectedTx.remainingAmount ?? selectedTx.amount) : 0;
+  const canMatchPayment = remainingCents > 0 && !selectedTx?.isPartiallyAllocated;
   const groupMatches =
     !!selectedTx &&
-    !selectedTx.isPartiallyAllocated &&
+    canMatchPayment &&
     checkedPaymentIds.length >= 2 &&
     Math.abs(checkedCents - selectedTxCents) <= 1;
 
@@ -531,6 +533,7 @@ const KIND_LABELS: Record<string, string> = {
               >
                 {selectedTx.amount >= 0 ? "+" : ""}
                 {formatCurrency(selectedTx.amount)}
+                {selectedTx.isPartiallyAllocated && ` · Disponible ${formatCurrency(remainingCents / 100)}`}
               </span>
               )
             </>
@@ -692,7 +695,7 @@ const KIND_LABELS: Record<string, string> = {
             </CardTitle>
           </CardHeader>
           <CardContent className="p-0">
-            {selectedTx && selectedTx.amount > 0 && (
+            {selectedTx && remainingCents > 0 && (
               <div className="border-b border-border/60 px-4 py-3">
                 <Button
                   variant="outline"
@@ -750,7 +753,7 @@ const KIND_LABELS: Record<string, string> = {
                 </div>
               </div>
             )}
-            <Tabs key={selectedTxId ?? "none"} defaultValue={selectedTx && selectedTx.amount < 0 ? "suppliers" : "payments"} className="w-full">
+            <Tabs key={selectedTxId ?? "none"} defaultValue={selectedTx && selectedTx.amount < 0 ? "suppliers" : selectedTx?.isPartiallyAllocated ? "invoices" : "payments"} className="w-full">
               <div className="px-4 pt-4">
                 <TabsList className="w-full h-auto flex-wrap">
                   <TabsTrigger value="payments" className="flex-1 gap-1.5">
@@ -801,13 +804,18 @@ const KIND_LABELS: Record<string, string> = {
 
               {/* Paiements */}
               <TabsContent value="payments" className="mt-0 max-h-[520px] overflow-y-auto">
+                {selectedTx?.isPartiallyAllocated && remainingCents > 0 && (
+                  <p className="p-3 text-sm text-muted-foreground">
+                    Ce virement est déjà partiellement affecté. Ventilez les {formatCurrency(remainingCents / 100)} restants sur des factures ou une reprise de solde.
+                  </p>
+                )}
                 {payments.length === 0 ? (
                   <p className="text-sm text-muted-foreground text-center py-6">
                     Aucun règlement à rapprocher
                   </p>
                 ) : (
                   <div className="divide-y">
-                    {selectedTxId && (
+                    {canMatchPayment && (
                       <div className="flex flex-wrap items-center justify-between gap-2 p-3 bg-muted/40 text-xs">
                         <span className="text-muted-foreground">
                           Un seul virement pour plusieurs règlements ? Cochez-les : le total doit être égal au montant du virement.
@@ -832,7 +840,7 @@ const KIND_LABELS: Record<string, string> = {
                         key={p.id}
                         className="flex items-center justify-between p-4 hover:bg-muted/50 transition-colors"
                       >
-                        {selectedTxId && (
+                        {canMatchPayment && (
                           <input
                             type="checkbox"
                             className="mr-3 h-4 w-4 shrink-0"
@@ -855,7 +863,7 @@ const KIND_LABELS: Record<string, string> = {
                           <span className="text-sm font-medium tabular-nums text-success">
                             {formatCurrency(p.amount)}
                           </span>
-                          {selectedTxId && reconcileBtn("payment", p.id)}
+                          {canMatchPayment && Math.abs(toCents(p.amount) - remainingCents) <= 1 && reconcileBtn("payment", p.id)}
                         </div>
                       </div>
                     ))}
@@ -908,7 +916,7 @@ const KIND_LABELS: Record<string, string> = {
                             <span className="text-sm font-medium tabular-nums text-info">
                               {formatCurrency(inv.totalTTC)}
                             </span>
-                            {selectedTxId && reconcileBtn("invoice", inv.id)}
+                            {remainingCents > 0 && reconcileBtn("invoice", inv.id)}
                           </div>
                         </div>
                       );
@@ -966,7 +974,7 @@ const KIND_LABELS: Record<string, string> = {
                           <span className="text-sm font-medium tabular-nums text-warning">
                             {formatCurrency(line.totalPayment)}
                           </span>
-                          {selectedTxId && reconcileBtn("loanLine", line.id)}
+                          {remainingCents < 0 && reconcileBtn("loanLine", line.id)}
                         </div>
                       </div>
                     ))}
@@ -1044,7 +1052,7 @@ const KIND_LABELS: Record<string, string> = {
                           <span className="text-sm font-medium tabular-nums text-highlight">
                             {formatCurrency(adj.amount)}
                           </span>
-                          {selectedTxId && reconcileBtn("balanceAdjustment", adj.id)}
+                          {remainingCents > 0 && toCents(adj.amount) <= remainingCents && reconcileBtn("balanceAdjustment", adj.id)}
                         </div>
                       </div>
                     ))}

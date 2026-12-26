@@ -5,7 +5,7 @@ import { createAuditLog } from "@/lib/audit";
 import { exportTenantData } from "@/lib/rgpd-export";
 import { anonymizeTenant, eraseTenantRelatedPerson, maskEmail } from "@/lib/rgpd-anonymize";
 import { GDPR_FILES_PENDING_STATUS } from "@/lib/rgpd-storage-deletion";
-import { GDPR_INTERRUPTED_STATUS } from "@/lib/labels/gdpr-request-status";
+import { GDPR_STALE_MS, GDPR_INTERRUPTED_STATUS } from "@/lib/labels/gdpr-request-status";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
 
 /**
@@ -45,7 +45,6 @@ import { escapeLikeWildcards } from "@/lib/prisma-like";
  *   note datée avec le motif, journal d'audit (`manualClosure: true`).
  */
 
-const STALE_PROCESSING_MS = 15 * 60 * 1000;
 const MAX_REASON_LENGTH = 2000;
 
 class RgpdProcessError extends Error {}
@@ -90,7 +89,7 @@ export async function POST(
   if (action === "approve" && (!gdprRequest.identityVerifiedAt || !gdprRequest.identityVerifiedBy))
     return NextResponse.json({ error: "Consignez la vérification d’identité avant traitement." }, { status: 409 });
   const now = new Date();
-  const staleBefore = new Date(now.getTime() - STALE_PROCESSING_MS);
+  const staleBefore = new Date(now.getTime() - GDPR_STALE_MS);
   const alreadyHandled = () =>
     NextResponse.json(
       { error: "Cette demande a déjà été prise en charge. Rechargez la page pour voir son statut." },

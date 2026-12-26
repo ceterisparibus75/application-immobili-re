@@ -14,21 +14,19 @@ import { Badge } from "@/components/ui/badge";
 import { Shield, FileText, UserCheck, Plus, Download } from "lucide-react";
 import Link from "next/link";
 import { GdprRequestStatusBadge } from "@/components/ui/status-badge";
-import { GDPR_INTERRUPTED_STATUS, GDPR_REQUEST_TYPE_LABELS } from "@/lib/labels/gdpr-request-status";
+import { GDPR_STALE_MS, GDPR_INTERRUPTED_STATUS, GDPR_REQUEST_TYPE_LABELS } from "@/lib/labels/gdpr-request-status";
 import { GdprRequestActions } from "./gdpr-request-actions";
 
 import { attestRequester } from "@/actions/rgpd-identity";
 export const metadata = { title: "RGPD" };
 
 /** Une prise en charge « En cours » plus ancienne est reprenable (même délai que la route). */
-const STALE_PROCESSING_MS = 15 * 60 * 1000;
-
 function staleProcessingCutoff(): number {
-  return Date.now() - STALE_PROCESSING_MS;
+  return Date.now() - GDPR_STALE_MS;
 }
 
-export default async function RgpdPage({ searchParams }: { searchParams: Promise<{ verification?: string }> }) {
-  const { verification } = await searchParams;
+export default async function RgpdPage({ searchParams }: { searchParams: Promise<{ verification?: string; demande?: string }> }) {
+  const { verification, demande } = await searchParams;
   const h = await headers();
   const societyId = h.get("x-society-id");
   const session = await getFullSession();
@@ -45,12 +43,16 @@ export default async function RgpdPage({ searchParams }: { searchParams: Promise
   // sortie des 20 plus récentes devenait invisible.
   let startedRequests: typeof requests = [];
   let canProcess = false;
+  let focused: (typeof requests)[number] | null = null;
 
   if (societyId && session?.user?.id) {
     try {
       const access = await requireSocietyAccess(session.user.id, societyId, { minRole: "ADMIN_SOCIETE", module: "rgpd", permission: "read" });
       // Même rôle que la route de traitement (/api/rgpd/requests/[id]/process).
       canProcess = hasMinRole(access.role, "ADMIN_SOCIETE");
+      if (typeof demande === "string" && demande.length > 0 && demande.length <= 128) {
+        focused = await prisma.gdprRequest.findFirst({ where: { id: demande, societyId } });
+      }
       [requests, startedRequests, records, consents, pendingCount, filesPendingCount, interruptedCount] = await Promise.all([
         prisma.gdprRequest.findMany({
           where: { societyId },
@@ -83,6 +85,7 @@ export default async function RgpdPage({ searchParams }: { searchParams: Promise
     ...startedRequests.filter((r) => r.status !== GDPR_INTERRUPTED_STATUS),
     ...requests.filter((r) => !startedIds.has(r.id)),
   ];
+  if (focused && !displayed.some(r => r.id === focused?.id)) displayed.unshift(focused);
   const pendingDetail = [
     interruptedCount > 0 ? `${interruptedCount} demande(s) interrompue(s) à reprendre ou à clôturer` : null,
     filesPendingCount > 0 ? `${filesPendingCount} effacement(s) : fichiers en cours de suppression` : null,
@@ -147,7 +150,8 @@ export default async function RgpdPage({ searchParams }: { searchParams: Promise
               {displayed.map((r) => (
                 <div
                   key={r.id}
-                  className="flex items-center justify-between gap-4 py-3"
+                  id={`demande-${r.id}`}
+                  className="flex scroll-mt-24 items-center justify-between gap-4 py-3 target:bg-muted"
                 >
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2">

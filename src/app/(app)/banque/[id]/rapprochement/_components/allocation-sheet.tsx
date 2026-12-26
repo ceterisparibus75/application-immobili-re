@@ -24,6 +24,7 @@ import { formatCurrency, formatDate } from "@/lib/utils";
 import { CheckCircle2, Loader2, Sparkles } from "lucide-react";
 import { toast } from "sonner";
 import { checkNumberFields, numberOr } from "@/lib/number-input";
+import { toCents } from "@/lib/money-cents";
 import { useScrollToError } from "@/hooks/use-scroll-to-error";
 
 interface Props {
@@ -38,12 +39,14 @@ interface LineSelection {
   amount: string;
 }
 
-const EPSILON = 0.01;
+export function AllocationSheet(props: Props) {
+  return props.transactionId ? <OpenAllocationSheet key={JSON.stringify([props.societyId, props.transactionId])} {...props} transactionId={props.transactionId} /> : null;
+}
 
-export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
+function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { transactionId: string }) {
   const router = useRouter();
   const [ctx, setCtx] = useState<AllocationContext | null>(null);
-  const [loading, setLoading] = useState(false);
+  const [loading, setLoading] = useState(true);
   const [activeTenantId, setActiveTenantId] = useState<string | null>(null);
   const [selections, setSelections] = useState<Map<string, LineSelection>>(new Map());
   const [creditExcess, setCreditExcess] = useState(true);
@@ -67,15 +70,14 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
   }
 
   useEffect(() => {
-    if (!transactionId) {
-      // Remise à zéro et chargement déclenchés par le changement de transaction.
-      // eslint-disable-next-line react-hooks/set-state-in-effect
-      setCtx(null);
-      return;
-    }
-    setLoading(true);
+    let current = true;
     getAllocationContextForTransaction(societyId, transactionId)
       .then((data) => {
+        if (!current) return;
+        if (!data || data.transactionId !== transactionId) {
+          setError("Virement indisponible. Actualisez le rapprochement.");
+          return;
+        }
         setCtx(data);
         // Pré-sélectionner le premier locataire avec une suggestion exacte
         const tenantWithExact = data?.groups.find((g) =>
@@ -90,12 +92,16 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
           setSelections(new Map());
         }
       })
-      .finally(() => setLoading(false));
+      .catch(() => { if (current) setError("Chargement impossible. Fermez puis rouvrez la ventilation."); })
+      .finally(() => { if (current) setLoading(false); });
+    return () => { current = false; };
      
   }, [transactionId, societyId]);
 
 
   function selectTenant(tenantId: string) {
+    setError("");
+    setErrorField(null);
     setActiveTenantId(tenantId);
     const group = ctx?.groups.find((g) => g.tenantId === tenantId);
     if (group) applySuggestionFromGroup(group);
@@ -124,10 +130,10 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
     0,
   );
   const txAmount = ctx?.remaining ?? 0;
-  const delta = round2(txAmount - totalAllocated);
-  const isExact = ctx?.closedCredit ? delta === 0 : Math.abs(delta) <= EPSILON;
-  const isOver = ctx?.closedCredit ? delta < 0 : delta < -EPSILON;
-  const isUnder = ctx?.closedCredit ? delta > 0 : delta > EPSILON;
+  const delta = (toCents(txAmount) - toCents(totalAllocated)) / 100;
+  const isExact = delta === 0;
+  const isOver = delta < 0;
+  const isUnder = delta > 0;
   const overAmount = isOver ? -delta : 0;
 
   function handleSubmit() {
@@ -145,7 +151,8 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
         label: `Montant alloué à ${inv.invoiceNumber ?? "la facture brouillon"}`,
         value: selections.get(inv.id)?.amount ?? "",
         required: true,
-        min: 0,
+        min: 0.01,
+        max: inv.remaining,
       })),
     );
     if (amountError) {
@@ -165,16 +172,22 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
       amount: numberOr(selections.get(inv.id)!.amount, 0),
     }));
 
+    const invalid = allocations.find(line => toCents(line.amount) / 100 !== line.amount);
+    if (invalid) {
+      setErrorField(`allocation-${invalid.invoiceId}`);
+      setError("Saisissez un montant avec deux décimales au maximum.");
+      return;
+    }
     startTransition(async () => {
       const result = await reconcileTransactionWithAllocations(
         societyId,
         transactionId,
         allocations,
-        { creditExcessToTenant: creditExcess },
+        { creditExcessToTenant: creditExcess, expectedRemainingCents: toCents(txAmount) },
       );
       if (result.success) {
         const msg = ctx?.closedCredit ? "Crédit affecté au locataire" : isUnder && creditExcess
-          ? `Ventilation OK — avoir de ${delta.toFixed(2)} € crédité sur le locataire`
+          ? `Virement clôturé avec un excédent de ${formatCurrency(delta)}`
           : "Virement ventilé avec succès";
         toast.success(msg);
         onClose();
@@ -192,7 +205,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
           <SheetTitle>{ctx?.closedCredit ? "Affecter le reliquat" : "Ventiler ce virement"}</SheetTitle>
           <SheetDescription>
             Répartissez le virement sur une ou plusieurs factures impayées d&apos;un même locataire.
-            {ctx?.closedCredit ? "Le crédit est déjà inclus au compte. Aucun nouvel encaissement." : "Un excédent éventuel est porté en avoir sur le locataire."}
+            {ctx?.closedCredit ? "Le crédit est déjà inclus au compte. Aucun nouvel encaissement." : "Vous pouvez laisser un surplus à ventiler. Si plusieurs locataires se partagent le virement, désignez le bénéficiaire du surplus avant de le clôturer."}
           </SheetDescription>
         </SheetHeader>
 
@@ -331,7 +344,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                         <span className="font-medium">{formatCurrency(totalAllocated)}</span>
                       </div>
                       <div className="flex justify-between">
-                        <span className="text-muted-foreground">Virement</span>
+                        <span className="text-muted-foreground">Disponible</span>
                         <span>{formatCurrency(txAmount)}</span>
                       </div>
                       <div className="flex justify-between font-medium border-t pt-1 mt-1">
@@ -351,7 +364,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                         ) : (
                           <>
                             <span className="text-warning">
-                              {!ctx.closedCredit && creditExcess ? "Trop-perçu (→ avoir locataire)" : "Reste à ventiler"}
+                              {!ctx.closedCredit && creditExcess ? "Surplus à la clôture" : "Reste à ventiler"}
                             </span>
                             <span>{formatCurrency(delta)}</span>
                           </>
@@ -366,7 +379,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
                             onChange={(e) => setCreditExcess(e.target.checked)}
                             className="h-3.5 w-3.5"
                           />
-                          Créer un avoir sur le locataire pour l&apos;excédent ({formatCurrency(delta)})
+                          Clôturer le virement avec le surplus ({formatCurrency(delta)})
                         </label>
                       )}
                     </div>
@@ -389,7 +402,7 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
           </Button>
           <Button
             onClick={handleSubmit}
-            disabled={isPending || isOver || selectedLines.length === 0 || !activeGroup}
+            disabled={loading || isPending || isOver || selectedLines.length === 0 || !activeGroup}
           >
             {isPending && <Loader2 className="h-4 w-4 animate-spin" />}
             Valider la ventilation
@@ -398,8 +411,4 @@ export function AllocationSheet({ societyId, transactionId, onClose }: Props) {
       </SheetContent>
     </Sheet>
   );
-}
-
-function round2(n: number): number {
-  return Math.round(n * 100) / 100;
 }

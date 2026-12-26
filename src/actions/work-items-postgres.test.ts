@@ -14,7 +14,7 @@ vi.mock("@/lib/action-society", () => ({
   UnauthenticatedActionError: class extends Error {},
 }));
 vi.mock("@/lib/permissions", () => ({
-  hasModulePermission: async () => true,
+  hasMinRole: () => false,
   getEffectivePermissions: async () => ({ permissions: { locataires: ["read", "write"] } }),
   ForbiddenError: class extends Error {},
 }));
