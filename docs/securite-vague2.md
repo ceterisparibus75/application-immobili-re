@@ -88,3 +88,8 @@ Le deuxième commit fait suite à la comparaison de `d9c58373` avec `1f8a4511`. 
 Les décisions DSI sur l’historique, les secrets et la diffusion des rapports restent séparées. La recette doit inclure un retour bancaire après dix minutes, la reprise d’une notification précoce, les limites d’import et une vérification des pièces classées. La RLS reste hors de ces migrations.
 
 Sur la base 9e98e272, les notifications DocuSign de data room passent aussi par le contrôle de date et de livraison, y compris sans résumé. Une erreur de synchronisation libère la livraison avec réponse 503.
+## Recette de la reprise Powens
+
+Sans cookie de société, le passage par l’amorçage générique conservait le chemin seul et perdait la référence de synchronisation. Après vérification du compte, consommation de l’état, autorisation sur la société et mise à jour réussie, le callback initialise le cookie absent avec les options communes. Il conserve tout choix existant. Les paramètres du prestataire restent absents de l’URL de connexion. Le test de route couvre les refus, la panne d’écriture, l’état expiré, l’ordre des opérations et la préservation du choix existant.
+
+En recette isolée, tester un retour bancaire après quinze minutes avec reconnexion et second facteur. Vérifier le passage par la page de synchronisation pour la référence locale attendue. Aucune connexion bancaire réelle n’est requise. Les deux parcours métier attendent la page après MFA et l’unicité des champs de création. Exécuter séquentiellement les essais utilisant le même compte MFA.

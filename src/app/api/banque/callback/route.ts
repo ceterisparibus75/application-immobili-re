@@ -1,3 +1,5 @@
+import { cookies } from "next/headers";
+import { ACTIVE_SOCIETY_COOKIE, ACTIVE_SOCIETY_COOKIE_OPTIONS } from "@/lib/active-society-cookie";
 import { consumePowensState } from "@/lib/powens-state";
 import { redirect } from "next/navigation";
 import type { NextRequest } from "next/server";
@@ -73,5 +75,11 @@ export async function GET(request: NextRequest) {
     redirect("/banque?error=callback_failed");
   }
 
+  // Après reconnexion, l’amorçage générique perdrait la référence de synchronisation.
+  // Seule la société autorisée de cette connexion peut initialiser le choix manquant.
+  const store = await cookies();
+  if (!store.get(ACTIVE_SOCIETY_COOKIE)?.value) {
+    store.set(ACTIVE_SOCIETY_COOKIE, bankConnection.societyId, ACTIVE_SOCIETY_COOKIE_OPTIONS);
+  }
   redirect("/banque/connexion?ref=" + connectionId);
 }

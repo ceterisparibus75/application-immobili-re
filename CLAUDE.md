@@ -155,6 +155,8 @@ npm run test:e2e:ui        # Mode UI Playwright
 # Business E2E : exige E2E_RUN_BUSINESS_FLOWS=1 + E2E_EMAIL + E2E_PASSWORD, et soit E2E_BASE_URL (préproduction),
 # soit DATABASE_URL vers une base PostgreSQL LOCALE ensemencée (le test refuse tout hôte autre que localhost).
 # Le workflow GitHub "Business E2E" le lance chaque lundi 04:00 UTC sur staging et échoue si les secrets manquent.
+# Si la base est préparée avec un exercice ouvert, E2E_EXPECT_OPEN_YEAR=1 attend sa ligne avant toute création.
+# Après une reprise Powens sans société active, le callback initialise le cookie après autorisation et mise à jour réussie.
 # Parcours métier en local (A285, 16/12/2026) — jamais contre Supabase, clés tierces fictives :
 #   1. PostgreSQL jetable (ex. `npx embedded-postgres` ou Docker), base vide sur localhost
 #   2. DATABASE_URL=postgresql://…@localhost:<port>/<base> npx prisma db push      # base locale UNIQUEMENT

@@ -454,3 +454,9 @@ Le fil d’Ariane couvre les pages Démonstration et Transferts. La purge horair
 Lors d’une fusion, les transferts de la société suivent l’immeuble ou le lot cible. Les noms de sections sont recherchés littéralement dans la revue vendeur.
 
 Intégration sur `48ed14d7` — En data room, le visiteur saisit le mot de passe et son adresse avant de lire l’accord. Le serveur contrôle aussi l’invitation nominative éventuelle. La lecture ne consomme aucun quota de courriels. Le texte accepté est vérifié lors de la demande du code et de la signature (test `email-code/route.test.ts`).
+
+## Retour bancaire après reconnexion
+
+Si le navigateur a perdu la société active, le retour bancaire rétablit la société de la connexion autorisée après enregistrement réussi. La référence de synchronisation reste disponible. Un choix de société déjà présent est conservé.
+
+Pour une recette locale dont l’exercice courant est déjà ouvert, définir `E2E_EXPECT_OPEN_YEAR=1`. Les autres jeux d’essai conservent la création d’exercice si nécessaire.
