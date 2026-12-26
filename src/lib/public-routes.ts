@@ -18,6 +18,7 @@ export function isPublicRoute(pathname: string, options: { allowDebugRoutes?: bo
   if (isAnalyzeApiRoute(pathname)) return true;
 
   if (delegatesApiAccess(pathname)) return true;
+  if (/^\/transfer\/[a-f0-9]{64}\/?$/.test(pathname)) return true;
   if (pathname === "/portal" || pathname.startsWith("/portal/")) return true;
   if (/^\/dataroom\/share\/[^/]+\/?$/.test(pathname)) return true;
 

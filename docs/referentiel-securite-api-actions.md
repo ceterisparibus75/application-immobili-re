@@ -212,3 +212,7 @@ En mode signature Enterprise, le serveur lie le défi à l’accord et au nom d�
 ### Parcours avancés de dataroom
 
 Les routes envelope, invest et workspace sous /api/dataroom/[token] sont déléguées. La première contrôle l’invitation avant signature et le retour DocuSign est traité par le webhook authentifié. Les deux autres imposent une invitation et les contrôles du visiteur. Vérifier les droits de publication pour chaque destinataire. Les notes sont privées par invitation. Les actions de clôture exigent un gestionnaire avec documents en écriture. Voir [le guide](dataroom-plus.md).
+
+### Transferts
+
+La page /transfer/[token] et POST /api/transfer/[token] utilisent une invitation personnelle et la vérification par code e-mail. La gestion via /transferts requiert documents en écriture et un gestionnaire de la société active. Aucun accès public au stockage. La tâche /api/cron/transfers-purge vérifie le secret de tâche avant toute écriture. Voir [le guide](dataroom-lot-13.md) pour le service d’analyse séparé et les limites de révocation.

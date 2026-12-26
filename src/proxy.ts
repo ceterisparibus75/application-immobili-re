@@ -96,7 +96,7 @@ export default auth(async (req) => {
     return NextResponse.redirect(new URL("/proprietaire", req.url));
   }
 
-  if (pathname === "/portal" || pathname.startsWith("/portal/") || pathname.startsWith("/dataroom/share/")) {
+  if (pathname === "/portal" || pathname.startsWith("/portal/") || pathname.startsWith("/dataroom/share/") || /^\/transfer\/[a-f0-9]{64}\/?$/.test(pathname)) {
     const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
     const headers = new Headers(req.headers);
     const policy = buildNonceCsp(nonce);
@@ -187,7 +187,7 @@ export default auth(async (req) => {
 
   // Generer un nonce unique par requete pour Content-Security-Policy
   const nonce = Buffer.from(crypto.getRandomValues(new Uint8Array(16))).toString("base64");
-  const cspValue = buildNonceCsp(nonce);
+  const cspValue = buildNonceCsp(nonce, process.env.TRANSFERS_ENABLED === "true" ? process.env.NEXT_PUBLIC_SUPABASE_URL : undefined);
 
   // Injecter les headers dans la requete (accessibles via headers() dans les Server Components)
   const requestHeaders = new Headers(req.headers);

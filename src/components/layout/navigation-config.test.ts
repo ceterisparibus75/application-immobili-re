@@ -63,7 +63,7 @@ describe("navigation-config — 6 rubriques", () => {
     );
     expect(hrefsOf("comptabilite")).toEqual(expect.arrayContaining(["/comptabilite", "/rapports"]));
     expect(hrefsOf("documents-reglages")).toEqual(
-      expect.arrayContaining(["/documents", "/courriers", "/parametres", "/compte", "/administration"]),
+      expect.arrayContaining(["/documents", "/transferts", "/courriers", "/parametres", "/compte", "/administration"]),
     );
   });
 

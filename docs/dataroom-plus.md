@@ -29,4 +29,4 @@ Les prix et identifiants Stripe restent inchangés. Le plan de la société dét
 
 Appliquer la migration additive 20261226210000_dataroom_plus après les migrations d’invitations et de signature. Les cinq nouvelles tables ont la protection par ligne activée. Régénérer Prisma, tester la lecture des anciennes salles et les accès par niveau avant de publier le site. Valider DocuSign en sandbox, y compris les refus et les retours du fournisseur. En cas de retour arrière, suspendre les partages sous règles avancées avant tout retour à une version ignorant ces règles. Conserver les preuves.
 
-[L’envoi de gros fichiers](dataroom-lot-13.md) reste une proposition hors catalogue.
+[L’envoi de gros fichiers](dataroom-lot-13.md) est disponible sous condition d’activation du stockage et de l’antivirus.

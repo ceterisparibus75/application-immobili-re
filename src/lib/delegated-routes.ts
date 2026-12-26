@@ -29,6 +29,7 @@ export const delegatedRoutes = {
     "treasury-watch",
     "webhook-deliveries",
     "weekly-digest",
+    "transfers-purge",
   ],
   webhooks: [
     "docusign",
@@ -70,6 +71,7 @@ export const delegatedRoutes = {
     "webhooks",
     "webhooks/[id]",
   ],
+  transfer: ["[token]"],
   dataroom: [
     "[token]",
     "[token]/email-code",

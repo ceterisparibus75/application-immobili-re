@@ -29,12 +29,14 @@ const COMMON_DIRECTIVES = [
 ];
 
 /** Politique de l'espace authentifié (nonce par requête). */
-export function buildNonceCsp(nonce: string): string {
+export function buildNonceCsp(nonce: string, storageUrl?: string): string {
+  const project = storageUrl?.match(/^https:\/\/([a-z0-9-]+)\.supabase\.co\/?$/)?.[1];
   return [
     "default-src 'self'",
     // 'wasm-unsafe-eval' : @react-pdf/renderer (moteur Yoga en WebAssembly), sans réactiver eval().
     `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval' 'strict-dynamic' ${ZENDESK_SCRIPT_SOURCES}`,
-    ...COMMON_DIRECTIVES,
+    ...COMMON_DIRECTIVES.map(value => project && value.startsWith("connect-src ")
+      ? value + " https://" + project + ".storage.supabase.co" : value),
   ].join("; ");
 }
 

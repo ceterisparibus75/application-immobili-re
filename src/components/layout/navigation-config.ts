@@ -27,6 +27,7 @@
   Package,
   Receipt,
   ScrollText,
+  Send,
   Settings,
   Shield,
   Sparkles,
@@ -166,6 +167,7 @@ export const NAV_RUBRIQUES: NavGroup[] = [
     icon: FolderOpen,
     items: [
       { name: "Documents", href: "/documents", icon: FolderOpen, section: "Documents" },
+      { name: "Transferts", href: "/transferts", icon: Send, section: "Documents" },
       { name: "Dataroom", href: "/dataroom", icon: FolderLock, section: "Documents" },
       { name: "Courriers", href: "/courriers", icon: Mail, section: "Documents" },
       { name: "Preuves d'envoi", href: "/documents/preuves-envoi", icon: MailCheck, section: "Documents" },
@@ -189,6 +191,7 @@ export const NAV_RUBRIQUES: NavGroup[] = [
     roots: [
       "/documents",
       "/dataroom",
+      "/transferts",
       "/courriers",
       "/import",
       "/assistant",

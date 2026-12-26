@@ -436,4 +436,4 @@ Voir [Prévisionnel et rapprochement des flux](docs/tresorerie-groupe.md) pour l
 
 ## Dataroom immobilière
 
-[Offres, parcours, limites et migration](docs/dataroom-plus.md) · [Recette](docs/dataroom-recette.md) · [Projet de transferts volumineux](docs/dataroom-lot-13.md)
+[Offres, parcours, limites et migration](docs/dataroom-plus.md) · [Recette](docs/dataroom-recette.md) · [Transferts volumineux et exploitation](docs/dataroom-lot-13.md)

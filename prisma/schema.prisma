@@ -574,6 +574,7 @@ model TreasuryForecast {
 
 /// Société propriétaire (tenant principal)
 model Society {
+  transfers Transfer[]
   outgoingArbitrages TreasuryArbitrage[] @relation("ArbitrageSource")
   incomingArbitrages TreasuryArbitrage[] @relation("ArbitrageTarget")
   treasuryPlan TreasuryPlan?
@@ -5567,4 +5568,61 @@ model DataroomEnvelope {
   @@index([societyId, createdAt])
   @@index([dataroomId, createdAt])
   @@index([status, createdAt])
+}
+
+model Transfer {
+  nextPurgeAt DateTime @default(now())
+  sweptAt DateTime?
+  id String @id @default(cuid())
+  societyId String
+  society Society @relation(fields:[societyId],references:[id],onDelete:Restrict)
+  userId String
+  senderEmail String
+  title String
+  message String @default("")
+  status String @default("DRAFT")
+  dataroomId String?
+  buildingId String?
+  unitId String?
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  purgedAt DateTime?
+  files TransferFile[]
+  recipients TransferRecipient[]
+  @@index([societyId,createdAt])
+  @@index([purgedAt,expiresAt])
+}
+model TransferFile {
+  id String @id @default(cuid())
+  transferId String
+  transfer Transfer @relation(fields:[transferId],references:[id],onDelete:Cascade)
+  name String
+  size BigInt
+  mime String
+  path String
+  documentId String?
+  sourceRevision String?
+  storageRevision String?
+  digest String?
+  status String @default("PENDING")
+  nextScanAt DateTime @default(now())
+  @@index([transferId])
+  @@index([status,nextScanAt])
+}
+model TransferRecipient {
+  id String @id @default(cuid())
+  transferId String
+  transfer Transfer @relation(fields:[transferId],references:[id],onDelete:Cascade)
+  email String
+  invitationId String?
+  tokenHash String @unique
+  revokedAt DateTime?
+  sentAt DateTime?
+  codeHash String?
+  codeExpiresAt DateTime?
+  attempts Int @default(0)
+  lastCodeAt DateTime?
+  downloads Int @default(0)
+  lastDownloadAt DateTime?
+  @@unique([transferId,email])
 }

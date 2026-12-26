@@ -1869,3 +1869,7 @@ Voir [Prévisionnel et rapprochement des flux](docs/tresorerie-groupe.md) pour l
 ## Dataroom avancée
 
 Voir [le guide](docs/dataroom-plus.md). Conserver le contrôle commun des invitations et la projection des pièces visibles pour tout nouveau canal. Tester aussi les déclassements d’offre. Ne jamais exposer les notes personnelles dans un rapport ni les originaux internes dans une archive destinée à un tiers. Synchroniser les niveaux de src/lib/dataroom-plans.ts avec la vitrine sans changer les prix Stripe.
+
+## Transferts volumineux
+
+Lire [le guide de mise en service](docs/dataroom-lot-13.md). Avant déploiement, appliquer scripts/20261226_dataroom_plus.sql puis scripts/20261226_transfers.sql. Le worker ClamAV indépendant de Vercel valide les dépôts et les références GED. Laisser TRANSFERS_ENABLED désactivé sans scanner opérationnel. La purge horaire protégée par CRON_SECRET ne doit supprimer que les objets du bucket privé mygestia-transfers. Conserver les tests de version, de consentement, de révocation et de confirmation des dépôts. Ne jamais annoncer sur la vitrine un plafond supérieur à TRANSFERS_CAP_GB.

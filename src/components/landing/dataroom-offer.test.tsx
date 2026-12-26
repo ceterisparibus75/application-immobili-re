@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import { renderToStaticMarkup } from "react-dom/server";
 import { DataroomPricing, DataroomShowcase } from "./dataroom-offer";
 import { roomPlans } from "@/lib/dataroom-plans";
@@ -15,4 +15,20 @@ it("publie les trois correspondances commerciales sans quatrième tarif", () => 
   }
   expect(html).toContain("configuration distincte");
   expect(renderToStaticMarkup(<DataroomShowcase />)).toContain("/pricing#dataroom");
+});
+it("n'annonce que les plafonds activés", () => {
+  try {
+    vi.stubEnv("TRANSFERS_ENABLED", "false");
+    expect(renderToStaticMarkup(<DataroomPricing />)).not.toContain("Go par envoi");
+    vi.stubEnv("TRANSFERS_ENABLED", "true");
+    vi.stubEnv("TRANSFERS_CAP_GB", "2");
+    const pilot = renderToStaticMarkup(<DataroomPricing />);
+    expect(pilot.match(/2 Go par envoi/g)).toHaveLength(3);
+    vi.stubEnv("TRANSFERS_CAP_GB", "25");
+    const prices = renderToStaticMarkup(<DataroomPricing />);
+    for (const n of [2, 10, 25]) expect(prices).toContain(n + " Go par envoi");
+    expect(renderToStaticMarkup(<DataroomShowcase />)).toContain("lien individuel");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

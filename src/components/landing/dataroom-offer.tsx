@@ -1,6 +1,7 @@
 import Link from "next/link";
 import { ArrowRight, FileText, LockKeyhole, ShieldCheck } from "lucide-react";
-import { roomPlans } from "@/lib/dataroom-plans";
+import { transferPlan } from "@/lib/transfer-plans";
+import { roomTierOf, roomPlans } from "@/lib/dataroom-plans";
 
 const example = [
   ["État locatif", "Téléchargement"],
@@ -30,6 +31,12 @@ export function DataroomShowcase() {
             page sans livrer le fichier original. Avec Enterprise, partagez les indicateurs financiers du bien et
             comparez les offres reçues.
           </p>
+          {process.env.TRANSFERS_ENABLED === "true" && (
+            <p className="mt-4 leading-relaxed text-muted-foreground">
+              Un dossier de plans à remettre au notaire ? Envoyez vos fichiers par lien individuel depuis la GED. Fixez
+              la durée d’accès et suivez les demandes de téléchargement.
+            </p>
+          )}
           <Link
             className="mt-6 inline-flex items-center gap-2 font-semibold text-primary underline-offset-4 hover:underline"
             href="/pricing#dataroom"
@@ -75,18 +82,32 @@ export function DataroomPricing() {
         Le niveau de votre espace de partage dépend de votre formule MyGestia. Vous conservez un seul abonnement.
       </p>
       <div className="my-6 grid gap-4 md:grid-cols-3">
-        {Object.values(roomPlans).map((p) => (
-          <article key={p.name} className="rounded-xl border bg-white p-5">
-            <p className="text-sm font-medium text-muted-foreground">Abonnement {p.subscription}</p>
-            <h3 className="mb-4 mt-1 text-xl font-bold">Dataroom {p.name}</h3>
-            <ul className="list-disc space-y-2 pl-4 text-sm leading-relaxed marker:text-primary">
-              {p.features.map((f) => (
-                <li key={f}>{f}</li>
-              ))}
-            </ul>
-          </article>
-        ))}
+        {Object.entries(roomPlans).map(([key, p]) => {
+          const limits = transferPlan(roomTierOf(key as keyof typeof roomPlans));
+          return (
+            <article key={p.name} className="rounded-xl border bg-white p-5">
+              <p className="text-sm font-medium text-muted-foreground">Abonnement {p.subscription}</p>
+              <h3 className="mb-4 mt-1 text-xl font-bold">Dataroom {p.name}</h3>
+              <ul className="list-disc space-y-2 pl-4 text-sm leading-relaxed marker:text-primary">
+                {p.features.map((f) => (
+                  <li key={f}>{f}</li>
+                ))}
+                {process.env.TRANSFERS_ENABLED === "true" && (
+                  <li>
+                    Transferts jusqu’à {limits.maxBytes / 1e9} Go par envoi et {limits.maxDays} jours d’accès
+                  </li>
+                )}
+              </ul>
+            </article>
+          );
+        })}
       </div>
+      {process.env.TRANSFERS_ENABLED === "true" && (
+        <p className="mb-3 text-sm text-muted-foreground">
+          Chaque envoi peut contenir jusqu’à 50 fichiers PDF, Word ou images compatibles, dans la limite de 2 Go par
+          fichier. L’accès nécessite un code reçu par e-mail.
+        </p>
+      )}
       <p className="text-sm leading-relaxed text-muted-foreground">
         La signature simple vérifie l’adresse e-mail par code. L’option DocuSign pour les accords de confidentialité
         nécessite une configuration distincte.{" "}

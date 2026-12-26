@@ -1,0 +1,19 @@
+[Unit]
+Description=Analyse des transferts MyGestia
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=mygestia-scan
+Group=mygestia-scan
+WorkingDirectory=/opt/mygestia
+EnvironmentFile=/etc/mygestia/transfers.env
+Environment=NODE_ENV=production
+ExecStart=/opt/mygestia/node_modules/.bin/tsx scripts/transfers-scan.ts
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectHome=true
+ProtectSystem=strict
+UMask=0077
+TimeoutStartSec=26h

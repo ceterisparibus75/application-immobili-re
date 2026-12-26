@@ -87,6 +87,12 @@ export default function DocumentsPage() {
         </InfoBox>
       </HelpSection>
 
+      <HelpSection id="transferts" title="Transferts de fichiers">
+        <p>Lorsque le service est activé, ouvrez Transferts ou sélectionnez des documents dans la GED. Depuis une dataroom, choisissez les invitations déjà ouvertes et les pièces téléchargeables autorisées. Les masques, la lecture seule et les filigranes excluent le transfert.</p>
+        <p>Ajoutez jusqu’à 50 fichiers compatibles de 2 Go chacun au maximum, dans la limite cumulée affichée. Sélectionnez les destinataires et la durée. Après une interruption, choisissez le même fichier pour reprendre le dépôt. Utilisez Vérifier le dépôt si la confirmation manque.</p>
+        <p>Attendez la validation antivirus puis déclenchez l’envoi. Chaque destinataire reçoit un lien personnel et demande un code par e-mail. Le suivi indique les téléchargements autorisés. Révoquer un accès bloque les nouvelles demandes. Une adresse de téléchargement déjà délivrée reste valide au maximum une minute. Les copies déjà téléchargées restent chez le destinataire.</p>
+      </HelpSection>
+
       <HelpSection id="dataroom" title="Dataroom partagée">
         <p>Starter inclut Dataroom Pro, Pro inclut Dataroom Business et Enterprise inclut Dataroom Enterprise. Dans la liste des datarooms, choisissez <strong>Essayer la démo</strong> pour simuler un accès sans publier de document ni envoyer de courriel.</p>
         <p>Dans <strong>Signatures</strong>, créez un modèle et prévisualisez les champs. L’option DocuSign nécessite une configuration dédiée. Choisissez les groupes et les éventuels contresignataires. Le partage devient nominatif. Le destinataire confirme son adresse, signe dans DocuSign puis vérifie la signature dans le portail. Les justificatifs restent dans le coffre de la société.</p>

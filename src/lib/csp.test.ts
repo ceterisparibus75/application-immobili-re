@@ -31,3 +31,11 @@ describe("csp", () => {
     expect(api.headers.get("Content-Security-Policy")).toBeNull();
   });
 });
+
+it("autorise uniquement le stockage TUS du projet de la page authentifiée",()=>{
+ const host="https://test.storage.supabase.co"
+ expect(buildNonceCsp("abc","https://test.supabase.co")).toContain(host);
+ expect(buildNonceCsp("abc","https://test.supabase.co.example.org")).not.toContain(host);
+ expect(buildNonceCsp("abc")).not.toContain(host);
+ expect(buildPublicCsp()).not.toContain(host);
+})

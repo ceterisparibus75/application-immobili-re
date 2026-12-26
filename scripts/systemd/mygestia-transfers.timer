@@ -1,0 +1,10 @@
+[Unit]
+Description=Déclenchement de l’analyse des transferts MyGestia
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=10s
+
+[Install]
+WantedBy=timers.target

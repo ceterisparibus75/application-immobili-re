@@ -1,0 +1,448 @@
+"use client";
+import { useEffect, useRef, useState } from "react";
+import Link from "next/link";
+import { RefreshCw, Send } from "lucide-react";
+import { useConfirm } from "@/components/ui/confirm-dialog";
+import { Button } from "@/components/ui/button";
+import { formatFileSize } from "@/lib/file-size";
+import {
+  createTransfer,
+  confirmTransferUpload,
+  getTransfers,
+  getTransferUpload,
+  sendTransfer,
+  revokeTransfer,
+  type getTransferSources,
+} from "@/actions/transfers";
+import { Compose } from "./compose";
+import { accept, uploadFile } from "./upload";
+
+type Data = Awaited<ReturnType<typeof getTransfers>>;
+type Row = Data["rows"][number];
+type Upload = { id: string; file: File };
+type Props = {
+  societyId: string;
+  initial: Data;
+  sources: Awaited<ReturnType<typeof getTransferSources>> | null;
+  room?: string;
+  initialIds: string[];
+};
+const date = (v: Date) =>
+  new Date(v).toLocaleString("fr-FR", { dateStyle: "short", timeStyle: "short", timeZone: "Europe/Paris" });
+function label(row: Row, expired: boolean) {
+  if (row.status === "REVOKED") return "Révoqué";
+  if (expired) return "Expiré";
+  if (row.files.some((f) => f.status === "REJECTED")) return "Fichier refusé";
+  if (row.files.some((f) => f.status !== "CLEAN")) return "En attente";
+  if (row.status === "DRAFT") return "Prêt à envoyer";
+  if (row.recipients.some((r) => !r.revokedAt && !r.sentAt)) return "Envoi incomplet";
+  return "Envoyé";
+}
+
+export function Transfers({ societyId, initial, sources, room, initialIds }: Props) {
+  const [data, setData] = useState(initial);
+  const [busy, setBusy] = useState(false);
+  const [notice, setNotice] = useState("");
+  const [error, setError] = useState("");
+  const [key, setKey] = useState(0);
+  const [progress, setProgress] = useState<{ id: string; name: string; sent: number; total: number }>();
+
+  const [paused, setPaused] = useState<{ id: string; queue: Upload[] }>();
+  const [now, setNow] = useState(() => new Date().getTime());
+  const tracking = useRef<HTMLElement>(null);
+  const controller = useRef<AbortController | null>(null);
+  const confirm = useConfirm();
+  const pending = data.rows.some(
+    (r) => r.status === "DRAFT" && +new Date(r.expiresAt) > now && r.files.some((f) => f.status === "PENDING"),
+  );
+  useEffect(
+    () => () => {
+      controller.current?.abort();
+    },
+    [],
+  );
+  useEffect(() => {
+    if (busy || !pending) return;
+    let stopped = false;
+    const interval = setInterval(async () => {
+      if (document.hidden) return;
+      try {
+        const fresh = await getTransfers(societyId);
+        if (!stopped) {
+          setData(fresh);
+          setNow(new Date().getTime());
+        }
+      } catch {
+        if (!stopped) setError("Actualisation automatique indisponible.");
+      }
+    }, 25000);
+    return () => {
+      stopped = true;
+      clearInterval(interval);
+    };
+  }, [societyId, pending, busy]);
+  async function refresh() {
+    try {
+      setData(await getTransfers(societyId));
+      setNow(new Date().getTime());
+    } catch {
+      setError("Actualisation impossible. Vérifiez le suivi avant de recommencer.");
+    }
+  }
+  async function run(task: () => Promise<void>, failure: string) {
+    if (busy) return;
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      await task();
+    } catch {
+      setError(failure);
+    } finally {
+      await refresh();
+      setBusy(false);
+    }
+  }
+  async function upload(id: string, queue: Upload[]) {
+    const abort = new AbortController();
+    controller.current = abort;
+    setPaused(undefined);
+    let index = 0;
+    let unconfirmed = false;
+    try {
+      for (const entry of queue) {
+        const { file } = entry;
+        const update = (sent: number) => setProgress({ id: entry.id, name: file.name, sent, total: file.size });
+        update(0);
+        const grant = await getTransferUpload(societyId, id, entry.id);
+        await uploadFile(file, grant, abort.signal, update);
+        try {
+          await confirmTransferUpload(societyId, id, entry.id);
+          setData((old) => ({
+            ...old,
+            rows: old.rows.map((row) =>
+              row.id !== id
+                ? row
+                : {
+                    ...row,
+                    files: row.files.map((file) => (file.id === entry.id ? { ...file, uploaded: true } : file)),
+                  },
+            ),
+          }));
+        } catch {
+          unconfirmed = true;
+        }
+        index++;
+      }
+      if (unconfirmed) {
+        setNotice("");
+        setError("Un dépôt reste à confirmer. Utilisez Vérifier le dépôt avant de le reprendre.");
+      } else setNotice("Dépôt terminé. Après analyse, confirmez l’envoi dans le suivi.");
+    } catch {
+      setNotice("");
+      setPaused({ id, queue: queue.slice(index) });
+      if (abort.signal.aborted) setNotice("Dépôt suspendu. Vous pouvez reprendre avec le même fichier.");
+      else setError("Dépôt interrompu. Vérifiez le suivi et reprenez les fichiers manquants.");
+    } finally {
+      controller.current = null;
+      setProgress(undefined);
+    }
+  }
+  function prepare(draft: Parameters<typeof createTransfer>[1], files: File[]) {
+    tracking.current?.scrollIntoView?.({ block: "start" });
+    void run(async () => {
+      const result = await createTransfer(societyId, draft);
+      setKey((k) => k + 1);
+      setNotice("Brouillon créé. Les fichiers doivent être vérifiés avant l’envoi.");
+      if (files.length) {
+        await refresh();
+        await upload(
+          result.id,
+          files.map((file, i) => ({ file, id: result.uploadIds[i] })),
+        );
+      }
+    }, "Préparation impossible. Vérifiez les fichiers, les droits et les destinataires dans la société active.");
+  }
+  function verifyDeposit(row: Row, id: string) {
+    void run(async () => {
+      await confirmTransferUpload(societyId, row.id, id);
+      if (paused?.id === row.id) {
+        const queue = paused.queue.filter((item) => item.id !== id);
+        setPaused(queue.length ? { id: row.id, queue } : undefined);
+      }
+      setNotice("Dépôt confirmé. Analyse antivirus en attente.");
+    }, "Dépôt non confirmé. Reprenez avec le fichier d’origine ou réessayez plus tard.");
+  }
+  function resume(row: Row, source: Row["files"][number], file?: File) {
+    if (!file) return;
+    if (file.name.trim() !== source.name || file.size !== source.size || file.type !== source.mime) {
+      setError("Pour reprendre, choisissez le même fichier (nom, taille et format identiques).");
+      return;
+    }
+    void run(() => upload(row.id, [{ id: source.id, file }]), "Reprise impossible.");
+  }
+  async function act(row: Row, mode: "send" | "revoke", person?: Row["recipients"][number]) {
+    const revoke = mode === "revoke";
+    const audience =
+      person?.email ??
+      row.recipients
+        .filter((r) => !r.revokedAt && (revoke || !r.sentAt))
+        .map((r) => r.email)
+        .join(", ");
+    const ok = await confirm({
+      title: revoke
+        ? "Révoquer l’accès ?"
+        : person?.sentAt
+          ? "Remplacer le lien précédent ?"
+          : "Envoyer les liens personnels ?",
+      description: (
+        <span className="block break-words">
+          {row.title} · {row.files.length} fichier(s)
+          <br />
+          {audience}
+          <br />
+          {revoke
+            ? "Les copies déjà téléchargées resteront chez les destinataires."
+            : person?.sentAt
+              ? "Le lien et le code précédents ne fonctionneront plus."
+              : "Vérifiez les fichiers et les adresses. Chaque destinataire recevra son propre lien."}
+        </span>
+      ),
+      confirmLabel: revoke ? "Révoquer" : "Envoyer",
+      destructive: revoke,
+    });
+    if (!ok) return;
+    void run(
+      async () => {
+        if (revoke) {
+          await revokeTransfer(societyId, row.id, person?.id);
+          if (paused?.id === row.id && !person) setPaused(undefined);
+        } else await sendTransfer(societyId, row.id, person?.id);
+        setNotice(revoke ? "Accès révoqué." : "Envoi effectué.");
+      },
+      revoke
+        ? "Révocation non confirmée. Vérifiez le suivi."
+        : "Envoi non confirmé. Vérifiez les droits et relancez uniquement les destinataires en attente.",
+    );
+  }
+  return (
+    <div className="space-y-4">
+      {!data.enabled ? (
+        <p className="rounded-xl border bg-muted p-4 text-sm">
+          Les transferts ne sont pas activés pour cette société. Les accès existants restent révocables.
+        </p>
+      ) : (
+        !sources && (
+          <p role="alert">
+            Sources indisponibles.{" "}
+            <Link className="underline" href="/transferts">
+              Retour aux transferts
+            </Link>
+          </p>
+        )
+      )}
+      <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
+        {sources && data.enabled && (
+          <Compose
+            key={key}
+            sources={sources}
+            maxDays={data.maxDays}
+            maxBytes={data.maxBytes}
+            busy={busy || !!paused}
+            initialIds={key ? [] : initialIds}
+            room={room}
+            prepare={prepare}
+          />
+        )}
+        <section ref={tracking} aria-label="Suivi des transferts" className="min-w-0 scroll-mt-24 space-y-3">
+          <div className="flex items-center justify-between gap-2">
+            <h2 className="text-lg font-semibold">Suivi des transferts</h2>
+            <Button
+              disabled={busy}
+              size="sm"
+              variant="outline"
+              onClick={() => run(async () => {}, "Actualisation impossible.")}
+            >
+              <RefreshCw />
+              Actualiser
+            </Button>
+          </div>
+          {notice && (
+            <p role="status" className="rounded-lg bg-info-soft p-3 text-sm text-info">
+              {notice}
+            </p>
+          )}
+          {error && (
+            <p role="alert" className="rounded-lg border border-destructive/30 p-3 text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          {progress && (
+            <div className="space-y-2 rounded-xl border bg-card p-4 text-sm">
+              <p className="break-words">
+                {progress.name} · {formatFileSize(progress.sent)} sur {formatFileSize(progress.total)}
+              </p>
+              <progress
+                className="w-full accent-primary"
+                aria-label="Dépôt"
+                max={progress.total}
+                value={progress.sent}
+              />
+              <Button size="sm" variant="outline" onClick={() => controller.current?.abort()}>
+                Mettre en pause
+              </Button>
+            </div>
+          )}
+          {paused && (
+            <div className="flex flex-wrap items-center gap-2 rounded-xl border p-3 text-sm">
+              <p className="basis-full">{paused.queue.length} fichier(s) en attente</p>
+              <Button
+                size="sm"
+                disabled={busy}
+                onClick={() => run(() => upload(paused.id, paused.queue), "Reprise impossible.")}
+              >
+                Reprendre le dépôt
+              </Button>
+              <Button variant="outline" size="sm" disabled={busy} onClick={() => setPaused(undefined)}>
+                Reprendre plus tard
+              </Button>
+            </div>
+          )}
+          {!data.rows.length && (
+            <p className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
+              Vos brouillons et vos envois apparaîtront ici.
+            </p>
+          )}
+          {data.rows.map((row) => {
+            const expired = +new Date(row.expiresAt) <= now;
+            const active = row.status !== "REVOKED" && !expired;
+            const sendable =
+              data.enabled && active && row.files.length > 0 && row.files.every((f) => f.status === "CLEAN");
+            const unsent = row.recipients.filter((r) => !r.revokedAt && !r.sentAt);
+            return (
+              <article key={row.id} className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm">
+                <div className="flex flex-wrap items-start justify-between gap-2">
+                  <div className="min-w-0">
+                    <h3 className="break-words font-semibold">{row.title}</h3>
+                    <p className="text-xs text-muted-foreground">Échéance le {date(row.expiresAt)} · Paris</p>
+                  </div>
+                  <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium">{label(row, expired)}</span>
+                </div>
+                <details open={active && row.status === "DRAFT" ? true : undefined}>
+                  <summary className="cursor-pointer text-xs font-medium">
+                    {row.files.length} fichier(s) · {formatFileSize(row.files.reduce((n, f) => n + f.size, 0))}
+                  </summary>
+                  <ul className="mt-1 divide-y">
+                    {row.files.map((file) => (
+                      <li key={file.id} className="flex flex-wrap items-center gap-2 py-2">
+                        <span className="min-w-0 flex-1 break-words">{file.name}</span>
+                        <span className="text-xs text-muted-foreground">
+                          {file.status === "CLEAN"
+                            ? "Vérifié"
+                            : file.status === "REJECTED"
+                              ? "Refusé"
+                              : file.uploaded
+                                ? "Analyse antivirus en attente"
+                                : progress?.id === file.id
+                                  ? "Dépôt en cours"
+                                  : "Dépôt à confirmer"}
+                        </span>
+                        {active &&
+                          data.enabled &&
+                          row.status === "DRAFT" &&
+                          !file.documentId &&
+                          file.status === "PENDING" &&
+                          !file.uploaded &&
+                          !busy && (
+                            <>
+                              <Button
+                                variant="outline"
+                                type="button"
+                                size="sm"
+                                onClick={() => verifyDeposit(row, file.id)}
+                              >
+                                Vérifier le dépôt
+                              </Button>
+                              {!paused && (
+                                <label className="cursor-pointer text-xs text-primary underline focus-within:ring-2">
+                                  Reprendre
+                                  <input
+                                    type="file"
+                                    accept={accept}
+                                    aria-label={"Reprendre " + file.name}
+                                    className="sr-only"
+                                    onChange={(e) => {
+                                      resume(row, file, e.target.files?.[0]);
+                                      e.target.value = "";
+                                    }}
+                                  />
+                                </label>
+                              )}
+                            </>
+                          )}
+                      </li>
+                    ))}
+                  </ul>
+                </details>
+                <ul className="divide-y border-t">
+                  {row.recipients.map((r) => (
+                    <li className="flex flex-wrap items-center gap-2 py-2" key={r.id}>
+                      <div className="min-w-0 flex-1 basis-40">
+                        <p className="break-words">{r.email}</p>
+                        <p className="text-xs text-muted-foreground">
+                          {r.revokedAt
+                            ? "Révoqué le " + date(r.revokedAt)
+                            : r.sentAt
+                              ? "Envoyé le " + date(r.sentAt)
+                              : "Non envoyé"}{" "}
+                          · {r.downloads} accès au téléchargement
+                          {r.lastDownloadAt ? " · dernier le " + date(r.lastDownloadAt) : ""}
+                        </p>
+                      </div>
+                      {active && !r.revokedAt && (
+                        <>
+                          {sendable && row.status === "READY" && (
+                            <Button
+                              disabled={busy}
+                              variant="outline"
+                              size="sm"
+                              onClick={() => act(row, "send", r)}
+                            >
+                              {r.sentAt ? "Relancer" : "Réessayer"}
+                            </Button>
+                          )}
+                          <Button
+                            disabled={busy}
+                            variant="ghost"
+                            className="text-destructive"
+                            size="sm"
+                            onClick={() => act(row, "revoke", r)}
+                          >
+                            Révoquer
+                          </Button>
+                        </>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+                {active && (
+                  <div className="flex flex-wrap gap-2">
+                    {sendable && unsent.length > 0 && (
+                      <Button disabled={busy} size="sm" onClick={() => act(row, "send")}>
+                        <Send />
+                        {row.status === "DRAFT" ? "Envoyer les liens" : "Relancer les envois manquants"}
+                      </Button>
+                    )}
+                    <Button disabled={busy} size="sm" variant="outline" onClick={() => act(row, "revoke")}>
+                      {row.status === "DRAFT" ? "Annuler le brouillon" : "Tout révoquer"}
+                    </Button>
+                  </div>
+                )}
+              </article>
+            );
+          })}
+        </section>
+      </div>
+    </div>
+  );
+}
