@@ -9,21 +9,40 @@ import { Input } from "@/components/ui/input";
 
 type Props = {
   rows: Awaited<ReturnType<typeof participantReport>>["rows"];
+  truncated?: boolean;
   offers?: Awaited<ReturnType<typeof participantReport>>["offers"];
   rules: ReturnType<typeof readWorkspace>["followUps"];
   update: (data: unknown) => void;
   pending: boolean;
 };
 
-export function CommercialDashboard({ rows, offers, rules, update, pending }: Props) {
+export function CommercialDashboard({ rows, offers, truncated, rules, update, pending }: Props) {
   const [sort, setSort] = useState("score");
   const [selection, select] = useState("");
   const [query, setQuery] = useState("");
-  const [stage, setStage] = useState("all");
+  const [chosenStage, setStage] = useState("all");
   const needle = query.trim().toLocaleLowerCase("fr");
   const active = rows.filter((r) => r.active);
   const now = new Date();
   const bids = new Map(offers?.map((b) => [b.invitationId, b]));
+  // Exclure aussi les offres d’une invitation expirée ou retirée à la même adresse.
+  const key = (address: string) => address.trim().toLowerCase();
+  const alreadyBid = new Set(rows.filter(r => bids.has(r.id)).map(r => key(r.email)));
+  const prospects = new Map<string, Props["rows"][number]>();
+  const complete = offers != null && !truncated;
+  const stage = (chosenStage === "prospects" && !complete) || (chosenStage === "bid" && !offers)
+    ? "all" : chosenStage;
+  if (complete) {
+    for (const r of active) {
+      const address = key(r.email);
+      if (!address || alreadyBid.has(address) || r.delivery !== "SENT" || !r.opened ||
+          !r.total || r.viewed * 2 < r.total) continue;
+      const previous = prospects.get(address);
+      if (!previous || r.viewed * previous.total > previous.viewed * r.total ||
+          (r.viewed * previous.total === previous.viewed * r.total && r.viewed > previous.viewed))
+        prospects.set(address, r);
+    }
+  }
   const [picked, mark] = useState<string[]>([]);
   const eligible = (r: Props["rows"][number]) =>
     r.delivery === "SENT" &&
@@ -41,6 +60,7 @@ export function CommercialDashboard({ rows, offers, rules, update, pending }: Pr
       ),
     )
     .filter((r) => {
+      if (stage === "prospects") return prospects.get(key(r.email))?.id === r.id;
       if (stage === "bid") return bids.has(r.id);
       if (stage === "idle") return !!r.opened && +(engagement(r, now).last ?? now) <= +now - 7 * 86400000;
       if (stage === "scheduled") return rules.some((f) => f.id === r.id) && r.reminderCount < 3;
@@ -132,6 +152,7 @@ export function CommercialDashboard({ rows, offers, rules, update, pending }: Pr
           <option value="unopened">Invitation non ouverte</option>
           <option value="opened">Ouvert sans téléchargement</option>
           <option value="downloaded">Avec téléchargement</option>
+          {complete && <option value="prospects">Au moins 50 % des pièces, sans offre ({prospects.size})</option>}
           {offers && <option value="bid">Avec offre d’achat</option>}
           <option value="idle">Inactifs depuis 7 jours</option>
           <option value="scheduled">Relance planifiée</option>
@@ -145,6 +166,13 @@ export function CommercialDashboard({ rows, offers, rules, update, pending }: Pr
         <p className="text-xs text-muted-foreground">
           Cochez jusqu’à 20 invitations pour préparer leurs relances. Une adresse ne peut apparaître qu’une
           fois dans le lot.
+        </p>
+      )}
+      {complete && stage === "prospects" && (
+        <p className="text-xs text-muted-foreground">
+          Une invitation par adresse, avec la plus forte proportion de pièces demandées.
+          Toute offre d’achat connue sur cette adresse, même écartée, exclut le contact.
+          Vérifiez son rôle et les relances déjà prévues avant de le contacter.
         </p>
       )}
       {!people.length ? (

@@ -109,6 +109,22 @@ Utiliser `send` pour l’envoi et `collect` pour la collecte.
 
 Dans la demande de fichiers, les raccourcis ajoutent des lignes modifiables au message. La sélection de dossiers préserve les chemins et refuse un ajout dépassant 50 pièces sans effacer les précédentes. Pour prévisualiser le nom et le logo configurés, choisir la personnalisation puis actualiser l’aperçu.
 
-Pour l’import groupé, cocher les fichiers vérifiés de 50 Mio au maximum. Relire les catégories et confirmer. Chaque pièce est vérifiée et journalisée séparément. Le premier échec arrête la suite. Les copies terminées restent classées et le suivi est actualisé avant reprise.
+Pour l’import groupé, cocher les fichiers vérifiés de 50 Mio au maximum. Relire les catégories et confirmer. Chaque pièce est vérifiée et journalisée séparément. Le premier échec non rapproché arrête la suite. Les copies terminées restent classées et le suivi est actualisé avant reprise.
 
 La ventilation par adresse concerne les transferts actifs de la société sélectionnée. L’envoi à plusieurs destinataires répartit équitablement les octets entre les adresses initiales, y compris les accès retirés individuellement. Les coûts simulés utilisent les octets confirmés hors GED. Le CSV reprend le filtre et contient les adresses, à conserver dans un emplacement autorisé. Il ne constitue pas une facture.
+
+## Lots 58 à 60 · Reprendre un échange interrompu
+
+### 58 · Reprendre un dossier ou plusieurs fichiers
+
+Dans **Suivi des transferts**, le filtre **Dépôts à reprendre ou à confirmer** retrouve les brouillons actifs qui attendent encore un dépôt local. Si une confirmation a pu se perdre, commencer par la vérification du lot décrite ci-dessous.
+
+Après rechargement, choisir **Reprendre un dossier** et sélectionner le dossier racine d’origine dans un navigateur compatible. Pour plusieurs pièces déposées à la racine du transfert, choisir **Reprendre plusieurs fichiers**. Relire le détail puis confirmer. La sélection locale reste limitée à 50 fichiers. Seuls les chemins complets non ambigus, de taille et de format identiques, sont repris. Le contenu n’est pas comparé avant le dépôt. Utiliser les originaux. Une nouvelle lecture du suivi avant la reprise écarte les pièces déjà confirmées depuis un autre poste. La reprise TUS dépend de la disponibilité de la session sur ce navigateur. La reprise individuelle reste possible.
+
+### 59 · Vérifier plusieurs dépôts sans renvoi
+
+**Vérifier les dépôts sans renvoi** demande au serveur de confirmer chaque objet encore attendu dans le stockage privé. Si une pièce est absente ou incomplète, les vérifications suivantes continuent. L’actualisation retire les pièces confirmées de la file suspendue. Un dépôt confirmé attend toujours le contrôle antivirus. Aucun fichier local n’est envoyé et aucune invitation n’est déclenchée par la vérification.
+
+### 60 · Rapprocher un import GED après une perte de réponse
+
+Si la réponse d’un import individuel ou groupé se perd, MyGestia relit le suivi de la société. Si la collecte reste active et la même pièce vérifiée est déjà marquée comme importée, le traitement passe à la suivante sans réémettre la copie. Le suivi indique le nombre de copies retrouvées. Vérifier leur classement dans la GED, notamment lorsqu’une autre personne a pu classer la pièce. Si la relecture échoue, si l’accès est révoqué ou si la copie manque, le traitement s’arrête sur la pièce concernée. Actualiser le suivi et confirmer les pièces restantes.

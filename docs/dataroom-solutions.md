@@ -35,3 +35,9 @@ Les trois liens peuvent être envoyés directement à un prospect.
 Le formulaire accepte zéro lot pour les modules seuls. Les options et la profession sont limitées à une liste connue. Le lien du formulaire transmet aussi les décomptes facultatifs de 1 à 999 999. Aucune saisie libre ni hypothèse de prix n’y figure. Le visiteur valide lui-même l’envoi.
 
 Ces parcours commerciaux n’accordent aucun droit, ne créent aucun produit de paiement et ne provisionnent ni domaine ni messagerie. Un devis et la validation du périmètre contractuel restent nécessaires avant toute mise en service autonome.
+
+## Lot 69 · Forfait annuel de signatures
+
+Dans le simulateur, renseigner un nombre mensuel d’enveloppes positif et ouvrir **Ajouter vos propres coûts unitaires**. Activer **Simuler un forfait annuel de signatures**. Entrer le contingent annuel, le prix annuel HT support compris, le coût d’une enveloppe supplémentaire, les frais initiaux et éventuellement le volume mensuel de la deuxième année. Les paramètres sont des hypothèses personnelles. Aucune condition contractuelle n’est présumée.
+
+Le forfait remplace le coût unitaire. Le calcul annuel applique le supplément aux seules enveloppes au-delà du contingent. Le contingent se renouvelle sans report, à tarif constant. La mise en service s’ajoute à la première année uniquement. Une deuxième année à zéro enveloppe conserve le prix fixe. La moyenne mensuelle de première année inclut les frais initiaux. Pour la marque blanche, seul le poste signatures est chiffré, le reste demeure sur devis. Les hypothèses financières sont incluses si le visiteur copie son estimation. Elles sont exclues du lien de contact.

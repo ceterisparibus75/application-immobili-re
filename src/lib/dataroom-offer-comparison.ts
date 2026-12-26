@@ -1,4 +1,4 @@
-import { evaluateAcquisitions } from "./dataroom-commercial";
+import { acquisitionHistory, evaluateAcquisitions } from "./dataroom-commercial";
 import { exportIndex } from "./dataroom-preparation";
 import { roundCents } from "./invoice-rounding";
 
@@ -18,6 +18,7 @@ export function compareOffers(bids: OfferList, revision: number, criteria: Offer
   const invalidDays = !!criteria.days && (!/^\d+$/.test(criteria.days) || days < 1 || days > 730);
   const invalid = invalidPrice || invalidDays;
   const target = invalid ? {} : { floor, days, financing: criteria.financing };
+  const history = Map.groupBy(acquisitionHistory(bids, revision), b => b.email.toLowerCase());
   const rows = evaluateAcquisitions(bids, revision, target).map((bid, i) => {
     const missing: string[] = [];
     if (!bid.financing) missing.push("Financement");
@@ -27,6 +28,14 @@ export function compareOffers(bids: OfferList, revision: number, criteria: Offer
     return {
       ...bid,
       number: i + 1,
+      changes: (history.get(bid.email.toLowerCase()) ?? []).slice(1).map(previous => ({
+        previous,
+        price: roundCents(bid.amount - previous.amount),
+        delay: bid.closingDays && previous.closingDays ? bid.closingDays - previous.closingDays : null,
+        timingChanged: bid.closingDays !== previous.closingDays,
+        fundingChanged: bid.financing !== previous.financing,
+        termsChanged: bid.conditions.trim() !== previous.conditions.trim(),
+      })),
       missing,
       delta,
       percent: delta === null ? null : roundCents((100 * delta) / floor),
@@ -90,4 +99,34 @@ export function selectedOffersCsv(comparison: Comparison, ids: ReadonlySet<strin
       row.topics.join(" · "),
     ]),
   ]);
+}
+
+// Calcul exclusivement en jours civils. Une date saisie ne représente pas un instant local.
+function civilDay(value: string) {
+  if (!/^[1-9]\d{3}-\d{2}-\d{2}$/.test(value)) return null;
+  const time = Date.parse(value + "T00:00:00Z");
+  return Number.isFinite(time) && new Date(time).toISOString().slice(0, 10) === value ? time : null;
+}
+
+export function signingWindow(accepted: string, deadline: string, days?: number) {
+  const start = civilDay(accepted);
+  const end = civilDay(deadline);
+  if (!accepted && !deadline) return null;
+  if ((accepted && start === null) || (deadline && end === null) ||
+      (start !== null && end !== null && start > end))
+    return { error: "Vérifiez les dates et leur ordre." };
+  if (!days || !Number.isInteger(days) || days < 1 || days > 730)
+    return { error: "Délai à confirmer pour établir le calendrier." };
+  const day = 86400000;
+  const signature = start === null ? null : start + days * day;
+  const latest = end === null ? null : end - days * day;
+  if ((signature !== null && new Date(signature).getUTCFullYear() > 9999) ||
+      (latest !== null && new Date(latest).getUTCFullYear() < 1000))
+    return { error: "Dates hors plage de simulation." };
+  const format = (t: number) => new Date(t).toLocaleDateString("fr-FR", { timeZone: "UTC" });
+  return {
+    signature: signature === null ? null : format(signature),
+    latest: latest === null ? null : format(latest),
+    margin: signature !== null && end !== null ? (end - signature) / day : null,
+  };
 }

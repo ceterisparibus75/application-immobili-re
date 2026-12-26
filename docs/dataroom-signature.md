@@ -28,3 +28,9 @@ Le coffre DocuSign ne dépend pas d’une suppression en cascade de la dataroom.
 ## Recette DocuSign
 
 Suivre [la procédure de recette et de démonstration](dataroom-recette.md). La disponibilité des paramètres signale une configuration déclarée. Seule une recette intégrée confirme les autorisations du compte et la réception des événements.
+
+## Lots 67 et 68 · Retrouver et contrôler une preuve
+
+Dans **Confidentialité**, ouvrir **Coffre de preuves DocuSign**. La recherche porte sur le titre, le signataire, son adresse ou le numéro d’enveloppe. Elle est appliquée avant la pagination par 20 et combinée avec l’état choisi. Le dossier courant est sélectionné à l’ouverture. L’option élargie reste limitée à la société et inclut ses dossiers supprimés. Les filtres ne changent pas la configuration de signature.
+
+Pour repérer les dossiers bloqués, filtrer les créations à vérifier ou les demandes envoyées ou ouvertes depuis au moins sept jours, comptés depuis la création. Vérifier le statut avant une relance. Les enveloppes signées distinguent une anomalie d’intégrité d’un contrôle encore absent. La date affichée correspond au dernier contrôle enregistré, heure de Paris. En cas d’anomalie, suspendre toute diffusion et faire examiner l’enveloppe. Filtrer ne lance aucun appel DocuSign, aucun contrôle supplémentaire et aucun envoi.

@@ -125,3 +125,30 @@ it("ouvre sur demande l’annuaire paginé et trie par échéance sans mettre le
   expect(await screen.findByText("Aucune invitation sur cette page.")).toBeTruthy();
   expect(fetcher.mock.calls[1][1].headers).toMatchObject({ "x-portfolio": "sent", "x-after": row.id });
 });
+
+it("isole les contacts sans offre sur aucune invitation, sans cumuler les accès d’une adresse", () => {
+  const update = vi.fn();
+  const rows = [
+    { ...row, total: 4, viewed: 2 },
+    { ...row, id: "again", email: "BUYER@example.com", group: "Déjà compté", total: 2, viewed: 1 },
+    { ...row, id: "other", email: "other@example.com" },
+    { ...row, id: "old", active: false, email: "OTHER@example.com" },
+    { ...row, id: "low", email: "low@example.com", total: 3 },
+    { ...row, id: "empty", email: "empty@example.com", total: 0, viewed: 0 },
+  ];
+  const props = { rows, rules: [], update, pending: false };
+  const offers = [{ invitationId: "old", amount: 12, status: "DECLINED", createdAt: new Date() }];
+  const view = render(<CommercialDashboard {...props} offers={offers} />);
+  expect(screen.getByText(/sans offre \(1\)/)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Activité des invités"), { target: { value: "prospects" } });
+  expect(screen.getByText(row.email)).toBeTruthy();
+  expect(screen.queryByText("Déjà compté")).toBeNull();
+  expect(screen.queryByText("other@example.com")).toBeNull();
+  expect(screen.queryByText("low@example.com")).toBeNull();
+  expect(screen.queryByText("empty@example.com")).toBeNull();
+  view.rerender(<CommercialDashboard {...props} offers={offers} truncated />);
+  expect(screen.queryByText(/sans offre/)).toBeNull();
+  view.rerender(<CommercialDashboard {...props} offers={null} />);
+  expect(screen.queryByText(/sans offre/)).toBeNull();
+  expect(update).not.toHaveBeenCalled();
+});

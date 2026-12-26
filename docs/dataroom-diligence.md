@@ -69,3 +69,13 @@ Dans **Indexations locatives**, ouvrir **Simuler la valeur des loyers indexés**
 Exemple fictif avec un bail trimestriel de 3 000 € HT et un écart annuel de 500 €, dont 100 € estimés perdus. Retenir 75 % des 400 € restants ajoute 300 € aux 12 000 € annuels. Au taux brut de 6 %, la valeur calculée passe de 200 000 à 205 000 €.
 
 Cette simulation ignore notamment la vacance, les charges et les frais. Elle ne constitue pas une expertise de valeur. Les hypothèses restent dans le navigateur et sont réinitialisées lors du renouvellement du rapport. Les exports du contrôle interne et les documents des invités ne reprennent pas la simulation.
+
+## Lots 64 à 66 · Tester un prix d’acquisition
+
+Dans la simulation d’indexation, ouvrir **Tester un prix d’acquisition**. Le calcul porte exclusivement sur les baux chiffrés. Saisir un prix et des charges concernant cet échantillon. Si certains baux manquent, utiliser uniquement le prix attribuable à la partie étudiée.
+
+- **64 · Revenu net**. Le modèle déduit la vacance des loyers annualisés avant et après simulation, puis soustrait les charges annuelles non récupérables. La vacance de 0 à 100 % et les charges s’appliquent aux deux scénarios. Les pertes restent visibles.
+- **65 · Comparaison au prix étudié**. Le rendement net rapporte le revenu net au prix saisi. Le prix compatible découle du revenu simulé divisé par le taux net visé. Ce taux est distinct du taux de capitalisation brut. La marge ou le manque s’exprime en euros annuels.
+- **66 · Seuil de réalisation**. La simulation recherche la plus petite part des hausses potentiellement récupérables qui couvre le revenu requis, au centième de point, avec les arrondis par bail et les baisses en totalité. Si 100 % ne suffisent pas, elle indique ce qui manque encore par an.
+
+Exemple pour un loyer annuel de 12 000 €, une hausse retenue de 1 000 €, une vacance de 10 % et 800 € de charges. Les revenus nets passent de 10 000 à 10 900 €. Au prix de 200 000 €, les rendements passent de 5 à 5,45 %. Le calcul exclut les frais d’acquisition, les travaux, la fiscalité et le financement. Les saisies restent dans l’onglet et ne modifient aucune offre.

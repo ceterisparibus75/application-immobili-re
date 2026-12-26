@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button";
 
 type Entry = { documentId: string; updatedAt: string; note: string; reviewed: boolean; favorite: boolean };
 type Data = { personal: Entry[]; tracking: boolean; assistantScope?: string; searchable: string[] };
-type Piece = { id: string; fileName: string };
+type Piece = { id: string; fileName: string; previewEnabled?: boolean };
 type Props = { token: string; headers: Record<string, string>; documents: Piece[]; en: boolean };
 class ClosedSession extends Error {}
 async function request(url: string, headers: Record<string, string>, payload: unknown) {
@@ -220,6 +220,7 @@ function ScopedWorkspace({ token, headers, documents, en }: Props) {
       {!!data.searchable.length && data.assistantScope && (
         <GuestAssistant
           key={data.assistantScope}
+          token={token}
           url={url}
           headers={headers}
           en={en}

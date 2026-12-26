@@ -1990,3 +1990,9 @@ La connexion enregistrée détermine l’état des copies. Une activation déjà
 ## Lots 45 à 54 · Simulation et offres
 
 Dans dataroom-valuation, conserver le même échantillon avant et après, annualiser selon la fréquence du bail et appliquer la part retenue aux seules hausses récupérables. Les baisses restent intégrales. Garder les hypothèses dans le contrôle interne. Dans le comparateur, toujours repartir de la dernière offre comparable par adresse sur la version publiée et exclure les historiques tronqués. Export limité à la sélection courante sans coordonnées ni conditions libres. Tests indexation-valuation et offer-comparison.
+
+## Lots 55 à 69 · Contrôles de vente
+
+Conserver la version et le périmètre des offres lors de toute comparaison. Une liste tronquée ne permet pas de déduire une absence d’offre. Pour une reprise de transfert, préférer la confirmation d’un dépôt déjà effectué et revérifier les autorisations avant toute écriture. Ne jamais présenter la correspondance des métadonnées comme une vérification du contenu. Relire les pages autorisées pour chaque citation, y compris les citations du tour précédent. La présélection ne doit pas consommer de quota IA.
+
+Utiliser la même assiette de baux pour le prix et les revenus nets. Conserver les baisses intégrales dans le calcul du seuil. Filtrer les preuves par société côté serveur avant pagination. Ne jamais assimiler un contrôle absent à une anomalie ou à un contrôle réussi. Les hypothèses tarifaires des enveloppes restent locales. Les tests de simulation, de reprise et de preuves ne doivent déclencher aucun appel facturable.

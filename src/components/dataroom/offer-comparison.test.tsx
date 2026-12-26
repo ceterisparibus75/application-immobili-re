@@ -1,7 +1,7 @@
 import { expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { OfferComparison } from "./offer-comparison";
-import { compareOffers, selectedOffersCsv, type OfferList } from "@/lib/dataroom-offer-comparison";
+import { compareOffers, selectedOffersCsv, signingWindow, type OfferList } from "@/lib/dataroom-offer-comparison";
 
 const base = {
   kind: "ACQUISITION",
@@ -107,4 +107,49 @@ it("compare la présélection sans changer le meilleur prix global puis exporte 
   expect(screen.getByText(/gamma@example/)).toBeTruthy();
   expect(screen.queryByText(/alpha@example/)).toBeNull();
   expect(screen.getByText(/Comparer la sélection \(0\)/)).toBeTruthy();
+});
+
+it("compare les dépôts de la même adresse sur la seule version active et protège le CSV", () => {
+  const previous = { ...base, id: "old", email: "ALPHA@example.com", amount: 890.51,
+    financing: "Emprunt", closingDays: 70, conditions: "Ancienne réserve", createdAt: "2026-03-08T00:00:00Z" } as const;
+  const list: OfferList = [previous, base, { ...previous, id: "v1", revision: 1 },
+    { ...previous, id: "other", email: "other@example.com" },
+    { ...previous, id: "bank", kind: "FINANCING", rate: 3, months: 180, fees: 100 }];
+  const comparison = compareOffers(list, 2, blank, "price");
+  expect(comparison.rows[0].changes).toHaveLength(1);
+  expect(comparison.rows[0].changes[0]).toMatchObject({
+    price: 9.49, delay: -10, termsChanged: true, fundingChanged: true, previous: { id: "old" },
+  });
+  expect(selectedOffersCsv(comparison, new Set([base.id]))).not.toMatch(/Ancienne|890,51|old|example/);
+  render(<OfferComparison bids={list} revision={2} save={vi.fn()} />);
+  fireEvent.click(screen.getByText(/Évolution de l’offre/));
+  expect(screen.getByText(/Hausse de 9,49/)).toBeTruthy();
+  expect(screen.getByText("Délai réduit de 10 j")).toBeTruthy();
+  expect(screen.getByText("Financement précédent · Emprunt")).toBeTruthy();
+  expect(screen.getByText(/Conditions modifiées/)).toBeTruthy();
+});
+
+it("calcule en jours civils au changement d’heure et lors d’une année bissextile", () => {
+  expect(signingWindow("2028-02-28", "2028-03-01", 2)).toEqual({
+    signature: "01/03/2028", latest: "28/02/2028", margin: 0,
+  });
+  expect(signingWindow("2026-03-28", "", 2)).toMatchObject({ signature: "30/03/2026", latest: null });
+  expect(signingWindow("", "2026-10-26", 2)).toMatchObject({ signature: null, latest: "24/10/2026" });
+  expect(signingWindow("2026-02-29", "", 3)).toHaveProperty("error");
+  expect(signingWindow("2026-01-02", "2026-01-01", 15)).toHaveProperty("error");
+  expect(signingWindow("2026-01-01", "", 0)).toHaveProperty("error");
+});
+
+it("distingue marge, dépassement et délai à confirmer sans accepter une offre", () => {
+  const save = vi.fn();
+  render(<OfferComparison bids={bids} revision={2} save={save} />);
+  fireEvent.click(screen.getByText("Simuler les dates de signature"));
+  fireEvent.change(screen.getByLabelText("Acceptation envisagée"), { target: { value: "2028-01-01" } });
+  fireEvent.change(screen.getByLabelText("Signature souhaitée au plus tard"), { target: { value: "2028-02-20" } });
+  expect(screen.getByText("Marge de 5 j")).toBeTruthy();
+  expect(screen.getByText("Dépassement de 10 j")).toBeTruthy();
+  expect(screen.getByText(/Délai à confirmer/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Effacer les dates"));
+  expect(screen.queryByText(/Signature estimée/)).toBeNull();
+  expect(save).not.toHaveBeenCalled();
 });

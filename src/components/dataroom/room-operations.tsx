@@ -66,6 +66,7 @@ export function RoomOperations({ room, societyId, tier }: Props) {
             {report.truncated && <p>500 dernières invitations uniquement.</p>}
             <CommercialDashboard
               offers={report.offers}
+              truncated={report.truncated}
               rows={report.rows}
               rules={cfg.followUps}
               update={update}

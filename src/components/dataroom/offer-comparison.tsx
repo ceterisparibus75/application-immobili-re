@@ -3,10 +3,11 @@
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { eur } from "@/lib/dataroom-invest";
+import { date, eur, bidLabels } from "@/lib/dataroom-invest";
 import {
   compareOffers,
   selectedOffersCsv,
+  signingWindow,
   type OfferList,
   type OfferOrder,
 } from "@/lib/dataroom-offer-comparison";
@@ -21,6 +22,8 @@ type Props = {
 };
 
 export function OfferComparison({ bids, revision, save }: Props) {
+  const [accepted, setAccepted] = useState("");
+  const [deadline, setDeadline] = useState("");
   const [price, setPrice] = useState("");
   const [days, setDays] = useState("");
   const [financing, setFinancing] = useState("");
@@ -93,6 +96,25 @@ export function OfferComparison({ bids, revision, save }: Props) {
           </select>
         </label>
       </div>
+      <details className="space-y-2 rounded-lg border p-3">
+        <summary className="cursor-pointer font-medium">Simuler les dates de signature</summary>
+        <p className="text-xs">Indiquez une ou deux dates pour calculer le calendrier de chaque offre,
+          en jours calendaires sans report des jours non ouvrés. Aucune acceptation ni échéance enregistrée.</p>
+        <div className="grid gap-2 sm:grid-cols-2">
+          <label className="min-w-0">
+            Acceptation envisagée
+            <Input type="date" value={accepted} onChange={(e) => setAccepted(e.target.value)} />
+          </label>
+          <label className="min-w-0">
+            Signature souhaitée au plus tard
+            <Input type="date" value={deadline} onChange={(e) => setDeadline(e.target.value)} />
+          </label>
+        </div>
+        <Button type="button" size="sm" variant="outline" onClick={() => {
+          setAccepted("");
+          setDeadline("");
+        }}>Effacer les dates</Button>
+      </details>
       {invalid && (
         <p role="alert" className="text-destructive">
           {invalidPrice && "Saisissez un prix positif au centime près ou effacez le prix. "}
@@ -197,6 +219,35 @@ export function OfferComparison({ bids, revision, save }: Props) {
             <p>
               {b.financing} · {b.closingDays ? b.closingDays + " jours" : "Délai non précisé"}
             </p>
+            <Calendar dates={signingWindow(accepted, deadline, b.closingDays)} />
+            {!!b.changes.length && (
+              <details className="rounded-md border p-2 text-xs">
+                <summary className="cursor-pointer font-medium">
+                  Évolution de l’offre · {b.changes.length} {b.changes.length === 1 ? "dépôt antérieur" : "dépôts antérieurs"}
+                </summary>
+                <p className="my-2">Offre actuelle du {date(b.createdAt)} comparée à chaque dépôt précédent
+                  de cette adresse sur la même version. Heures de Paris.</p>
+                <ol className="divide-y">
+                  {b.changes.map(({ previous, price, delay, timingChanged, fundingChanged, termsChanged }) =>
+                    <li key={previous.id} className="space-y-1 py-2">
+                      <p>{date(previous.createdAt)} · {bidLabels[previous.status]}</p>
+                      <p className="font-medium">{eur(previous.amount)} · {price === 0 ? "Prix inchangé" :
+                        (price > 0 ? "Hausse de " : "Baisse de ") + eur(Math.abs(price))}</p>
+                      <p>{fundingChanged ? "Financement précédent · " + previous.financing : "Financement inchangé"}</p>
+                      <p>{!timingChanged ? "Délai inchangé" : delay === null
+                        ? previous.closingDays ? "Ancien délai de " + previous.closingDays + " jours retiré" : "Délai ajouté"
+                        : (delay > 0 ? "Délai allongé de " : "Délai réduit de ") + Math.abs(delay) + " j"}</p>
+                      {termsChanged ? (
+                        <details>
+                          <summary className="cursor-pointer">Conditions modifiées · relire la version précédente</summary>
+                          <p className="whitespace-pre-line break-words">{previous.conditions.trim() || "Aucune précision"}</p>
+                        </details>
+                      ) : <p>Conditions inchangées</p>}
+                    </li>
+                  )}
+                </ol>
+              </details>
+            )}
             {targeted && <p className="font-medium">{b.gaps.join(" · ") || "Critères respectés"}</p>}
             <div className="space-y-1 rounded-md bg-muted/50 p-2 text-xs">
               <p className="font-medium">
@@ -219,5 +270,22 @@ export function OfferComparison({ bids, revision, save }: Props) {
         ))}
       </div>
     </section>
+  );
+}
+
+function Calendar({ dates }: { dates: ReturnType<typeof signingWindow> }) {
+  if (!dates) return null;
+  if ("error" in dates) return <p className="text-xs">{dates.error}</p>;
+  return (
+    <div className="rounded-md border p-2 text-xs">
+      {dates.signature && <p>Signature estimée le {dates.signature}</p>}
+      {dates.latest && <p>Acceptation au plus tard le {dates.latest}</p>}
+      {dates.margin !== null && (
+        <p className="font-medium">
+          {dates.margin === 0 ? "Signature à la date limite" :
+            dates.margin < 0 ? "Dépassement de " + Math.abs(dates.margin) + " j" : "Marge de " + dates.margin + " j"}
+        </p>
+      )}
+    </div>
   );
 }

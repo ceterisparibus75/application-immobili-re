@@ -1,5 +1,6 @@
 "use client";
-import { useEffect, useState } from "react";
+import { emptyProofFilter, proofModes, type ProofFilter } from "@/lib/dataroom-proof-search";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { ShieldCheck, RefreshCw, FileSignature } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -37,6 +38,19 @@ function savePdf(base64: string, name: string) {
 }
 
 export function DataroomSignatures({ societyId, dataroomId }: { societyId: string; dataroomId: string }) {
+  return (
+    <SignaturePanel
+      key={JSON.stringify([societyId, dataroomId])}
+      societyId={societyId}
+      dataroomId={dataroomId}
+    />
+  );
+}
+function SignaturePanel({ societyId, dataroomId }: { societyId: string; dataroomId: string }) {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState(emptyProofFilter);
+
+  const version = useRef("");
   const [desk, setDesk] = useState<Desk>();
   const [settings, setSettings] = useState<Settings>({
     templateId: "",
@@ -54,29 +68,41 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
   const [body, setBody] = useState<string>(standardAgreements["Accord de confidentialité"]);
   const [pdf, setPdf] = useState<File | null>(null);
   const [confirm, setConfirm] = useState<"apply" | "remove" | null>(null);
+  const request = useMemo(() => ({all, offset, revision, filter}), [all, offset, revision, filter]);
+  const [completed, setCompleted] = useState<typeof request>();
+  const loading = completed !== request;
   useEffect(() => {
     let stale = false;
-    signatureDesk(societyId, dataroomId, all, offset)
+    signatureDesk(societyId, dataroomId, request.all, request.offset, request.filter)
       .then((result) => {
         if (stale) return;
+        setError("");
         setDesk(result);
-        setSettings(
-          result.policy ?? {
-            templateId: result.templates[0]?.id ?? "",
-            order: "sequential",
-            additional: [],
-            exceptions: [],
-          },
-        );
+        if (version.current !== result.version)
+          setSettings(
+            result.policy ?? {
+              templateId: result.templates[0]?.id ?? "",
+              order: "sequential",
+              additional: [],
+              exceptions: [],
+            },
+          );
+        version.current = result.version;
         setConfirm(null);
       })
       .catch(() => {
-        if (!stale) setError("Accès réservé aux gestionnaires ou dossier indisponible.");
+        if (!stale) {
+          setDesk(undefined);
+          setError("Accès réservé aux gestionnaires ou dossier indisponible.");
+        }
+      })
+      .finally(() => {
+        if (!stale) setCompleted(request);
       });
     return () => {
       stale = true;
     };
-  }, [societyId, dataroomId, all, offset, revision]);
+  }, [societyId, dataroomId, request]);
   async function run(
     task: () => Promise<void>,
     failure = "Action non confirmée. Actualisez le dossier puis réessayez.",
@@ -101,7 +127,7 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
       const result = await prepareAgreement(societyId, data, persist);
       if (result.preview) savePdf(result.preview, "apercu-accord");
       if (result.id) {
-        const next = await signatureDesk(societyId, dataroomId, all, offset);
+        const next = await signatureDesk(societyId, dataroomId, all, offset, filter);
         setDesk(next);
         setSettings((s) => ({ ...s, templateId: result.id! }));
         setConfirm(null);
@@ -124,7 +150,7 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
           size="sm"
           variant="outline"
           type="button"
-          disabled={busy}
+          disabled={busy || loading}
           onClick={() => {
             setError("");
             setRevision((r) => r + 1);
@@ -166,8 +192,8 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
               <summary className="cursor-pointer font-semibold">Nouveau modèle de la société</summary>
               <div className="mt-4 grid gap-3">
                 <p>
-                  Ces exemples sont à adapter et à faire valider avant utilisation. Le texte personnalisé suit le PDF
-                  facultatif.
+                  Ces exemples sont à adapter et à faire valider avant utilisation. Le texte personnalisé suit
+                  le PDF facultatif.
                 </p>
                 <label>
                   Exemple
@@ -190,7 +216,12 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
                 </label>
                 <label>
                   Texte
-                  <Textarea rows={6} value={body} maxLength={12000} onChange={(e) => setBody(e.target.value)} />
+                  <Textarea
+                    rows={6}
+                    value={body}
+                    maxLength={12000}
+                    onChange={(e) => setBody(e.target.value)}
+                  />
                 </label>
                 <div className="flex flex-wrap gap-1">
                   {mergeKeys.map((key) => (
@@ -207,13 +238,22 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
                 </div>
                 <label>
                   PDF aplati sans annotations · 40 pages et 650 ko maximum
-                  <Input type="file" accept="application/pdf" onChange={(e) => setPdf(e.target.files?.[0] ?? null)} />
+                  <Input
+                    type="file"
+                    accept="application/pdf"
+                    onChange={(e) => setPdf(e.target.files?.[0] ?? null)}
+                  />
                 </label>
                 <div className="flex flex-wrap gap-2">
-                  <Button variant="outline" type="button" disabled={busy} onClick={() => prepare(false)}>
+                  <Button
+                    variant="outline"
+                    type="button"
+                    disabled={busy || loading}
+                    onClick={() => prepare(false)}
+                  >
                     Aperçu de démonstration
                   </Button>
-                  <Button type="button" disabled={busy} onClick={() => prepare(true)}>
+                  <Button type="button" disabled={busy || loading} onClick={() => prepare(true)}>
                     Enregistrer le modèle
                   </Button>
                 </div>
@@ -259,8 +299,8 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
                 ))}
                 <p className="text-xs text-muted-foreground">
                   Les groupes décochés restent soumis au réglage général du dossier (
-                  {desk.nda ? "signature simple" : "aucune signature"}). Toute nouvelle invitation reste soumise au mot
-                  de passe et au code e-mail.
+                  {desk.nda ? "signature simple" : "aucune signature"}). Toute nouvelle invitation reste
+                  soumise au mot de passe et au code e-mail.
                 </p>
               </fieldset>
               <label>
@@ -282,7 +322,9 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
                     value={s.name}
                     onChange={(e) =>
                       update({
-                        additional: settings.additional.map((a, j) => (j === i ? { ...a, name: e.target.value } : a)),
+                        additional: settings.additional.map((a, j) =>
+                          j === i ? { ...a, name: e.target.value } : a,
+                        ),
                       })
                     }
                   />
@@ -293,7 +335,9 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
                     value={s.email}
                     onChange={(e) =>
                       update({
-                        additional: settings.additional.map((a, j) => (j === i ? { ...a, email: e.target.value } : a)),
+                        additional: settings.additional.map((a, j) =>
+                          j === i ? { ...a, email: e.target.value } : a,
+                        ),
                       })
                     }
                   />
@@ -317,7 +361,12 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
                 </Button>
                 <Button
                   type="button"
-                  disabled={busy || !desk.mode || !desk.groups.some((g) => !settings.exceptions.includes(g.id))}
+                  disabled={
+                    busy ||
+                    loading ||
+                    !desk.mode ||
+                    !desk.groups.some((g) => !settings.exceptions.includes(g.id))
+                  }
                   onClick={() => setConfirm("apply")}
                 >
                   Exiger DocuSign
@@ -340,7 +389,7 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
               </p>
               <Button
                 type="button"
-                disabled={busy}
+                disabled={busy || loading}
                 onClick={() =>
                   run(async () => {
                     await configureAgreement(
@@ -367,81 +416,189 @@ export function DataroomSignatures({ societyId, dataroomId }: { societyId: strin
               <ShieldCheck size={16} />
               Coffre de preuves DocuSign
             </h3>
-            <label className="flex gap-2">
-              <input
-                type="checkbox"
-                checked={all}
-                onChange={(e) => {
-                  setOffset(0);
-                  setAll(e.target.checked);
-                }}
-              />
-              Tous les dossiers de la société, y compris supprimés
-            </label>
-            {!desk.proofs.length && <p className="text-muted-foreground">Aucune enveloppe à afficher.</p>}
-            {desk.proofs.map((row) => (
-              <article key={row.id} className="space-y-2 rounded-lg border p-3">
-                <p className="font-medium">
-                  {row.title} · {status[row.status] ?? row.status}
-                </p>
-                <p>
-                  {row.signer} · {row.email} · {new Date(row.completedAt ?? row.createdAt).toLocaleString("fr-FR")}
-                </p>
-                <div className="flex flex-wrap gap-2">
-                  {(["original", "signed", "certificate"] as const).map((part) =>
-                    part === "original" || row.status === "COMPLETED" ? (
-                      <Button
-                        type="button"
-                        key={part}
-                        size="sm"
-                        variant="outline"
-                        disabled={busy}
-                        onClick={() =>
-                          run(async () =>
-                            savePdf(await downloadAgreement(societyId, row.id, part), parts[part] + "-" + row.id),
-                          )
-                        }
-                      >
-                        {parts[part]}
-                      </Button>
-                    ) : null,
-                  )}
-                  {["CREATING", "SENT", "DELIVERED"].includes(row.status) && (
-                    <Button
-                      type="button"
-                      size="sm"
-                      disabled={busy || !desk.mode}
-                      onClick={() =>
-                        run(async () => {
-                          await recheckAgreement(societyId, row.id);
-                          setRevision((r) => r + 1);
-                        })
-                      }
-                    >
-                      Vérifier le statut
-                    </Button>
-                  )}
-                </div>
-                <details className="break-all text-xs">
-                  <summary className="cursor-pointer">Traçabilité</summary>
-                  <p>Enveloppe · {row.envelopeId ?? "En création"}</p>
-                  <p>Dossier · {row.dataroomId}</p>
-                  <p>Original SHA-256 · {row.originalHash}</p>
-                  {row.signedHash && <p>PDF signé SHA-256 · {row.signedHash}</p>}
-                  {row.certificateHash && <p>Certificat SHA-256 · {row.certificateHash}</p>}
-                  <pre className="whitespace-pre-wrap">{JSON.stringify(row.history, null, 2)}</pre>
-                </details>
-              </article>
-            ))}
-            {(offset > 0 || desk.more) && (
-              <div className="flex gap-2">
-                <Button variant="outline" type="button" disabled={!offset} onClick={() => setOffset(offset - 20)}>
-                  Précédent
+            <fieldset disabled={busy || loading} className="space-y-2">
+              <label className="block">
+                Recherche dans les preuves
+                <Input
+                  value={query}
+                  maxLength={120}
+                  placeholder="Signataire, adresse, titre ou numéro DocuSign"
+                  onChange={(e) => setQuery(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter") {
+                      e.preventDefault();
+                      setOffset(0);
+                      setFilter({ ...filter, query: query.trim() });
+                    }
+                  }}
+                />
+              </label>
+              <div className="flex flex-wrap gap-2">
+                <Button
+                  type="button"
+                  size="sm"
+                  onClick={() => {
+                    setOffset(0);
+                    setFilter({ ...filter, query: query.trim() });
+                  }}
+                >
+                  Rechercher
                 </Button>
-                <Button variant="outline" type="button" disabled={!desk.more} onClick={() => setOffset(offset + 20)}>
-                  Suivant
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="outline"
+                  onClick={() => {
+                    setOffset(0);
+                    setQuery("");
+                    setFilter(emptyProofFilter);
+                  }}
+                >
+                  Effacer les filtres
                 </Button>
               </div>
+              <label className="block">
+                État des enveloppes
+                <select
+                  className={select}
+                  value={filter.mode}
+                  onChange={(e) => {
+                    setOffset(0);
+                    setFilter({ query: query.trim(), mode: e.target.value as ProofFilter["mode"] });
+                  }}
+                >
+                  {Object.entries(proofModes).map(([id, label]) => (
+                    <option key={id} value={id}>
+                      {label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label className="flex gap-2">
+                <input
+                  type="checkbox"
+                  checked={all}
+                  onChange={(e) => {
+                    setOffset(0);
+                    setAll(e.target.checked);
+                  }}
+                />
+                Tous les dossiers de la société, y compris supprimés
+              </label>
+            </fieldset>
+            {loading ? (
+              <p role="status">Recherche en cours…</p>
+            ) : (
+              <>
+                <p className="break-all text-xs">
+                  Page {offset / 20 + 1} · {proofModes[filter.mode]}
+                  {filter.query && " · « " + filter.query + " »"}
+                </p>
+                {filter.mode === "stalled" && (
+                  <p>
+                    Ancienneté calculée depuis la création de l’enveloppe. Vérifiez le statut avant toute
+                    relance.
+                  </p>
+                )}
+                {!desk.proofs.length && <p className="text-muted-foreground">Aucune enveloppe à afficher.</p>}
+                {desk.proofs.map((row) => (
+                  <article key={row.id} className="space-y-2 rounded-lg border p-3">
+                    <p className="font-medium">
+                      {row.title} · {status[row.status] ?? row.status}
+                    </p>
+                    <p>
+                      {row.signer} · {row.email} ·{" "}
+                      {new Date(row.completedAt ?? row.createdAt).toLocaleString("fr-FR", { timeZone: "Europe/Paris" })} (Paris)
+                    </p>
+                    {row.status === "COMPLETED" && (
+                      <p
+                        className={
+                          row.integrityValid === false ? "font-semibold text-destructive" : "text-xs"
+                        }
+                      >
+                        {row.integrityValid === false
+                          ? "Anomalie d’intégrité. Ne diffusez pas les pièces. Faites vérifier cette enveloppe."
+                          : row.integrityValid === true
+                            ? "Intégrité contrôlée."
+                            : "Contrôle d’intégrité en attente."}
+                        {row.integrityCheckedAt &&
+                          " Dernier contrôle le " +
+                            new Date(row.integrityCheckedAt).toLocaleString("fr-FR", {
+                              timeZone: "Europe/Paris",
+                            }) +
+                            " (Paris)."}
+                      </p>
+                    )}
+                    <div className="flex flex-wrap gap-2">
+                      {(["original", "signed", "certificate"] as const).map((part) =>
+                        part === "original" || row.status === "COMPLETED" ? (
+                          <Button
+                            type="button"
+                            key={part}
+                            size="sm"
+                            variant="outline"
+                            disabled={busy || loading}
+                            onClick={() =>
+                              run(async () =>
+                                savePdf(
+                                  await downloadAgreement(societyId, row.id, part),
+                                  parts[part] + "-" + row.id,
+                                ),
+                              )
+                            }
+                          >
+                            {parts[part]}
+                          </Button>
+                        ) : null,
+                      )}
+                      {["CREATING", "SENT", "DELIVERED"].includes(row.status) && (
+                        <Button
+                          type="button"
+                          size="sm"
+                          disabled={busy || loading || !desk.mode}
+                          onClick={() =>
+                            run(async () => {
+                              await recheckAgreement(societyId, row.id);
+                              setRevision((r) => r + 1);
+                            })
+                          }
+                        >
+                          Vérifier le statut
+                        </Button>
+                      )}
+                    </div>
+                    <details className="break-all text-xs">
+                      <summary className="cursor-pointer">Traçabilité</summary>
+                      <p>Enveloppe · {row.envelopeId ?? "En création"}</p>
+                      <p>Dossier · {row.dataroomId}</p>
+                      <p>Original SHA-256 · {row.originalHash}</p>
+                      {row.signedHash && <p>PDF signé SHA-256 · {row.signedHash}</p>}
+                      {row.certificateHash && <p>Certificat SHA-256 · {row.certificateHash}</p>}
+                      <pre className="whitespace-pre-wrap">{JSON.stringify(row.history, null, 2)}</pre>
+                    </details>
+                  </article>
+                ))}
+                {(offset > 0 || desk.more) && (
+                  <div className="flex gap-2">
+                    <Button
+                      variant="outline"
+                      type="button"
+                      disabled={busy || !offset}
+                      onClick={() => setOffset(offset - 20)}
+                    >
+                      Précédent
+                    </Button>
+                    <Button
+                      variant="outline"
+                      type="button"
+                      disabled={busy || !desk.more || offset >= 100000}
+                      onClick={() => setOffset(offset + 20)}
+                    >
+                      Suivant
+                    </Button>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </>

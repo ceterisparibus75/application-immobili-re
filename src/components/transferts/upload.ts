@@ -1,5 +1,5 @@
 import { hasAllowedDocumentExtension } from "@/lib/document-upload-security";
-import { hasCollision, validDirectory, validSegment } from "@/lib/transfer-details";
+import { hasCollision, relativeName, validDirectory, validSegment } from "@/lib/transfer-details";
 import type { getTransferUpload } from "@/actions/transfers";
 
 export type Grant = Awaited<ReturnType<typeof getTransferUpload>>;
@@ -104,4 +104,22 @@ export async function uploadFile(
   } finally {
     signal.removeEventListener("abort", pause);
   }
+}
+
+// Seuls les chemins complets non ambigus sont candidats. Ne jamais associer deux
+// homonymes par leur seul nom, même s’ils ont la même taille et le même type.
+export function matchResumeFiles(
+  expected: { id: string; name: string; directory: string | null; size: number; mime: string }[],
+  files: FileList,
+) {
+  const sources = new Map<string, File | null>();
+  const wanted = new Set(expected.map((f) => relativeName(f)));
+  for (const file of Array.from(files)) {
+    const path = relativeName(fileInput(file));
+    if (wanted.has(path)) sources.set(path, sources.has(path) ? null : file);
+  }
+  return expected.flatMap((f) => {
+    const file = sources.get(relativeName(f));
+    return file && file.size === f.size && file.type === f.mime ? [{ id: f.id, file }] : [];
+  });
 }

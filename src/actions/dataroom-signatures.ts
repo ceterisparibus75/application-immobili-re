@@ -1,5 +1,6 @@
 "use server";
 
+import { emptyProofFilter, proofWhere } from "@/lib/dataroom-proof-search";
 import { randomUUID } from "node:crypto";
 import { z } from "zod";
 import { Prisma } from "@/generated/prisma/client";
@@ -22,7 +23,13 @@ const authorize = (societyId: string, permission: "read" | "write") =>
 const roomId = z.string().min(1).max(128);
 const uuid = z.string().uuid();
 
-export async function signatureDesk(societyId: string, dataroomId: string, all = false, offset = 0) {
+export async function signatureDesk(
+  societyId: string,
+  dataroomId: string,
+  all = false,
+  offset = 0,
+  filter = emptyProofFilter,
+) {
   await authorize(societyId, "read");
   const room = await prisma.dataroom.findFirstOrThrow({
     where: { id: roomId.parse(dataroomId), societyId },
@@ -35,6 +42,7 @@ export async function signatureDesk(societyId: string, dataroomId: string, all =
       society: { select: { isDemo: true } },
     },
   });
+  const where = proofWhere(societyId, dataroomId, all, filter, new Date());
   const [templates, proofs, feature] = await Promise.all([
     prisma.dataroomAgreementTemplate.findMany({
       where: { societyId },
@@ -43,8 +51,8 @@ export async function signatureDesk(societyId: string, dataroomId: string, all =
       orderBy: { createdAt: "desc" },
     }),
     prisma.dataroomEnvelope.findMany({
-      where: { societyId, ...(all === true ? {} : { dataroomId }) },
-      select: proofSummary,
+      where,
+      select: { ...proofSummary, integrityCheckedAt: true },
       orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       take: 21,
       skip: z.number().int().min(0).max(100000).parse(offset),
@@ -110,7 +118,12 @@ export async function prepareAgreement(societyId: string, data: FormData, persis
   return { id: result.id };
 }
 
-export async function configureAgreement(societyId: string, dataroomId: string, expected: string, settings: unknown) {
+export async function configureAgreement(
+  societyId: string,
+  dataroomId: string,
+  expected: string,
+  settings: unknown,
+) {
   const context = await authorize(societyId, "write");
   const room = await prisma.dataroom.findFirstOrThrow({
     where: { id: roomId.parse(dataroomId), societyId },
@@ -126,7 +139,10 @@ export async function configureAgreement(societyId: string, dataroomId: string, 
       select: { id: true },
     });
     const allowed = externalGroups(room).map((g) => g.id);
-    if (config.exceptions.some((id) => !allowed.includes(id)) || !allowed.some((id) => !config.exceptions.includes(id)))
+    if (
+      config.exceptions.some((id) => !allowed.includes(id)) ||
+      !allowed.some((id) => !config.exceptions.includes(id))
+    )
       throw Error("Groupes invalides");
   }
   const version = randomUUID();
@@ -159,7 +175,11 @@ export async function recheckAgreement(societyId: string, id: string) {
   return (await refreshEnvelope(row)).status;
 }
 
-export async function downloadAgreement(societyId: string, id: string, part: "original" | "signed" | "certificate") {
+export async function downloadAgreement(
+  societyId: string,
+  id: string,
+  part: "original" | "signed" | "certificate",
+) {
   const context = await authorize(societyId, "read");
   z.enum(["original", "signed", "certificate"]).parse(part);
   const proof = await prisma.dataroomEnvelope.findFirstOrThrow({
@@ -177,6 +197,12 @@ export async function downloadAgreement(societyId: string, id: string, part: "or
   const data = proof[part];
   if (!data || (part !== "original" && proof.status !== "COMPLETED") || digest(data) !== proof[`${part}Hash`])
     throw Error("Preuve indisponible");
-  await createAuditLog({ ...context, action: "EXPORT", entity: "DataroomEnvelope", entityId: id, details: { part } });
+  await createAuditLog({
+    ...context,
+    action: "EXPORT",
+    entity: "DataroomEnvelope",
+    entityId: id,
+    details: { part },
+  });
   return Buffer.from(data).toString("base64");
 }

@@ -406,3 +406,90 @@ it("prévisualise la marque et prépare la liste de pièces sans envoyer", async
   expect(getTransferBrand).toHaveBeenCalledWith("soc", false);
   expect(prepare).not.toHaveBeenCalled();
 });
+
+function interrupted() {
+  const d = structuredClone(data);
+  const a = { ...d.rows[0].files[0], documentId: null, uploaded: false, directory: "Acte/A", size: 4 };
+  d.rows[0].files = [a, { ...a, id: "b", directory: "Acte/B" }, { ...a, id: "c", uploaded: true }];
+  return d;
+}
+
+function source(path: string) {
+  const f = new File(["data"], "Plan.pdf", { type: "application/pdf" });
+  Object.defineProperty(f, "webkitRelativePath", { value: path + "/Plan.pdf" });
+  return f;
+}
+
+it("rapproche le chemin complet après rechargement et ignore les dépôts confirmés ailleurs", async () => {
+  const { getTransferUpload } = await import("@/actions/transfers");
+  const d = interrupted();
+  const fresh = structuredClone(d);
+  fresh.rows[0].files[0].uploaded = true;
+  vi.mocked(getTransfers).mockResolvedValue(fresh);
+  vi.mocked(getTransferUpload).mockRejectedValueOnce(Error("interruption"));
+  render(<Transfers societyId="soc" initial={d} sources={sources} initialIds={[]} />);
+  fireEvent.change(screen.getByLabelText("Reprendre un dossier"), {
+    target: { files: [source("Acte/A"), source("Autre/B"), source("Acte/B")] },
+  });
+  await screen.findByText("Reprendre le dépôt");
+  expect(getTransferUpload).toHaveBeenCalledExactlyOnceWith("soc", "draft", "b");
+  expect(screen.getByText("1 fichier(s) en attente")).toBeTruthy();
+  expect(sendTransfer).not.toHaveBeenCalled();
+});
+
+it("n’autorise aucune reprise ambiguë ni de dossier trop volumineux", async () => {
+  const { getTransferUpload } = await import("@/actions/transfers");
+  const d = interrupted();
+  d.rows[0].files[1].size = 5;
+  render(<Transfers societyId="soc" initial={d} sources={sources} initialIds={[]} />);
+  const field = screen.getByLabelText("Reprendre un dossier");
+  fireEvent.change(field, { target: { files: [source("Acte/A"), source("Acte/A"), source("Acte/B")] } });
+  expect(screen.getByRole("alert")).toHaveTextContent(/Aucune correspondance/);
+  fireEvent.change(field, { target: { files: Array(51).fill(source("Acte/B")) } });
+  expect(screen.getByRole("alert")).toHaveTextContent(/50 fichiers/);
+  expect(getTransferUpload).not.toHaveBeenCalled();
+});
+
+it("vérifie plusieurs confirmations malgré un dépôt incomplet, sans réenvoyer", async () => {
+  const { getTransferUpload } = await import("@/actions/transfers");
+  const d = interrupted();
+  const fresh = structuredClone(d);
+  fresh.rows[0].files[1].uploaded = true;
+  vi.mocked(getTransfers).mockResolvedValue(fresh);
+  vi.mocked(confirmTransferUpload).mockRejectedValueOnce(Error("absent")).mockResolvedValueOnce(undefined);
+  render(<Transfers societyId="soc" initial={d} sources={sources} initialIds={[]} />);
+  fireEvent.change(screen.getByLabelText("Filtrer les transferts"), { target: { value: "resume" } });
+  fireEvent.click(screen.getByText("Vérifier les dépôts sans renvoi (2)"));
+  await screen.findByText("1 / 2 dépôt(s) confirmé(s) sans renvoi.");
+  expect(confirmTransferUpload).toHaveBeenCalledTimes(2);
+  expect(confirmTransferUpload).toHaveBeenNthCalledWith(2, "soc", "draft", "b");
+  expect(getTransferUpload).not.toHaveBeenCalled();
+  expect(sendTransfer).not.toHaveBeenCalled();
+});
+
+it.each(["retrouvé", "manquant", "révoqué"])("rapproche l’import GED après perte de réponse · %s", async (state) => {
+  const { importCollectedFile } = await import("@/actions/transfers");
+  const d = interrupted();
+  const row = d.rows[0];
+  row.collection = true;
+  row.recipients = row.recipients.slice(0, 1);
+  row.recipients[0].sentAt = new Date();
+  row.files = row.files.slice(0, 2).map((f) => ({ ...f, uploaded: true, status: "CLEAN" }));
+  const fresh = structuredClone(d);
+  fresh.rows[0].files[0].imported = state !== "manquant";
+  if (state === "révoqué") fresh.rows[0].recipients[0].revokedAt = new Date();
+  vi.mocked(getTransfers).mockResolvedValue(fresh);
+  vi.mocked(importCollectedFile).mockRejectedValueOnce(Error("réponse perdue"));
+  render(<Transfers societyId="soc" initial={d} sources={sources} initialIds={[]} />);
+  fireEvent.click(screen.getByText("Tout sélectionner pour la GED (2)"));
+  fireEvent.click(screen.getByText("Importer la sélection (2)"));
+  if (state === "retrouvé") {
+    await screen.findByText(/1 retrouvée\(s\) après actualisation/);
+    expect(importCollectedFile).toHaveBeenCalledTimes(2);
+    expect(importCollectedFile).toHaveBeenNthCalledWith(2, "soc", "draft", "b", "plan");
+  } else {
+    await screen.findByText(/Arrêt sur Acte/);
+    expect(importCollectedFile).toHaveBeenCalledTimes(1);
+  }
+  expect(importCollectedFile).toHaveBeenNthCalledWith(1, "soc", "draft", "file", "plan");
+});

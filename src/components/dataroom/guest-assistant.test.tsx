@@ -57,7 +57,7 @@ it("parcourt tous les lots, transmet les meilleurs PDF puis reprend les citation
     previous: [],
     scope,
   });
-  fireEvent.click(screen.getByText("Pièce 5 · p. 2"));
+  fireEvent.click(screen.getByText("Pièce 5 · p. 2 · Voir la fiche"));
   expect(jump).toHaveBeenCalledWith("id5");
   ask("Et la révision ?");
   await screen.findByText("Réponse 6");
@@ -174,4 +174,69 @@ it("propose l’agent spécialisé sans déclencher d’analyse avant validation
   expect(fetch).toHaveBeenCalledTimes(3);
   fireEvent.click(screen.getByText("Effacer la conversation"));
   expect(screen.queryByText(/p. 5 · IRL/)).toBeNull();
+});
+
+it("présélectionne sans IA et analyse seulement les sources confirmées", async () => {
+  const calls: { kind: string; ids: string[] }[] = [];
+  vi.stubGlobal("fetch", vi.fn(async (_url, { body }) => {
+    const req = JSON.parse(body);
+    calls.push(req);
+    return Response.json(req.kind === "rank" ? {
+      hits: req.ids.map((id: string) => ({ id, readable: id !== "id0", score: Number(id.slice(2)) })),
+    } : { analysed: req.ids, citations: [{ ...cite, answer: "Résultat ciblé" }] });
+  }));
+  open();
+  fireEvent.click(screen.getByLabelText(/Rechercher dans tous les PDF/));
+  fireEvent.change(screen.getByLabelText("Question IA"), { target: { value: "Quelle échéance ?" } });
+  fireEvent.click(screen.getByText("Présélectionner sans IA"));
+  await screen.findByText(/Repérage sans IA/);
+  expect(calls.map(c => c.kind)).toEqual(["rank", "rank"]);
+  expect((screen.getByLabelText(/Pièce 0 · Texte illisible/) as HTMLInputElement).disabled).toBe(true);
+  expect((screen.getByLabelText("Pièce 1") as HTMLInputElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText("Pièce 2"));
+  fireEvent.click(screen.getByLabelText("Pièce 1"));
+  fireEvent.click(screen.getByText("Analyser"));
+  await screen.findByText("Résultat ciblé");
+  expect(calls[2]).toMatchObject({ kind: "query", ids: ["id5","id4","id3","id1"] });
+  fireEvent.click(screen.getByText("Effacer la conversation"));
+  expect(screen.queryByText(/Repérage sans IA/)).toBeNull();
+});
+
+it("ouvre la page citée et la page repérée dans le lecteur protégé sans charger le fichier complet", async () => {
+  const pages: number[] = [];
+  const network = vi.fn(async (url, { body, headers }) => {
+    const req = JSON.parse(body);
+    if (req.kind === "load") return Response.json({
+      validForMs: 30000, personal: [], tracking: false, searchable: ["id5"], assistantScope: scope,
+    });
+    if (req.kind === "rank") return Response.json({
+      hits: [{ id: "id5", score: 1, readable: true, markers: [{ page: 5, indices: ["ILC"], signals: [] }] }],
+    });
+    if (req.kind === "query")
+      return Response.json({ analysed: ["id5"], citations: [{ ...cite, answer: "Clause du bail" }] });
+    expect(url).toBe("/api/dataroom/i-fictif");
+    expect(headers["x-viewer-token"]).toBe("test");
+    expect(req).toMatchObject({ kind: "page", documentId: "id5" });
+    pages.push(req.page);
+    return new Response("", { status: req.page === 2 ? 503 : 403 });
+  });
+  vi.stubGlobal("fetch", network);
+  render(<GuestWorkspace token="i-fictif" headers={{ "x-viewer-token": "test" }}
+    documents={[{...documents[5],previewEnabled:true}]} en={false} />);
+  fireEvent.click(await screen.findByText("Interroger les PDF"));
+  fireEvent.click(screen.getByLabelText("Agent Indexations"));
+  fireEvent.click(screen.getByText("Analyser"));
+  await screen.findByText("Clause du bail");
+  expect(pages).toEqual([]);
+  fireEvent.click(screen.getByText("Pièce 5 · p. 2 · Lire la page"));
+  await screen.findByText(/Page indisponible/);
+  fireEvent.keyDown(document, { key: "Escape" });
+  await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+  fireEvent.click(screen.getByText(/Repères d’indexation par pièce/));
+  fireEvent.click(screen.getByText("p. 5 · ILC · Lire la page"));
+  await screen.findByText(/Les droits ou les pièces ont changé/);
+  expect(screen.queryByText("Clause du bail")).toBeNull();
+  expect(screen.queryByLabelText("Question IA")).toBeNull();
+  expect(pages).toEqual([2,5]);
+  expect(network).toHaveBeenCalledTimes(5);
 });

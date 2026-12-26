@@ -1,9 +1,10 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { PageReader } from "./page-reader";
 import { Button } from "@/components/ui/button";
 import { bestMatches, type SearchHit } from "@/lib/dataroom-relevance";
 
-type Piece = { id: string; fileName: string };
+type Piece = { id: string; fileName: string; previewEnabled?: boolean };
 type Turn = {
   question: string;
   total: number;
@@ -29,6 +30,7 @@ function pause(ms: number, signal: AbortSignal) {
 
 export function GuestAssistant({
   url,
+  token,
   headers,
   documents,
   en,
@@ -36,14 +38,17 @@ export function GuestAssistant({
   jump,
 }: {
   url: string;
+  token?: string;
   headers: Record<string, string>;
   documents: Piece[];
   en: boolean;
   scope: string;
   jump: (id: string) => void;
 }) {
+  const [reading, setReading] = useState<{ id: string; page: number; trigger: HTMLButtonElement }>();
   const [specialist, specialise] = useState(false);
   const [markers, setMarkers] = useState<SearchHit[]>([]);
+  const [review, setReview] = useState<{ question: string; hits: SearchHit[] }>();
   const [whole, setWhole] = useState(false);
   const [selected, setSelected] = useState<string[]>([]);
   const [question, setQuestion] = useState("");
@@ -54,23 +59,45 @@ export function GuestAssistant({
   const active = useRef<AbortController | null>(null);
   const t = (fr: string, eng: string) => (en ? eng : fr);
   const busy = !!status;
+  const unreadable = new Set(review?.hits.filter((hit) => !hit.readable).map((hit) => hit.id));
   const pieces = new Map(documents.map((d) => [d.id, d.fileName]));
+  const preview = new Set(documents.filter((d) => d.previewEnabled).map((d) => d.id));
+  function sourceLink(id: string, page: number, label: string) {
+    const canRead = token && preview.has(id);
+    return (
+      <button type="button" className="text-left text-primary underline"
+        aria-haspopup={canRead ? "dialog" : undefined}
+        onClick={(event) => canRead ? setReading({ id, page, trigger: event.currentTarget }) : jump(id)}>
+        {label} · {canRead ? t("Lire la page", "Read page") : t("Voir la fiche", "View file")}
+      </button>
+    );
+  }
   useEffect(
     () => () => {
       active.current?.abort();
     },
     [],
   );
-  function clear() {
+  const clear = useCallback(() => {
     active.current?.abort();
     active.current = null;
     setTurns([]);
+    setReview(undefined);
     setMarkers([]);
     setQuestion("");
     setStatus("");
     setError("");
-  }
-  async function ask() {
+  }, []);
+  const closeAccess = useCallback(() => {
+    clear();
+    setClosed(true);
+    setReading(undefined);
+    setSelected([]);
+    setError(en
+      ? "Access or documents changed. Reload your room."
+      : "Les droits ou les pièces ont changé. Rechargez votre dossier.");
+  }, [clear, en]);
+  async function ask(reviewOnly = false) {
     if (active.current || closed || question.trim().length < 4 || (!whole && !selected.length)) return;
     const controller = new AbortController();
     const { signal } = controller;
@@ -102,17 +129,8 @@ export function GuestAssistant({
       });
       signal.throwIfAborted();
       if ([401, 403, 404, 410].includes(result.status)) {
-        setClosed(true);
-        setTurns([]);
-        setMarkers([]);
-        setQuestion("");
-        setSelected([]);
-        throw Error(
-          t(
-            "Les droits ou les pièces ont changé. Rechargez votre dossier.",
-            "Access or documents changed. Reload your room.",
-          ),
-        );
+        closeAccess();
+        signal.throwIfAborted();
       }
       const data = await result.json();
       signal.throwIfAborted();
@@ -123,7 +141,7 @@ export function GuestAssistant({
       let ids = selected;
       const hits: SearchHit[] = [];
       setMarkers([]);
-      if ((whole && documents.length > 4) || specialist) {
+      if (reviewOnly || (whole && documents.length > 4) || (specialist && !review)) {
         const pool = whole ? documents : documents.filter((d) => selected.includes(d.id));
         // The guest endpoint also checks access during and after a question.
         // Leave capacity in the shared IP rate limit between local search batches.
@@ -138,6 +156,12 @@ export function GuestAssistant({
           if (pool.length > 8) await pause(Math.max(0, 3500 - (Date.now() - started)), signal);
         }
         if (specialist) setMarkers(hits);
+        if (reviewOnly) {
+          setReview({ question: question.trim(), hits });
+          setSelected(bestMatches(hits, []));
+          setWhole(false);
+          return;
+        }
         ids = !whole ? selected : bestMatches(hits, turns.at(-1)?.citations.map((c) => c.id) ?? []);
         if (!ids.length)
           throw Error(
@@ -147,6 +171,7 @@ export function GuestAssistant({
             ),
           );
       } else if (whole) ids = documents.map((d) => d.id);
+      else if (specialist && review) setMarkers(review.hits.filter((hit) => ids.includes(hit.id)));
       setStatus(
         t("Vérification des sources et analyse", "Checking sources and analysing") +
           " · " +
@@ -184,6 +209,23 @@ export function GuestAssistant({
         <p role="alert">{error}</p>
       ) : (
         <div className="mt-3 space-y-3">
+          {reading && token && preview.has(reading.id) && (
+            <PageReader
+              en={en}
+              token={token}
+              headers={headers}
+              documentId={reading.id}
+              fileName={pieces.get(reading.id) ?? ""}
+              citation={{
+                page: reading.page,
+                onDenied: closeAccess,
+                onClose: () => {
+                  setReading(undefined);
+                  reading.trigger.focus();
+                },
+              }}
+            />
+          )}
           <p>
             {t(
               "La question, les trois questions précédentes et les textes de quatre PDF au maximum seront transmis à Anthropic. Chaque analyse utilise une unité du quota IA. Vérifiez les constats sur les originaux.",
@@ -261,25 +303,38 @@ export function GuestAssistant({
                 )}
               </p>
             ) : (
-              <div className="max-h-44 overflow-auto">
-                {documents.map((d) => (
-                  <label key={d.id} className="block break-words">
-                    <input
-                      type="checkbox"
-                      checked={selected.includes(d.id)}
-                      disabled={selected.length >= 4 && !selected.includes(d.id)}
-                      onChange={(e) => {
-                        setSelected(
-                          e.target.checked ? [...selected, d.id] : selected.filter((id) => id !== d.id),
-                        );
-                        setTurns([]);
-                        setMarkers([]);
-                        setError("");
-                      }}
-                    />{" "}
-                    {d.fileName}
-                  </label>
-                ))}
+              <div>
+                {review && (
+                  <p role="status" className="mb-2 break-words text-sm">
+                    {t("Repérage sans IA", "Search without AI")} · « {review.question} » ·{" "}
+                    {unreadable.size} {t("PDF illisibles", "unreadable PDFs")} ·{" "}
+                    {selected.length} / 4 {t("sélectionnés", "selected")}.{" "}
+                    {selected.length
+                      ? t("Vérifiez les pièces cochées avant analyse.", "Check the selected files before analysis.")
+                      : t("Aucune pièce sélectionnée. Cochez un PDF lisible ou relancez la recherche.", "No selection. Choose a readable PDF or search again.")}
+                  </p>
+                )}
+                <div className="max-h-44 overflow-auto">
+                  {documents.map((d) => (
+                    <label key={d.id} className="block break-words">
+                      <input
+                        type="checkbox"
+                        checked={selected.includes(d.id)}
+                        disabled={unreadable.has(d.id) || (selected.length >= 4 && !selected.includes(d.id))}
+                        onChange={(e) => {
+                          setSelected(
+                            e.target.checked ? [...selected, d.id] : selected.filter((id) => id !== d.id),
+                          );
+                          setTurns([]);
+                          setMarkers([]);
+                          setError("");
+                        }}
+                      />{" "}
+                      {d.fileName}
+                      {unreadable.has(d.id) && t(" · Texte illisible", " · Unreadable text")}
+                    </label>
+                  ))}
+                </div>
               </div>
             )}
             {!!turns.length && (
@@ -315,8 +370,7 @@ export function GuestAssistant({
                     ) : (
                       hit.markers.map((m) => (
                         <p key={m.page}>
-                          p. {m.page} ·{" "}
-                          {[
+                          {sourceLink(hit.id, m.page, "p. " + m.page + " · " + [
                             ...m.indices,
                             ...m.signals.map((label) =>
                               en
@@ -328,7 +382,7 @@ export function GuestAssistant({
                                   }[label] ?? label)
                                 : label,
                             ),
-                          ].join(" · ")}
+                          ].join(" · "))}
                         </p>
                       ))
                     )}
@@ -350,9 +404,7 @@ export function GuestAssistant({
                   <div key={i} className="space-y-1">
                     <p>{c.answer}</p>
                     <blockquote className="border-l-2 pl-3 text-muted-foreground">« {c.quote} »</blockquote>
-                    <button type="button" onClick={() => jump(c.id)} className="text-primary underline">
-                      {pieces.get(c.id)} · p. {c.page}
-                    </button>
+                    {sourceLink(c.id, c.page, pieces.get(c.id) + " · p. " + c.page)}
                   </div>
                 ))}
               </article>
@@ -394,6 +446,21 @@ export function GuestAssistant({
                   : t("Que disent les baux sur l’indexation ?", "How is rent indexed?")
               }
             />
+            {whole && !turns.length && (
+              <div className="space-y-1">
+                <Button type="button" size="sm" variant="outline"
+                  disabled={busy || question.trim().length < 4}
+                  onClick={() => void ask(true)}>
+                  {t("Présélectionner sans IA", "Shortlist without AI")}
+                </Button>
+                <p className="text-xs text-muted-foreground">
+                  {t(
+                    "MyGestia recherche les mots-clés dans les PDF et propose une sélection modifiable, sans envoi à Anthropic ni consommation de quota.",
+                    "MyGestia searches for keywords and suggests an editable selection without sending data to Anthropic or using your AI quota.",
+                  )}
+                </p>
+              </div>
+            )}
             <div className="flex flex-wrap gap-2">
               <Button size="sm" disabled={busy || question.trim().length < 4 || (!whole && !selected.length)}>
                 {t("Analyser", "Analyse")}
@@ -403,7 +470,7 @@ export function GuestAssistant({
                   {t("Arrêter", "Stop")}
                 </Button>
               )}
-              {(!!turns.length || !!markers.length) && (
+              {(!!turns.length || !!markers.length || !!review) && (
                 <Button type="button" size="sm" variant="outline" onClick={clear}>
                   {t("Effacer la conversation", "Clear conversation")}
                 </Button>

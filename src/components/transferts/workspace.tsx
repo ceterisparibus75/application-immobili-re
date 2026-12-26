@@ -20,7 +20,7 @@ import {
 import { relativeName, proposedCategory, gedCategories, gedLimit } from "@/lib/transfer-details";
 import { TransferUsage } from "./usage";
 import { Compose } from "./compose";
-import { accept, uploadFile } from "./upload";
+import { accept, uploadFile, matchResumeFiles, fileInput } from "./upload";
 
 type Data = Awaited<ReturnType<typeof getTransfers>>;
 type Row = Data["rows"][number];
@@ -63,6 +63,29 @@ function canSend(row: Row) {
   return row.collection || (row.files.length > 0 && row.files.every((f) => f.status === "CLEAN"));
 }
 
+function ResumePicker({ folder = false, choose }: { folder?: boolean; choose: (files: FileList | null) => Promise<void> }) {
+  return (
+    <label className="cursor-pointer text-xs text-primary underline focus-within:ring-2">
+      {folder ? "Reprendre un dossier" : "Reprendre plusieurs fichiers"}
+      <input
+        type="file"
+        multiple
+        {...(folder ? { webkitdirectory: "" } : { accept })}
+        className="sr-only"
+        onChange={(e) => {
+          void choose(e.target.files);
+          e.target.value = "";
+        }}
+      />
+    </label>
+  );
+}
+
+function pendingUploads(row: Row) {
+  if (row.collection || row.status !== "DRAFT") return [];
+  return row.files.filter((f) => !f.documentId && f.status === "PENDING" && !f.uploaded);
+}
+
 function matches(row: Row, scope: string, query: string, now: number, enabled: boolean) {
   const end = +new Date(row.expiresAt);
   const active = row.status !== "REVOKED" && end > now;
@@ -71,6 +94,7 @@ function matches(row: Row, scope: string, query: string, now: number, enabled: b
   if (scope === "soon" && end - now > 48 * 3600000) return false;
   if (scope === "collect" && !row.collection) return false;
   if (scope === "send" && row.collection) return false;
+  if (scope === "resume" && !pendingUploads(row).length) return false;
   if (scope === "rejected" && !row.files.some((f) => f.status === "REJECTED")) return false;
   if (
     scope === "ready" &&
@@ -164,7 +188,16 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
   }, [societyId, pending, busy]);
   async function refresh() {
     try {
-      setData(await getTransfers(societyId));
+      const fresh = await getTransfers(societyId);
+      setData(fresh);
+      setPaused((old) => {
+        if (!old) return old;
+        const row = fresh.rows.find((r) => r.id === old.id);
+        if (!fresh.enabled || !row || +new Date(row.expiresAt) <= new Date().getTime()) return undefined;
+        const pending = new Set(pendingUploads(row).map((file) => file.id));
+        const queue = old.queue.filter((f) => pending.has(f.id));
+        return queue.length ? { id: old.id, queue } : undefined;
+      });
       setNow(new Date().getTime());
     } catch {
       setError("Actualisation impossible. Vérifiez le suivi avant de recommencer.");
@@ -192,9 +225,10 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
     let unconfirmed = false;
     try {
       for (const entry of queue) {
+        abort.signal.throwIfAborted();
         const { file } = entry;
         const update = (sent: number) =>
-          setProgress({ id: entry.id, name: file.name, sent, total: file.size });
+          setProgress({ id: entry.id, name: relativeName(fileInput(file)), sent, total: file.size });
         update(0);
         const grant = await getTransferUpload(societyId, id, entry.id);
         await uploadFile(file, grant, abort.signal, update);
@@ -252,6 +286,66 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
       }
     }, "Préparation impossible. Vérifiez les fichiers, les droits et les destinataires dans la société active.");
   }
+  async function resumeSelection(row: Row, files: FileList | null) {
+    if (!files?.length || busy || paused) return;
+    if (files.length > 50) {
+      setError("Choisissez le dossier d’origine ou une sélection de 50 fichiers au maximum.");
+      return;
+    }
+    const expected = pendingUploads(row);
+    const queue = matchResumeFiles(expected, files);
+    if (!queue.length) {
+      setError("Aucune correspondance unique. Vérifiez le dossier d’origine, les noms, les tailles et les formats.");
+      return;
+    }
+    const ok = await confirm({
+      title: "Reprendre les dépôts de " + row.title + " ?",
+      description: (
+        <span className="block max-h-64 overflow-auto break-all">
+          {queue.map(({ id, file }) => <span key={id} className="block">{relativeName(fileInput(file))} · {formatFileSize(file.size)}</span>)}
+          {files.length - queue.length} fichier(s) ignoré(s). {expected.length - queue.length} dépôt(s) sans correspondance.
+          Vérifiez les originaux. Les chemins, tailles et formats correspondent, le contenu n’a pas été comparé.
+        </span>
+      ),
+      confirmLabel: "Reprendre ces fichiers",
+      destructive: false,
+    });
+    if (!ok) return;
+    await run(async () => {
+      const fresh = await getTransfers(societyId);
+      const current = fresh.rows.find((r) => r.id === row.id);
+      if (!fresh.enabled || !current || +new Date(current.expiresAt) <= new Date().getTime()) throw Error();
+      const remaining = pendingUploads(current);
+      const filtered = queue.filter(({ id, file }) => remaining.some((f) =>
+        f.id === id && relativeName(f) === relativeName(fileInput(file)) && f.size === file.size && f.mime === file.type,
+      ));
+      if (!filtered.length) return setNotice("Aucun fichier sélectionné ne reste à déposer. Consultez le suivi.");
+      await upload(row.id, filtered);
+    }, "Reprise impossible. Vérifiez le brouillon et les accès.");
+  }
+  function verifyAll(row: Row) {
+    const files = pendingUploads(row);
+    void run(async () => {
+      const confirmed = new Set<string>();
+      for (const file of files) {
+        setNotice("Vérification du dépôt · " + relativeName(file));
+        try {
+          await confirmTransferUpload(societyId, row.id, file.id);
+          confirmed.add(file.id);
+        } catch {
+          // Un fichier peut être absent ou incomplet alors que les autres sont déposés.
+        }
+      }
+      setPaused((old) => {
+        if (old?.id !== row.id) return old;
+        const queue = old.queue.filter((f) => !confirmed.has(f.id));
+        return queue.length ? { id: row.id, queue } : undefined;
+      });
+      setNotice(confirmed.size + " / " + files.length + " dépôt(s) confirmé(s) sans renvoi.");
+      if (confirmed.size < files.length)
+        setError("Vérifiez les fichiers encore à confirmer dans le suivi avant de reprendre.");
+    }, "Vérification interrompue. Actualisez le suivi.");
+  }
   function verifyDeposit(row: Row, id: string) {
     void run(async () => {
       await confirmTransferUpload(societyId, row.id, id);
@@ -269,6 +363,24 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
       return;
     }
     void run(() => upload(row.id, [{ id: source.id, file }]), "Reprise impossible.");
+  }
+  async function importAndCheck(row: Row, fileId: string, category: string) {
+    try {
+      await importCollectedFile(societyId, row.id, fileId, category);
+      return "confirmed";
+    } catch {
+      // Ne pas répéter une copie si seule la réponse de l’action a été perdue.
+      const fresh = await getTransfers(societyId);
+      setData(fresh);
+      const current = fresh.rows.find((r) => r.id === row.id);
+      if (
+        !fresh.enabled || !current?.collection || current.status !== "DRAFT" ||
+        +new Date(current.expiresAt) <= new Date().getTime() ||
+        !current.recipients.some((r) => r.sentAt && !r.revokedAt) ||
+        !current.files.some((f) => f.id === fileId && f.imported && f.status === "CLEAN")
+      ) throw Error();
+      return "reconciled";
+    }
   }
   async function batchImport(row: Row, files: Row["files"]) {
     const items = files.map((file) => ({ file, category: tags[file.id] ?? proposedCategory(file.name) }));
@@ -295,10 +407,11 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
       return;
     await run(async () => {
       let done = 0;
+      let reconciled = 0;
       for (const { file, category } of items) {
         setNotice("Import GED · " + done + " / " + items.length + " · " + relativeName(file));
         try {
-          await importCollectedFile(societyId, row.id, file.id, category);
+          if ((await importAndCheck(row, file.id, category)) === "reconciled") reconciled++;
         } catch {
           setNotice(done + " copie(s) confirmée(s).");
           setError(
@@ -309,7 +422,9 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
         setPicked((old) => old.filter((id) => id !== file.id));
         done++;
       }
-      setNotice(done + " copie(s) importée(s) dans la GED.");
+      setNotice(done + " copie(s) importée(s) dans la GED." + (reconciled
+        ? " Dont " + reconciled + " retrouvée(s) après actualisation. Vérifiez leur classement."
+        : ""));
     }, "Import interrompu. Vérifiez la GED avant de reprendre.");
   }
   async function act(row: Row, mode: "send" | "revoke", person?: Row["recipients"][number]) {
@@ -466,6 +581,7 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
                   <option value="collect">Collectes actives</option>
                   <option value="ready">Envois à confirmer</option>
                   <option value="soon">Échéance sous 48 h</option>
+                  <option value="resume">Dépôts à reprendre ou à confirmer</option>
                   <option value="rejected">Fichiers refusés</option>
                   <option value="history">Expirés ou révoqués</option>
                 </select>
@@ -492,6 +608,7 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
           {visible.map((row) => {
             const expired = +new Date(row.expiresAt) <= now;
             const active = row.status !== "REVOKED" && !expired;
+            const missing = active && data.enabled ? pendingUploads(row) : [];
             const eligible =
               active && data.enabled && row.collection
                 ? row.files.filter((f) => !f.imported && f.status === "CLEAN" && f.size <= gedLimit)
@@ -518,6 +635,21 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
                     {row.files.length} fichier(s) ·{" "}
                     {formatFileSize(row.files.reduce((n, f) => n + f.size, 0))}
                   </summary>
+                  {!!missing.length && !busy && (
+                    <div className="mt-3 flex flex-wrap items-center gap-3">
+                      {missing.length > 1 && (
+                        <Button type="button" size="sm" variant="outline" onClick={() => verifyAll(row)}>
+                          Vérifier les dépôts sans renvoi ({missing.length})
+                        </Button>
+                      )}
+                      {!paused && missing.some((f) => f.directory) && (
+                        <ResumePicker folder choose={(files) => resumeSelection(row, files)} />
+                      )}
+                      {!paused && missing.filter((f) => !f.directory).length > 1 && (
+                        <ResumePicker choose={(files) => resumeSelection(row, files)} />
+                      )}
+                    </div>
+                  )}
                   {eligible.length > 1 && (
                     <div className="mt-3 flex flex-wrap items-center gap-3">
                       <label className="flex gap-2">
@@ -618,13 +750,15 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
                                   disabled={busy}
                                   onClick={() =>
                                     run(async () => {
-                                      await importCollectedFile(
-                                        societyId,
-                                        row.id,
+                                      const result = await importAndCheck(
+                                        row,
                                         file.id,
                                         tags[file.id] ?? proposedCategory(file.name),
                                       );
-                                      setNotice("Copie importée dans la GED de la société.");
+                                      setPicked((old) => old.filter((id) => id !== file.id));
+                                      setNotice(result === "reconciled"
+                                        ? "Copie retrouvée après actualisation. Vérifiez son classement dans la GED."
+                                        : "Copie importée dans la GED de la société.");
                                     }, "Import non confirmé. Vérifiez le classement, le statut de la collecte et la GED.")
                                   }
                                 >

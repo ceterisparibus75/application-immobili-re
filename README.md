@@ -533,3 +533,12 @@ Dans les navigateurs compatibles, un destinataire peut [suspendre et reprendre l
 ### Lots 45 à 54 · Décisions de vente
 
 Les lots 45 à 49 ajoutent une [simulation des loyers indexés](docs/dataroom-diligence.md) sur les seuls baux chiffrables. Les lots 50 à 54 enrichissent le [comparateur des offres](docs/dataroom-commercial.md) avec le prix cible, le tri, la sélection, les points à compléter et l’export CSV interne. Ces outils fonctionnent dans le navigateur sans modifier les baux ni les offres.
+
+### Lots 55 à 69 · Préparer la négociation et contrôler les pièces
+
+- [55 à 57 · Acquéreurs, évolution des offres et calendrier](docs/dataroom-commercial.md)
+- [58 à 60 · Reprise des transferts et suivi des copies GED](docs/dataroom-lot-13.md)
+- [61 à 63 · Citations, lecteur protégé et sélection avant analyse](docs/dataroom-assistant.md)
+- [64 à 66 · Revenu net, prix d’acquisition et seuil de réalisation](docs/dataroom-diligence.md)
+- [67 et 68 · Recherche et intégrité des preuves](docs/dataroom-signature.md)
+- [69 · Simulation du coût des enveloppes sur deux ans](docs/dataroom-solutions.md)

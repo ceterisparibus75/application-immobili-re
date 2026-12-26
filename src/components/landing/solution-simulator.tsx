@@ -4,6 +4,7 @@ import { useState } from "react";
 import { useInteractive } from "./use-interactive";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
+import { emptyPackage, packageBudget } from "./envelope-budget";
 import { plans } from "./data";
 import {
   bounds,
@@ -47,6 +48,8 @@ export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = 
   const [solution, choose] = useState<Solution>(offer);
   const [inputs, update] = useState(defaults);
   const [storageRate, storagePrice] = useState("");
+  const [annual, setAnnual] = useState(false);
+  const [pack, setPack] = useState(emptyPackage);
   const [signatureRate, signaturePrice] = useState("");
   const [notice, setNotice] = useState("");
   const needs = {
@@ -55,24 +58,66 @@ export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = 
     storage: Number(inputs.storage),
     signatures: Number(inputs.signatures),
   };
+  const byPack = annual && needs.signatures > 0;
+  const contract = byPack ? packageBudget(needs.signatures, pack) : null;
   const estimateStorage =
     needs.storage > 0 && storageRate !== "" ? Math.round(Number(storageRate) * needs.storage * 100) : 0;
   const estimateSignature =
-    needs.signatures > 0 && signatureRate !== ""
+    !byPack && needs.signatures > 0 && signatureRate !== ""
       ? Math.round(Number(signatureRate) * needs.signatures * 100)
       : 0;
   const extra = (estimateStorage + estimateSignature) / 100;
   const valid =
+    (!byPack || !!contract) &&
     (solution === "gestion" ||
       [project.volume, project.guests].every((value) => !value || /^[1-9]\d{0,5}$/.test(value))) &&
     validNumbers(needs) &&
     Object.values(inputs).every(Boolean) &&
-    [needs.storage ? storageRate : "", needs.signatures ? signatureRate : ""].every(
+    [needs.storage ? storageRate : "", needs.signatures && !byPack ? signatureRate : ""].every(
       (r) => !r || /^\d{1,5}(\.\d{1,4})?$/.test(r),
     );
   const plan = plans.find((p) => p.name === managementPlan(needs))!;
   const base = solution === "gestion" ? [plan.price] : solution === "marque" ? [] : [...budget[solution]];
-  const show = (factor: number) => base.map((price) => euro.format((price + extra) * factor)).join(" à ");
+  const show = (factor: 1 | 12 | 24, second = false) =>
+    base
+      .map((price) => {
+        const annualCents = contract
+          ? factor === 24
+            ? contract.total
+            : second
+              ? contract.second.cents
+              : contract.first.cents
+          : 0;
+        return euro.format((price + extra) * factor + annualCents / (factor === 1 ? 1200 : 100));
+      })
+      .join(" à ");
+  const packageLines = contract
+    ? [
+        "Forfait de signatures · " +
+          pack.quota +
+          " enveloppes/an · " +
+          euro.format(Number(pack.fee.replace(",", "."))) +
+          " HT/an · " +
+          pack.overage +
+          " € par dépassement",
+        "Mise en service unique · " + euro.format(contract.initial / 100),
+        ...[contract.first, contract.second].map(
+          (y, i) =>
+            "Signatures année " +
+            (i + 1) +
+            " · " +
+            y.used +
+            " enveloppes, dont " +
+            y.extra +
+            " hors forfait (" +
+            euro.format(y.surcharge / 100) +
+            ") · " +
+            euro.format(y.cents / 100) +
+            " HT",
+        ),
+        "Signatures sur 24 mois · " + euro.format(contract.total / 100) + " HT",
+      ]
+    : [];
   async function copyEstimate() {
     const summary = [
       solution === "gestion" ? "MyGestia " + plan.name : solutions[solution],
@@ -91,16 +136,29 @@ export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = 
         needs.storage +
         " Go" +
         (needs.storage ? (storageRate ? " à " + storageRate + " €/Go/mois" : " · coût non inclus") : ""),
-      "Enveloppes · " +
-        needs.signatures +
-        " par mois" +
-        (needs.signatures
-          ? signatureRate
-            ? " à " + signatureRate + " €/enveloppe"
-            : " · coût non inclus"
-          : ""),
+      ...(byPack
+        ? packageLines
+        : [
+            "Enveloppes · " +
+              needs.signatures +
+              " par mois" +
+              (needs.signatures
+                ? signatureRate
+                  ? " à " + signatureRate + " €/enveloppe"
+                  : " · coût non inclus"
+                : ""),
+          ]),
       ...(needs.signatures ? ["Disponibilité de DocuSign à confirmer."] : []),
-      base.length ? show(1) + " HT par mois · " + show(12) + " HT sur 12 mensualités" : "Sur devis",
+      base.length
+        ? show(1) +
+          " HT par mois en moyenne la première année · " +
+          show(12) +
+          " HT en année 1 · " +
+          show(12, true) +
+          " HT en année 2 · " +
+          show(24) +
+          " HT sur 24 mois"
+        : "Sur devis",
     ];
     try {
       await navigator.clipboard.writeText(summary.join("\n"));
@@ -255,6 +313,41 @@ export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = 
                   </label>
                 )}
                 {needs.signatures > 0 && (
+                  <label className="flex items-center gap-2">
+                    <input type="checkbox" checked={annual} onChange={(e) => setAnnual(e.target.checked)} />
+                    Simuler un forfait annuel de signatures
+                  </label>
+                )}
+                {byPack && (
+                  <>
+                    <p className="sm:col-span-2">
+                      Utilisez vos propres hypothèses HT. Le quota se renouvelle sans report. Tarifs
+                      constants, mise en service facturée une seule fois.
+                    </p>
+                    {(
+                      [
+                        ["quota", "Enveloppes incluses par an"],
+                        ["fee", "Montant annuel avec support (€)"],
+                        ["overage", "Coût par dépassement (€)"],
+                        ["setup", "Mise en service (€)"],
+                        ["next", "Volume mensuel en année 2"],
+                      ] as const
+                    ).map(([k, label]) => (
+                      <label key={k}>
+                        {label}
+                        <input
+                          className={field}
+                          inputMode={k === "quota" || k === "next" ? "numeric" : "decimal"}
+                          maxLength={12}
+                          value={pack[k]}
+                          placeholder={k === "next" ? String(needs.signatures) : undefined}
+                          onChange={(e) => setPack({ ...pack, [k]: e.target.value })}
+                        />
+                      </label>
+                    ))}
+                  </>
+                )}
+                {needs.signatures > 0 && !byPack && (
                   <label>
                     € HT par enveloppe
                     <input
@@ -283,9 +376,12 @@ export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = 
                 {base.length ? (
                   <>
                     <p className="mt-4 text-3xl font-bold tracking-tight tabular-nums">
-                      {show(1)} <span className="text-sm font-normal">HT / mois</span>
+                      {show(1)}{" "}
+                      <span className="text-sm font-normal">HT / mois{byPack && " en moyenne, année 1"}</span>
                     </p>
-                    <p className="mt-2 text-sm text-white/85">{show(12)} HT sur 12 mensualités</p>
+                    <p className="mt-2 text-sm text-white/85">
+                      {show(12)} HT {byPack ? "en année 1" : "sur 12 mensualités"}
+                    </p>
                   </>
                 ) : (
                   <p className="mt-4 text-2xl font-bold">Sur devis</p>
@@ -310,22 +406,26 @@ export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = 
                         ? " · " + euro.format(estimateStorage / 100) + "/mois"
                         : " · coût non inclus")}
                   </p>
-                  <p>
-                    Signatures · {needs.signatures} par mois{" "}
-                    {needs.signatures > 0 &&
-                      (signatureRate
-                        ? " · " + euro.format(estimateSignature / 100) + "/mois"
-                        : " · coût non inclus")}
-                  </p>
+                  {byPack ? (
+                    packageLines.map((line) => <p key={line}>{line}</p>)
+                  ) : (
+                    <p>
+                      Signatures · {needs.signatures} par mois{" "}
+                      {needs.signatures > 0 &&
+                        (signatureRate
+                          ? " · " + euro.format(estimateSignature / 100) + "/mois"
+                          : " · coût non inclus")}
+                    </p>
+                  )}
                   {base.length > 0 && (
                     <details>
                       <summary className="cursor-pointer underline">Voir le budget sur deux ans</summary>
                       <p className="mt-2">Année 1 · {show(12)} HT</p>
-                      <p>Année 2 · {show(12)} HT</p>
+                      <p>Année 2 · {show(12, true)} HT</p>
                       <p>Total sur 24 mois · {show(24)} HT</p>
                       <p className="mt-2">
-                        À tarifs et volumes constants, hors coûts non renseignés. Les besoins en stockage et
-                        signatures sont chiffrés séparément du forfait.
+                        À tarifs constants, hors coûts non renseignés. Les besoins en stockage et signatures
+                        sont chiffrés séparément du forfait.
                       </p>
                     </details>
                   )}
@@ -334,6 +434,9 @@ export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = 
               </>
             ) : (
               <p role="alert">
+                {byPack &&
+                  !contract &&
+                  "Renseignez le quota annuel, le prix annuel et les dépassements. Deux décimales pour les montants fixes, quatre pour le dépassement. "}
                 Vérifiez les volumes entiers, le nombre de sociétés et les prix positifs ou nuls avec quatre
                 décimales au plus.
               </p>
@@ -364,6 +467,8 @@ export function SolutionSimulator({ offer = "gestion" }: { offer?: Solution } = 
                 update(defaults);
                 setProject(blankProject);
                 storagePrice("");
+                setPack(emptyPackage);
+                setAnnual(false);
                 signaturePrice("");
                 setNotice("Simulation réinitialisée.");
               }}

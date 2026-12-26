@@ -31,11 +31,16 @@ export function engagement(
 }
 
 type NamedBid = Bid & { email: string };
+export function acquisitionHistory(bids: NamedBid[], revision: number) {
+  return bids
+    .filter((b): b is Extract<NamedBid, { kind: "ACQUISITION" }> =>
+      b.kind === "ACQUISITION" && b.revision === revision)
+    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+}
+
 export function compareAcquisitions(bids: NamedBid[], revision: number) {
   // La décision interne sur la dernière version prime sur les versions antérieures.
-  const sorted = bids
-    .filter((b) => b.kind === "ACQUISITION" && b.revision === revision)
-    .sort((a, b) => b.createdAt.localeCompare(a.createdAt) || b.id.localeCompare(a.id));
+  const sorted = acquisitionHistory(bids, revision);
   const seen = new Set<string>();
   const current = sorted.filter((b) => {
     const email = b.email.toLowerCase();
