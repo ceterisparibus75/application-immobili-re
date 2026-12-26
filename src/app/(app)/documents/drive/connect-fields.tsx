@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 export function ConnectFields({
@@ -47,4 +47,29 @@ export function ConnectFields({
       </button>
     </>
   );
+}
+
+export function ActivationButton({ primary }: { primary: string }) {
+  const { pending } = useFormStatus();
+  return (
+    <button
+      type="submit"
+      className={primary + " disabled:opacity-70"}
+      disabled={pending}
+      aria-live="polite"
+    >
+      {pending ? "Activation en cours…" : "Activer la synchronisation"}
+    </button>
+  );
+}
+
+export function ClearPasswordResult({ result }: { result: string }) {
+  useEffect(() => {
+    const url = new URL(window.location.href);
+    if (url.searchParams.get("result") !== result) return;
+    url.searchParams.delete("result");
+    url.searchParams.delete("operation");
+    window.history.replaceState(null, "", url);
+  }, [result]);
+  return null;
 }

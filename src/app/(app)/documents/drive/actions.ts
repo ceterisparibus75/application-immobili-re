@@ -28,12 +28,16 @@ export async function driveAction(
   await allowed(user, sid);
   const dest = "/documents/drive?result=";
   if (["connect", "activate", "disconnect"].includes(op)) {
+    const scope = "&operation=" + op;
     const password = data.get("currentPassword");
-    if (typeof password !== "string" || !password) redirect(dest + "password");
+    if (typeof password !== "string" || !password)
+      redirect(dest + "password" + scope);
     const error = await verifyUserPassword(user, password);
     if (error)
       redirect(
-        dest + (error === REAUTH_LOCKED_MESSAGE ? "locked" : "password"),
+        dest +
+          (error === REAUTH_LOCKED_MESSAGE ? "locked" : "password") +
+          scope,
       );
   }
   if (op === "connect" && supported(arg)) {

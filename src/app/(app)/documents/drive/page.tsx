@@ -1,4 +1,8 @@
-import { ConnectFields } from "./connect-fields";
+import {
+  ActivationButton,
+  ClearPasswordResult,
+  ConnectFields,
+} from "./connect-fields";
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 import { Cloud, Folder, FolderSync, ArrowRight } from "lucide-react";
@@ -60,6 +64,7 @@ export default async function Drive({
 }: {
   searchParams: Promise<{
     result?: string;
+    operation?: string;
     attempt?: string;
     page?: string;
     view?: string;
@@ -100,6 +105,10 @@ export default async function Drive({
     searchParams,
   ]);
   const c = row ? decode(key, row.value) : null;
+  const passwordResult = q.result === "password" || q.result === "locked";
+  const disconnectError = passwordResult && q.operation === "disconnect" && !!c;
+  const alreadyActive =
+    passwordResult && c?.active && !c.issue && !disconnectError;
   const host = (await headers()).get("host");
   const selected = c ? (c.exports ?? []) : await preset(sid);
   const action = (op: string, arg = "") => driveAction.bind(null, sid, op, arg);
@@ -144,32 +153,34 @@ export default async function Drive({
           Facturier
         </Link>
       </header>
-      {q.result && Object.hasOwn(messages, q.result) && (
-        <p
-          role={
-            q.result === "failed" ||
-            q.result === "password" ||
-            q.result === "locked"
-              ? "alert"
-              : "status"
-          }
-          className={
-            q.result === "failed" ||
-            q.result === "password" ||
-            q.result === "locked"
-              ? "rounded-lg border border-destructive bg-destructive/5 p-3 text-destructive"
-              : "rounded-lg bg-muted p-3"
-          }
-        >
-          {q.result === "failed" &&
-          c?.issue &&
-          q.attempt &&
-          q.attempt === c.issueAttempt &&
-          c.userId === ctx.userId &&
-          c.issueReason
-            ? c.issueReason
-            : messages[q.result]}
+      {passwordResult && q.result && <ClearPasswordResult result={q.result} />}
+      {alreadyActive ? (
+        <p role="status" className="rounded-lg bg-muted p-3">
+          La synchronisation est déjà active. Aucune nouvelle activation n’est
+          nécessaire.
         </p>
+      ) : (
+        q.result &&
+        Object.hasOwn(messages, q.result) && (
+          <p
+            role={q.result === "failed" || passwordResult ? "alert" : "status"}
+            className={
+              q.result === "failed" || passwordResult
+                ? "rounded-lg border border-destructive bg-destructive/5 p-3 text-destructive"
+                : "rounded-lg bg-muted p-3"
+            }
+          >
+            {disconnectError && "Déconnexion refusée. "}
+            {q.result === "failed" &&
+            c?.issue &&
+            q.attempt &&
+            q.attempt === c.issueAttempt &&
+            c.userId === ctx.userId &&
+            c.issueReason
+              ? c.issueReason
+              : messages[q.result]}
+          </p>
+        )
       )}
       {!c ? (
         <>
@@ -648,9 +659,7 @@ export default async function Drive({
                           que son partage est adapté.
                         </label>
                         <Password />
-                        <button className={primary}>
-                          Activer la synchronisation
-                        </button>
+                        <ActivationButton primary={primary} />
                       </form>
                     )}
                 </>
