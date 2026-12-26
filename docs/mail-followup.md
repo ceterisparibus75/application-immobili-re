@@ -1,5 +1,5 @@
 # Relance conditionnelle d’un courrier
-Le 2 janvier à 09 h UTC, Vercel appelle /api/cron/mail-followup puis réessaie tous les quarts d’heure jusqu’à 09 h 45. Seule l’heure qui suit la date UTC exacte du plan permet un envoi. Retirer cette planification après traitement.
+Le planificateur appelle /api/cron/mail-followup toutes les cinq minutes aux heures de contrôle et de relance. Le 2 janvier de 09 h à 09 h 55 UTC, une erreur avant réservation permet une reprise. Un plan désactivé peut uniquement tester la lecture dans les 24 h suivant le courrier initial, avant échéance. Le premier contrôle achevé est enregistré sous MailFollowUpCheck et ne réserve aucun envoi. Seule l’heure qui suit la date UTC exacte du plan permet un envoi. Retirer cette planification après traitement.
 
 Le serveur exige le secret cron, la production, un courrier GED actif lié au bon bail et au bon locataire et une adresse vérifiée. Le plan mygestia_mail_followup_v1 et l’accès mygestia_mtg_gandi_imap restent dans Supabase Vault. Aucun contenu ni identifiant client dans le dépôt. Définir le plan selon planSchema, enabled à false. Appeler avec mode=check via le même accès cron. 204 indique un original retrouvé sans signal, 409 une correspondance à traiter, 404 un plan absent et 503 un contrôle incomplet. Désactiver tout autre envoi avant de basculer enabled à true.
 

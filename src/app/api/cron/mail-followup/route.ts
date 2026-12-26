@@ -19,6 +19,19 @@ export async function GET(req: Request) {
     if (!row) return new Response(null, { status: check ? 404 : 204 });
     const p = planSchema.parse(JSON.parse(row.plan));
     const key = "followup-" + p.document;
+    const age = Date.now() - Date.parse(p.sent);
+    const preflight =
+      !p.enabled &&
+      age >= 0 &&
+      age < 86400000 &&
+      Date.now() < Date.parse(p.due);
+    const elapsed = Date.now() - Date.parse(p.due);
+    if (
+      !check &&
+      !preflight &&
+      (!p.enabled || elapsed < 0 || elapsed >= 3600000)
+    )
+      return new Response(null, { status: 204 });
     const doc = await prisma.document.findFirstOrThrow({
       where: {
         id: p.document,
@@ -57,6 +70,35 @@ export async function GET(req: Request) {
       })
     )
       return new Response(null, { status: 204 });
+    if (preflight) {
+      const probeId = "check-" + key;
+      if (
+        await prisma.auditLog.findUnique({
+          where: { id: probeId },
+          select: { id: true },
+        })
+      )
+        return new Response(null, { status: 204 });
+      let stage = "UNAVAILABLE";
+      try {
+        stage = (await scan()) ? "READY" : "MATCH";
+      } finally {
+        await prisma.auditLog.createMany({
+          skipDuplicates: true,
+          data: [
+            {
+              ...(stage === "UNAVAILABLE" ? {} : { id: probeId }),
+              societyId: p.society,
+              action: "CREATE",
+              entity: "MailFollowUpCheck",
+              entityId: p.document,
+              details: { stage, mode: "read-only" },
+            },
+          ],
+        });
+      }
+      return new Response(null, { status: 204 });
+    }
     await execute(p, {
       now: Date.now,
       scan,

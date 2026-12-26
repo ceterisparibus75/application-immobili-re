@@ -100,3 +100,19 @@ it("utilise le fil et une clé identique à la réservation", async () => {
   });
   expect(mock.audit).toHaveBeenCalledTimes(1);
 });
+it("un plan en préparation permet uniquement la lecture initiale", async () => {
+  mock.secret.mockResolvedValue([
+    { plan: JSON.stringify({ ...plan, enabled: false }), pass: "test" },
+  ]);
+  vi.setSystemTime(new Date(plan.sent));
+  expect((await run()).status).toBe(204);
+  expect(mock.reserve.mock.calls[0][0].data[0]).toMatchObject({
+    entity: "MailFollowUpCheck",
+    details: { stage: "READY" },
+  });
+  vi.setSystemTime(new Date(plan.due));
+  expect((await run()).status).toBe(204);
+  expect(mock.scan).toHaveBeenCalledTimes(1);
+  expect(mock.reserve).toHaveBeenCalledTimes(1);
+  expect(mock.send).not.toHaveBeenCalled();
+});
