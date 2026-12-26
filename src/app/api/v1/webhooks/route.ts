@@ -1,5 +1,5 @@
 import { trustedIp } from "@/lib/trusted-ip";
-import { prisma } from "@/lib/prisma";
+import { withApiTenant } from "@/lib/public-api/tenant-db";
 import { withPublicApi } from "@/lib/public-api/auth";
 import { apiError, apiJson, paginated, parsePagination } from "@/lib/public-api/responses";
 import { serializeWebhook, webhookSelect } from "@/lib/public-api/serializers";
@@ -15,7 +15,7 @@ export async function GET(req: Request) {
     if (pagination instanceof Response) return pagination;
 
     const where = { societyId };
-    const [rows, total] = await Promise.all([
+    const [rows, total] = await withApiTenant(societyId, prisma => Promise.all([
       prisma.webhook.findMany({
         where,
         select: webhookSelect,
@@ -24,7 +24,7 @@ export async function GET(req: Request) {
         take: pagination.take,
       }),
       prisma.webhook.count({ where }),
-    ]);
+    ]));
     return paginated(rows.map(serializeWebhook), total, pagination);
   });
 }

@@ -88,6 +88,22 @@ jobs:
             fi
           done
           npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+      - name: Vérifier la RLS avec deux comptes et des connexions concurrentes
+        env:
+          RLS_POOL_TEST: "1"
+          RLS_OWNER_URL: postgresql://postgres:postgres@localhost:5432/mygestia_rls_ci
+          RLS_APP_URL: postgresql://mygestia_rls_ci_app:ci_only@localhost:5432/mygestia_rls_ci
+        run: |
+          psql "$DIRECT_URL" -v ON_ERROR_STOP=1 -c 'CREATE DATABASE mygestia_rls_ci TEMPLATE mygestia_ci'
+          psql "$RLS_OWNER_URL" -v ON_ERROR_STOP=1 -c "CREATE ROLE mygestia_rls_ci_app LOGIN NOINHERIT PASSWORD 'ci_only'"
+          if DATABASE_URL="$RLS_APP_URL" node scripts/check-api-rls.mjs; then
+            echo "Une connexion sans droit SET aurait dû être refusée"
+            exit 1
+          fi
+          psql "$RLS_OWNER_URL" -v ON_ERROR_STOP=1 -c 'GRANT mygestia_api_tenant TO mygestia_rls_ci_app WITH INHERIT FALSE, SET TRUE'
+          DATABASE_URL="$RLS_APP_URL" node scripts/check-api-rls.mjs
+          npx prisma generate
+          npx vitest run src/lib/public-api/tenant-db-postgres.test.ts
       - name: Base déjà complète (comme la production) — la migration de rattrapage ne doit rien changer
         env:
           PGPASSWORD: postgres

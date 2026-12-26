@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { withApiTenant } from "@/lib/public-api/tenant-db";
 import { withPublicApi } from "@/lib/public-api/auth";
 import { apiError, paginated, parseDateParam, parseEnumParam, parsePagination } from "@/lib/public-api/responses";
 import { invoiceSelect, serializeInvoice } from "@/lib/public-api/serializers";
@@ -27,7 +27,7 @@ export async function GET(req: Request) {
       ? { ...(from ? { gte: from } : {}), ...(to ? { lt: new Date(to.getTime() + 86_400_000) } : {}) }
       : undefined;
     const where = { societyId, ...(status ? { status } : {}), ...(issueDate ? { issueDate } : {}) };
-    const [rows, total] = await Promise.all([
+    const [rows, total] = await withApiTenant(societyId, prisma => Promise.all([
       prisma.invoice.findMany({
         where,
         select: invoiceSelect,
@@ -36,7 +36,7 @@ export async function GET(req: Request) {
         take: pagination.take,
       }),
       prisma.invoice.count({ where }),
-    ]);
+    ]));
     return paginated(rows.map(serializeInvoice), total, pagination);
   });
 }

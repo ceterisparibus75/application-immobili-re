@@ -495,3 +495,9 @@ Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture éc
 ### Connexion depuis Mon Drive
 Le lien /documents/drive ouvre le domaine configuré pour le fournisseur. La connexion et le second facteur reprennent cette destination fixe. Vérifier la société active avant de confirmer le mot de passe MyGestia, autoriser le compte chez le fournisseur puis choisir le dossier dans MyGestia. La connexion seule ne déclenche aucune copie.
 Sur app.mygestia.immo, contrôler que la redirection de Mon Drive vers la connexion et le second facteur reste sur ce domaine, même si Auth.js indique www.
+
+## Isolation de l’API v1
+
+La [procédure RLS](docs/rls-api-v1.md) décrit le rôle limité à six tables, les tests et les prérequis de migration. La couverture du reste de l’application demeure partielle.
+
+La livraison s’arrête si la connexion applicative ne peut pas prendre le rôle PostgreSQL de l’API. Après restauration, exécuter `node scripts/check-api-rls.mjs` avec la configuration du serveur. L’autorisation du compte serveur distinct et les tests de concurrence sont décrits dans [la procédure](docs/rls-api-v1.md).

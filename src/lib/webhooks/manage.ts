@@ -1,3 +1,4 @@
+import { withApiTenant } from "@/lib/public-api/tenant-db";
 import { randomBytes } from "crypto";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -62,28 +63,33 @@ export async function createWebhookForSociety(
   const urlCheck = await checkWebhookUrl(parsed.data.url);
   if (!urlCheck.ok) return { ok: false, code: "INVALID_WEBHOOK_URL", message: urlCheck.reason };
 
-  const count = await prisma.webhook.count({ where: { societyId } });
-  if (count >= MAX_WEBHOOKS_PER_SOCIETY) {
+  const secret = generateWebhookSecret();
+  const events = [...new Set(parsed.data.events)];
+  const webhook = await withApiTenant(societyId, async tx => {
+    // Une seule création à la fois par société. Le comptage suivant doit
+    // observer le commit du précédent détenteur du verrou (READ COMMITTED).
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${societyId}, 81203))`;
+    const count = await tx.webhook.count({ where: { societyId } });
+    if (count >= MAX_WEBHOOKS_PER_SOCIETY) return null;
+    return tx.webhook.create({
+      data: {
+        societyId,
+        url: urlCheck.url.toString(),
+        events,
+        secretEncrypted: encrypt(secret),
+        createdById: actor.userId ?? null,
+        apiKeyId: actor.apiKeyId ?? null,
+      },
+      select: webhookSelect,
+    });
+  });
+  if (!webhook) {
     return {
       ok: false,
       code: "WEBHOOK_LIMIT",
       message: `Limite de ${MAX_WEBHOOKS_PER_SOCIETY} webhooks par société atteinte : supprimez-en un avant d'en créer un autre.`,
     };
   }
-
-  const secret = generateWebhookSecret();
-  const events = [...new Set(parsed.data.events)];
-  const webhook = await prisma.webhook.create({
-    data: {
-      societyId,
-      url: urlCheck.url.toString(),
-      events,
-      secretEncrypted: encrypt(secret),
-      createdById: actor.userId ?? null,
-      apiKeyId: actor.apiKeyId ?? null,
-    },
-    select: webhookSelect,
-  });
 
   await createAuditLog({
     societyId,
@@ -100,13 +106,16 @@ export async function createWebhookForSociety(
 
 /** Supprime un webhook de la société (404 logique si absent ou d'une autre société). */
 export async function deleteWebhookForSociety(societyId: string, webhookId: string, actor: WebhookActor): Promise<boolean> {
-  const existing = await prisma.webhook.findFirst({
-    where: { id: webhookId, societyId },
-    select: { id: true, url: true },
+  const existing = await withApiTenant(societyId, async tx => {
+    const row = await tx.webhook.findFirst({
+      where: { id: webhookId, societyId },
+      select: { id: true, url: true },
+    });
+    if (!row) return null;
+    const result = await tx.webhook.deleteMany({ where: { id: webhookId, societyId } });
+    return result.count === 1 ? row : null;
   });
   if (!existing) return false;
-  const result = await prisma.webhook.deleteMany({ where: { id: webhookId, societyId } });
-  if (result.count === 0) return false;
 
   await createAuditLog({
     societyId,

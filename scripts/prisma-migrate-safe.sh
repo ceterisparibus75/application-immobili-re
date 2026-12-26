@@ -18,6 +18,7 @@ fi
 # (héritage db push antérieur ou builds précédents ayant échoué).
 # Ajouter ici toute nouvelle migration qui pourrait tomber dans ce cas.
 FAILED_CANDIDATES=(
+  "20261226230000_api_tenant_rls"
   "20261226220000_transfers"
   "20261226210000_dataroom_plus"
   "20261226180000_dataroom_invites"
@@ -91,3 +92,6 @@ done
 # Applique toutes les migrations pendantes. Grâce à IF NOT EXISTS, une
 # migration dont les colonnes existent déjà se termine sans erreur.
 npx prisma migrate deploy
+
+# Le compte applicatif peut différer du compte de migration.
+node scripts/check-api-rls.mjs

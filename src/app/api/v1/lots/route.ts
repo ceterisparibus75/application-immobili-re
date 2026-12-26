@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { withApiTenant } from "@/lib/public-api/tenant-db";
 import { withPublicApi } from "@/lib/public-api/auth";
 import { apiError, paginated, parsePagination, isPlausibleId } from "@/lib/public-api/responses";
 import { lotSelect, serializeLot } from "@/lib/public-api/serializers";
@@ -19,7 +19,7 @@ export async function GET(req: Request) {
     }
 
     const where = { building: { societyId }, ...(buildingId ? { buildingId } : {}) };
-    const [rows, total] = await Promise.all([
+    const [rows, total] = await withApiTenant(societyId, prisma => Promise.all([
       prisma.lot.findMany({
         where,
         select: lotSelect,
@@ -28,7 +28,7 @@ export async function GET(req: Request) {
         take: pagination.take,
       }),
       prisma.lot.count({ where }),
-    ]);
+    ]));
     return paginated(rows.map(serializeLot), total, pagination);
   });
 }
