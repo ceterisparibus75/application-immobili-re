@@ -108,6 +108,79 @@ async function read(r: Response) {
   if (!r.ok) throw Error();
   return r.json();
 }
+export type AccessStamp = { digest: string; readers: number; editors: number };
+export class AccessChanged extends Error {}
+type GoogleEntry = {
+  type?: string;
+  role?: string;
+  id?: string;
+  deleted?: boolean;
+  pendingOwner?: boolean;
+  expirationTime?: string;
+};
+export function namedAccess(entries?: GoogleEntry[]): AccessStamp {
+  if (
+    !Array.isArray(entries) ||
+    entries.filter((e) => e.role === "owner").length !== 1
+  )
+    throw new AccessChanged();
+  const members = new Map<string, string>();
+  for (const e of entries) {
+    if (
+      e.type !== "user" ||
+      !e.id ||
+      !e.role ||
+      !["owner", "writer", "reader", "commenter"].includes(e.role) ||
+      e.pendingOwner ||
+      e.expirationTime ||
+      e.deleted ||
+      members.has(e.id)
+    )
+      throw new AccessChanged();
+    members.set(e.id, e.role);
+  }
+  const editors = entries.filter((e) => e.role === "writer").length;
+  return {
+    digest: hash(
+      JSON.stringify(
+        [...members].sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0)),
+      ),
+    ),
+    editors,
+    readers: entries.length - editors - 1,
+  };
+}
+export async function googleAccess(
+  access: string,
+  fileId: string,
+  expected?: AccessStamp,
+  parent?: string,
+  folder = true,
+) {
+  const fields =
+    "id,mimeType,parents,trashed,ownedByMe,permissions(id,type,role,deleted,pendingOwner,expirationTime)";
+  const file = await read(
+    await request(
+      google + "/" + id(fileId) + "?fields=" + encodeURIComponent(fields),
+      { headers: { Authorization: "Bearer " + access } },
+    ),
+  );
+  if (
+    file.id !== fileId ||
+    file.trashed !== false ||
+    file.ownedByMe !== true ||
+    file.mimeType !==
+      (folder ? "application/vnd.google-apps.folder" : "application/pdf") ||
+    (parent &&
+      (!Array.isArray(file.parents) ||
+        file.parents.length !== 1 ||
+        file.parents[0] !== parent))
+  )
+    throw new AccessChanged();
+  const stamp = namedAccess(file.permissions);
+  if (expected && expected.digest !== stamp.digest) throw new AccessChanged();
+  return stamp;
+}
 // Compare the provider's actual bytes before acknowledging a retry.
 export async function upload(
   p: Provider,
@@ -116,6 +189,7 @@ export async function upload(
   folders: string[],
   file: string,
   bytes: Buffer,
+  expected?: AccessStamp,
 ) {
   if (
     ![...folders, file].every((s) =>
@@ -136,7 +210,9 @@ export async function upload(
       body: JSON.stringify(obj),
     });
   if (p === "google") {
+    if (!expected) throw new AccessChanged();
     let parent = id(root);
+    await googleAccess(access, parent, expected);
     for (const part of [...folders, name]) {
       const q = new URLSearchParams({
         q:
@@ -151,11 +227,11 @@ export async function upload(
       const listing = await read(await call(google + "?" + q));
       if (listing.nextPageToken || listing.files.length > 1) throw Error();
       const existing = listing.files[0];
-      if (existing?.shared) throw Error();
+
       if (part !== name) {
         const mimeType = "application/vnd.google-apps.folder";
         if (existing && existing.mimeType !== mimeType) throw Error();
-        parent = id(
+        const child = id(
           existing?.id ??
             (
               await read(
@@ -163,6 +239,8 @@ export async function upload(
               )
             ).id,
         );
+        await googleAccess(access, child, expected, parent);
+        parent = child;
       } else {
         let result = existing;
         if (!result) {
@@ -194,6 +272,7 @@ export async function upload(
           );
         }
         if (result.sha256Checksum !== hash(bytes)) throw Error();
+        await googleAccess(access, id(result.id), expected, parent, false);
         return id(result.id);
       }
     }

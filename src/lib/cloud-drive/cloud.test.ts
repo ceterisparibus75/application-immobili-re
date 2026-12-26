@@ -5,6 +5,8 @@ vi.mock("@/lib/env", () => ({
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { createHash } from "node:crypto";
 import {
+  namedAccess,
+  googleAccess,
   config,
   providers,
   exchange,
@@ -46,6 +48,71 @@ function remote(...res: Response[]) {
   vi.stubGlobal("fetch", mock);
   return mock;
 }
+const acl = [
+  { type: "user", role: "owner", id: "a" },
+  { type: "user", role: "reader", id: "b" },
+  { type: "user", role: "writer", id: "c" },
+];
+const access = namedAccess(acl);
+const item = (id: string, parent?: string, pdf = false) =>
+  response({
+    id,
+    parents: [parent],
+    ownedByMe: true,
+    trashed: false,
+    permissions: acl,
+    mimeType: pdf ? "application/pdf" : "application/vnd.google-apps.folder",
+  });
+it("refuse les accès publics, de groupe, incomplets et les substitutions de lecteur", async () => {
+  expect(namedAccess([...acl].reverse())).toEqual(access);
+  for (const entry of [
+    { type: "anyone" },
+    { type: "group" },
+    { type: "domain" },
+    { id: "" },
+    { deleted: true },
+    { expirationTime: "2030" },
+  ])
+    expect(() =>
+      namedAccess([
+        ...acl,
+        { type: "user", role: "reader", id: "d", ...entry },
+      ]),
+    ).toThrow();
+  expect(() => namedAccess(undefined)).toThrow();
+  remote(item("root"), item("folder", "other"));
+  await expect(
+    googleAccess(
+      "a",
+      "root",
+      namedAccess([acl[0], acl[2], { ...acl[1], id: "d" }]),
+    ),
+  ).rejects.toThrow();
+  await expect(googleAccess("a", "folder", access, "root")).rejects.toThrow();
+});
+it("accepte une reprise sous les mêmes droits nominatifs sans nouvelle écriture", async () => {
+  const api = remote(
+    item("root"),
+    response({
+      files: [
+        {
+          id: "dir",
+          shared: true,
+          mimeType: "application/vnd.google-apps.folder",
+        },
+      ],
+    }),
+    item("dir", "root"),
+    response({
+      files: [{ id: "doc", shared: true, sha256Checksum: hash(pdf) }],
+    }),
+    item("doc", "dir", true),
+  );
+  expect(await upload("google", "a", "root", ["GED"], "x", pdf, access)).toBe(
+    "doc",
+  );
+  expect(api).toHaveBeenCalledTimes(5);
+});
 describe("Mon Drive", () => {
   it("déduit les identiques et ne fusionne aucune variante", () => {
     expect(
@@ -110,26 +177,30 @@ describe("Mon Drive", () => {
         files: [{ id: "f", name: f.name, size: f.size, version: "2" }],
       }),
       new Response(pdf),
+      item("folder"),
       response({ files: [] }),
-      response({ id: "folder" }),
+      response({ id: "child" }),
+      item("child", "folder"),
       response({ files: [] }),
       response({ id: "new", sha256Checksum: hash(pdf) }),
+      item("new", "child", true),
     );
     const page = await list("google", "a", "folder");
     expect(await download("google", "a", page.items[0])).toEqual(pdf);
-    expect(await upload("google", "a", "folder", ["GED"], "x", pdf)).toBe(
-      "new",
-    );
-    expect(api).toHaveBeenCalledTimes(6);
+    expect(
+      await upload("google", "a", "folder", ["GED"], "x", pdf, access),
+    ).toBe("new");
+    expect(api).toHaveBeenCalledTimes(9);
   });
   it("aucun écrasement en cas de conflit Google", async () => {
     const api = remote(
+      item("folder"),
       response({ files: [{ id: "old", sha256Checksum: "different" }] }),
     );
     await expect(
-      upload("google", "a", "folder", [], "x", pdf),
+      upload("google", "a", "folder", [], "x", pdf, access),
     ).rejects.toThrow();
-    expect(api).toHaveBeenCalledTimes(1);
+    expect(api).toHaveBeenCalledTimes(2);
   });
   it("OneDrive copie puis relit sans envoyer le jeton à l'hôte de téléchargement", async () => {
     const data = {
@@ -147,7 +218,9 @@ describe("Mon Drive", () => {
       new Response(pdf, { headers: { "content-length": String(pdf.length) } }),
     );
     expect((await list("microsoft", "a", "")).items).toHaveLength(1);
-    expect(await upload("microsoft", "a", "folder", [], "x", pdf)).toBe("ok");
+    expect(await upload("microsoft", "a", "folder", [], "x", pdf, access)).toBe(
+      "ok",
+    );
     expect(api.mock.calls.at(-1)).toEqual([
       data["@microsoft.graph.downloadUrl"],
       expect.not.objectContaining({ headers: expect.anything() }),

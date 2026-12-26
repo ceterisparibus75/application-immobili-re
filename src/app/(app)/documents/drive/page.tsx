@@ -256,6 +256,16 @@ export default async function Drive({
             ) : (
               <>
                 <p className="break-all">{c.root.name}</p>
+                {c.accessStamp && (
+                  <p className="text-sm">
+                    Accès Google contrôlés · 1 propriétaire ·{" "}
+                    {c.accessStamp.editors} en écriture ·{" "}
+                    {c.accessStamp.readers} en lecture ou commentaire. Les
+                    destinataires du dossier pourront consulter les copies. Si
+                    les droits changent, les copies sont suspendues. Vérifiez le
+                    partage avant toute reprise.
+                  </p>
+                )}
                 <p className="text-sm">
                   PDF jusqu’à 15 Mo. Les dossiers bancaires, les pièces
                   sensibles identifiées et les reprises internes sont exclues.

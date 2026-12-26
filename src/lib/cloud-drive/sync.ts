@@ -13,6 +13,9 @@ import {
   validateDocumentUploadMetadata,
 } from "@/lib/document-upload-security";
 import {
+  googleAccess,
+  AccessChanged,
+  type AccessStamp,
   config,
   exchange,
   hash,
@@ -36,6 +39,7 @@ export type Connection = {
   checked?: string;
   issue?: boolean;
   root?: Folder;
+  accessStamp?: AccessStamp;
   browser?: Browser;
   scan?: Scan;
   cache?: Record<string, string>;
@@ -352,6 +356,7 @@ async function transfer(c: Connection, access: string, pair: Pair) {
       ["MyGestia", societyId, "GED"],
       filename,
       b,
+      c.accessStamp,
     );
     await prisma.auditLog.create({
       data: {
@@ -546,12 +551,28 @@ export async function operate(
       const token = await exchange(provider, { refresh: c.refresh });
       c.refresh = token.refresh;
       await save();
+      if (c.root && provider === "google") {
+        if (!c.accessStamp) throw new AccessChanged();
+        await googleAccess(
+          token.access,
+          c.root.id,
+          c.accessStamp,
+          c.root.ancestors?.at(-1),
+        );
+      }
       if (!c.root && ["browse", "next", "select"].includes(op)) {
         const b = c.browser;
         if (arg && arg !== hash(JSON.stringify(b))) throw Error();
         const folder = b?.folder ?? { id: "", name: "" };
         if (op === "select") {
           if (!b || !folder.id) throw Error();
+          if (provider === "google")
+            c.accessStamp = await googleAccess(
+              token.access,
+              folder.id,
+              undefined,
+              folder.ancestors?.at(-1),
+            );
           // Reserve the selected subtree and persist selection atomically.
           const chain = [...(folder.ancestors ?? []), folder.id].map((id) =>
             hash(provider + "|" + id),
@@ -668,6 +689,7 @@ export async function operate(
       await save();
       return true;
     } catch {
+      if (c.provider === "google") c.active = false;
       c.issue = true;
       c.checked = new Date().toISOString();
       await save();
