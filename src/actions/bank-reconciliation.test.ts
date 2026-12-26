@@ -88,6 +88,27 @@ function mockAccountsByCode() {
 }
 
 describe("autoReconcile", () => {
+  beforeEach(() => {
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(buildTransaction() as never);
+    prismaMock.payment.updateMany.mockResolvedValue({ count: 1 });
+  });
+
+  it.each(["reprise", "ventilation", "paiement réservé"])("ignore un conflit sous verrou (%s)", async conflict => {
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.bankAccount.findFirst.mockResolvedValue(buildAccount() as never);
+    prismaMock.bankTransaction.findMany.mockResolvedValue([buildTransaction()] as never);
+    prismaMock.payment.findMany.mockResolvedValue([buildPayment()] as never);
+    prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue(conflict === "reprise" ? [{ amount: 10 }] as never : []);
+    prismaMock.bankReconciliation.aggregate.mockResolvedValue({ _sum: { amount: conflict === "ventilation" ? 15 : 0 } } as never);
+    if (conflict === "paiement réservé") prismaMock.payment.updateMany.mockResolvedValue({ count: 0 });
+    prismaMock.$transaction.mockImplementation(async (fnOrQueries: ((tx: typeof prismaMock) => Promise<unknown>) | unknown[]) =>
+      Array.isArray(fnOrQueries) ? fnOrQueries : fnOrQueries(prismaMock)
+    );
+    expect(await autoReconcile(SOCIETY_ID, ACCOUNT_ID)).toMatchObject({ success: true, data: { matched: 0 } });
+    expect(prismaMock.bankReconciliation.create).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
   it("erreur si non authentifié", async () => {
     mockUnauthenticated();
     const r = await autoReconcile(SOCIETY_ID, ACCOUNT_ID);
@@ -229,6 +250,7 @@ describe("autoReconcile", () => {
   });
 
   it("passe 2 : le règlement exact d'un autre locataire passe avant celui à un centime (aucune tolérance hors compte rendu)", async () => {
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(buildTransaction({ amount: 1000 }) as never);
     mockAuthSession(UserRole.COMPTABLE);
     prismaMock.bankAccount.findFirst.mockResolvedValue(buildAccount() as never);
     prismaMock.bankTransaction.findMany.mockResolvedValue([
@@ -422,13 +444,22 @@ describe("manualReconcile", () => {
     prismaMock.payment.findFirst.mockResolvedValue(buildPayment() as never);
     prismaMock.bankReconciliation.create.mockResolvedValue({ id: RECONCIL_ID } as never);
     prismaMock.bankTransaction.update.mockResolvedValue(buildTransaction({ isReconciled: true }) as never);
-    prismaMock.payment.update.mockResolvedValue(buildPayment({ isReconciled: true }) as never);
+    prismaMock.payment.updateMany.mockResolvedValue({ count: 1 });
     prismaMock.accountingAccount.upsert.mockResolvedValue({ id: "account-default" } as never);
     prismaMock.journalEntry.create.mockResolvedValue({ id: JOURNAL_ID } as never);
     prismaMock.$transaction.mockImplementation(async (fnOrQueries: ((tx: typeof prismaMock) => Promise<unknown>) | unknown[]) =>
       Array.isArray(fnOrQueries) ? fnOrQueries : fnOrQueries(prismaMock)
     );
     prismaMock.invoice.findUnique.mockResolvedValue(null);
+  });
+
+  it("refuse le paiement si un autre rapprochement vient de le réserver", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    prismaMock.payment.updateMany.mockResolvedValue({ count: 0 });
+    const result = await manualReconcile(SOCIETY_ID, validInput);
+    expect(result.error).toContain("Règlement déjà rapproché");
+    expect(prismaMock.bankReconciliation.create).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
   });
 
   it("erreur si non authentifié", async () => {
@@ -1690,13 +1721,13 @@ describe("getBankReconciliationSuggestions", () => {
     mockAuthSession(UserRole.COMPTABLE);
     prismaMock.bankTransaction.findMany.mockResolvedValue([
       buildTransaction({
-        id: "ctxsuggest1",
+        id: "ctxsuggest1", reconciliations: [],
         amount: -450,
         label: "PRLV EDF PRO",
         transactionDate: new Date("2026-05-05"),
       }),
       buildTransaction({
-        id: "ctxsuggest2",
+        id: "ctxsuggest2", reconciliations: [],
         amount: 1200,
         label: "VIR MARTIN LOYER",
         transactionDate: new Date("2026-05-03"),
@@ -1763,6 +1794,18 @@ describe("getBankReconciliationSuggestions", () => {
       },
     ] as never);
     prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([] as never);
+  });
+
+  it("compare les factures au reliquat et écarte les opérations incompatibles", async () => {
+    prismaMock.bankTransaction.findMany.mockResolvedValue([buildTransaction({
+      amount: 1500, reconciliations: [{ amount: 200 }], transactionDate: new Date("2026-05-03"),
+    })] as never);
+    prismaMock.tenantBalanceAdjustment.findMany
+      .mockResolvedValueOnce([{ id: "exc", amount: 1200.01, tenant: {}, dueDate: new Date("2026-05-03") }] as never)
+      .mockResolvedValueOnce([{ reconciledBankTransactionId: TX_ID, amount: 100 }] as never);
+    const [result] = await getBankReconciliationSuggestions(SOCIETY_ID, ACCOUNT_ID);
+    expect(result.candidates.map(c => c.kind)).toEqual(["invoice"]);
+    expect(result.bestCandidate?.reason).toContain("reste à affecter");
   });
 
   it("classe les meilleurs candidats par transaction bancaire avec un score exploitable en UI", async () => {

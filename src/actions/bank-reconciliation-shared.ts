@@ -775,6 +775,28 @@ export async function resolvePaymentReconciliationJournalEntry(
   return ownEntry.id;
 }
 
+/** Le rapprochement simple, manuel ou automatique, consomme le virement entier. */
+export async function reserveSinglePayment(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  transaction: Pick<BankJournalTransaction, "id" | "amount" | "journalEntryId">,
+  paymentId: string,
+  amount: number,
+  invoiceId: string | undefined,
+) {
+  const locked = await lockBankTransaction(tx, transaction.id);
+  if (locked.isReconciled || toCents(locked.amount) !== toCents(transaction.amount) ||
+      locked.journalEntryId !== (transaction.journalEntryId ?? null) ||
+      toCents(await bankTransactionConsumed(tx, transaction.id)) > 0) {
+    throw new PaymentConflictError("Virement déjà affecté ou modifié. Rechargez la page.");
+  }
+  const reserved = await tx.payment.updateMany({
+    where: { id: paymentId, invoiceId, amount, isReconciled: false, collectedByAgency: false, invoice: { societyId } },
+    data: { isReconciled: true },
+  });
+  if (reserved.count !== 1) throw new PaymentConflictError("Règlement déjà rapproché ou modifié. Rechargez la page.");
+}
+
 export async function createReconciliationRecord(
   transactionId: string,
   paymentId: string,
@@ -796,6 +818,7 @@ export async function createReconciliationRecord(
 ): Promise<void> {
   if (journalContext) {
     await prisma.$transaction(async (tx) => {
+      await reserveSinglePayment(tx, journalContext.societyId, journalContext.transaction, paymentId, amount, journalContext.payment.invoice?.id);
       await tx.bankReconciliation.create({
         data: {
           transactionId,
@@ -816,10 +839,6 @@ export async function createReconciliationRecord(
       await tx.bankTransaction.update({
         where: { id: transactionId },
         data: { isReconciled: true, journalEntryId },
-      });
-      await tx.payment.update({
-        where: { id: paymentId },
-        data: { isReconciled: true },
       });
       // Facture en gestion de tiers soldée par ce net (passe automatique,
       // rapprochement manuel) : part gardée par l'agence, une seule fois.

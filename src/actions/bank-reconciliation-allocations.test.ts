@@ -245,6 +245,18 @@ describe("reconcileTransactionWithAllocations", () => {
     expect(txMock.payment.create).not.toHaveBeenCalled();
   });
 
+  it("refuse un disponible modifié même si la ventilation tient dans le nouveau montant", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    mockTransaction(1000);
+    mockInvoices([{ id: INVOICE_A, tenantId: TENANT_ID, totalTTC: 600 }]);
+    const { txMock } = mockTxScope();
+    txMock.tenantBalanceAdjustment.findMany.mockResolvedValue([{ amount: 100 }]);
+    const result = await reconcileTransactionWithAllocations(SOCIETY_ID, TX_ID,
+      [{ invoiceId: INVOICE_A, amount: 600 }], { expectedRemainingCents: 100000 });
+    expect(result.error).toContain("disponible a changé");
+    expect(txMock.payment.create).not.toHaveBeenCalled();
+  });
+
   it("conserve un centime ouvert si la clôture du surplus est désactivée", async () => {
     mockAuthSession(UserRole.COMPTABLE);
     mockTransaction(871.51);

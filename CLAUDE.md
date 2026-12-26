@@ -1849,6 +1849,8 @@ La validation verrouille le bail puis relit son historique avec la proposition. 
 
 Le contrôle quotidien signale les écarts et les provisions sans relais entre J−30 et J+60. Comparer les lignes de la pièce avec le bail signé et les avenants. Vérifier ensuite les paiements, avoirs, soldes repris et compléments. Pour une facture émise, conserver le PDF initial. Un complément doit mentionner en fin de ligne « — numéro de la facture » ou « — complément numéro de la facture ». Seules les lignes nommant exactement la pièce du même bail et du même locataire sont prises en compte. Un avoir mentionnant une indexation doit être rattaché à son origine. Rien n’est automatiquement refacturé.
 
+La liste des suggestions de rapprochement utilise `loadOpenBankAmounts`. Après une affectation partielle, seuls les rapprochements sur facture ou reprise sont proposés. Pour les paiements isolés, `reserveSinglePayment` verrouille le virement, vérifie les affectations et réserve le règlement dans la transaction avant écriture. Un conflit automatique laisse la ligne à vérifier. La feuille de ventilation se réinitialise à chaque changement de virement et soumet `expectedRemainingCents` pour contrôler le disponible affiché sous verrou. Un écart de 0,01 € reste visible.
+
 La ventilation bancaire recalcule le disponible sous verrou au centime et vérifie le locataire. Un reliquat déjà intégré au compte ne doit pas créer une seconde reprise de solde. Une écriture bancaire en brouillon reste à valider en comptabilité.
 
 La collecte MyFoncia accepte des lots de deux ou trois PDF vérifiés par nom, puis reprend individuellement si nécessaire. Administra prend en charge les espaces ouverts dans un nouvel onglet du portail.

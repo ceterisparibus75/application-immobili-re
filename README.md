@@ -38,6 +38,10 @@ Pour modifier les mentions légales, le signataire ou le nom affiché du locatai
 
 Le contrôle indépendant de la veille GitHub prévient contact@mygestia.immo après deux heures sans signal automatique. Vérifier les événements `schedule` du dépôt privé de supervision avant de conclure à une panne du site.
 
+### Ventilation des encaissements
+
+Les suggestions utilisent le reste disponible après paiements et reprises de solde. Une ventilation ouverte doit être vérifiée de nouveau si le disponible change. Un règlement déjà saisi ne peut être rapproché en totalité que sur un virement encore intact.
+
 ### Rapprochement des débits fournisseurs
 
 Le rapprochement exclut les paiements en préparation et la ventilation compare les dates sur le jour comptable de Paris. Les prêts ne peuvent reprendre un débit déjà rapproché. Dans Banque, la recherche porte sur les mouvements chargés. Les suggestions couvrent les 100 derniers mouvements en attente. Le mode « Ventiler un débit fournisseur » réutilise une écriture BQUE en brouillon du même jour, équilibrée sur deux lignes (512 et 401 ou F), en exercice ouvert. Le comptable vérifie le bénéficiaire et la référence du justificatif. Il choisit jusqu’à 50 factures validées en euros du même fournisseur parmi les 100 affichées et détaille jusqu’à 20 compléments explicatifs. Aucun ordre de paiement ni écriture supplémentaire. La transaction sérialisable de `src/actions/supplier-split.ts` vérifie les versions, les montants en centimes et les liens, puis solde les charges et factures et journalise la ventilation. Le détail reste consultable via les références de paiement dans les 50 derniers débits rapprochés de fournisseurs.

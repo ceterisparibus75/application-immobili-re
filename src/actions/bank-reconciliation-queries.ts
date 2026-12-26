@@ -316,6 +316,7 @@ export async function getBankReconciliationSuggestions(
         amount: true,
         label: true,
         transactionDate: true,
+        reconciliations: { select: { amount: true } },
       },
       orderBy: { transactionDate: "desc" },
       take: 100,
@@ -431,8 +432,11 @@ export async function getBankReconciliationSuggestions(
     }),
   ]);
 
+  const amounts = await loadOpenBankAmounts(societyId, transactions);
   return transactions.map((transaction) => {
+    const { allocated, remaining } = amounts(transaction);
     const candidates: ReconciliationCandidate[] = [];
+    if (!remaining) return { transactionId: transaction.id, candidates, bestCandidate: null };
     const addCandidate = (
       kind: ReconciliationCandidateKind,
       targetId: string,
@@ -443,8 +447,12 @@ export async function getBankReconciliationSuggestions(
     ) => {
       if ((expectedDirection === "credit" && transaction.amount <= 0) ||
           (expectedDirection === "debit" && transaction.amount >= 0)) return;
+      // Seules la facture et la reprise savent consommer un reliquat.
+      if (allocated > 0 && kind !== "invoice" && kind !== "balanceAdjustment") return;
+      if (kind === "payment" && toCents(amount) !== remaining) return;
+      if (kind === "balanceAdjustment" && toCents(amount) > remaining) return;
       const { score, reason } = computeSuggestionScore({
-        transactionAmount: transaction.amount,
+        transactionAmount: remaining / 100,
         candidateAmount: amount,
         transactionDate: transaction.transactionDate,
         candidateDate: date,
@@ -452,7 +460,10 @@ export async function getBankReconciliationSuggestions(
         candidateLabel: label,
         expectedDirection,
       });
-      if (score >= 55) candidates.push({ kind, targetId, label, amount, date, score, reason });
+      if (score >= 55) candidates.push({
+        kind, targetId, label, amount, date, score,
+        reason: allocated > 0 ? `Sur le reste à affecter · ${reason}` : reason,
+      });
     };
 
     for (const payment of payments) {
