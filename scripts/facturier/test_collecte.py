@@ -29,3 +29,9 @@ class Tests(unittest.TestCase):
             f=Path(d)/"1"
             f.write_text("<Invoice><IssueDate>2026-12-01</IssueDate><AccountingCustomerParty><Party><PartyLegalEntity><RegistrationName>MTG HOLDING</RegistrationName></PartyLegalEntity></Party></AccountingCustomerParty></Invoice>")
             self.assertEqual(destination(extract(f)[0],self.companies)[0].parts[0],"MTG HOLDING")
+    def test_building(self):
+        from collecte import subdivision
+        rules={"SCI":{"Site A":["rue du lac"],"Site B":["rue du bois"]}}
+        rel=Path("SCI/Charges/2027-01")
+        self.assertEqual(subdivision(Path("."),rel,"Rue du lac",rules),rel/"Site A")
+        self.assertIsNone(subdivision(Path("."),rel,"rue du lac et rue du bois",rules))

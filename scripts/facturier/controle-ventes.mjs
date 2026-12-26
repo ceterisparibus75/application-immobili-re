@@ -1,10 +1,9 @@
-const { archive, folder } = require("./ventes.cjs");
-const fs = require("node:fs"),
-  assert = require("node:assert/strict"),
-  path = require("node:path");
-const root = fs.mkdtempSync(
-  path.join(require("node:os").tmpdir(), "registre-"),
-);
+import { archive, folder } from "./ventes.mjs";
+import fs from "node:fs";
+import assert from "node:assert/strict";
+import path from "node:path";
+import { tmpdir } from "node:os";
+const root = fs.mkdtempSync(path.join(tmpdir(), "registre-"));
 const cfg = { root: fs.realpathSync(root), pilot: "Test", months: {} };
 fs.mkdirSync(path.join(root, "Test/Comptabilité/2027/Produits/2027-01"), {
   recursive: true,

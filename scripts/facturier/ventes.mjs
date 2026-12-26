@@ -1,10 +1,12 @@
 // Exécution locale, accès en lecture seule. Aucun secret dans la configuration du pilote.
-const fs = require("node:fs");
-const path = require("node:path");
-const crypto = require("node:crypto");
-const { createRequire } = require("node:module");
-const { execFileSync } = require("node:child_process");
-const assert = require("node:assert/strict");
+import fs from "node:fs";
+import path from "node:path";
+import crypto from "node:crypto";
+import { createRequire } from "node:module";
+import { execFileSync } from "node:child_process";
+import assert from "node:assert/strict";
+import { fileURLToPath } from "node:url";
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 process.umask(0o077);
 const hash = (data) => crypto.createHash("sha256").update(data).digest("hex");
 function folder(cfg, item) {
@@ -179,9 +181,11 @@ async function run(cfg) {
   );
   if (errors) process.exitCode = 1;
 }
-module.exports = { archive, folder };
-if (require.main === module)
-  run(require("./config.json")).catch(() => {
+export { archive, folder };
+if (process.argv[1] === fileURLToPath(import.meta.url))
+  run(
+    JSON.parse(fs.readFileSync(path.join(__dirname, "config.json"), "utf8")),
+  ).catch(() => {
     console.error("Lecture des ventes indisponible");
     process.exitCode = 1;
   });

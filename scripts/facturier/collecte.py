@@ -45,6 +45,19 @@ def destination(text, companies):
     if re.search(r"\bcontrat (?:de|d.)",t):
         return Path(c)/"Contrats","À examiner"
 
+def subdivision(base,rel,text,rules):
+    if rel.name=="Contrats" and not (base/rel).is_dir() and (base/rel.parent/"contrats").is_dir():
+        return rel.parent/"contrats"
+    if "Charges" not in rel.parts:
+        return rel
+    labels=rules.get(rel.parts[0],{})
+    matches=[name for name,words in labels.items() if any(re.search(r"\b"+re.escape(plain(w))+r"\b",plain(text)) for w in words)]
+    if not matches:
+        return rel
+    if len(matches)>1 or Path(matches[0]).name!=matches[0] or matches[0] in ("",".",".."):
+        return None
+    return rel/matches[0]
+
 def extract(f):
     b=f.read_bytes()
     if not b or len(b)>31457280:
@@ -120,7 +133,8 @@ def collect(cfg):
                         continue
                     if hit and name.lower().endswith(ext):
                         rel,kind=hit
-                        if not (root/rel).is_dir():
+                        rel=subdivision(root,rel,t,cfg.get("buildings",{}))
+                        if rel is None or not (root/rel).is_dir():
                             continue
                         file=store(root,rel,name,f.read_bytes())
                         item.update(kind=kind,company=rel.parts[0],file=str(file.relative_to(root)))
@@ -145,5 +159,5 @@ if __name__=="__main__":
     except Exception as e:
         print("Mail indisponible",type(e).__name__,flush=True)
         errors=1
-    result=subprocess.run([cfg["node"],str(BASE/"ventes.cjs")],timeout=900)
+    result=subprocess.run([cfg["node"],str(BASE/"ventes.mjs")],timeout=900)
     raise SystemExit(int(bool(errors or result.returncode)))
