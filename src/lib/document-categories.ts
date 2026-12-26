@@ -14,6 +14,8 @@ export const DOCUMENT_CATEGORY_GROUPS = [
     items: [
       { value: "titre_propriete", label: "Titre de propriété" },
       { value: "acte_acquisition", label: "Acte d'acquisition" },
+      { value: "attestation_vente", label: "Attestation de vente" },
+      { value: "decompte_notaire", label: "Décompte notarial" },
       { value: "plan", label: "Plan / Surface" },
       { value: "diagnostic", label: "Diagnostic technique" },
       { value: "permis_construire", label: "Permis de construire" },
@@ -23,6 +25,11 @@ export const DOCUMENT_CATEGORY_GROUPS = [
   {
     group: "Location",
     items: [
+      { value: "conge", label: "Congé / départ du locataire" },
+      { value: "sous_location", label: "Sous-location" },
+      { value: "annexe_bail", label: "Annexe au bail" },
+      { value: "attestation_bail", label: "Attestation de bail" },
+      { value: "avenant_convention", label: "Avenant à une convention" },
       { value: "bail", label: "Bail / Contrat de location" },
       { value: "avenant", label: "Avenant au bail" },
       { value: "etat_des_lieux", label: "État des lieux" },
@@ -36,8 +43,17 @@ export const DOCUMENT_CATEGORY_GROUPS = [
       { value: "statuts", label: "Statuts de société" },
       { value: "pv_ag", label: "PV d'assemblée générale" },
       { value: "kbis", label: "Extrait Kbis / RCS" },
+      { value: "avenant_mandat", label: "Avenant au mandat" },
       { value: "mandat_gestion", label: "Mandat de gestion" },
       { value: "reglement_copro", label: "Règlement de copropriété" },
+    ],
+  },
+  {
+    group: "Copropriété",
+    items: [
+      { value: "appel_syndic", label: "Appel de fonds du syndic" },
+      { value: "decompte_syndic", label: "Décompte du syndic" },
+      { value: "justificatif_syndic", label: "Justificatif du syndic" },
     ],
   },
   {
@@ -58,6 +74,7 @@ export const DOCUMENT_CATEGORY_GROUPS = [
     group: "Assurance",
     items: [
       { value: "assurance", label: "Attestation d'assurance locataire" },
+      { value: "assurance_pro", label: "Attestation d’assurance professionnelle" },
       { value: "police_assurance", label: "Police d'assurance immeuble" },
       { value: "attestation_decennale", label: "Attestation décennale" },
     ],

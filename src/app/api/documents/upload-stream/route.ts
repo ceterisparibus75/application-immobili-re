@@ -1,3 +1,4 @@
+import { incompatibleCategory } from "@/lib/document-classification";
 import { isDocumentCategory } from "@/lib/document-categories";
 import { isBankDocument } from "@/lib/bank-document";
 import { NextRequest, NextResponse } from "next/server";
@@ -54,6 +55,8 @@ export async function POST(req: NextRequest) {
 
     if (!fileName) return NextResponse.json({ error: "Nom de fichier manquant" }, { status: 400 });
     if (!req.body) return NextResponse.json({ error: "Corps de requête vide" }, { status: 400 });
+    const issue = incompatibleCategory({ fileName, category });
+    if (issue) return NextResponse.json({ error: issue }, { status: 400 });
     const metadataValidation = validateDocumentUploadMetadata({ fileName, fileSize, mimeType });
     if (!metadataValidation.ok) {
       return NextResponse.json({ error: metadataValidation.error }, { status: 400 });

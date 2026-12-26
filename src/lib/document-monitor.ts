@@ -1,3 +1,4 @@
+import { classificationIssue } from "./document-classification";
 import { createHash } from "node:crypto";
 import { createClient } from "@supabase/supabase-js";
 import { PDFArray, PDFDict, PDFDocument, PDFName, PDFString, PDFHexString, PDFRawStream, decodePDFRawStream } from "pdf-lib";
@@ -185,6 +186,25 @@ async function inventory(now: Date) {
   await save("inventory", JSON.stringify({ ...report, known, gaps: missing.length, fingerprint, at: now.toISOString() }));
 }
 
+// Contrôle quotidien en lecture seule. La GED recalcule les alertes sur les seules pièces visibles.
+export async function reviewCategories(now: Date) {
+  const prior = JSON.parse((await get("classification")) ?? "{}");
+  if (Date.parse(prior.at) > +now - day) return;
+  let scanned = 0, pending = 0, cursor = "";
+  for (;;) {
+    const rows = await prisma.document.findMany({
+      where: { deletedAt: null, ...(cursor ? { id: { gt: cursor } } : {}) },
+      select: { id: true, fileName: true, category: true, syndicEvidence: { select: { kind: true } } },
+      orderBy: { id: "asc" }, take: 500,
+    });
+    scanned += rows.length;
+    pending += rows.filter(row => classificationIssue(row)).length;
+    if (rows.length < 500) break;
+    cursor = rows[rows.length - 1].id;
+  }
+  await save("classification", JSON.stringify({ at: now.toISOString(), scanned, pending }));
+}
+
 export async function monitor(now: Date) {
   const lease = prefix + "lease";
   const claimed = await prisma.$executeRaw`
@@ -193,10 +213,10 @@ export async function monitor(now: Date) {
     WHERE "BankJobStatus"."checkedAt" < ${new Date(+now - 90000)}`;
   if (!claimed) return true;
   // Un incident sur un contrôle ne bloque pas l’autre.
-  const results = await Promise.allSettled([firstInvoice(now), inventory(now)]);
+  const results = await Promise.allSettled([firstInvoice(now), inventory(now), reviewCategories(now)]);
   const failed = results[0].status === "rejected" ? "Factur-X" : "";
   const missing = results[1].status === "rejected" ? "inventaire" : "";
-  const reason = [failed, missing].filter(Boolean).join(" et ");
+  const reason = [failed, missing, results[2].status === "rejected" ? "classement" : ""].filter(Boolean).join(" et ");
   const previous = JSON.parse((await get("incident")) ?? "{}");
   if (reason && (previous.reason !== reason || Date.parse(previous.at) <= +now - 6 * 3600000)) {
     await notify("MyGestia – contrôle documentaire en échec", `Échec du contrôle ${reason}. Nouvel essai automatique dans cinq minutes.`);

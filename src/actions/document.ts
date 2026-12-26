@@ -1,5 +1,6 @@
 "use server";
 
+import { incompatibleCategory } from "@/lib/document-classification";
 import { documentLink } from "@/lib/society-storage";
 
 import { isDocumentCategory } from "@/lib/document-categories";
@@ -143,6 +144,7 @@ async function findSocietyDocuments(societyId: string, userId: string, filters?:
       ...(filters?.category ? { category: filters.category } : {}),
     },
     include: {
+      syndicEvidence: { select: { kind: true } },
       building: { select: { id: true, name: true, city: true } },
       lot: { select: { id: true, number: true, building: { select: { name: true } } } },
       lease: {
@@ -214,6 +216,8 @@ export async function updateDocument(
     if (!doc) return { success: false, error: "Document introuvable" };
 
     if (isBankDocument(doc) || isBankDocument(data)) await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "documents", permission: "write" });
+    const issue = incompatibleCategory({ fileName: doc.fileName, category: data.category });
+    if (issue) return { success: false, error: issue };
     // Écriture conditionnée à la société, à l'absence de suppression (revue R13)
     // et, si fournies, aux valeurs attendues (revue R15) : un seul ordre SQL.
     const written = await prisma.document.updateMany({
@@ -369,6 +373,10 @@ export async function bulkUpdateCategory(
     const documents = await prisma.document.findMany({ where, select: bankSelection });
     if (isBankDocument({ category }) || documents.some(isBankDocument)) {
       await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "documents", permission: "write" });
+    }
+    for (const doc of documents) {
+      const issue = incompatibleCategory({ fileName: doc.fileName, category });
+      if (issue) return { success: false, error: issue };
     }
     const result = await prisma.document.updateMany({
       where,

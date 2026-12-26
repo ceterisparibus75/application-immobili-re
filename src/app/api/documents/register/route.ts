@@ -1,3 +1,4 @@
+import { incompatibleCategory } from "@/lib/document-classification";
 import { isDocumentCategory } from "@/lib/document-categories";
 import { isBankDocument } from "@/lib/bank-document";
 import { importFingerprint } from "@/lib/import-fingerprint";
@@ -50,6 +51,8 @@ export async function POST(req: NextRequest) {
     if (!fileName || !storagePath) {
       return NextResponse.json({ error: "Données manquantes" }, { status: 400 });
     }
+    const issue = incompatibleCategory({ fileName, category });
+    if (issue) return NextResponse.json({ error: issue }, { status: 400 });
     const metadataValidation = validateDocumentUploadMetadata({
       fileName,
       fileSize,

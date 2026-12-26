@@ -1,3 +1,4 @@
+import { syndicCategory } from "@/lib/document-classification";
 import {createHash} from "node:crypto";
 import {prisma} from "./prisma";
 import {archiveSyndicPdf} from "./charge-original";
@@ -27,7 +28,7 @@ export async function collectPdf(destination:Destination,fileName:string,pdf:Blo
       if(!lock.count)throw Error("Source modifiée");
       if(await tx.syndicEvidence.findUnique(key))return false;
       const doc=await tx.document.create({data:{
-        ...archive.fields,fullText,societyId,buildingId,category:"autre",description:"Pièce du syndic · "+source.label,
+        ...archive.fields,fullText,societyId,buildingId,category:syndicCategory(kind),description:"Pièce du syndic · "+source.label,
         userTags:["Syndic"],aiTags:[],syndicEvidence:{create:{
           societyId,buildingId,digest,kind,fiscalYear,remote:"auto/"+new URL(portalUrl).hostname
         }}

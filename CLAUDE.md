@@ -1024,6 +1024,11 @@ Rappels automatiques : tâche `/api/cron/insurance-reminder` (voir « Tâches pl
 
 ## Facturation, quittances, avoirs et relances
 
+### Contrôle des catégories GED
+
+Les imports syndic manuels et automatiques utilisent syndicCategory. Une correction dans le suivi syndic met à jour la catégorie GED correspondante, sans écraser un classement spécifique. Les dépôts, le remplacement du PDF principal du bail et les changements individuels ou groupés contrôlent les contradictions explicites via incompatibleCategory. Ne jamais reclasser automatiquement une pièce existante sur le seul nom.
+Le contrôle document-monitor recense chaque jour les catégories absentes, génériques, inconnues ou incohérentes et conserve uniquement des compteurs globaux. Le filtre « Classement à vérifier » est recalculé dans la GED selon les droits. Les catégories internes de copropriété, les annexes et les conventions restent exclues des exports automatiques du pilote.
+
 ### GED et sinistres
 
 Classer les pièces selon leur nature. Réserver assurance aux attestations locataires. Pour un sinistre, utiliser facture_sinistre, constat_sinistre, courrier_assureur ou courrier_expert. Conserver les références du dossier en tags et le rattachement à l’immeuble. Une facture de réparation ne doit pas intégrer les factures émises du pilote Drive. Tester les libellés, les filtres et la recherche.
