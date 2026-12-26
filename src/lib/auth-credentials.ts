@@ -1,3 +1,4 @@
+import { runAfterResponse } from "./after-response";
 import { compareSync } from "bcryptjs";
 import { prisma } from "./prisma";
 import { createAuditLogsForUserSocieties } from "./audit";
@@ -103,7 +104,7 @@ async function verifyCredentials(
       if (newAttempts >= ACCOUNT_LOCK_THRESHOLD) {
         console.error("[SECURITY] ACCOUNT_LOCKED");
       }
-      await createAuditLogsForUserSocieties({
+      const auditFailure = () => createAuditLogsForUserSocieties({
         societyIds: user.userSocieties.map((membership) => membership.societyId),
         userId: user.id,
         action: "LOGIN",
@@ -115,6 +116,8 @@ async function verifyCredentials(
           failedLoginAttempts: newAttempts,
         },
       });
+      if (process.env.NODE_ENV === "production") runAfterResponse("login-denied", auditFailure);
+      else await auditFailure();
     } catch (err) {
       console.error("[auth] update failedLoginAttempts error:", err);
     }

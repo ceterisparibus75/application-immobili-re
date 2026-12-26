@@ -3,7 +3,7 @@ import { afterAll, beforeAll, expect, it, vi } from "vitest";
 import { createPgliteDatabase, type PgliteDatabase } from "@/test/pglite-database";
 import { authorizeCredentials } from "./auth-credentials";
 import { consumePowensState, issuePowensState } from "./powens-state";
-import { processDelivery } from "./webhook-delivery";
+import { PendingDelivery, processDelivery } from "./webhook-delivery";
 
 const state = vi.hoisted(() => ({ prisma: null as unknown }));
 vi.mock("@/lib/prisma", () => ({ get prisma() { return state.prisma; } }));
@@ -33,6 +33,16 @@ it("consomme une seule fois le retour Powens du bon utilisateur", async () => {
   expect(results.filter(Boolean)).toEqual(["conn"]);
 });
 
+it("libère une cible encore absente puis ne traite qu’une livraison concurrente", async () => {
+  const receive = (cb: () => Promise<void>) => processDelivery("gocardless", "early", cb);
+  await expect(receive(async () => { throw new PendingDelivery(); })).rejects.toBeInstanceOf(PendingDelivery);
+  const apply = vi.fn().mockResolvedValue(undefined);
+  const results = await Promise.allSettled([receive(apply), receive(apply)]);
+  expect(results.some(r => r.status === "fulfilled")).toBe(true);
+  await receive(apply);
+  expect(apply).toHaveBeenCalledOnce();
+});
+
 it("reprend une livraison interrompue sans retraiter un événement terminé", async () => {
   const task = vi.fn().mockRejectedValueOnce(new Error("panne")).mockResolvedValue(undefined);
   await expect(processDelivery("gocardless", "evt", task)).rejects.toThrow("panne");
@@ -52,6 +62,14 @@ it("maintient la restriction après disparition des indices bancaires", async ()
       societyId: "s", fileName: "scan.pdf", fileUrl: "documents/s/scan.pdf", fullText: "Relevé d’identité bancaire",
     } });
     expect(doc.bankRestricted).toBe(true);
+    const ordinary = await pg.prisma.document.create({ data: {
+      societyId: "s", fileName: "facture.pdf", fileUrl: "documents/s/f.pdf", fullText: "Facture à payer par virement IBAN BIC",
+    } });
+    expect(ordinary.bankRestricted).toBe(false);
+    const statement = await pg.prisma.document.update({
+      where: { id: ordinary.id }, data: { fullText: "Ancien solde 10,00 Date de valeur Nouveau solde 15,00" },
+    });
+    expect(statement.bankRestricted).toBe(true);
     const updated = await pg.prisma.document.update({
       where: { id: doc.id }, data: { fullText: null, bankRestricted: false, fileName: "pièce.pdf" },
     });

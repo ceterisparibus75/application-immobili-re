@@ -1,6 +1,9 @@
 import { createHash, randomUUID } from "node:crypto";
 import { prisma } from "./prisma";
 
+// Un objet en attente de rattachement ne doit jamais être enregistré comme traité.
+export class PendingDelivery extends Error {}
+
 const WINDOW = 7 * 86400_000;
 export function recentDelivery(value: unknown, now = Date.now()) {
   if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}T/.test(value)) return false;

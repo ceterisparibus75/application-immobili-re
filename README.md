@@ -5,6 +5,8 @@ Intégration sur `9e98e272` — Les partages conservent les invitations, les deu
 
 La [revue de sécurité du 26 décembre](docs/securite-vague2.md) relie les constats aux contrôles et aux tests. Avant toute livraison, vérifier les quotas, le routage IP et la migration de classement bancaire. La RLS reste un chantier indépendant.
 
+Le [suivi de la revue indépendante](docs/securite-vague2.md#suite-de-la-revue-indépendante) précise les contrôles de version avant signature, la reprise des imports et des notifications, le choix du dossier locataire et la seconde migration de classement bancaire.
+
 Les accès hors session de gestion suivent le [référentiel de sécurité](docs/referentiel-securite-api-actions.md). La mise à jour du portail impose une reconnexion aux locataires dont la session ne contient pas la société.
 
 Application multi-tenant de gestion locative immobilière (baux, factures, locataires, comptabilité, open banking, signatures électroniques).

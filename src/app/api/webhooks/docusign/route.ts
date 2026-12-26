@@ -1,4 +1,4 @@
-import { recentDelivery, processDelivery } from "@/lib/webhook-delivery";
+import { recentDelivery, processDelivery, PendingDelivery } from "@/lib/webhook-delivery";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validateWebhookSignature } from "@/lib/docusign";
@@ -53,13 +53,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const status = summary?.status;
   // Connect peut envoyer un événement sans inclure le résumé. Pour les NDA,
   // une relecture auprès du fournisseur suffit à déterminer le statut.
-  if (!status && typeof envelopeId==="string" && /^[0-9a-f-]{36}$/i.test(envelopeId)) {
-    const {syncEnvelopeEvent}=await import("@/lib/dataroom-envelope");
-    try { await syncEnvelopeEvent(envelopeId); }
-    catch { return NextResponse.json({error:"Confirmation différée"},{status:503}); }
-  }
-
-  if (!envelopeId || !status) {
+  if (typeof envelopeId !== "string" || !envelopeId || (!status && !roomId.test(envelopeId))) {
     return NextResponse.json({ ok: true }); // evenement ignorable
   }
 
@@ -67,9 +61,38 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   if (!recentDelivery(generated)) {
     return NextResponse.json({ error: "Événement invalide ou expiré" }, { status: 400 });
   }
-  await processDelivery("docusign", JSON.stringify([envelopeId, status, generated]), () =>
-    handleEnvelope(event, envelopeId, status));
+  try {
+    await processDelivery("docusign", JSON.stringify([envelopeId, status, generated]), () =>
+      status ? handleEnvelope(event, envelopeId, status) : syncRoom(event, envelopeId));
+  } catch (error) {
+    if (error instanceof RoomUnavailable) {
+      return new NextResponse(null, { status: 503, headers: { "Retry-After": "60" } });
+    }
+    if (!(error instanceof PendingDelivery)) throw error;
+    // Une enveloppe externe peut demeurer inconnue. Après la fenêtre de
+    // rattachement, acquitter sans mémoriser une livraison terminée.
+    if (Date.now() - Date.parse(generated!) < 300_000) {
+      return new NextResponse(null, { status: 503, headers: { "Retry-After": "60" } });
+    }
+  }
   return NextResponse.json({ ok: true });
+}
+
+const roomId = /^[0-9a-f-]{36}$/i;
+class RoomUnavailable extends Error {}
+
+async function syncRoom(event: DocuSignConnectEvent, envelopeId: string) {
+  if (roomId.test(envelopeId)) {
+    const { DATAROOM_FIELD, syncEnvelopeEvent } = await import("@/lib/dataroom-envelope");
+    const correlation = event.data?.envelopeSummary?.customFields?.textCustomFields
+      ?.find(f => f?.name === DATAROOM_FIELD)?.value;
+    try {
+      if (await syncEnvelopeEvent(envelopeId, correlation)) return;
+    } catch {
+      throw new RoomUnavailable();
+    }
+  }
+  throw new PendingDelivery();
 }
 
 async function handleEnvelope(event: DocuSignConnectEvent, envelopeId: string, status: string) {
@@ -96,13 +119,7 @@ async function handleEnvelope(event: DocuSignConnectEvent, envelopeId: string, s
   }
 
   if (!signatureRequest) {
-    if (/^[0-9a-f-]{36}$/i.test(envelopeId)) {
-      const { DATAROOM_FIELD, syncEnvelopeEvent } = await import("@/lib/dataroom-envelope");
-      const correlation = summary?.customFields?.textCustomFields?.find(f => f?.name === DATAROOM_FIELD)?.value;
-      if (await syncEnvelopeEvent(envelopeId, correlation)) return;
-    }
-    // Enveloppe inconnue (peut etre creee hors app), on ignore
-    return;
+    return syncRoom(event, envelopeId);
   }
 
   // 5. Statut inconnu : rien ne change, l'événement est journalisé.

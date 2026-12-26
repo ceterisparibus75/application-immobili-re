@@ -813,18 +813,28 @@ describe("lien de partage — revue de sécurité du 20/12/2026", () => {
     expect(prismaMock.dataroom.findUnique).not.toHaveBeenCalled();
   });
 
+  it.each([{ status: "ARCHIVE" }, { status: "BROUILLON" }, { password: null }, { expiresAt: new Date(0) }])(
+    "refuse le renouvellement si le partage est indisponible %o", async change => {
+      prismaMock.dataroom.findFirst.mockResolvedValue({
+        status: "ACTIF", password: "hash", expiresAt: new Date("2099-01-01"), ...change,
+      } as never);
+      expect((await renewDataroomShareLink(SOCIETY_ID, DATAROOM_ID)).success).toBe(false);
+      expect(prismaMock.dataroom.updateMany).not.toHaveBeenCalled();
+    },
+  );
+
   it("renouvelle le lien sous condition et ne stocke que l'empreinte", async () => {
-    prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID, shareToken: "s1:ancien" } as never);
+    prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID, shareToken: "s1:ancien", status: "ACTIF", password: "hash", expiresAt: new Date("2099-01-01") } as never);
     prismaMock.dataroom.updateMany.mockResolvedValue({ count: 1 });
     const r = await renewDataroomShareLink(SOCIETY_ID, DATAROOM_ID);
     expect(r.success).toBe(true);
     const args = prismaMock.dataroom.updateMany.mock.calls[0][0]!;
-    expect(args.where).toEqual({ id: DATAROOM_ID, societyId: SOCIETY_ID, shareToken: "s1:ancien" });
+    expect(args.where).toEqual({ id: DATAROOM_ID, societyId: SOCIETY_ID, shareToken: "s1:ancien", status: "ACTIF", password: "hash", expiresAt: { gt: expect.any(Date) } });
     expect(args.data).toEqual({ shareToken: hashDataroomShareToken(r.data!.token) });
   });
 
   it("refuse le second de deux renouvellements simultanés", async () => {
-    prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID, shareToken: "s1:ancien" } as never);
+    prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID, shareToken: "s1:ancien", status: "ACTIF", password: "hash", expiresAt: new Date("2099-01-01") } as never);
     prismaMock.dataroom.updateMany.mockResolvedValue({ count: 0 });
     const r = await renewDataroomShareLink(SOCIETY_ID, DATAROOM_ID);
     expect(r.success).toBe(false);

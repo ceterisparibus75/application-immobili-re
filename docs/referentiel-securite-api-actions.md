@@ -229,3 +229,5 @@ La page /transfer/[token] et POST /api/transfer/[token] utilisent une invitation
 - Les chemins sont vérifiés avant signature ou téléchargement. Le portail utilise des liens applicatifs. Le classement bancaire enregistré en base survit aux changements de métadonnées et se propage aux contrôles des versions. La détection repose sur les indices disponibles. Une image sans texte, sans métadonnées bancaires et sans lecture exploitable ne peut pas être classée automatiquement avec certitude.
 
 Voir les [contrôles complémentaires et risques résiduels](securite-vague2.md).
+
+La [suite de la revue indépendante](securite-vague2.md#suite-de-la-revue-indépendante) complète les conditions de reprise des notifications, les délais de sélection d’un dossier, le contrôle du PDF à signer et le traitement des quotas pendant une interruption Redis.

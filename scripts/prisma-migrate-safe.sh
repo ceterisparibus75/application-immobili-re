@@ -21,6 +21,7 @@ FAILED_CANDIDATES=(
   "20261226220000_transfers"
   "20261226210000_dataroom_plus"
   "20261226180000_dataroom_invites"
+  "20261226120000_document_bank_text"
   "20261226100000_treasury_forecast"
   "20261225140000_treasury_advance"
   "20261225120000_treasury_arbitrage"

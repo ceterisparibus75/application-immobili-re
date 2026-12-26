@@ -166,6 +166,24 @@ export default auth(async (req) => {
     if (!success) return tooManyRequests(reset);
   }
 
+  // Le retour bancaire peut arriver après l’expiration de la session.
+  // Aucun paramètre bancaire ne transite dans les URLs de connexion ou de 2FA.
+  const resume = "/banque/reprise";
+  const cookie = "powens-return";
+  if (pathname === "/api/banque/callback" && req.method === "GET" && (!req.auth || isHalfLoggedSession(req.auth))) {
+    const state = req.nextUrl.searchParams.get("state") ?? "";
+    const id = req.nextUrl.searchParams.get("connection_id");
+    if (!/^[a-zA-Z0-9_-]{1,128}\.[a-f0-9]{64}$/.test(state) || (id && !/^[a-zA-Z0-9_-]{1,128}$/.test(id))) {
+      return NextResponse.redirect(new URL("/banque?error=invalid_state", req.url));
+    }
+    const response = NextResponse.redirect(new URL(resume, req.url));
+    response.cookies.set(cookie, state + ":" + (id ?? ""), {
+      httpOnly: true, sameSite: "lax", secure: req.nextUrl.protocol === "https:", path: resume, maxAge: 1800,
+    });
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
+  }
+
   // Toutes les autres routes : authentification requise
   if (!req.auth) {
     const loginUrl = new URL("/login", req.url);
@@ -182,7 +200,18 @@ export default auth(async (req) => {
         { status: 401, headers: { "Content-Type": "application/json" } }
       );
     }
-    return NextResponse.redirect(new URL("/login/two-factor", req.url));
+    return NextResponse.redirect(new URL(pathname === resume ? "/login/two-factor?resume=powens" : "/login/two-factor", req.url));
+  }
+
+  if (pathname === resume) {
+    const [state, id] = (req.cookies.get(cookie)?.value ?? "").split(":");
+    const target = new URL("/api/banque/callback", req.url);
+    target.searchParams.set("state", state);
+    if (id) target.searchParams.set("connection_id", id);
+    const response = NextResponse.redirect(target);
+    response.cookies.set(cookie, "", { path: resume, maxAge: 0 });
+    response.headers.set("Cache-Control", "private, no-store");
+    return response;
   }
 
   // Lire la societe active depuis le cookie

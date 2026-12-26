@@ -5,6 +5,8 @@ Intégration sur `9e98e272` — Les partages conservent les invitations, les deu
 
 La [revue de sécurité du 26 décembre](docs/securite-vague2.md) relie les constats aux contrôles et aux tests. Avant toute livraison, vérifier les quotas, le routage IP et la migration de classement bancaire. La RLS reste un chantier indépendant.
 
+Le [suivi de la revue indépendante](docs/securite-vague2.md#suite-de-la-revue-indépendante) précise les contrôles de version avant signature, la reprise des imports et des notifications, le choix du dossier locataire et la seconde migration de classement bancaire.
+
 Pour ajouter une route dans les familles cron, webhooks, public, portal, v1 ou dataroom, déclarer son chemin dans `src/lib/delegated-routes.ts` et tester son autorisation métier séparément. Consulter [le référentiel](docs/referentiel-securite-api-actions.md). Toute session locataire doit porter la société issue du dossier serveur.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.

@@ -21,11 +21,18 @@ export function IdleTimeoutProvider({ children }: { children: React.ReactNode })
   const updateSession = useRef(update);
   useEffect(() => { updateSession.current = update; }, [update]);
   const nextPing = useRef(0);
-  const ping = useCallback((force = false) => {
-    if (!force && Date.now() < nextPing.current) return;
+  const [renewFailed, setRenewFailed] = useState(false);
+  const ping = useCallback(async (force = false) => {
+    if (!force && Date.now() < nextPing.current) return false;
     nextPing.current = Date.now() + 30_000;
-    void updateSession.current({ activity: true }).catch(() => { nextPing.current = 0; });
+    try {
+      const session = await updateSession.current({ activity: true });
+      if (session?.user?.id) return true;
+    } catch { /* La prochaine interaction pourra réessayer. */ }
+    nextPing.current = 0;
+    return false;
   }, []);
+  const warning = useRef(false);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const warningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showWarning, setShowWarning] = useState(false);
@@ -44,6 +51,7 @@ export function IdleTimeoutProvider({ children }: { children: React.ReactNode })
   const scheduleTimers = useCallback(() => {
     clearTimers();
     warningTimerRef.current = setTimeout(() => {
+      warning.current = true;
       setShowWarning(true);
     }, IDLE_TIMEOUT_MS - WARNING_BEFORE_MS);
 
@@ -51,11 +59,10 @@ export function IdleTimeoutProvider({ children }: { children: React.ReactNode })
   }, [clearTimers, logout]);
 
   const handleActivity = useCallback(() => {
-    if (!showWarning) {
-      ping();
-      scheduleTimers();
+    if (!warning.current) {
+      void ping().then(ok => { if (ok && !warning.current) scheduleTimers(); });
     }
-  }, [scheduleTimers, showWarning, ping]);
+  }, [scheduleTimers, ping]);
 
   useEffect(() => {
     scheduleTimers();
@@ -72,8 +79,11 @@ export function IdleTimeoutProvider({ children }: { children: React.ReactNode })
     };
   }, [clearTimers, handleActivity, scheduleTimers]);
 
-  function handleStayConnected() {
-    ping(true);
+  async function handleStayConnected() {
+    const ok = await ping(true);
+    setRenewFailed(!ok);
+    if (!ok) return;
+    warning.current = false;
     setShowWarning(false);
     scheduleTimers();
   }
@@ -88,6 +98,7 @@ export function IdleTimeoutProvider({ children }: { children: React.ReactNode })
             <p className="text-sm text-muted-foreground">
               Vous allez être déconnecté dans moins d&apos;une minute pour des raisons de sécurité.
             </p>
+            {renewFailed && <p role="alert">Renouvellement impossible. Vérifiez votre connexion et réessayez.</p>}
             <div className="flex gap-3">
               <button
                 onClick={handleStayConnected}

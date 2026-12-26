@@ -1,5 +1,6 @@
 "use client";
 
+import { registerLeasePdf, uploadStep } from "@/lib/upload-retry";
 import { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { FileText, Loader2, Upload, ExternalLink } from "lucide-react";
@@ -35,7 +36,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
     setUploadProgress(0);
 
     try {
-      const initResponse = await fetch("/api/storage/tus-create", {
+      const initResponse = await uploadStep("/api/storage/tus-create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -61,7 +62,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
       let offset = 0;
       while (offset < file.size) {
         const slice = file.slice(offset, Math.min(offset + chunkSize, file.size));
-        const chunkResponse = await fetch("/api/storage/tus-patch", {
+        const chunkResponse = await uploadStep("/api/storage/tus-patch", {
           method: "POST",
           headers: {
             "Content-Type": "application/octet-stream",
@@ -81,7 +82,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
         setUploadProgress(Math.round((offset / file.size) * 100));
       }
 
-      const registerResponse = await fetch("/api/documents/register", {
+      const registration = await registerLeasePdf({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -96,14 +97,10 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
         }),
       });
 
-      if (!registerResponse.ok) {
-        const body = await registerResponse.json().catch(() => ({}));
-        throw new Error("Enregistrement : " + extractErrorMessage(body));
+      if (!registration.ok) {
+        throw new Error("Enregistrement : " + extractErrorMessage(registration.body));
       }
-
-      const result = await registerResponse.json() as {
-        document?: { fileUrl?: string };
-      };
+      const result = registration.body;
       setFileUrl(result.document?.fileUrl ?? `/api/storage/view?path=${encodeURIComponent(storagePath)}`);
       setUploadProgress(100);
     } catch (err) {

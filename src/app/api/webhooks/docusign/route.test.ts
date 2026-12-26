@@ -2,6 +2,7 @@ import { createHmac } from "node:crypto";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
+vi.mock("@/lib/webhook-rate-limit", () => ({ enforceWebhookRateLimit: async () => null }));
 vi.mock("@/lib/env", () => ({ env: process.env }));
 const { archiveSignedDocument } = vi.hoisted(() => ({ archiveSignedDocument: vi.fn() }));
 vi.mock("@/lib/signature-archive", () => ({ archiveSignedDocument }));
@@ -11,6 +12,9 @@ vi.mock("@/lib/after-response", () => ({
 
 import { POST } from "./route";
 
+const syncRoom = vi.hoisted(() => vi.fn());
+vi.mock("@/lib/dataroom-envelope", () => ({ DATAROOM_FIELD: "room-id", syncEnvelopeEvent: syncRoom }));
+const roomId = "abcdeabc-1234-1234-1234-123456789abc";
 const WEBHOOK_SECRET = "docusign_webhook_secret";
 
 function sign(rawBody: string) {
@@ -65,9 +69,44 @@ describe("POST /api/webhooks/docusign", () => {
     expect(body).toEqual({ error: "Invalid JSON" });
   });
 
+  it("reprend une notification NDA sans résumé après indisponibilité", async () => {
+    syncRoom.mockRejectedValueOnce(new Error()).mockResolvedValueOnce({});
+    const data = { envelopeId: roomId };
+    expect((await POST(webhookRequest({ data }))).status).toBe(503);
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledOnce();
+    expect((await POST(webhookRequest({ data }))).status).toBe(200);
+    expect(prismaMock.verificationToken.update).toHaveBeenCalledOnce();
+    expect(prismaMock.signatureRequest.findUnique).not.toHaveBeenCalled();
+  });
+
+  it("écarte une ancienne livraison NDA avant synchronisation", async () => {
+    const req = webhookRequest({ generatedDateTime: "2020-01-01T00:00:00Z", data: { envelopeId: roomId } });
+    expect((await POST(req)).status).toBe(400);
+    expect(syncRoom).not.toHaveBeenCalled();
+  });
+
+  it("transmet la corrélation NDA sans modifier un bail", async () => {
+    syncRoom.mockResolvedValueOnce({});
+    const envelopeSummary = { envelopeId: roomId, status: "completed",
+      customFields: { textCustomFields: [{ name: "room-id", value: "ref" }] } };
+    expect((await POST(webhookRequest({ data: { envelopeSummary } }))).status).toBe(200);
+    expect(syncRoom).toHaveBeenCalledWith(roomId, "ref");
+    expect(prismaMock.signatureRequest.updateMany).not.toHaveBeenCalled();
+  });
+
+  it("libère une enveloppe encore absente pour une nouvelle livraison", async () => {
+    const response = await POST(webhookRequest({ data: {
+      envelopeSummary: { envelopeId: "env-before", status: "completed" },
+    } }));
+    expect(response.status).toBe(503);
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledOnce();
+    expect(prismaMock.verificationToken.update).not.toHaveBeenCalled();
+  });
+
   it("ignore proprement une enveloppe inconnue", async () => {
     const response = await POST(
       webhookRequest({
+        generatedDateTime: new Date(Date.now() - 600_000).toISOString(),
         data: {
           envelopeSummary: {
             envelopeId: "env-unknown",

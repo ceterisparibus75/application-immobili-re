@@ -280,13 +280,16 @@ export async function renewDataroomShareLink(
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
     const room = await prisma.dataroom.findFirst({
       where: { id: dataroomId, societyId },
-      select: { id: true, shareToken: true },
+      select: { id: true, shareToken: true, status: true, password: true, expiresAt: true },
     });
     if (!room) return { success: false, error: "Dataroom introuvable" };
 
+    if (room.status !== "ACTIF" || !room.password || !room.expiresAt || room.expiresAt <= new Date()) {
+      return { success: false, error: "Activez la data room avec un mot de passe et une échéance future." };
+    }
     const share = generateDataroomShareToken();
     const { count } = await prisma.dataroom.updateMany({
-      where: { id: room.id, societyId, shareToken: room.shareToken },
+      where: { id: room.id, societyId, shareToken: room.shareToken, status: "ACTIF", password: room.password, expiresAt: { gt: new Date() } },
       data: { shareToken: share.hash },
     });
     if (count !== 1) {

@@ -1,6 +1,6 @@
 "use server";
 
-import { protectedFileLink } from "@/lib/society-storage";
+import { leaseFileReference } from "@/lib/lease-file-reference";
 
 import { bankSelection, isBankDocument } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
@@ -9,7 +9,7 @@ import {
   getOptionalSocietyActionContext,
 } from "@/lib/action-society";
 import { LEASE_INCLUDE } from "@/actions/lease-shared";
-import { LEASE_SCOPED_DOCUMENT_CATEGORIES } from "@/lib/document-lease-association";
+import { leaseDocumentsForDisplay } from "@/lib/lease-documents-for-display";
 import { fetchListPage, type RawSearchParams } from "@/lib/list-query";
 import {
   buildLeaseListOrderBy,
@@ -26,7 +26,7 @@ import { SIGNATURE_STATUS_CHECK_MAX_FAILURES } from "@/lib/signature-transitions
 
 
 function withLeaseLink<T extends { id: string; leaseFileUrl: string | null; leaseFileStoragePath: string | null }>(lease: T, societyId: string) {
-  return { ...lease, leaseFileStoragePath: null, leaseFileUrl: protectedFileLink("lease", lease.id, societyId, lease.leaseFileStoragePath, lease.leaseFileUrl) || null };
+  return { ...lease, leaseFileStoragePath: null, leaseFileUrl: leaseFileReference("lease", lease.id, societyId, lease.leaseFileStoragePath, lease.leaseFileUrl) || null };
 }
 
 export async function getLeases(societyId: string) {
@@ -341,7 +341,7 @@ export async function getLeaseById(societyId: string, leaseId: string) {
   const admin = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "read" });
   const project = (doc: (typeof lease.amendments)[number]["document"]) =>
     doc && (admin?.userId === context.userId || !isBankDocument(doc))
-      ? { id: doc.id, fileName: doc.fileName, storagePath: null, fileUrl: protectedFileLink("document", doc.id, societyId, doc.storagePath, doc.fileUrl) }
+      ? { id: doc.id, fileName: doc.fileName, storagePath: null, fileUrl: leaseFileReference("document", doc.id, societyId, doc.storagePath, doc.fileUrl) }
       : null;
   // Action serveur appelable depuis le navigateur : l'identifiant d'enveloppe
   // DocuSign n'est jamais renvoyé (relecture R13), seulement sa présence
@@ -439,38 +439,11 @@ export async function getLeaseDocuments(societyId: string, leaseId: string) {
   });
   if (!lease) return [];
 
-  const docs = await prisma.document.findMany({
-    where: {
-      societyId,
-      deletedAt: null,
-      OR: [
-        { leaseId },
-        {
-          leaseId: null,
-          tenantId: lease.tenantId,
-          category: { in: [...LEASE_SCOPED_DOCUMENT_CATEGORIES] },
-        },
-        {
-          leaseId: null,
-          lotId: lease.lotId,
-          category: { in: [...LEASE_SCOPED_DOCUMENT_CATEGORIES] },
-        },
-      ],
-    },
-    orderBy: { createdAt: "desc" },
-    take: 20,
-    select: {
-      id: true,
-      fileUrl: true, ...bankSelection,
-      description: true,
-      createdAt: true,
-      fileSize: true,
-    },
-  });
+  const docs = await leaseDocumentsForDisplay(prisma, societyId, leaseId, lease);
   const admin = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "read" });
   return docs.filter(doc => admin?.userId === context.userId || !isBankDocument(doc))
     .map(({ id, fileName, storagePath, description, category, createdAt, fileSize, fileUrl }) => ({
-      id, fileName, storagePath: null, description, category, createdAt, fileSize, fileUrl: protectedFileLink("document", id, societyId, storagePath, fileUrl),
+      id, fileName, storagePath: null, description, category, createdAt, fileSize, fileUrl: leaseFileReference("document", id, societyId, storagePath, fileUrl),
     }));
 }
 

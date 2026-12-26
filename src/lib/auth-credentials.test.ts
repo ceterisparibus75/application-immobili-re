@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
+const deferred = vi.hoisted(() => vi.fn());
+vi.mock("./after-response", () => ({ runAfterResponse: deferred }));
+
 vi.mock("bcryptjs", () => ({
   compareSync: vi.fn(),
 }));
@@ -337,5 +340,25 @@ it("applique le délai minimal aux refus en production", async () => {
     await vi.advanceTimersByTimeAsync(1);
     await result;
     expect(done).toHaveBeenCalledWith(null);
+  } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
+});
+
+it("écrit l’échec avant la réponse mais reporte le journal de production", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    prismaMock.user.findUnique.mockResolvedValue(buildFakeUser() as never);
+    compareSyncMock.mockReturnValue(false);
+    prismaMock.user.update.mockResolvedValue({} as never);
+    const response = authorizeCredentials({ email: "alice@example.com", password: "incorrect" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await response).toBeNull();
+    expect(prismaMock.user.update).toHaveBeenCalledOnce();
+    expect(auditMock).not.toHaveBeenCalled();
+    expect(deferred).toHaveBeenCalledWith("login-denied", expect.any(Function));
+    await deferred.mock.calls.at(-1)![1]();
+    expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.objectContaining({ event: "LOGIN_FAILED", failedLoginAttempts: 1 }),
+    }));
   } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
 });

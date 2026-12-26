@@ -43,7 +43,7 @@ C1. Conserver la quarantaine des courriels entrants et le contrôle de société
 | 14 | État Powens aléatoire, lié au compte et consommé une fois | security-controls-postgres |
 | 15 | Même refus de société pour les droits insuffisants et l’absence de rattachement | permissions |
 | 16 | Projection limitée des sociétés renvoyées à l’utilisateur | permissions, relecture de getUserSocieties |
-| 17 | Recherche ordonnée des accès directs et mandats. Aucune session si plusieurs dossiers actifs distincts | portal/login |
+| 17 | Recherche ordonnée des accès directs et mandats. Choix explicite après validation du code si plusieurs dossiers actifs distincts | portal/login |
 | 18 | Seules les exigences du formulaire sont publiques. Identité, titre et marque après contrôle | dataroom |
 | 19 | Brouillon possible sans mot de passe. Activation et partage exigent protection et échéance future | dataroom et recette de la fiche |
 
@@ -54,7 +54,7 @@ C1. Conserver la quarantaine des courriels entrants et le contrôle de société
 - B4. Le bootstrap n’accepte qu’une destination interne. Voir le test de la route `society/bootstrap`.
 - B5. Les références aux fichiers des baux, diagnostics et décomptes sont résolues dans la société autorisée avant lecture. Les lecteurs ne reçoivent pas l’analyse IA. Voir building, lease et storage/view.
 - B7, B9 et B10. L’optimiseur d’images utilise l’hôte Supabase configuré. Les pages d’authentification dynamiques utilisent un nonce. Le script Zendesk est limité à son hôte statique. Les pages vitrines précompilées gardent les scripts en ligne de Next.js. Maintenir le bloc global SAMEORIGIN sur les réponses PDF et la politique d’ouverture same-origin. Vérifier la connexion, les aperçus et les fenêtres OAuth dans un navigateur.
-- B12. Revalider les droits au retour de la plateforme agréée, contrôler la signature binaire des fichiers servis, échapper les noms des notifications et transmettre le lien de data room en mémoire pendant une minute au plus, pour une lecture. Voir les tests du callback, de remise des baux et de share-link-handoff. La recherche et les exports d’audit figurent au [registre](dpa-registry.md). Les quotas IA et courriel restent permissifs en cas de panne Redis pour préserver le service. Risque résiduel de surconsommation à surveiller. Sans Redis les compteurs locaux ne sont pas mutualisés.
+- B12. Revalider les droits au retour de la plateforme agréée, contrôler la signature binaire des fichiers servis, échapper les noms des notifications et transmettre le lien de data room en mémoire pendant une minute au plus, pour une lecture. Voir les tests du callback, de remise des baux et de share-link-handoff. La recherche et les exports d’audit figurent au [registre](dpa-registry.md). En cas de panne Redis, les quotas IA et courriel utilisent un compteur de secours par instance. Risque résiduel de surconsommation à surveiller. Sans Redis les compteurs locaux ne sont pas mutualisés.
 
 ## Décisions DSI et recette avant livraison
 
@@ -65,8 +65,26 @@ C1. Conserver la quarantaine des courriels entrants et le contrôle de société
 5. Contrôler les pics d’import, les retours OAuth, les dossiers locataires ambigus, les liens anciens et nouveaux, le parcours 2FA et les relivraisons datées. Relancer les connexions Powens initiées avant changement. Prévenir les utilisateurs du renouvellement possible de leur session.
 6. Exiger une revue indépendante avant mise en production. Surveiller les 401, 403, 429 et 503, les retards de traitement et les erreurs de connexion. Si une régression bloque les utilisateurs, revenir à la version applicative précédente en conservant la colonne et les classements, puis rapprocher les événements en attente. Ne pas réactiver de secret révoqué.
 
-## Résultats locaux sur la branche
+## Résultats locaux du premier commit
 
 Le 26 décembre, Vitest a validé 13 100 tests hors PostgreSQL. Les 14 cas Chromium optionnels ont été rejoués avec succès dans la suite syndic activée, qui comporte aussi six cas déjà comptés. Les 17 suites PostgreSQL ont validé 474 tests. Les 66 parcours Playwright ont réussi après compilation, dont les parcours métier avec un compte fictif et les deux formats de lien de réinitialisation. Le script SQL et la migration identiques ont été exécutés successivement sur une base PostgreSQL jetable. TypeScript est passé. ESLint sur les fichiers modifiés a relevé trois avertissements de journalisation et aucune erreur. Aucun prestataire réel ni déploiement de recette ou de production n’a été utilisé pour ces tests.
 
 Intégration sur `48ed14d7` — En data room, le visiteur saisit le mot de passe et son adresse avant de lire l’accord. Le serveur contrôle aussi l’invitation nominative éventuelle. La lecture ne consomme aucun quota de courriels. Le texte accepté est vérifié lors de la demande du code et de la signature (test `email-code/route.test.ts`).
+## Suite de la revue indépendante
+
+Le deuxième commit fait suite à la comparaison de `d9c58373` avec `1f8a4511`. Ces contrôles s’ajoutent aux tableaux précédents.
+
+| Référence | Comportement attendu et tests |
+| --- | --- |
+| B5 · signature | La fiche transmet une référence de version dérivée du chemin normalisé du PDF. Le serveur compare le fichier annoncé au bail courant ou à sa pièce GED de secours, puis relit la version sous verrou. La fiche et la réservation utilisent le même tri et la même limite. Le verrou de la pièce parente protège aussi le dépôt d’une nouvelle ligne de version. Le contrôle suppose qu’un remplacement crée un nouvel objet de stockage. Voir `signature.test.ts` et `lease.test.ts`. |
+| C2 · événements | Une cible en attente libère la réservation. GoCardless traite aussi les autres événements du lot et demande une relivraison par HTTP 503. DocuSign demande une nouvelle livraison pendant les cinq premières minutes après génération. Ensuite une enveloppe toujours inconnue est acquittée sans marqueur de traitement définitif. Surveiller les références non rapprochées et contrôler les délais réels des prestataires. Voir les tests des routes et `security-controls-postgres.test.ts`. |
+| B3 et C3.12 · imports | Seule l’étape TUS ou GED ayant reçu un 429 est rejouée. Trois nouvelles tentatives maximum, même contenu et même position. Délai indiqué par le serveur jusqu’à 90 secondes. Une réponse incertaine exige un contrôle de l’enregistrement. Voir `upload-retry.test.ts`. |
+| C3.4 et C3.14 · session | Le bouton de maintien attend une confirmation de session. Le retour Powens hors session conserve uniquement les paramètres attendus dans un cookie HTTP seul, limité à la reprise bancaire. La reconnexion, y compris le second facteur, précède la consommation de l’état. Le délai initial de 30 minutes reste inchangé. Voir `idle-timeout-provider.test.tsx` et `proxy.test.ts`. |
+| C3.17 · portail | Dédupliquer les accès directs et les mandats actifs. Si plusieurs dossiers restent, un seul code de 15 minutes lie l’adresse à la liste ordonnée. Les libellés apparaissent après validation. Les homonymes affichent la ville, le numéro du choix et la fin de la référence du dossier. Le ticket de sélection expire en deux minutes, se consomme une fois et dépend des droits relus. La tâche de conservation purge les lignes expirées de VerificationToken. Voir `selection-postgres.test.ts` et le test de la route. |
+| C3.19 · data room | Le renouvellement exige le statut actif, le mot de passe présent et une date future à la lecture et à l’écriture. Une modification concurrente incompatible empêche le renouvellement. Voir `dataroom.test.ts`. |
+| C3.13 · classement | Après la première migration, appliquer `20261226120000_document_bank_text`. Son équivalent est `scripts/20261226_document_bank_text.sql`. Les indices de relevé dans le texte extrait déclenchent un classement persistant, y compris lors de la reprise des pièces existantes. Un IBAN seul ne suffit pas. Vérifier la durée de lecture de la table en recette. Les scans sans texte nécessitent toujours la catégorie RIB. |
+| C2 et B12 · continuité | La journalisation des refus est différée en production après la mise à jour du verrou. Le délai minimal et le calcul bcrypt réduisent les écarts sans garantir une durée identique. Un compteur local limite les appels IA et courriels si Redis tombe en panne. Il ne totalise pas les autres instances. Une erreur d’expiration après incrément Redis conserve la décision du compteur partagé. Voir `auth-credentials.test.ts` et `society-quota.test.ts`. |
+
+Les décisions DSI sur l’historique, les secrets et la diffusion des rapports restent séparées. La recette doit inclure un retour bancaire après dix minutes, la reprise d’une notification précoce, les limites d’import et une vérification des pièces classées. La RLS reste hors de ces migrations.
+
+Sur la base 9e98e272, les notifications DocuSign de data room passent aussi par le contrôle de date et de livraison, y compris sans résumé. Une erreur de synchronisation libère la livraison avec réponse 503.

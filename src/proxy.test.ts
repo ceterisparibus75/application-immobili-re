@@ -108,6 +108,22 @@ describe("proxy — limitation avant les routes publiques", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it("reprend le retour Powens après reconnexion et double facteur", async () => {
+    const state = "conn." + "a".repeat(64);
+    const handle = proxy as unknown as Handler;
+    const start = await handle(req("/api/banque/callback?state=" + state + "&connection_id=42", "GET"));
+    expect(start.headers.get("location")).toBe("http://localhost/banque/reprise");
+    expect(start.headers.get("set-cookie")).toContain("HttpOnly");
+    const login = await handle(req("/banque/reprise", "GET"));
+    expect(new URL(login.headers.get("location")!).searchParams.get("callbackUrl")).toBe("/banque/reprise");
+    const half = await handle(req("/banque/reprise", "GET", { user: { id: "u" }, requires2FA: true }));
+    expect(half.headers.get("location")).toContain("/login/two-factor?resume=powens");
+    const res = await handle({ ...req("/banque/reprise", "GET", { user: { id: "u" } }),
+      cookies: { get: () => ({ value: state + ":42" }) } });
+    expect(res.headers.get("location")).toBe("http://localhost/api/banque/callback?state=" + state + "&connection_id=42");
+    expect(res.headers.get("set-cookie")).toContain("Max-Age=0");
+  });
+
   it("partage le quota des actions publiques entre pages", async () => {
     await (proxy as unknown as Handler)(req("/pricing"));
     await (proxy as unknown as Handler)(req("/signup"));

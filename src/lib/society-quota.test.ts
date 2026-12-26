@@ -85,6 +85,26 @@ describe("consumeSocietyQuota (Redis)", () => {
     expect(mocks.redis.decrby).toHaveBeenCalledWith("quota:ai:soc-1:2026-12", 1);
   });
 
+  it("conserve le refus et annule l’incrément si seule l’expiration échoue", async () => {
+    mocks.redis = {
+      incrby: vi.fn().mockResolvedValue(AI_MONTHLY_LIMITS.STARTER + 1),
+      expire: vi.fn().mockRejectedValue(new Error("down")), decrby: vi.fn(),
+    };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const result = await consumeSocietyQuota({ prefix: "p", societyId: "s", period: "x", ttlSeconds: 30, limits: AI_MONTHLY_LIMITS });
+    expect(result.allowed).toBe(false);
+    expect(mocks.redis.decrby).toHaveBeenCalledWith("p:s:x", 1);
+  });
+
+  it("limite aussi la consommation locale pendant une panne Redis", async () => {
+    mocks.redis = { incrby: vi.fn().mockRejectedValue(new Error("down")), expire: vi.fn(), decrby: vi.fn() };
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const use = () => consumeSocietyQuota({ prefix: "p", societyId: "s", period: "x", ttlSeconds: 30,
+      limits: AI_MONTHLY_LIMITS, units: AI_MONTHLY_LIMITS.STARTER });
+    expect((await use()).allowed).toBe(true);
+    expect((await use()).allowed).toBe(false);
+  });
+
   it("panne Redis : l'appel est autorisé (journalisé)", async () => {
     mocks.redis = { incrby: vi.fn().mockRejectedValue(new Error("down")), expire: vi.fn(), decrby: vi.fn() };
     vi.spyOn(console, "error").mockImplementation(() => {});

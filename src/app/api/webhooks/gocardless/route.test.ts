@@ -105,6 +105,15 @@ describe("POST /api/webhooks/gocardless", () => {
     });
   });
 
+  it("reprend le même paiement si la facture est rattachée après la livraison", async () => {
+    prismaMock.invoice.findFirst.mockResolvedValueOnce(null);
+    expect((await deliver("confirmed")).status).toBe(503);
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledOnce();
+    expect(prismaMock.verificationToken.update).not.toHaveBeenCalled();
+    expect((await deliver("confirmed")).status).toBe(200);
+    expect(prismaMock.payment.create).toHaveBeenCalledOnce();
+  });
+
   it("confirme un paiement SEPA, marque la facture payee et notifie le gestionnaire", async () => {
     prismaMock.society.findUnique.mockResolvedValue({
       userSocieties: [{ userId: "user-1" }],

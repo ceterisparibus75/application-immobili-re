@@ -9,7 +9,7 @@ import type { PlanId } from "@/lib/stripe";
  * incrément atomique puis annulation si le plafond est dépassé. Sans Redis
  * (développement), repli en mémoire du processus.
  *
- * Une panne Redis ne bloque pas l'activité (journalisée, appel autorisé) :
+ * Une panne Redis active un compteur de secours local :
  * le quota protège contre l'abus de coût, pas contre une fuite de données.
  */
 
@@ -25,9 +25,15 @@ async function incrementCounter(key: string, units: number, ttlSeconds: number):
   const redis = getRateLimitRedis();
   if (redis) {
     const used = await redis.incrby(key, units);
-    await redis.expire(key, ttlSeconds);
+    // La valeur est acquise. Une panne de nettoyage ne change pas la décision.
+    try { await redis.expire(key, ttlSeconds); }
+    catch { console.error("[quota] expiration indisponible"); }
     return used;
   }
+  return incrementLocal(key, units, ttlSeconds);
+}
+
+function incrementLocal(key: string, units: number, ttlSeconds: number) {
   const now = Date.now();
   const entry = memoryCounters.get(key);
   if (!entry || entry.expiresAt < now) {
@@ -94,13 +100,18 @@ export async function consumeSocietyQuota(params: {
   try {
     const used = await incrementCounter(key, units, params.ttlSeconds);
     if (used > limit) {
-      await decrementCounter(key, units);
+      try { await decrementCounter(key, units); }
+      catch { console.error("[quota] annulation indisponible"); }
       return { allowed: false, used: used - units, limit, tier };
     }
     return { allowed: true, used, limit };
   } catch (error) {
-    console.error(`[quota:${params.prefix}] compteur indisponible, appel autorisé`, error);
-    return { allowed: true, used: 0, limit };
+    console.error(`[quota:${params.prefix}] compteur local de secours`, error);
+    const localKey = "fallback:" + key;
+    const used = incrementLocal(localKey, units, params.ttlSeconds);
+    if (used <= limit) return { allowed: true, used, limit };
+    memoryCounters.get(localKey)!.value -= units;
+    return { allowed: false, used: used - units, limit, tier };
   }
 }
 

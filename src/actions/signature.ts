@@ -1,5 +1,8 @@
 "use server";
 
+import { leaseFileReference } from "@/lib/lease-file-reference";
+import { leaseDocumentsForDisplay } from "@/lib/lease-documents-for-display";
+import { isBankDocument } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { checkSignatureFeature } from "@/lib/plan-limits";
@@ -144,7 +147,18 @@ function existingSignatureMessage(
   return `Une demande de signature est déjà en cours pour ce document (envoyée à ${existing.signerName} le ${date}) : aucune nouvelle enveloppe n'a été créée.`;
 }
 
-/** Référence courante du PDF du bail (chemin du stockage normalisé), ou null. */
+/** Pièce de secours rattachée au bail, au lot ou au titulaire. */
+async function referencedLeaseDocument(
+  db: Pick<Prisma.TransactionClient, "document">, id: string, societyId: string,
+  lease: { id: string; tenantId: string; lotId: string },
+) {
+  const rows = await leaseDocumentsForDisplay(db, societyId, lease.id, lease);
+  const doc = rows.find(row => row.category === "bail" && !isBankDocument(row));
+  if (!doc || doc.id !== id) return null;
+  const path = extractSocietyStoragePath(doc.storagePath || doc.fileUrl || "", societyId);
+  return path ? { id, path, parentId: doc.versionOf ?? doc.id } : null;
+}
+
 function currentLeaseFilePath(
   lease: { leaseFileStoragePath: string | null; leaseFileUrl?: string | null },
   societyId: string
@@ -182,12 +196,15 @@ function currentLeaseFilePath(
  */
 async function reserveSignatureRequest(
   data: Omit<Prisma.SignatureRequestUncheckedCreateInput, "status" | "envelopeId" | "tenantId">,
-  options: { expectedLeaseFilePath?: string | null; readFailure?: PriorReadFailure } = {}
+  options: { fallback?: { id: string; path: string; parentId: string }; expectedLeaseFilePath?: string | null; readFailure?: PriorReadFailure } = {}
 ): Promise<SignatureReservation> {
   const keys = [...new Set([data.leaseId, data.documentId].filter((k): k is string => Boolean(k)))];
 
   return prisma.$transaction(async (tx) => {
-    for (const key of keys.sort()) {
+    // Le dépôt d’une nouvelle version verrouille la racine de la série GED.
+    const lockKeys = new Set(keys);
+    if (options.fallback) lockKeys.add(options.fallback.parentId);
+    for (const key of [...lockKeys].sort()) {
       const leases = await tx.$queryRaw<Array<{ id: string; deletedAt: Date | null }>>`SELECT id, "deletedAt" FROM "Lease" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR NO KEY UPDATE`;
       const documents = await tx.$queryRaw<Array<{ id: string; deletedAt: Date | null }>>`SELECT id, "deletedAt" FROM "Document" WHERE id = ${key} AND "societyId" = ${data.societyId} FOR NO KEY UPDATE`;
       const locked = [...(Array.isArray(leases) ? leases : []), ...(Array.isArray(documents) ? documents : [])];
@@ -220,7 +237,7 @@ async function reserveSignatureRequest(
     if (data.leaseId) {
       const lease = await tx.lease.findFirst({
         where: { id: data.leaseId, societyId: data.societyId },
-        select: { tenantId: true, leaseFileStoragePath: true, leaseFileUrl: true },
+        select: { id: true, tenantId: true, lotId: true, leaseFileStoragePath: true, leaseFileUrl: true },
       });
       if (
         options.expectedLeaseFilePath !== undefined &&
@@ -228,6 +245,13 @@ async function reserveSignatureRequest(
         currentLeaseFilePath(lease, data.societyId) !== options.expectedLeaseFilePath
       ) {
         return { kind: "stale" };
+      }
+      if (options.expectedLeaseFilePath !== undefined && !lease) return { kind: "deleted" };
+      if (options.fallback && lease) {
+        const current = await referencedLeaseDocument(tx, options.fallback.id, data.societyId, lease);
+        if (!current || current.path !== options.fallback.path || current.parentId !== options.fallback.parentId) {
+          return { kind: "stale" };
+        }
       }
       tenantId = lease?.tenantId ?? null;
     }
@@ -569,11 +593,11 @@ export async function createSignatureRequestFromUrl(
 
     // Bail et document référencés : uniquement ceux de la société, hors
     // corbeille (audit A559 : un mandat supprimé restait envoyable).
-    let lease: { id: string; leaseFileStoragePath: string | null; leaseFileUrl?: string | null } | null = null;
+    let lease: { id: string; tenantId: string; lotId: string; leaseFileStoragePath: string | null; leaseFileUrl?: string | null } | null = null;
     if (input.leaseId) {
       lease = await prisma.lease.findFirst({
         where: { id: input.leaseId, societyId, deletedAt: null },
-        select: { id: true, leaseFileStoragePath: true, leaseFileUrl: true },
+        select: { id: true, tenantId: true, lotId: true, leaseFileStoragePath: true, leaseFileUrl: true },
       });
       if (!lease) return { success: false, error: "Bail introuvable ou placé dans la corbeille" };
     }
@@ -599,7 +623,24 @@ export async function createSignatureRequestFromUrl(
     const currentPath = documentCurrentPath ?? leaseCurrentPath;
 
     let storagePath: string | null = null;
-    if (input.documentUrl?.trim()) {
+    let fallback: { id: string; path: string; parentId: string } | undefined;
+    if (input.documentUrl?.startsWith("/api/storage/view?kind=") && lease && !document && input.documentType === "BAIL") {
+      const params = new URL(input.documentUrl, "https://local.invalid").searchParams;
+      const id = params.get("id");
+      if (params.get("kind") === "document" && id && !leaseCurrentPath) {
+        const selected = await referencedLeaseDocument(prisma, id, societyId, lease);
+        if (!selected || input.documentUrl !== leaseFileReference("document", id, societyId, selected.path)) {
+          return { success: false, error: DOCUMENT_VERSION_MISMATCH_MESSAGE };
+        }
+        fallback = selected;
+        storagePath = selected.path;
+      } else {
+        if (!leaseCurrentPath || input.documentUrl !== leaseFileReference("lease", lease.id, societyId, leaseCurrentPath)) {
+          return { success: false, error: LEASE_VERSION_REPLACED_MESSAGE };
+        }
+        storagePath = leaseCurrentPath;
+      }
+    } else if (input.documentUrl?.trim()) {
       storagePath = extractSocietyStoragePath(input.documentUrl, societyId);
       if (!storagePath) return { success: false, error: DOCUMENT_NON_AUTORISE };
       if (currentPath && storagePath !== currentPath) {
@@ -614,7 +655,7 @@ export async function createSignatureRequestFromUrl(
     }
 
     // Envoi précédent perdu ? (A432) — avant le téléchargement.
-    const keys = [...new Set([input.leaseId, input.documentId].filter((k): k is string => Boolean(k)))];
+    const keys = [...new Set([input.leaseId, fallback?.id ?? input.documentId].filter((k): k is string => Boolean(k)))];
     let prior: { readFailure: PriorReadFailure };
     try {
       prior = await reconcilePriorFailedRequests(societyId, keys);
@@ -635,7 +676,7 @@ export async function createSignatureRequestFromUrl(
       {
         societyId,
         documentType: input.documentType as SignatureDocumentType,
-        documentId: input.documentId,
+        documentId: fallback?.id ?? input.documentId,
         leaseId: input.leaseId ?? null,
         documentName: input.documentName,
         signerEmail: input.signerEmail,
@@ -643,8 +684,8 @@ export async function createSignatureRequestFromUrl(
         subject: input.subject,
         message: input.message,
       },
-      leaseCurrentPath
-        ? { expectedLeaseFilePath: leaseCurrentPath, readFailure: prior.readFailure }
+      leaseCurrentPath || fallback
+        ? { fallback, expectedLeaseFilePath: leaseCurrentPath, readFailure: prior.readFailure }
         : { readFailure: prior.readFailure }
     );
     if (reservation.kind === "existing") {
