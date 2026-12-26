@@ -42,10 +42,10 @@ afterEach(() => {
   vi.resetAllMocks();
   cleanup();
 });
-async function page() {
+async function page(params: { result?: string; operation?: string } = {}) {
   st.allowed.mockResolvedValue(undefined);
   st.ctx.mockResolvedValue({ userId: "u" });
-  return render(await Drive({ searchParams: Promise.resolve({}) }));
+  return render(await Drive({ searchParams: Promise.resolve(params) }));
 }
 it("annonce les fournisseurs disponibles et ceux en attente", async () => {
   vi.stubEnv("CLOUD_GOOGLE_ID", "test");
@@ -128,3 +128,44 @@ it("oriente vers le domaine OAuth avant toute saisie", async () => {
   ).toHaveLength(1);
   expect(ui.queryByLabelText("Mot de passe MyGestia")).toBeNull();
 });
+
+it.each([
+  [true, "activate", "locked", false],
+  [true, undefined, "locked", false],
+  [true, "activate", "password", false],
+  [false, "activate", "locked", true],
+  [true, "disconnect", "locked", true],
+  [true, "disconnect", "password", true],
+] as const)(
+  "affiche le résultat selon le statut %s et l’action %s (%s)",
+  async (active, operation, result, alert) => {
+    st.row.mockResolvedValue({ value: "cipher" });
+    st.decode.mockReturnValue({
+      userId: "u",
+      provider: "google",
+      root: { name: "Test" },
+      active,
+      exports: ["facture"],
+      scan: { ready: true, policy: 2, read: 1, skipped: 0 },
+      review: [],
+    });
+    window.history.replaceState(
+      null,
+      "",
+      "/documents/drive?view=GED&result=" +
+        result +
+        (operation ? "&operation=" + operation : ""),
+    );
+    const ui = await page({ operation, result });
+    expect(window.location.search).toBe("?view=GED");
+    expect(!!ui.queryByRole("alert")).toBe(alert);
+    expect(!!ui.queryByText(/déjà active/)).toBe(!alert);
+    if (operation === "disconnect")
+      expect(ui.getByRole("alert").textContent).toContain(
+        "Déconnexion refusée",
+      );
+    expect(
+      !!ui.queryByRole("button", { name: "Activer la synchronisation" }),
+    ).toBe(!active);
+  },
+);
