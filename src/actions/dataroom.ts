@@ -1,5 +1,9 @@
 "use server";
 
+import {externalGroups} from "@/lib/dataroom-policy";
+import { suggestSection } from "@/lib/dataroom-preparation";
+import { resolveShare } from "@/lib/dataroom-invitation";
+import {checkSignatureFeature} from "@/lib/plan-limits";
 import { documentLink } from "@/lib/society-storage";
 
 import { isBankDocument, bankSelection, bankRelations } from "@/lib/bank-document";
@@ -28,7 +32,6 @@ import {
 import { getDataroomAccessStats } from "@/lib/dataroom-stats";
 import { getDataroomTemplate, type DataroomChecklistItem } from "@/lib/dataroom-templates";
 import {
-  dataroomShareTokenLookup,
   generateDataroomShareToken,
 } from "@/lib/dataroom-share-token";
 import {
@@ -66,6 +69,8 @@ export async function getDataroom(societyId: string, dataroomId: string) {
     where: { id: dataroomId, societyId },
     omit: { shareToken: true },
     include: {
+      signatures:{orderBy:{signedAt:"desc"},omit:{challengeHash:true}},
+      invitations: {orderBy:{createdAt:"desc"},include:{_count:{select:{events:true}},events:{orderBy:{createdAt:"desc"},take:30}}},
       // A270 : même règle que la consultation externe (documents supprimés de la GED exclus).
       documents: {
         where: DATAROOM_ACTIVE_DOCUMENT_WHERE,
@@ -73,7 +78,7 @@ export async function getDataroom(societyId: string, dataroomId: string) {
         include: {
           document: {
             select: {
-              id: true,
+              id: true, societyId:true,
               fileName: true,
               aiSummary: true, aiTags: true, userTags: true,
               ...bankRelations,
@@ -82,7 +87,7 @@ export async function getDataroom(societyId: string, dataroomId: string) {
               category: true,
               description: true,
               storagePath: true, fileUrl: true,
-              aiStatus: true,
+              aiStatus: true, expiresAt:true,versionNumber:true,
               createdAt: true,
             },
           },
@@ -105,8 +110,8 @@ export async function getDataroom(societyId: string, dataroomId: string) {
   const { password, ...room } = dataroom;
   return {
     ...room,
-    documents: room.documents?.filter(d => !isBankDocument(d.document)).map(d => ({
-      ...d, document: { ...d.document, fileUrl: documentLink(societyId, d.document.storagePath, d.document.fileUrl), versions: undefined, parentDocument: undefined, aiSummary: undefined, aiTags: undefined, userTags: undefined },
+    documents: room.documents?.filter(d => d.document.societyId===societyId&&!isBankDocument(d.document)).map(d => ({
+      ...d, document: { ...d.document, suggestedSection:suggestSection(d.document), fileUrl: documentLink(societyId, d.document.storagePath, d.document.fileUrl), versions: undefined, parentDocument: undefined, aiSummary: undefined, aiTags: undefined, userTags: undefined },
     })),
     hasPassword: password !== null,
     accessStats: {
@@ -129,7 +134,7 @@ export async function getDataroom(societyId: string, dataroomId: string) {
 export async function searchDocumentsForDataroom(
   societyId: string,
   dataroomId: string,
-  input: { query?: string; cursor?: string | null },
+  input: { query?: string; cursor?: string | null; buildingIds?:string[]; lotIds?:string[]; from?:string; to?:string; category?:string },
 ): Promise<{
   items: Array<{ id: string; fileName: string; category: string | null }>;
   hasMore: boolean;
@@ -151,8 +156,11 @@ export async function searchDocumentsForDataroom(
       deletedAt: null,
       versionOf: null,
       dataroomDocuments: { none: { dataroomId } },
+      ...(input.category?{category:input.category}:{}),
+      ...(input.from||input.to?{createdAt:{...(input.from?{gte:new Date(input.from)}:{}),...(input.to?{lte:new Date(input.to+"T23:59:59.999Z")}:{})}}:{}),
+      ...(input.lotIds?.length?{OR:[{lotId:{in:input.lotIds}},{lease:{societyId,lotId:{in:input.lotIds}}}]}:input.buildingIds?.length?{OR:[{buildingId:{in:input.buildingIds}},{lot:{buildingId:{in:input.buildingIds}}},{lease:{societyId,lot:{buildingId:{in:input.buildingIds}}}}]}:{}),
       ...(query ? { fileName: { contains: query, mode: "insensitive" as const } } : {}),
-      ...(cursor ? documentsAfterCursor(cursor) : {}),
+      ...(cursor ? (input.lotIds?.length||input.buildingIds?.length?{AND:[documentsAfterCursor(cursor)]}:documentsAfterCursor(cursor)) : {}),
     },
     select: { id: true, ...bankSelection, createdAt: true },
     orderBy: [{ createdAt: "desc" }, { id: "desc" }],
@@ -201,6 +209,7 @@ export async function createDataroom(
     if (!parsed.success)
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
+    if(parsed.data.ndaRequired&&!(await checkSignatureFeature(societyId)).allowed)return {success:false,error:"La signature de confidentialité nécessite la formule Enterprise."};
     const passwordHash = parsed.data.password ? await bcrypt.hash(parsed.data.password, 10) : null;
 
     // Lien de partage : seule l'empreinte est stockée, le jeton n'est rendu qu'ici.
@@ -338,6 +347,7 @@ export async function updateDataroom(
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
 
+    if(parsed.data.ndaRequired&&!dr.ndaRequired&&!(await checkSignatureFeature(societyId)).allowed)return {success:false,error:"La signature de confidentialité nécessite la formule Enterprise."};
     if (parsed.data.qna !== undefined) {
       return { success: false, error: "Utilisez les actions dédiées aux questions et réponses." };
     }
@@ -427,7 +437,13 @@ export async function deleteDataroom(societyId: string, dataroomId: string): Pro
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
 
-    await prisma.dataroom.delete({ where: { id: dataroomId } });
+    const removed=await prisma.$transaction(async tx=>{
+      await tx.$queryRaw`SELECT id FROM "Dataroom" WHERE id=${dataroomId} AND "societyId"=${societyId} FOR UPDATE`;
+      if(await tx.dataroomSignature.findFirst({where:{dataroomId},select:{id:true}}))return false;
+      await tx.dataroom.delete({ where: { id: dataroomId } });
+      return true;
+    });
+    if(!removed)return {success:false,error:"Cette dataroom contient des accords signés. Archivez-la pour préserver les justificatifs."};
 
     await createAuditLog({
       societyId,
@@ -470,7 +486,8 @@ export async function addDocumentToDataroom(
 export async function addDocumentsToDataroom(
   societyId: string,
   dataroomId: string,
-  documentIds: string[]
+  documentIds: string[],
+  prepareHidden = false
 ): Promise<ActionResult<{ added: number }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
@@ -496,7 +513,7 @@ export async function addDocumentsToDataroom(
       });
       const first = (last?.sortOrder ?? -1) + 1;
       const inserted = await tx.dataroomDocument.createManyAndReturn({
-        data: ids.map((documentId, i) => ({ dataroomId, documentId, sortOrder: first + i })),
+        data: ids.map((documentId, i) => ({ dataroomId, documentId, sortOrder: first + i,...(prepareHidden?{accessLevel:"HIDDEN",section:suggestSection(docs.find(d=>d.id===documentId)!)}:{}) })),
         skipDuplicates: true,
         select: { documentId: true, sortOrder: true },
       });
@@ -508,7 +525,7 @@ export async function addDocumentsToDataroom(
     if (!result.room) return { success: false, error: result.error };
 
     const { room, names, count } = result;
-    if (names.length && room.status === "ACTIF" && room.recipientEmail &&
+    if (!prepareHidden && !room.invitationsOnly && names.length && room.status === "ACTIF" && room.recipientEmail &&
         (!room.expiresAt || room.expiresAt > new Date())) {
       try {
         if (!(await consumeEmailQuota(societyId))) {
@@ -615,6 +632,7 @@ export async function updateDataroomDocumentSettings(
 }
 
 type DataroomQuestion = {
+  invitationId?:string; owner?:string; internalNote?:string;
   id: string;
   category: string;
   question: string;
@@ -633,7 +651,7 @@ function readQna(value: unknown): DataroomQuestion[] {
 export async function addDataroomQuestion(
   societyId: string,
   dataroomId: string,
-  input: { question: string; category?: string; askedBy?: string }
+  input: { question: string; category?: string; askedBy?: string; invitationId?:string }
 ): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
@@ -644,9 +662,14 @@ export async function addDataroomQuestion(
       const dr = await lockRoom(tx, societyId, dataroomId);
       if (!dr) return "Dataroom introuvable";
       const qna = readQna(dr.qna);
+      if(input.invitationId){
+        const invite=await tx.dataroomInvitation.findFirst({where:{id:input.invitationId,dataroomId,revokedAt:null,expiresAt:{gt:new Date()}}});
+        if(!dr.qnaEnabled||!invite||!externalGroups(dr).some(g=>g.id===invite.groupId&&g.permission==="CONTRIBUTE"))return "Activez les échanges et sélectionnez un contributeur actif.";
+      }
       const next: DataroomQuestion[] = [
         {
           id: `q_${randomUUID()}`,
+          ...(input.invitationId?{invitationId:input.invitationId}:{}),
           category: input.category?.trim() || "Général",
           question,
           askedBy: input.askedBy?.trim() || "Interne",
@@ -658,7 +681,7 @@ export async function addDataroomQuestion(
 
       await tx.dataroom.update({
         where: { id: dataroomId },
-        data: { qnaEnabled: true, qna: next as Prisma.InputJsonValue },
+        data: { qna: next as Prisma.InputJsonValue },
       });
       return null;
     });
@@ -681,6 +704,22 @@ export async function addDataroomQuestion(
     console.error("[addDataroomQuestion]", error);
     return { success: false, error: "Erreur lors de l'ajout de la question" };
   }
+}
+
+export async function trackRoomQuestion(societyId:string,dataroomId:string,questionId:string,owner:string,note:string,closed:boolean){
+  await requireSocietyActionContext(societyId,{minRole:"GESTIONNAIRE",module:"documents",permission:"write"});
+  await prisma.$transaction(async tx=>{
+    const room=await lockRoom(tx,societyId,dataroomId);
+    if(!room)throw Error("Dossier indisponible");
+    const questions=readQna(room.qna);
+    const target=questions.find(q=>q.id===questionId);
+    if(!target)throw Error("Question introuvable");
+    target.owner=owner.trim().slice(0,100);
+    target.internalNote=note.trim().slice(0,1500);
+    target.status=closed?"CLOTUREE":target.answer?"REPONDUE":"OUVERTE";
+    await tx.dataroom.update({where:{id:dataroomId,societyId},data:{qna:questions as Prisma.InputJsonValue}});
+  });
+  revalidatePath("/dataroom/"+dataroomId);
 }
 
 export async function answerDataroomQuestion(
@@ -982,12 +1021,12 @@ export async function reorderDocument(
 
 /** Retourne les métadonnées publiques d'une dataroom (sans incrémenter le compteur). */
 export async function getDataroomMeta(token: string) {
-  const shareTokenHash = dataroomShareTokenLookup(token);
-  if (!shareTokenHash) return null;
+  const share = await resolveShare(token);
+  if (!share) return null;
   const dataroom = await prisma.dataroom.findUnique({
-    where: { shareToken: shareTokenHash },
+    where: share.where,
     select: {
-      name: true,
+      groups:true,templateKey:true,invitationsOnly:true, name: true,
       description: true,
       purpose: true,
       expiresAt: true,
@@ -1003,17 +1042,18 @@ export async function getDataroomMeta(token: string) {
     },
   });
 
-  if (!dataroom?.password || !dataroom.expiresAt || dataroom.status !== "ACTIF") return null;
+  if ((!share.invite && dataroom?.invitationsOnly) || !dataroom?.password || !dataroom.expiresAt || dataroom.status !== "ACTIF") return null;
+  if(share.invite&&!externalGroups(dataroom).some(g=>g.id===share.invite?.groupId))return null;
   if (dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date()) return null;
 
   return {
     name: dataroom.name,
     description: dataroom.description,
     purpose: dataroom.purpose,
-    expiresAt: dataroom.expiresAt,
+    expiresAt: share.invite && share.invite.expiresAt<dataroom.expiresAt?share.invite.expiresAt:dataroom.expiresAt,
     society: dataroom.society,
     hasPassword: !!dataroom.password,
-    accessMode: dataroom.accessMode,
+    accessMode: dataroom.ndaRequired||share.invite?"EMAIL_REQUIRED":dataroom.accessMode,
     allowDownload: dataroom.allowDownload,
     watermarkEnabled: dataroom.watermarkEnabled,
     ndaRequired: dataroom.ndaRequired,

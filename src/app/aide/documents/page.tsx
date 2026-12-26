@@ -88,8 +88,15 @@ export default function DocumentsPage() {
       </HelpSection>
 
       <HelpSection id="dataroom" title="Dataroom partagée">
+
+        <p>Avec Enterprise, activez <strong>Signature électronique de confidentialité</strong> dans Modifier. Le visiteur lit l’accord, indique son prénom et son nom, donne son consentement, puis signe avec un code reçu par courriel, valable dix minutes. Ce contrôle s’applique aussi au lien général. La signature simple vérifie la boîte mail et enregistre le nom déclaré. Retrouvez les justificatifs texte dans <strong>Rapports</strong>. Archivez les dossiers signés.</p>
+
+        <p>Dans <strong>Documents</strong>, choisissez vos immeubles et lots pour préparer les pièces ou générer un état locatif sans nom de locataire. Depuis cette fiche, les nouvelles pièces restent masquées. Contrôlez leur contenu et leurs groupes avant de cliquer sur <strong>Publier</strong>.</p>
+        <p>Dans <strong>Vue d’ensemble</strong>, l’assistant vérifie les pièces attendues à partir de leur inventaire et de leurs résumés, y compris les pièces masquées. <strong>Aperçu et IA</strong> permet d’interroger un PDF ou une image, de transcrire un scan ou de repérer des informations à masquer. Les réponses sont à vérifier. L’original reste inchangé. Chaque analyse consomme une unité IA.</p>
+        <p>Dans <strong>Accès</strong>, suspendez le lien général si seules les personnes invitées doivent entrer. Choisissez un groupe, une échéance et les rappels éventuels. L’invité confirme son adresse par code. La révocation ne suspend pas le lien général. Le filigrane exige un PDF de 15 Mo maximum.</p>
+        <p>Dans <strong>Questions</strong>, activez les échanges privés et demandez une pièce à un contributeur. Ses dépôts restent masqués. Dans <strong>Rapports</strong>, consultez les demandes de fichiers et exportez l’index. Gardez le ZIP des originaux en interne.</p>
         <p>Si vous bloquez le téléchargement dans la dataroom ou sur une pièce, le visiteur voit seulement sa fiche, sans aperçu ni lien vers le fichier. Pour masquer aussi la fiche, choisissez « Masquée ». Les liens directs déjà délivrés restent utilisables jusqu’à leur expiration.</p>
-        <p>Le filtre des échéances proches couvre les sept prochains jours. Dans une dataroom, « À traiter » renvoie vers les actions en attente. Recherchez une pièce par nom ou numéro. L’index interne suit les sections. Chaque invité dispose d’un index par catégorie limité aux pièces autorisées. Les numéros peuvent différer entre les deux vues.</p>
+        <p>Le filtre des échéances proches couvre les sept prochains jours. Dans une dataroom, « À traiter » renvoie vers les actions en attente. Recherchez une pièce par nom ou numéro. L’index interne suit les sections. Chaque invité dispose d’un index par section limité aux pièces autorisées. Les numéros peuvent différer entre les deux vues.</p>
         <p>
           La salle de données (module <strong>Dataroom</strong>) est un espace de partage sécurisé destiné à vos partenaires externes : banques, notaires, acquéreurs potentiels, experts-comptables.
         </p>

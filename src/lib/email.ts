@@ -1257,6 +1257,7 @@ export async function sendSecurityAlertEmail(params: {
 // ============================================================
 
 interface DataroomViewerCodeEmailParams {
+  signer?:string;
   to: string;
   /** Société de la dataroom : expéditeur vérifié et refus des envois d'une démo. */
   societyId: string;
@@ -1267,8 +1268,8 @@ interface DataroomViewerCodeEmailParams {
 
 export async function sendDataroomViewerCodeEmail(params: DataroomViewerCodeEmailParams): Promise<EmailResult> {
   const content = `
-    ${heading("Votre code d'accès à la dataroom")}
-    ${para(`Voici le code qui confirme votre adresse pour consulter la dataroom <strong>${esc(params.dataroomName)}</strong> partagée par <strong>${esc(params.societyName)}</strong> :`)}
+    ${heading(params.signer?"Signature de l’accord de confidentialité":"Votre code d'accès à la dataroom")}
+    ${para(params.signer?`Ce code permet à <strong>${esc(params.signer)}</strong> de signer électroniquement l’accord de confidentialité du dossier <strong>${esc(params.dataroomName)}</strong> de <strong>${esc(params.societyName)}</strong>. Ne le communiquez à personne.`:`Voici le code qui confirme votre adresse pour consulter la dataroom <strong>${esc(params.dataroomName)}</strong> partagée par <strong>${esc(params.societyName)}</strong> :`)}
     ${codeBlock(params.code)}
     ${para("Ce code expire dans <strong>10 minutes</strong>. Si vous n'avez pas demandé ce code, ignorez cet email.", { muted: true, small: true })}
     ${signature(params.societyName)}
@@ -1276,7 +1277,7 @@ export async function sendDataroomViewerCodeEmail(params: DataroomViewerCodeEmai
 
   return sendMail(
     params.to,
-    `[${params.societyName}] Code d'accès — ${params.dataroomName}`,
+    params.signer?`[${params.societyName}] Signature de confidentialité — ${params.dataroomName}`:`[${params.societyName}] Code d'accès — ${params.dataroomName}`,
     baseTemplate("Code d'accès à la dataroom", content, { societyName: params.societyName }),
     undefined,
     undefined,

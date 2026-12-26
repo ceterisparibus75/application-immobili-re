@@ -307,6 +307,10 @@ La validation d’une facture fournisseur peut créer une charge même si la dé
 
 ## Dataroom
 
+L’option Enterprise de signature électronique simple lie l’accord au nom déclaré et au code envoyé à l’adresse du visiteur. Le justificatif texte est téléchargeable dans Rapports et par le signataire. Les dossiers signés doivent être archivés.
+
+Consulter le [guide de préparation et de partage](docs/dataroom.md). Les cinq onglets couvrent la préparation assistée par IA, les documents, les invitations, les questions et les rapports. Les imports depuis la fiche restent masqués avant publication. La migration 20261226180000_dataroom_invites précède la mise à jour.
+
 Dans Documents, utilisez l’arborescence par immeuble, le fil d’Ariane et les boutons Précédent, Suivant et Dossier parent. Une recherche ou une catégorie inclut les sous-dossiers. « Tous les fichiers » donne accès aux filtres transversaux. Déposez un dossier, vérifiez les fichiers retenus et choisissez le rattachement avant de confirmer. Les sous-dossiers contenant des fichiers importés sont conservés. Les dossiers vides et les fichiers cachés sont ignorés. Vous pouvez aussi déposer des dossiers entiers dans Charges, retirer certains PDF puis lancer la lecture IA. Les sous-dossiers sont conservés sous « Factures de charges » dans la GED après validation.
 
 Le filtre des échéances proches couvre les sept prochains jours. Dans une dataroom, « À traiter » renvoie vers les actions en attente. Recherchez une pièce par nom ou numéro. L’index interne suit les sections. Chaque invité dispose d’un index par catégorie limité aux pièces autorisées. Les numéros peuvent différer entre les deux vues.

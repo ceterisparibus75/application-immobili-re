@@ -3685,7 +3685,53 @@ model Notification {
 // ============================================================
 
 /// Salle des données virtuelle — partage sécurisé de documents GED
+model DataroomSignature {
+  id String @id @default(uuid())
+  dataroomId String
+  room Dataroom @relation(fields:[dataroomId],references:[id],onDelete:Cascade)
+  invitationId String?
+  email String
+  signer String
+  agreement String
+  signedAt DateTime
+  challengeHash String @unique
+  seal String
+  @@index([dataroomId,signedAt])
+}
+
+model DataroomInvitation {
+  id String @id @default(uuid())
+  dataroomId String
+  room Dataroom @relation(fields: [dataroomId], references: [id], onDelete: Cascade)
+  email String
+  groupId String
+  createdAt DateTime @default(now())
+  expiresAt DateTime
+  revokedAt DateTime?
+  openedAt DateTime?
+  acceptedAt DateTime?
+  reminders Boolean @default(false)
+  reminderCount Int @default(0)
+  delivery String @default("PENDING")
+  events DataroomEvent[]
+  @@index([dataroomId])
+  @@index([reminders, createdAt])
+}
+
+model DataroomEvent {
+  id String @id @default(cuid())
+  invitationId String
+  invitation DataroomInvitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  documentId String
+  kind String
+  createdAt DateTime @default(now())
+  @@index([invitationId, documentId])
+}
+
 model Dataroom {
+  invitationsOnly Boolean @default(false)
+  invitations DataroomInvitation[]
+  signatures DataroomSignature[]
   id        String   @id @default(cuid())
   createdAt DateTime @default(now())
   updatedAt DateTime @updatedAt

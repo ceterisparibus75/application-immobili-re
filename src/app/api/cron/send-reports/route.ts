@@ -77,12 +77,17 @@ export async function GET(req: NextRequest) {
   try {
     const now = new Date();
 
+    const reminderFailures = await import("@/lib/dataroom-reminders")
+      .then(module => module.sendInvitationReminders(now))
+      .catch(error => { reportError("cron/dataroom-reminders", error); return 1; });
     // 0. A267 (16/12/2026) : rapports de consultation programmés des datarooms
     // (`Dataroom.reportSettings`). Un échec ici n'empêche pas les rapports consolidés.
     datarooms = await sendDueDataroomReports(now).catch((dataroomError) => {
       reportError("cron/send-reports.datarooms-failed", dataroomError);
       return null;
     });
+
+    if (datarooms && reminderFailures) datarooms = { ...datarooms, errors: datarooms.errors + reminderFailures };
 
     // 1. Trouver les planifications actives dont la date d'exécution est atteinte
     const dueSchedules = await prisma.reportSchedule.findMany({

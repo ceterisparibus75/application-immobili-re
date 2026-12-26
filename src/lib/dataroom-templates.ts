@@ -5,15 +5,13 @@ export type DataroomTemplateKey =
   | "DUE_DILIGENCE"
   | "NOTAIRE"
   | "INVESTISSEUR"
+  | "EXPERTISE"
+  | "SCI"
+  | "PORTEFEUILLE"
+  | "TRANSMISSION"
   | "VIDE";
 
-export type DataroomGroupPermission =
-  | "NO_ACCESS"
-  | "VIEW"
-  | "VIEW_DOWNLOAD"
-  | "QUESTION"
-  | "CONTRIBUTE"
-  | "MANAGE";
+export type DataroomGroupPermission = "NO_ACCESS" | "VIEW" | "VIEW_DOWNLOAD" | "QUESTION" | "CONTRIBUTE" | "MANAGE";
 
 export type DataroomGroupPreset = {
   id: string;
@@ -41,16 +39,17 @@ export type DataroomTemplate = {
 
 export const PERMISSION_LABELS: Record<DataroomGroupPermission, string> = {
   NO_ACCESS: "Aucun accès",
-  VIEW: "Lecture seule",
+  VIEW: "Fiches uniquement",
   VIEW_DOWNLOAD: "Lecture + téléchargement",
-  QUESTION: "Lecture + questions",
-  CONTRIBUTE: "Contribuer",
+  QUESTION: "Fiches et questions",
+  CONTRIBUTE: "Fiches, questions et dépôt",
   MANAGE: "Gérer",
 };
 
 const BASE_GROUPS: DataroomGroupPreset[] = [
   { id: "interne", name: "Équipe interne", permission: "MANAGE" },
   { id: "lecture", name: "Invités lecture seule", permission: "VIEW" },
+  { id: "depot", name: "Contributeurs", permission: "CONTRIBUTE" },
 ];
 
 function item(id: string, section: string, label: string, required = true): DataroomChecklistItem {
@@ -143,10 +142,7 @@ export const DATAROOM_TEMPLATES: DataroomTemplate[] = [
     purpose: "VENTE",
     description: "Pièces utiles à la préparation d'un acte ou d'une régularisation.",
     sections: ["Identité", "Propriété", "Urbanisme", "Diagnostics", "Copropriété", "Fiscalité"],
-    groups: [
-      ...BASE_GROUPS,
-      { id: "notaire", name: "Notaire", permission: "VIEW_DOWNLOAD" },
-    ],
+    groups: [...BASE_GROUPS, { id: "notaire", name: "Notaire", permission: "VIEW_DOWNLOAD" }],
     checklist: [
       item("identite", "Identité", "Pièces d'identité ou Kbis"),
       item("titre", "Propriété", "Titre de propriété"),
@@ -175,6 +171,66 @@ export const DATAROOM_TEMPLATES: DataroomTemplate[] = [
     ],
   },
   {
+    key: "EXPERTISE",
+    label: "Expertise immobilière",
+    purpose: "AUTRE",
+    description: "Évaluer un bien et sa situation locative.",
+    sections: ["Propriété", "Actifs", "Baux", "Finances", "Diagnostics"],
+    groups: [...BASE_GROUPS, { id: "partenaire", name: "Experts", permission: "VIEW_DOWNLOAD" }],
+    checklist: [
+      item("EXPERTISE0", "Propriété", "Titre de propriété"),
+      item("EXPERTISE1", "Actifs", "Plans et surfaces"),
+      item("EXPERTISE2", "Baux", "Baux et avenants"),
+      item("EXPERTISE3", "Finances", "État locatif"),
+      item("EXPERTISE4", "Diagnostics", "Diagnostics techniques"),
+    ],
+  },
+  {
+    key: "SCI",
+    label: "Cession de parts de SCI",
+    purpose: "AUTRE",
+    description: "Préparer la transmission de parts sociales.",
+    sections: ["Juridique", "Propriété", "Finances", "Dette"],
+    groups: [...BASE_GROUPS, { id: "partenaire", name: "Acquéreurs", permission: "VIEW_DOWNLOAD" }],
+    checklist: [
+      item("SCI0", "Juridique", "Statuts et Kbis"),
+      item("SCI1", "Juridique", "Procès-verbaux des assemblées"),
+      item("SCI2", "Propriété", "Titres de propriété"),
+      item("SCI3", "Finances", "Comptes annuels"),
+      item("SCI4", "Dette", "Tableaux d’amortissement"),
+    ],
+  },
+  {
+    key: "PORTEFEUILLE",
+    label: "Vente de portefeuille",
+    purpose: "AUTRE",
+    description: "Présenter plusieurs immeubles de la société.",
+    sections: ["Actifs", "Propriété", "Baux", "Finances", "Travaux"],
+    groups: [...BASE_GROUPS, { id: "partenaire", name: "Investisseurs", permission: "VIEW_DOWNLOAD" }],
+    checklist: [
+      item("PORTEFEUILLE0", "Actifs", "Liste des immeubles"),
+      item("PORTEFEUILLE1", "Propriété", "Titres de propriété"),
+      item("PORTEFEUILLE2", "Baux", "Baux"),
+      item("PORTEFEUILLE3", "Finances", "États locatifs"),
+      item("PORTEFEUILLE4", "Travaux", "Historique des travaux"),
+    ],
+  },
+  {
+    key: "TRANSMISSION",
+    label: "Transmission de gestion",
+    purpose: "AUTRE",
+    description: "Organiser la reprise des dossiers locatifs.",
+    sections: ["Juridique", "Baux", "Finances", "Assurances", "Travaux"],
+    groups: [...BASE_GROUPS, { id: "partenaire", name: "Gestionnaires", permission: "VIEW_DOWNLOAD" }],
+    checklist: [
+      item("TRANSMISSION0", "Juridique", "Mandat de gestion"),
+      item("TRANSMISSION1", "Baux", "Baux et avenants"),
+      item("TRANSMISSION2", "Finances", "État des loyers"),
+      item("TRANSMISSION3", "Assurances", "Contrats d’assurance"),
+      item("TRANSMISSION4", "Travaux", "Travaux en cours"),
+    ],
+  },
+  {
     key: "VIDE",
     label: "Dataroom vide",
     purpose: null,
@@ -194,4 +250,3 @@ export function getChecklistScore(checklist: DataroomChecklistItem[]): number {
   if (required.length === 0) return 100;
   return Math.round((required.filter((item) => item.done).length / required.length) * 100);
 }
-

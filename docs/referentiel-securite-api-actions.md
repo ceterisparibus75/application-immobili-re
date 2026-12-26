@@ -202,3 +202,9 @@ Les [tests fonctionnels des API et actions serveur](tests-fonctionnels-api-actio
 ### Affichage et personnalisation
 
 La fiche utilisateur transmet les 16 modules définis dans `permissions-shared.ts`. La validation accepte cette grille et les grilles partielles, sans compléter les modules absents. Pour les pages de gestion, `requirePageSocietyContext` renvoie le rattachement vérifié et transforme un refus en page introuvable. Les commandes de révision, de signature et de restauration exigent aussi l’écriture dans leur module respectif. Les actions serveur répètent le contrôle indépendamment de l’affichage.
+
+### Invitations et contributions de dataroom
+
+GET et POST sur /api/dataroom/[token] partagent les contrôles de société, échéance, statut, mot de passe, engagement et droits de groupe. Une invitation exige le code de l’adresse liée. Le POST sert les fichiers à la demande, collecte les questions privées et accepte les pièces des contributeurs en mode masqué. Les opérations internes de préparation, publication et invitation exigent documents.write et le rôle gestionnaire. L’état locatif exige aussi patrimoine.read et baux.read. Voir [le guide](dataroom.md).
+
+En mode signature Enterprise, le serveur lie le défi à l’accord et au nom déclaré. Une transaction sous verrou de salle vérifie le partage et enregistre la preuve avec une empreinte unique du défi. Le jeton de lecture est lié à la référence du justificatif. Les routes de lecture et de dépôt contrôlent le sceau. La suppression applicative d’une salle signée est bloquée sous le même verrou.

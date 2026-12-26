@@ -204,6 +204,12 @@ describe("deleteDataroom", () => {
     expect(r.success).toBe(false);
   });
 
+  it("préserve les justificatifs et impose l’archivage",async()=>{
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
+    prismaMock.dataroomSignature.findFirst.mockResolvedValueOnce({id:"signature"} as never);
+    expect((await deleteDataroom(SOCIETY_ID,DATAROOM_ID)).success).toBe(false);
+    expect(prismaMock.dataroom.delete).not.toHaveBeenCalled();
+  });
   it("supprime et enregistre l'audit", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
     const r = await deleteDataroom(SOCIETY_ID, DATAROOM_ID);

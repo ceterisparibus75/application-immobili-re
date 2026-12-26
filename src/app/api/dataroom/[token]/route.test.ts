@@ -84,6 +84,17 @@ describe("GET /api/dataroom/[token]", () => {
     },
   );
 
+  it("ne signe jamais un chemin hors société même si la fiche appartient à la salle", async () => {
+    const room = sharedRoom();
+    room.documents[0].document.storagePath = "documents/soc-2/general/autre.pdf";
+    prismaMock.dataroom.findUnique.mockResolvedValueOnce(room as never);
+    const response = await GET(new NextRequest("http://localhost/api/dataroom/token", {
+      headers: { "x-dataroom-password": "correct" },
+    }), { params: Promise.resolve({ token: SHARE_TOKEN }) });
+    expect((await response.json()).documents[0].signedUrl).toBeNull();
+    expect(createClient.mock.results[0].value.storage.from).not.toHaveBeenCalled();
+  });
+
   it("utilise le bucket configuré et l'URL applicative pour les notifications", async () => {
     const response = await GET(
       new NextRequest("http://localhost/api/dataroom/token", {
@@ -201,6 +212,53 @@ describe("GET /api/dataroom/[token]", () => {
     expect(prismaMock.dataroom.findUnique).not.toHaveBeenCalled();
   });
 
+  describe("Invitations nominatives",()=>{
+    const id="00000000-0000-4000-8000-000000000001";
+    const token="i-"+id;
+    const hash=hashDataroomShareToken(SHARE_TOKEN);
+    const email="invite@example.fr";
+    const invite={id,dataroomId:"dr-1",email,groupId:"notaire",expiresAt:new Date("2099-01-01"),revokedAt:null};
+    const request=(address=email,key=hash+"."+id)=>new NextRequest("https://app.test/api/dataroom/"+token,{headers:{"x-dataroom-password":"correct","x-viewer-token":issueViewerToken({dataroomId:"dr-1",shareTokenHash:key},address)}});
+    const params={params:Promise.resolve({token})};
+    beforeEach(()=>{
+      prismaMock.dataroomInvitation.findUnique.mockResolvedValue(invite as never);
+      prismaMock.dataroomInvitation.updateMany.mockResolvedValue({count:1});
+      prismaMock.dataroom.findUnique.mockResolvedValue({...sharedRoom(),shareToken:hash,invitationsOnly:true,templateKey:"VENTE_IMMOBILIERE",qnaEnabled:true,qna:[{question:"Interne"},{invitationId:id,question:"Privée"},{invitationId:"autre",question:"Autre"}]} as never);
+    });
+    it("lie le code à l’adresse et à l’invitation",async()=>{
+      expect((await GET(request("autre@example.fr"),params)).status).toBe(401);
+      expect((await GET(request(email,hash),params)).status).toBe(401);
+      expect((await GET(request(),{params:Promise.resolve({token:SHARE_TOKEN})})).status).toBe(403);
+    });
+    it("ne transmet que les questions privées et diffère la délivrance du fichier",async()=>{
+      const body=await (await GET(request(),params)).json();
+      expect(body.questions).toEqual([{question:"Privée"}]);
+      expect(body.documents[0]).toMatchObject({signedUrl:null,onDemand:true});
+    });
+    it("autorise une ouverture à la demande et trace la délivrance",async()=>{
+      const req=new NextRequest(request().url,{method:"POST",headers:request().headers,body:JSON.stringify({kind:"view",documentId:"doc-1"})});
+      const result=await GET(req,params);
+      expect(result.status).toBe(200);
+      expect(prismaMock.dataroomEvent.create).toHaveBeenCalledWith({data:{kind:"view",invitationId:id,documentId:"doc-1"}});
+    });
+    it("refuse la délivrance dès que la pièce change de groupe",async()=>{
+      const room=sharedRoom();
+      prismaMock.dataroom.findUnique.mockResolvedValue({...room,shareToken:hash,templateKey:"VENTE_IMMOBILIERE",documents:[{...room.documents[0],visibleToGroups:["acquereur"]}]} as never);
+      const req=new NextRequest(request().url,{method:"POST",headers:request().headers,body:JSON.stringify({kind:"download",documentId:"doc-1"})});
+      expect((await GET(req,params)).status).toBe(403);
+      expect(prismaMock.dataroomEvent.create).not.toHaveBeenCalled();
+    });
+    it("arrête la lecture si une révocation intervient pendant la requête",async()=>{
+      prismaMock.dataroomInvitation.updateMany.mockResolvedValue({count:0});
+      expect((await GET(request(),params)).status).toBe(403);
+      prismaMock.dataroomInvitation.findUnique.mockResolvedValue({...invite,revokedAt:new Date()} as never);
+      expect((await GET(request(),params)).status).toBe(404);
+    });
+    it("exige l’engagement de confidentialité côté serveur",async()=>{
+      prismaMock.dataroom.findUnique.mockResolvedValue({...sharedRoom(),ndaRequired:true} as never);
+      expect((await GET(request(),{params:Promise.resolve({token:SHARE_TOKEN})})).status).toBe(403);
+    });
+  });
   describe("mode « E-mail requis » : adresse vérifiée seulement (revue du 20/12/2026, constat 6)", () => {
     const shareTokenHash = hashDataroomShareToken(SHARE_TOKEN);
     beforeEach(() => {

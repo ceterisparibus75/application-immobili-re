@@ -30,6 +30,7 @@ export async function POST(req: NextRequest) {
     if (context instanceof NextResponse) return context;
 
     const formData = await req.formData();
+    if(formData.has("societyId")&&formData.get("societyId")!==context.societyId)return NextResponse.json({error:"La société active a changé. Rechargez la page."},{status:409});
     const file = formData.get("file") as File | null;
     const category = formData.get("category") as string | null;
     if (category != null && !isDocumentCategory(category)) {

@@ -1,5 +1,6 @@
 "use client";
 
+import { agreementText, downloadReceipt, type Receipt } from "@/lib/dataroom-nda";
 import { roomCategory, roomIndex, matchesIndex } from "@/lib/dataroom-index";
 import { useState } from "react";
 import Image from "next/image";
@@ -36,6 +37,8 @@ type Meta = {
 };
 
 type ApiDocument = {
+  onDemand?: boolean;
+  section?: string;
   id: string;
   fileName: string;
   fileSize: number | null;
@@ -56,7 +59,7 @@ type Branding = {
 };
 
 function readBranding(value: unknown): Branding {
-  return value && typeof value === "object" && !Array.isArray(value) ? value as Branding : {};
+  return value && typeof value === "object" && !Array.isArray(value) ? (value as Branding) : {};
 }
 
 export function DataroomShareClient({ token, meta }: { token: string; meta: Meta }) {
@@ -66,7 +69,10 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
   const [viewerEmail, setViewerEmail] = useState("");
   const [ndaAccepted, setNdaAccepted] = useState(false);
   // Mode « E-mail requis » : adresse confirmée par un code (revue de sécurité du 20/12/2026).
-  const emailRequired = meta.accessMode === "EMAIL_REQUIRED";
+  const [receipt, setReceipt] = useState<Receipt | null>(null);
+  const agreement = agreementText(meta.society.name, meta.name);
+  const signing = meta.ndaRequired ? { signer: viewerName.trim(), agreement, consent: ndaAccepted } : {};
+  const emailRequired = meta.ndaRequired || meta.accessMode === "EMAIL_REQUIRED";
   const [challenge, setChallenge] = useState<string | null>(null);
   const [code, setCode] = useState("");
   const [viewerToken, setViewerToken] = useState<string | null>(null);
@@ -76,9 +82,12 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
   const [documents, setDocuments] = useState<ApiDocument[]>([]);
   const [search, setSearch] = useState("");
   const [category, setCategory] = useState("");
-  const indexed = roomIndex(documents, doc => roomCategory(doc.category));
-  const visible = indexed.filter(({ item, index, section }) => (!category || section === category) &&
-    matchesIndex(search, index, item.fileName, section, item.description ?? ""));
+  const indexed = roomIndex(documents, (doc) => doc.section || roomCategory(doc.category));
+  const visible = indexed.filter(
+    ({ item, index, section }) =>
+      (!category || section === category) &&
+      matchesIndex(search, index, item.fileName, section, item.description ?? ""),
+  );
   const [allowDownload, setAllowDownload] = useState(meta.allowDownload);
   const [watermarkEnabled, setWatermarkEnabled] = useState(meta.watermarkEnabled);
   const branding = readBranding(meta.branding);
@@ -87,9 +96,73 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
   function passwordHeaders(): Record<string, string> {
     const headers: Record<string, string> = { "Content-Type": "application/json" };
     if (meta.hasPassword && password) headers["x-dataroom-password"] = password;
+    if (receipt) headers["x-nda-receipt"] = receipt.id;
     return headers;
   }
 
+  const [questions, setQuestions] = useState<{ category: string; question: string; answer?: string }[]>([]);
+  const [canContribute, setCanContribute] = useState(false);
+  const [notice, setNotice] = useState("");
+  async function submitFile(file: File) {
+    setNotice("");
+    setErrorMsg("");
+    setBusy(true);
+    try {
+      const headers = passwordHeaders();
+      delete headers["Content-Type"];
+      if (viewerToken) headers["x-viewer-token"] = viewerToken;
+      const body = new FormData();
+      body.append("file", file);
+      const response = await fetch("/api/dataroom/" + token, { method: "POST", headers, body });
+      if (response.ok) setNotice(file.name + " déposé pour vérification.");
+      else setErrorMsg((await response.json()).error ?? "Dépôt refusé");
+    } catch {
+      setErrorMsg("Dépôt non confirmé. Contactez le gestionnaire.");
+    } finally {
+      setBusy(false);
+    }
+  }
+  const [canAsk, setCanAsk] = useState(false);
+  const [text, setText] = useState("");
+  const [piece, setPiece] = useState("");
+  const [busy, setBusy] = useState(false);
+  async function interact(kind: "question" | "view" | "download", doc?: ApiDocument) {
+    setBusy(true);
+    setErrorMsg("");
+    try {
+      const headers = passwordHeaders();
+      if (viewerToken) headers["x-viewer-token"] = viewerToken;
+      const res = await fetch("/api/dataroom/" + token, {
+        method: "POST",
+        headers,
+        body: JSON.stringify({ kind, documentId: doc?.id ?? piece, text: kind === "question" ? text : undefined }),
+      });
+      if (!res.ok) {
+        setErrorMsg((await res.json()).error ?? "Demande refusée");
+        return;
+      }
+      if (!doc) {
+        setQuestions([
+          ...questions,
+          { question: text, category: documents.find((d) => d.id === piece)?.fileName ?? "Général" },
+        ]);
+        setText("");
+        return;
+      }
+      const pdf = res.headers.get("content-type")?.includes("application/pdf");
+      const a = document.createElement("a");
+      a.href = pdf ? URL.createObjectURL(await res.blob()) : (await res.json()).url;
+      a.rel = "noopener noreferrer";
+      if (kind === "view") a.target = "_blank";
+      else a.download = doc.fileName;
+      a.click();
+      if (pdf) setTimeout(() => URL.revokeObjectURL(a.href), 60000);
+    } catch {
+      setErrorMsg("Opération non confirmée. Rechargez votre espace.");
+    } finally {
+      setBusy(false);
+    }
+  }
   async function requestCode() {
     setErrorMsg("");
     setCodeInfo("");
@@ -98,7 +171,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
       const res = await fetch(`/api/dataroom/${token}/email-code`, {
         method: "POST",
         headers: passwordHeaders(),
-        body: JSON.stringify({ email: viewerEmail.trim() }),
+        body: JSON.stringify({ ...signing, email: viewerEmail.trim() }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -123,7 +196,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
       const res = await fetch(`/api/dataroom/${token}/verify-email`, {
         method: "POST",
         headers: passwordHeaders(),
-        body: JSON.stringify({ email: viewerEmail.trim(), code: code.trim(), challenge }),
+        body: JSON.stringify({ ...signing, email: viewerEmail.trim(), code: code.trim(), challenge }),
       });
       const data = await res.json();
       if (!res.ok) {
@@ -132,19 +205,21 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
         return;
       }
       setViewerToken(data.viewerToken);
-      await handleAccess(data.viewerToken);
+      setReceipt(data.receipt ?? null);
+      await handleAccess(data.viewerToken, data.receipt);
     } catch {
       setErrorMsg("Erreur réseau. Veuillez réessayer.");
       setPhase("form");
     }
   }
 
-  async function handleAccess(verifiedToken: string | null = viewerToken) {
+  async function handleAccess(verifiedToken: string | null = viewerToken, proof: Receipt | null = receipt) {
     setPhase("loading");
     setErrorMsg("");
 
     const headers = passwordHeaders();
-    if (viewerName.trim()) headers["x-viewer-name"] = viewerName.trim();
+    if (proof) headers["x-nda-receipt"] = proof.id;
+    if (!meta.ndaRequired && viewerName.trim()) headers["x-viewer-name"] = viewerName.trim().replace(/[^ -~À-ÿ]/g, " ");
     if (emailRequired) {
       if (verifiedToken) headers["x-viewer-token"] = verifiedToken;
     } else if (viewerEmail.trim()) {
@@ -165,6 +240,9 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
         return;
       }
 
+      setQuestions(data.questions ?? []);
+      setCanContribute(data.canContribute === true);
+      setCanAsk(data.canAsk === true);
       setDocuments(data.documents ?? []);
       setAllowDownload(data.allowDownload ?? meta.allowDownload);
       setWatermarkEnabled(data.watermarkEnabled ?? meta.watermarkEnabled);
@@ -195,13 +273,20 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
           <h1 className="text-2xl font-bold tracking-tight">{branding.welcomeTitle || meta.name}</h1>
           <p className="text-muted-foreground text-sm mt-1">{meta.society.name}</p>
           {(branding.welcomeMessage || meta.description) && (
-            <p className="text-sm text-muted-foreground mt-2 max-w-lg mx-auto">{branding.welcomeMessage || meta.description}</p>
+            <p className="text-sm text-muted-foreground mt-2 max-w-lg mx-auto">
+              {branding.welcomeMessage || meta.description}
+            </p>
           )}
           <div className="flex items-center justify-center gap-3 mt-3">
-            {purposeLabel && <Badge variant="secondary" className="text-xs">{purposeLabel}</Badge>}
+            {purposeLabel && (
+              <Badge variant="secondary" className="text-xs">
+                {purposeLabel}
+              </Badge>
+            )}
             {meta.hasPassword && (
               <span className="flex items-center gap-1 text-xs text-muted-foreground">
-                <Lock className="h-3.5 w-3.5" />Espace protégé
+                <Lock className="h-3.5 w-3.5" />
+                Espace protégé
               </span>
             )}
           </div>
@@ -227,27 +312,48 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
               )}
               <div>
                 <p className="text-xs font-medium text-muted-foreground mb-2">
-                  Identifiez-vous {meta.accessMode === "EMAIL_REQUIRED" ? <span>*</span> : <span className="font-normal">(optionnel)</span>}
+                  Identifiez-vous{" "}
+                  {meta.accessMode === "EMAIL_REQUIRED" ? (
+                    <span>*</span>
+                  ) : (
+                    <span className="font-normal">(optionnel)</span>
+                  )}
                 </p>
                 <div className="grid grid-cols-2 gap-3">
                   <div>
-                    <Label htmlFor="dr-vname" className="text-xs">Votre nom</Label>
+                    <Label htmlFor="dr-vname" className="text-xs">
+                      {meta.ndaRequired ? "Prénom et nom *" : "Votre nom"}
+                    </Label>
                     <Input
                       id="dr-vname"
                       value={viewerName}
-                      onChange={(e) => setViewerName(e.target.value)}
+                      onChange={(e) => {
+                        setViewerName(e.target.value);
+                        if (meta.ndaRequired) {
+                          setNdaAccepted(false);
+                          setViewerToken(null);
+                          setReceipt(null);
+                          setChallenge(null);
+                          setCode("");
+                        }
+                      }}
                       placeholder="Jean Dupont"
                       className="h-8 text-sm"
                     />
                   </div>
                   <div>
-                    <Label htmlFor="dr-vemail" className="text-xs">Votre email</Label>
+                    <Label htmlFor="dr-vemail" className="text-xs">
+                      Votre email
+                    </Label>
                     <Input
                       id="dr-vemail"
                       type="email"
                       value={viewerEmail}
                       onChange={(e) => {
                         setViewerEmail(e.target.value);
+                        setReceipt(null);
+                        setNdaAccepted(false);
+                        setCode("");
                         // Adresse changée : le code et la vérification précédents ne valent plus.
                         setChallenge(null);
                         setViewerToken(null);
@@ -274,42 +380,70 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                     value={code}
                     onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
                     placeholder="123456"
-                    onKeyDown={(e) => e.key === "Enter" && code.length === 6 && verifyCodeAndAccess()}
+                    onKeyDown={(e) =>
+                      !meta.ndaRequired && e.key === "Enter" && code.length === 6 && verifyCodeAndAccess()
+                    }
                   />
-                  {codeInfo && <p role="status" className="text-xs text-muted-foreground mt-1">{codeInfo}</p>}
+                  {codeInfo && (
+                    <p role="status" className="text-xs text-muted-foreground mt-1">
+                      {codeInfo}
+                    </p>
+                  )}
                   <button type="button" className="text-xs underline mt-1" onClick={requestCode} disabled={sendingCode}>
                     Renvoyer un code
                   </button>
                 </div>
               )}
               {meta.ndaRequired && (
-                <label className="flex items-start gap-2 rounded-md border p-3 text-sm">
-                  <Checkbox checked={ndaAccepted} onCheckedChange={(checked) => setNdaAccepted(checked === true)} />
-                  <span>
-                    Je confirme accéder à cette dataroom à titre confidentiel et m'engage à ne pas diffuser les documents sans autorisation.
-                  </span>
-                </label>
+                <section className="space-y-3 rounded-xl border bg-muted/40 p-4 text-sm">
+                  <h2 className="font-semibold">Signature électronique simple</h2>
+                  <p className="whitespace-pre-line break-words">{agreement}</p>
+                  <label className="flex items-start gap-2">
+                    <Checkbox
+                      checked={ndaAccepted}
+                      onCheckedChange={(v) => {
+                        setNdaAccepted(v === true);
+                        setViewerToken(null);
+                        setChallenge(null);
+                        setCode("");
+                        setReceipt(null);
+                      }}
+                    />
+                    <span>Je consens à signer cet accord sous le nom indiqué.</span>
+                  </label>
+                  <p className="text-xs text-muted-foreground">
+                    La signature est enregistrée avec votre nom, votre adresse vérifiée et la date lorsque vous
+                    choisissez « Signer et accéder ». Un justificatif sera disponible.
+                  </p>
+                </section>
               )}
-              {errorMsg && (
-                <p className="text-sm text-destructive bg-destructive/10 rounded px-3 py-2">{errorMsg}</p>
-              )}
+              {errorMsg && <p className="text-sm text-destructive bg-destructive/10 rounded px-3 py-2">{errorMsg}</p>}
               {emailRequired && !viewerToken && !challenge ? (
                 <Button
                   onClick={requestCode}
                   className="w-full"
                   style={branding.accentColor ? { backgroundColor: branding.accentColor } : undefined}
-                  disabled={sendingCode || (meta.hasPassword && !password) || !viewerEmail.trim() || (meta.ndaRequired && !ndaAccepted)}
+                  disabled={
+                    sendingCode ||
+                    (meta.hasPassword && !password) ||
+                    !viewerEmail.trim() ||
+                    (meta.ndaRequired && (!ndaAccepted || !viewerName.trim()))
+                  }
                 >
-                  Recevoir un code par email
+                  {meta.ndaRequired ? "Recevoir mon code de signature" : "Recevoir un code par email"}
                 </Button>
               ) : (
                 <Button
                   onClick={() => (emailRequired && !viewerToken ? verifyCodeAndAccess() : handleAccess())}
                   className="w-full"
                   style={branding.accentColor ? { backgroundColor: branding.accentColor } : undefined}
-                  disabled={(meta.hasPassword && !password) || (emailRequired && !viewerToken && code.length !== 6) || (meta.ndaRequired && !ndaAccepted)}
+                  disabled={
+                    (meta.hasPassword && !password) ||
+                    (emailRequired && !viewerToken && code.length !== 6) ||
+                    (meta.ndaRequired && (!ndaAccepted || !viewerName.trim()))
+                  }
                 >
-                  Accéder aux documents
+                  {meta.ndaRequired && !viewerToken ? "Signer et accéder" : "Accéder aux documents"}
                 </Button>
               )}
             </CardContent>
@@ -324,6 +458,14 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
           </div>
         )}
 
+        {receipt && (
+          <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-card p-4 text-sm">
+            <span>Accord signé par {receipt.signer}</span>
+            <Button variant="outline" onClick={() => downloadReceipt(receipt)}>
+              Télécharger mon accord signé
+            </Button>
+          </div>
+        )}
         {/* Documents */}
         {phase === "documents" && (
           <div className="space-y-3">
@@ -332,21 +474,95 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                 Index invité · {documents.length} document{documents.length !== 1 ? "s" : ""}
               </p>
               {(watermarkEnabled || documents.some((doc) => doc.watermarkEnabled)) && (
-                <Badge variant="outline" className="text-xs">Filigrane activé</Badge>
+                <Badge variant="outline" className="text-xs">
+                  Filigrane activé
+                </Badge>
               )}
             </div>
             <div className="flex flex-wrap gap-2">
-              <Input value={search} onChange={e => setSearch(e.target.value)} className="min-w-44 flex-1" aria-label="Rechercher une pièce" placeholder="Rechercher par numéro ou par nom…" />
-              <select aria-label="Catégorie" className="max-w-full rounded-md border bg-background px-2 text-sm" value={category} onChange={e => setCategory(e.target.value)}>
+              <Input
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="min-w-44 flex-1"
+                aria-label="Rechercher une pièce"
+                placeholder="Rechercher par numéro ou par nom…"
+              />
+              <select
+                aria-label="Catégorie"
+                className="max-w-full rounded-md border bg-background px-2 text-sm"
+                value={category}
+                onChange={(e) => setCategory(e.target.value)}
+              >
                 <option value="">Toutes les catégories</option>
-                {[...new Set(indexed.map(d => d.section))].map(s => <option key={s}>{s}</option>)}
+                {[...new Set(indexed.map((d) => d.section))].map((s) => (
+                  <option key={s}>{s}</option>
+                ))}
               </select>
             </div>
+            {errorMsg && (
+              <p role="alert" className="text-destructive">
+                {errorMsg}
+              </p>
+            )}
+            {canContribute && (
+              <div className="space-y-2 rounded-xl border bg-card p-4 text-sm">
+                <label>
+                  Déposer une pièce à vérifier · PDF, JPEG ou PNG jusqu’à 4 Mo
+                  <Input
+                    type="file"
+                    accept=".pdf,.jpg,.jpeg,.png"
+                    disabled={busy}
+                    onChange={(e) => {
+                      const file = e.target.files?.[0];
+                      if (file) void submitFile(file);
+                      e.target.value = "";
+                    }}
+                  />
+                </label>
+                <p role="status">{notice}</p>
+              </div>
+            )}
+            {canAsk && (
+              <details className="rounded-xl border bg-card p-4 text-sm">
+                <summary className="cursor-pointer font-medium">Mes échanges privés ({questions.length})</summary>
+                {questions.map((q, i) => (
+                  <div key={i} className="my-3 border-b pb-3">
+                    <strong>{q.category}</strong>
+                    <p>{q.question}</p>
+                    <p className="text-muted-foreground">{q.answer ?? "En attente de réponse"}</p>
+                  </div>
+                ))}
+                <select
+                  className="my-2 w-full rounded border bg-background p-2"
+                  aria-label="Pièce concernée"
+                  value={piece}
+                  onChange={(e) => setPiece(e.target.value)}
+                >
+                  <option value="">Question générale</option>
+                  {documents.map((d) => (
+                    <option key={d.id} value={d.id}>
+                      {d.fileName}
+                    </option>
+                  ))}
+                </select>
+                <Input
+                  placeholder="Votre question"
+                  value={text}
+                  maxLength={1500}
+                  onChange={(e) => setText(e.target.value)}
+                />
+                <Button className="mt-2" disabled={busy || text.trim().length < 3} onClick={() => interact("question")}>
+                  Envoyer à l’équipe
+                </Button>
+              </details>
+            )}
             {visible.length === 0 ? (
               <Card>
                 <CardContent className="text-center py-12">
                   <FileText className="h-12 w-12 text-muted-foreground/30 mx-auto mb-3" />
-                  <p className="text-sm text-muted-foreground">{documents.length ? "Aucun résultat" : "Aucun document dans cette dataroom"}</p>
+                  <p className="text-sm text-muted-foreground">
+                    {documents.length ? "Aucun résultat" : "Aucun document dans cette dataroom"}
+                  </p>
                 </CardContent>
               </Card>
             ) : (
@@ -365,7 +581,21 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                         <p className="text-xs text-muted-foreground mt-0.5 line-clamp-1">{doc.description}</p>
                       )}
                     </div>
-                    {doc.signedUrl ? (
+                    {doc.onDemand ? (
+                      <div className="flex gap-1">
+                        <Button size="sm" variant="outline" disabled={busy} onClick={() => interact("view", doc)}>
+                          Voir
+                        </Button>
+                        <Button
+                          size="sm"
+                          aria-label="Télécharger"
+                          disabled={busy}
+                          onClick={() => interact("download", doc)}
+                        >
+                          <Download className="size-4" />
+                        </Button>
+                      </div>
+                    ) : doc.signedUrl ? (
                       <div className="flex gap-1 shrink-0">
                         <a href={doc.signedUrl} target="_blank" rel="noopener noreferrer">
                           <Button variant="outline" size="sm" className="gap-1 h-8">
@@ -375,14 +605,22 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                         </a>
                         {allowDownload && doc.allowDownload && (
                           <a href={doc.signedUrl} download={doc.fileName}>
-                            <Button aria-label="Télécharger" variant="ghost" size="icon" className="h-8 w-8" title="Télécharger">
+                            <Button
+                              aria-label="Télécharger"
+                              variant="ghost"
+                              size="icon"
+                              className="h-8 w-8"
+                              title="Télécharger"
+                            >
                               <Download className="h-3.5 w-3.5" />
                             </Button>
                           </a>
                         )}
                       </div>
                     ) : (
-                      <span className="text-xs text-muted-foreground shrink-0">{doc.allowDownload ? "Indisponible" : "Fiche uniquement"}</span>
+                      <span className="text-xs text-muted-foreground shrink-0">
+                        {doc.allowDownload ? "Indisponible" : "Fiche uniquement"}
+                      </span>
                     )}
                   </CardContent>
                 </Card>
