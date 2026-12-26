@@ -1897,3 +1897,9 @@ Conserver /api/cron/transfers-purge à la minute 17 dans vercel.json et cron-con
 Fusions et dataroom. Transfer.unitId désigne le lot, Transfer.buildingId désigne l’immeuble. Maintenir les deux rattachements dans la transaction de fusion par société. Les recherches par section doivent protéger les caractères de motif et le lecteur doit employer les couleurs sémantiques.
 
 Intégration sur `48ed14d7` — En data room, le visiteur saisit le mot de passe et son adresse avant de lire l’accord. Le serveur contrôle aussi l’invitation nominative éventuelle. La lecture ne consomme aucun quota de courriels. Le texte accepté est vérifié lors de la demande du code et de la signature (test `email-code/route.test.ts`).
+
+## Reprise de la signature et lecture du bail
+
+Sur la base de production `3b73d8e3`, la data room suspend la modification des champs et du consentement pendant la demande et le renvoi du code. Les champs redeviennent disponibles après la réponse, y compris en cas d’échec. Le test `dataroom-share-client.test.tsx` couvre la réponse différée et la reprise.
+
+La lecture d’un PDF de bail et la signature utilisent la même empreinte du chemin de stockage. En cas de remplacement à un autre chemin, un lien versionné obsolète renvoie HTTP 409. Rechargez la fiche et vérifiez le nouveau PDF. Les anciens liens sans version continuent de viser le fichier courant. Voir `src/app/api/storage/view/route.test.ts`. Cette empreinte ne distingue pas deux contenus écrits au même chemin.

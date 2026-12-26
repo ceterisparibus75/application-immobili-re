@@ -405,6 +405,7 @@ export function DataroomShareClient({ token, meta: initial }: {
                   <Input
                     id="dr-password"
                     type="password"
+                    disabled={sendingCode}
                     value={password}
                     onChange={(e) => {
                       setPassword(e.target.value);
@@ -437,6 +438,7 @@ export function DataroomShareClient({ token, meta: initial }: {
                     </Label>
                     <Input
                       id="dr-vname"
+                      disabled={sendingCode}
                       value={viewerName}
                       onChange={(e) => {
                         setViewerName(e.target.value);
@@ -459,6 +461,7 @@ export function DataroomShareClient({ token, meta: initial }: {
                     <Input
                       id="dr-vemail"
                       type="email"
+                      disabled={sendingCode}
                       value={viewerEmail}
                       onChange={(e) => {
                         setViewerEmail(e.target.value);
@@ -489,6 +492,7 @@ export function DataroomShareClient({ token, meta: initial }: {
                     inputMode="numeric"
                     autoComplete="one-time-code"
                     maxLength={6}
+                    disabled={sendingCode}
                     value={code}
                     onChange={(e) => setCode(e.target.value.replace(/\D/g, ""))}
                     placeholder="123456"
@@ -513,6 +517,7 @@ export function DataroomShareClient({ token, meta: initial }: {
                   <p className="whitespace-pre-line break-words">{agreement}</p>
                   <label className="flex items-start gap-2">
                     <Checkbox
+                      disabled={sendingCode}
                       checked={ndaAccepted}
                       onCheckedChange={(v) => {
                         setNdaAccepted(v === true);
@@ -552,6 +557,7 @@ export function DataroomShareClient({ token, meta: initial }: {
                   style={branding.accentColor ? { backgroundColor: branding.accentColor } : undefined}
                   disabled={
                     (meta.hasPassword && !password) ||
+                    sendingCode ||
                     (emailRequired && !viewerToken && code.length !== 6) ||
                     (!!meta.docuSign && !viewerName.trim()) || (meta.ndaRequired && (!ndaAccepted || !viewerName.trim()))
                   }

@@ -1,3 +1,4 @@
+import { leaseFileVersion } from "@/lib/lease-file-reference";
 import { extractSocietyStoragePath } from "@/lib/society-storage";
 import { isDangerousFileContent, verifyDocumentMagicBytes, isAllowedDocumentMimeType } from "@/lib/document-upload-security";
 import { isBankDocument, bankSelection } from "@/lib/bank-document";
@@ -98,6 +99,14 @@ export async function GET(req: NextRequest) {
   const path = params.has("kind") ? await resolveReference(context.userId, params) : params.get("path");
   if (params.has("kind") && !path) return new NextResponse(null, { status: 404 });
   if (!path || path.trim() === "") return new NextResponse(null, { status: 400 });
+  // Les références historiques sans version continuent de viser le fichier courant.
+  const versions = params.getAll("version");
+  if (params.has("kind") && versions.length && (versions.length !== 1 || versions[0] !== leaseFileVersion(path))) {
+    return new NextResponse("Ce fichier a changé. Rechargez la fiche et vérifiez la nouvelle version.", {
+      status: 409,
+      headers: { "Cache-Control": "private, no-store" },
+    });
+  }
   const forceDownload = req.nextUrl.searchParams.get("dl") === "1";
 
   const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;

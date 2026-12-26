@@ -460,3 +460,9 @@ Intégration sur `48ed14d7` — En data room, le visiteur saisit le mot de passe
 Si le navigateur a perdu la société active, le retour bancaire rétablit la société de la connexion autorisée après enregistrement réussi. La référence de synchronisation reste disponible. Un choix de société déjà présent est conservé.
 
 Pour une recette locale dont l’exercice courant est déjà ouvert, définir `E2E_EXPECT_OPEN_YEAR=1`. Les autres jeux d’essai conservent la création d’exercice si nécessaire.
+
+## Reprise de la signature et lecture du bail
+
+Sur la base de production `3b73d8e3`, la data room suspend la modification des champs et du consentement pendant la demande et le renvoi du code. Les champs redeviennent disponibles après la réponse, y compris en cas d’échec. Le test `dataroom-share-client.test.tsx` couvre la réponse différée et la reprise.
+
+La lecture d’un PDF de bail et la signature utilisent la même empreinte du chemin de stockage. En cas de remplacement à un autre chemin, un lien versionné obsolète renvoie HTTP 409. Rechargez la fiche et vérifiez le nouveau PDF. Les anciens liens sans version continuent de viser le fichier courant. Voir `src/app/api/storage/view/route.test.ts`. Cette empreinte ne distingue pas deux contenus écrits au même chemin.

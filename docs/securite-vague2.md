@@ -93,3 +93,17 @@ Sur la base 9e98e272, les notifications DocuSign de data room passent aussi par 
 Sans cookie de société, le passage par l’amorçage générique conservait le chemin seul et perdait la référence de synchronisation. Après vérification du compte, consommation de l’état, autorisation sur la société et mise à jour réussie, le callback initialise le cookie absent avec les options communes. Il conserve tout choix existant. Les paramètres du prestataire restent absents de l’URL de connexion. Le test de route couvre les refus, la panne d’écriture, l’état expiré, l’ordre des opérations et la préservation du choix existant.
 
 En recette isolée, tester un retour bancaire après quinze minutes avec reconnexion et second facteur. Vérifier le passage par la page de synchronisation pour la référence locale attendue. Aucune connexion bancaire réelle n’est requise. Les deux parcours métier attendent la page après MFA et l’unicité des champs de création. Exécuter séquentiellement les essais utilisant le même compte MFA.
+
+## Reprise de la signature et lecture du bail
+
+Sur la base de production `3b73d8e3`, la data room suspend la modification des champs et du consentement pendant la demande et le renvoi du code. Les champs redeviennent disponibles après la réponse, y compris en cas d’échec. Le test `dataroom-share-client.test.tsx` couvre la réponse différée et la reprise.
+
+La lecture d’un PDF de bail et la signature utilisent la même empreinte du chemin de stockage. En cas de remplacement à un autre chemin, un lien versionné obsolète renvoie HTTP 409. Rechargez la fiche et vérifiez le nouveau PDF. Les anciens liens sans version continuent de viser le fichier courant. Voir `src/app/api/storage/view/route.test.ts`. Cette empreinte ne distingue pas deux contenus écrits au même chemin.
+
+### Essai local de reprise bancaire
+
+PostgreSQL 17, schéma avant classement avec index trigramme, 100 sociétés fictives de 500 pièces. Sur 50 000 pièces, 40 000 ont du texte (97 462 988 octets). Par groupe de 20 pièces, une porte le nom rib.pdf, une contient les trois mentions de solde initial, nouveau solde et date de valeur, une facture mentionne un IBAN seul et les autres sont ordinaires. Ce jeu synthétique comprend des textes longs et répétitifs. Il ne reproduit pas une distribution mesurée en production.
+
+Chaque script a été exécuté dans sa propre transaction. Le premier a classé 2 500 pièces en 9,54 s. Une écriture concurrente lancée après 350 ms a pris 9,19 s. Le second a porté le total à 5 000 en 1,24 s, sans écart par rapport aux identifiants attendus. Le journal WAL du cluster a progressé d’environ 153 Mio sur ces deux passes. Une réexécution a conservé exactement le classement (0,06 s puis 1,05 s).
+
+Prévoir une période de faible activité, contrôler la capacité du journal et la disponibilité des écritures avant une éventuelle mise en service. Les durées locales ne garantissent pas celles d’une autre base.
