@@ -1939,3 +1939,5 @@ Avant publication, appliquer scripts/20261226_api_tenant_rls.sql et vérifier le
 
 
 Le build exécute `node scripts/check-api-rls.mjs` après la migration. Toute restauration doit aussi vérifier la connexion applicative. L’octroi du droit SET à un compte distinct est explicite et réservé au compte serveur approuvé. La création de webhooks prend un verrou transactionnel par société avant le comptage, sous READ COMMITTED. Conserver cette séquence pour les deux interfaces.
+
+Les filtres de circuit et d’état du centre de signatures portent uniquement sur les lignes accessibles du journal. Conserver les compteurs mensuels hors de ces filtres. En collecte, comparer les chemins avec fileKey et compter une réservation de reprise une seule fois. La copie des pièces requises exclut les noms de fichiers et les observations internes. Voir [les parcours A à F](docs/dataroom-phases-a-f.md).

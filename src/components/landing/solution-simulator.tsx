@@ -33,11 +33,14 @@ const euro = new Intl.NumberFormat("fr-FR", {
   minimumFractionDigits: 0,
 });
 
+const initial = { companies: "1", lots: "12", storage: "10", signatures: "0" };
+
 export function SolutionSimulator() {
   const [solution, choose] = useState<Solution>("gestion");
-  const [inputs, update] = useState({ companies: "1", lots: "12", storage: "10", signatures: "0" });
+  const [inputs, update] = useState(initial);
   const [storageRate, storagePrice] = useState("");
   const [signatureRate, signaturePrice] = useState("");
+  const [notice, setNotice] = useState("");
   const needs = {
     companies: Number(inputs.companies),
     lots: Number(inputs.lots),
@@ -47,7 +50,9 @@ export function SolutionSimulator() {
   const estimateStorage =
     needs.storage > 0 && storageRate !== "" ? Math.round(Number(storageRate) * needs.storage * 100) : 0;
   const estimateSignature =
-    needs.signatures > 0 && signatureRate !== "" ? Math.round(Number(signatureRate) * needs.signatures * 100) : 0;
+    needs.signatures > 0 && signatureRate !== ""
+      ? Math.round(Number(signatureRate) * needs.signatures * 100)
+      : 0;
   const extra = (estimateStorage + estimateSignature) / 100;
   const valid =
     validNumbers(needs) &&
@@ -58,8 +63,36 @@ export function SolutionSimulator() {
   const plan = plans.find((p) => p.name === managementPlan(needs))!;
   const base = solution === "gestion" ? [plan.price] : solution === "marque" ? [] : [...budget[solution]];
   const show = (factor: number) => base.map((price) => euro.format((price + extra) * factor)).join(" à ");
+  async function copyEstimate() {
+    const summary = [
+      solution === "gestion" ? "MyGestia " + plan.name : solutions[solution],
+      "Simulation indicative sans engagement · montants HT à confirmer par devis",
+      needs.companies + " société(s) · jusqu’à " + needs.lots + " lots par société",
+      "Stockage souhaité · " +
+        needs.storage +
+        " Go" +
+        (needs.storage ? (storageRate ? " à " + storageRate + " €/Go/mois" : " · coût non inclus") : ""),
+      "Enveloppes · " +
+        needs.signatures +
+        " par mois" +
+        (needs.signatures
+          ? signatureRate
+            ? " à " + signatureRate + " €/enveloppe"
+            : " · coût non inclus"
+          : ""),
+      ...(needs.signatures ? ["Disponibilité de DocuSign à confirmer."] : []),
+      base.length ? show(1) + " HT par mois · " + show(12) + " HT sur 12 mensualités" : "Sur devis",
+    ];
+    try {
+      await navigator.clipboard.writeText(summary.join("\n"));
+      setNotice("Estimation copiée.");
+    } catch {
+      setNotice("Copie indisponible. Sélectionnez les montants dans le récapitulatif.");
+    }
+  }
   return (
     <section
+      onChange={() => setNotice("")}
       id="simulateur"
       aria-labelledby="titre-simulateur"
       className="scroll-mt-24 rounded-3xl border bg-[var(--vitrine-ivoire)] p-5 sm:p-10"
@@ -68,8 +101,8 @@ export function SolutionSimulator() {
         Estimer votre budget
       </h2>
       <p className="mt-3 max-w-3xl text-sm leading-relaxed text-muted-foreground">
-        Simulation indicative et sans engagement. Les fourchettes des offres autonomes sont des hypothèses commerciales
-        à confirmer par devis.
+        Simulation indicative et sans engagement. Les fourchettes des offres autonomes sont des hypothèses
+        commerciales à confirmer par devis.
       </p>
       <div className="mt-8 grid items-start gap-8 lg:grid-cols-[1.25fr_1fr]">
         <div className="space-y-5">
@@ -103,7 +136,8 @@ export function SolutionSimulator() {
             <details className="text-sm">
               <summary className="cursor-pointer font-semibold">Ajouter vos propres coûts unitaires</summary>
               <p className="my-3 text-muted-foreground">
-                Indiquez uniquement les suppléments que vous prévoyez. Ces hypothèses restent dans votre navigateur.
+                Indiquez uniquement les suppléments que vous prévoyez. Ces hypothèses restent dans votre
+                navigateur.
               </p>
               <div className="grid gap-4 sm:grid-cols-2">
                 {needs.storage > 0 && (
@@ -159,37 +193,66 @@ export function SolutionSimulator() {
                 )}
                 {solution === "gestion" && (
                   <p className="mt-4 text-sm leading-relaxed">
-                    {plan.limits}. Vérifiez les utilisateurs à ajouter et les fonctionnalités souhaitées. La simulation
-                    utilise le tarif mensuel.
+                    {plan.limits}. Vérifiez les utilisateurs à ajouter et les fonctionnalités souhaitées. La
+                    simulation utilise le tarif mensuel.
                   </p>
                 )}
                 {solution !== "gestion" && (
                   <p className="mt-4 text-sm leading-relaxed">
-                    Projet à étudier avec notre équipe. Le volume et les fonctions demandées permettront de préciser le
-                    devis.
+                    Projet à étudier avec notre équipe. Le volume et les fonctions demandées permettront de
+                    préciser le devis.
                   </p>
                 )}
                 <div className="my-5 space-y-2 border-y border-white/25 py-4 text-sm text-white/90">
                   <p>
                     Stockage · {needs.storage} Go{" "}
                     {needs.storage > 0 &&
-                      (storageRate ? " · " + euro.format(estimateStorage / 100) + "/mois" : " · coût non inclus")}
+                      (storageRate
+                        ? " · " + euro.format(estimateStorage / 100) + "/mois"
+                        : " · coût non inclus")}
                   </p>
                   <p>
                     Signatures · {needs.signatures} par mois{" "}
                     {needs.signatures > 0 &&
-                      (signatureRate ? " · " + euro.format(estimateSignature / 100) + "/mois" : " · coût non inclus")}
+                      (signatureRate
+                        ? " · " + euro.format(estimateSignature / 100) + "/mois"
+                        : " · coût non inclus")}
                   </p>
                   {needs.signatures > 0 && <p>La disponibilité de DocuSign reste à confirmer.</p>}
                 </div>
               </>
             ) : (
               <p role="alert">
-                Vérifiez les volumes entiers, le nombre de sociétés et les prix positifs ou nuls avec quatre décimales
-                au plus.
+                Vérifiez les volumes entiers, le nombre de sociétés et les prix positifs ou nuls avec quatre
+                décimales au plus.
               </p>
             )}
           </div>
+          <div className="mb-4 flex flex-wrap gap-4 text-sm">
+            {valid && (
+              <button type="button" className="underline" onClick={copyEstimate}>
+                Copier l’estimation
+              </button>
+            )}
+            <button
+              type="button"
+              className="underline"
+              onClick={() => {
+                choose("gestion");
+                update(initial);
+                storagePrice("");
+                signaturePrice("");
+                setNotice("Simulation réinitialisée.");
+              }}
+            >
+              Réinitialiser
+            </button>
+          </div>
+          {notice && (
+            <p role="status" className="mb-4 text-sm">
+              {notice}
+            </p>
+          )}
           {valid && (
             <Link
               href={contactLink(solution, needs)}

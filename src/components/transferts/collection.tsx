@@ -2,10 +2,37 @@
 import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { accept, fileInput, selectionIssue, uploadFile } from "./upload";
-import { relativeName } from "@/lib/transfer-details";
+import { fileKey, relativeName } from "@/lib/transfer-details";
 import { formatFileSize } from "@/lib/file-size";
 
 export type SharedFile = { id: string; name: string; directory?: string; size: number; uploaded?: boolean };
+
+const capacity = 2_000_000_000;
+export function collectionPlan(entries: SharedFile[], selected: File[]) {
+  const reserved = new Map(entries.map((entry) => [fileKey(entry), entry]));
+  const used = entries.reduce((sum, entry) => sum + entry.size, 0);
+  const added = selected.filter((item) => !reserved.has(fileKey(fileInput(item))));
+  const projected = used + added.reduce((sum, item) => sum + item.size, 0);
+  let issue = selectionIssue(selected, [], capacity);
+  if (!issue) {
+    for (const item of selected) {
+      const match = reserved.get(fileKey(fileInput(item)));
+      if (match?.uploaded) {
+        issue = relativeName(match) + " a déjà été déposé. Retirez-le de la sélection.";
+        break;
+      }
+      if (match && match.size !== item.size) {
+        issue =
+          "Pour reprendre " + relativeName(match) + ", sélectionnez le fichier d’origine de même taille.";
+        break;
+      }
+    }
+  }
+  if (!issue && selected.length) {
+    issue = selectionIssue(added, entries, capacity - used);
+  }
+  return { issue, used, projected, count: entries.length + added.length };
+}
 
 export function Collection({
   files,
@@ -29,7 +56,7 @@ export function Collection({
     },
     [],
   );
-  const issue = selectionIssue(selected, [], 2e9);
+  const { issue, used, projected, count } = collectionPlan(entries, selected);
   async function post(data: object, signal: AbortSignal) {
     const res = await fetch("/api/transfer/" + encodeURIComponent(token), {
       method: "POST",
@@ -70,7 +97,9 @@ export function Collection({
     } catch {
       setNotice("");
       setError(
-        "Dépôt interrompu ou refusé. Vérifiez le dépôt avant de reprendre avec le même fichier. Les documents bancaires ne sont pas acceptés.",
+        signal.aborted
+          ? "Dépôt suspendu. Vérifiez le dépôt avant de le reprendre."
+          : "Dépôt interrompu ou refusé. Vérifiez le dépôt avant de reprendre avec le même fichier. Les documents bancaires ne sont pas acceptés.",
       );
     } finally {
       setBusy(false);
@@ -104,6 +133,21 @@ export function Collection({
         Déposez jusqu’à 50 fichiers et 2 Go au total. PDF, Word, JPEG, PNG et WebP. Les documents bancaires
         sont exclus.
       </p>
+      <div className="space-y-1 rounded-lg border p-3" aria-live="polite">
+        <p>
+          {entries.length} / 50 emplacements utilisés · {formatFileSize(Math.max(0, capacity - used))}{" "}
+          disponibles
+        </p>
+        <progress className="w-full" aria-label="Capacité réservée" value={used} max={capacity} />
+        {entries.some((f) => !f.uploaded) && (
+          <p>Les dépôts interrompus conservent leur place. Reprenez-les avec le fichier d’origine.</p>
+        )}
+        {!!selected.length && !issue && (
+          <p>
+            Après dépôt · {count} / 50 fichiers · {formatFileSize(capacity - projected)} disponibles
+          </p>
+        )}
+      </div>
       {!!entries.length && (
         <ul className="divide-y border-y">
           {entries.map((file) => (
@@ -140,6 +184,29 @@ export function Collection({
         <p>
           {selected.length} fichier(s) · {formatFileSize(selected.reduce((n, f) => n + f.size, 0))}
         </p>
+      )}
+      {!busy && selected.length > 0 && (
+        <ul className="divide-y">
+          {selected.map((item, index) => (
+            <li key={index} className="flex items-center justify-between gap-2 py-1">
+              <span className="break-all">
+                {relativeName(fileInput(item))} · {formatFileSize(item.size)}
+              </span>
+              <Button
+                type="button"
+                size="sm"
+                variant="outline"
+                aria-label={"Retirer " + item.name}
+                onClick={() => {
+                  setSelected((items) => items.filter((_, i) => i !== index));
+                  setError("");
+                }}
+              >
+                Retirer
+              </Button>
+            </li>
+          ))}
+        </ul>
       )}
       {busy ? (
         <>

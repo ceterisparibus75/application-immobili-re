@@ -51,6 +51,8 @@ export function Diligence({ societyId, dataroomId }: { societyId: string; dataro
   const [selected, setSelected] = useState<string[]>([]);
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState("");
+  const [onlyMissing, setOnlyMissing] = useState(false);
+  const missing = report?.checks.filter((c) => !c.source) ?? [];
   const suggestions = report?.pieces.filter((p) => p.proposal) ?? [];
   async function run(apply: boolean) {
     const changes = suggestions
@@ -61,7 +63,9 @@ export function Diligence({ societyId, dataroomId }: { societyId: string; dataro
       (!changes.length ||
         !(await confirm({
           title: "Confirmer le classement dans la GED",
-          description: "Modifier le nom et la catégorie de " + changes.length +
+          description:
+            "Modifier le nom et la catégorie de " +
+            changes.length +
             " pièce(s) ? Les fichiers originaux resteront à leur emplacement.",
           confirmLabel: "Appliquer le classement",
         })))
@@ -70,6 +74,7 @@ export function Diligence({ societyId, dataroomId }: { societyId: string; dataro
     setBusy(true);
     setSelected([]);
     setReport(undefined);
+    setOnlyMissing(false);
     setMessage("");
     let saved = false;
     try {
@@ -114,8 +119,38 @@ export function Diligence({ societyId, dataroomId }: { societyId: string; dataro
               <p key={s}>{s}</p>
             ))}
           </div>
+          {!!missing.length && (
+            <div className="flex flex-wrap items-center gap-3">
+              <label className="flex items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={onlyMissing}
+                  onChange={(e) => setOnlyMissing(e.target.checked)}
+                />
+                Pièces à obtenir ou à renouveler uniquement ({missing.length})
+              </label>
+              <Button
+                type="button"
+                variant="outline"
+                size="sm"
+                onClick={async () => {
+                  const list = missing
+                    .map((c) => "• " + c.section + " · " + c.label + (c.expired ? " (version à jour)" : ""))
+                    .join("\n");
+                  try {
+                    await navigator.clipboard.writeText(list);
+                    setMessage("Liste copiée sans noms de fichiers ni observations internes.");
+                  } catch {
+                    setMessage("Copie indisponible. Sélectionnez les lignes à copier dans la liste.");
+                  }
+                }}
+              >
+                Copier la liste des pièces à demander
+              </Button>
+            </div>
+          )}
           <ul>
-            {report.checks.map((c, i) => (
+            {(onlyMissing ? missing : report.checks).map((c, i) => (
               <li className="border-t py-2" key={i}>
                 <strong>
                   {c.section} · {c.label}

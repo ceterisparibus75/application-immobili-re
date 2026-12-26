@@ -16,9 +16,27 @@ type Props = {
 export function CommercialDashboard({ rows, rules, update, pending }: Props) {
   const [sort, setSort] = useState("score");
   const [selection, select] = useState("");
+  const [query, setQuery] = useState("");
+  const [stage, setStage] = useState("all");
+  const needle = query.trim().toLocaleLowerCase("fr");
   const active = rows.filter((r) => r.active);
   const now = new Date();
   const people = active
+    .filter((r) =>
+      [r.email, r.group].some((value) =>
+        String(value ?? "")
+          .toLocaleLowerCase("fr")
+          .includes(needle),
+      ),
+    )
+    .filter((r) => {
+      if (stage === "delivery") return r.delivery !== "SENT";
+      if (stage === "unopened") return r.delivery === "SENT" && !r.opened;
+      if (stage === "opened") return !!r.opened && !r.downloads;
+      if (stage === "downloaded") return !!r.downloads;
+      if (stage === "contributed") return !!r.contributions;
+      return true;
+    })
     .map((r) => ({ ...r, ...engagement(r, now) }))
     .sort((a, b) =>
       sort === "score"
@@ -27,7 +45,7 @@ export function CommercialDashboard({ rows, rules, update, pending }: Props) {
           ? +(a.last ?? 0) - +(b.last ?? 0)
           : +(b.last ?? 0) - +(a.last ?? 0),
     );
-  const person = active.find((p) => p.id === selection);
+  const person = people.find((p) => p.id === selection);
   const rule = rules.find((f) => f.id === selection);
   return (
     <section className="my-4 space-y-3">
@@ -66,8 +84,40 @@ export function CommercialDashboard({ rows, rules, update, pending }: Props) {
           <option value="oldest">Inactifs en premier</option>
         </select>
       </div>
+      <div className="flex flex-wrap items-center gap-2">
+        <Input
+          type="search"
+          className="max-w-sm"
+          aria-label="Rechercher un invité ou un groupe"
+          placeholder="Adresse e-mail ou groupe"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            select("");
+          }}
+        />
+        <select
+          aria-label="Activité des invités"
+          className="max-w-full rounded border bg-background p-2"
+          value={stage}
+          onChange={(e) => {
+            setStage(e.target.value);
+            select("");
+          }}
+        >
+          <option value="all">Toutes les activités</option>
+          <option value="delivery">Envoi à vérifier</option>
+          <option value="unopened">Invitation non ouverte</option>
+          <option value="opened">Ouvert sans téléchargement</option>
+          <option value="downloaded">Avec téléchargement</option>
+          <option value="contributed">Avec dépôt</option>
+        </select>
+        <span role="status">
+          {people.length} / {active.length} invitations
+        </span>
+      </div>
       {!people.length ? (
-        <p>Aucune invitation active.</p>
+        <p>{active.length ? "Aucune invitation ne correspond aux filtres." : "Aucune invitation active."}</p>
       ) : (
         <div className="max-h-96 overflow-auto">
           <table className="w-full text-left text-xs [&_td]:p-2 [&_th]:p-2">

@@ -24,6 +24,13 @@ export const signatureFilters = {
   stopped: "Interrompues",
   review: "À vérifier",
 } as const;
+export const signatureOrigins = {
+  all: "Tous les circuits",
+  document: "Documents · DocuSign",
+  agreement: "Confidentialité · DocuSign",
+  simple: "Confidentialité · Code e-mail",
+} as const;
+export type SignatureOrigin = keyof typeof signatureOrigins;
 export type Filter = keyof typeof signatureFilters;
 
 type Budget = z.infer<typeof preferencesSchema>;
@@ -64,6 +71,7 @@ export async function centerData(
   filter: Filter,
   page: number,
   admin: boolean,
+  origin: SignatureOrigin = "all",
 ) {
   const { period, from, until } = usagePeriod(month);
   const createdAt = { gte: from, lt: until };
@@ -91,6 +99,7 @@ export async function centerData(
       )
       SELECT id,origin,title,kind,signer,status,created,target,bucket FROM classified
       WHERE (${filter}::text = 'all' OR bucket = ${filter}::text)
+      AND (${origin}::text = 'all' OR origin = ${origin}::text)
       ORDER BY created DESC,origin ASC,id ASC LIMIT 26 OFFSET ${page * 25}
     `,
     prisma.signatureRequest.count({

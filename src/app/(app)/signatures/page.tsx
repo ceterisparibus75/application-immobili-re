@@ -2,7 +2,14 @@ import Link from "next/link";
 import { cookies } from "next/headers";
 import { requirePageSocietyContext } from "@/lib/active-society";
 import { canManageModule, hasMinRole, hasModulePermission } from "@/lib/permissions";
-import { centerData, signatureFilters, usageEstimate, type Filter } from "@/lib/signature-center";
+import {
+  centerData,
+  signatureFilters,
+  signatureOrigins,
+  type SignatureOrigin,
+  usageEstimate,
+  type Filter,
+} from "@/lib/signature-center";
 import { provider } from "@/lib/signature-link";
 import {
   connectSignatureAccount,
@@ -39,7 +46,7 @@ const notices: Record<string, string> = {
   removed: "Lien local supprimé. Pour retirer votre consentement, ouvrez votre compte DocuSign.",
   failure: "Opération impossible. Vérifiez la société active, vos droits et la configuration.",
 };
-type Params = { month?: string; filter?: string; page?: string; notice?: string };
+type Params = { origin?: string; month?: string; filter?: string; page?: string; notice?: string };
 
 export default async function SignatureCenter({ searchParams }: { searchParams: Promise<Params> }) {
   const { societyId, userId, access } = await requirePageSocietyContext(
@@ -52,6 +59,9 @@ export default async function SignatureCenter({ searchParams }: { searchParams: 
   const filter = (
     typeof q.filter === "string" && Object.hasOwn(signatureFilters, q.filter) ? q.filter : "all"
   ) as Filter;
+  const origin = (
+    typeof q.origin === "string" && Object.hasOwn(signatureOrigins, q.origin) ? q.origin : "all"
+  ) as SignatureOrigin;
   const page = typeof q.page === "string" && /^\d{1,4}$/.test(q.page) ? Number(q.page) : 0;
   const data = await centerData(
     societyId,
@@ -60,6 +70,7 @@ export default async function SignatureCenter({ searchParams }: { searchParams: 
     filter,
     page,
     admin,
+    origin,
   );
   const { settings, period, society, lines } = data;
   const notice = typeof q.notice === "string" && Object.hasOwn(notices, q.notice) ? notices[q.notice] : null;
@@ -67,7 +78,8 @@ export default async function SignatureCenter({ searchParams }: { searchParams: 
   const link = manage ? provider() : null;
   const quantity = data.agreements + data.documents;
   const usage = usageEstimate(quantity, settings);
-  const href = (index: number) => "/signatures?month=" + period + "&filter=" + filter + "&page=" + index;
+  const href = (index: number) =>
+    "/signatures?month=" + period + "&filter=" + filter + "&origin=" + origin + "&page=" + index;
   return (
     <main className="space-y-5">
       <header className="flex flex-wrap items-end justify-between gap-4">
@@ -86,6 +98,20 @@ export default async function SignatureCenter({ searchParams }: { searchParams: 
             État
             <select name="filter" defaultValue={filter} className="h-9 rounded-md border bg-background px-2">
               {Object.entries(signatureFilters).map(([v, label]) => (
+                <option key={v} value={v}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <label className="grid min-w-0 gap-1">
+            Circuit
+            <select
+              name="origin"
+              defaultValue={origin}
+              className="h-9 max-w-full rounded-md border bg-background px-2"
+            >
+              {Object.entries(signatureOrigins).map(([v, label]) => (
                 <option key={v} value={v}>
                   {label}
                 </option>
@@ -134,8 +160,9 @@ export default async function SignatureCenter({ searchParams }: { searchParams: 
       </section>
       <p className="text-sm text-muted-foreground">
         Le total mensuel inclut toutes les demandes visibles ayant reçu un identifiant DocuSign, même annulées
-        ou refusées. Le filtre d’état s’applique uniquement à la liste. Vérifiez la consommation facturée
-        auprès de DocuSign.{!leases && " Les baux et états des lieux sont exclus selon vos droits."}
+        ou refusées. Les filtres d’état et de circuit s’appliquent uniquement à la liste. Vérifiez la
+        consommation facturée auprès de DocuSign.
+        {!leases && " Les baux et états des lieux sont exclus selon vos droits."}
       </p>
       <section aria-label="Demandes" className="divide-y rounded-xl border bg-card">
         {!lines.length && <p className="p-5 text-sm">Aucune demande à afficher pour cette sélection.</p>}

@@ -103,3 +103,13 @@ it("isole les anomalies du coffre sans modifier les compteurs", async () => {
   expect(data.lines[0]).toMatchObject({ origin: "agreement", target: "two" });
   expect(data.documents).toBe(2);
 });
+
+it("croise état et circuit sans modifier les compteurs ni élargir les droits", async () => {
+  const data = await centerData("one", true, "2026-01", "signed", 0, true, "simple");
+  expect(data.lines.map((l) => l.origin)).toEqual(["simple"]);
+  expect(data).toMatchObject({ agreements: 1, documents: 2, simple: 1 });
+  const denied = await centerData("one", false, "2026-01", "waiting", 0, false, "document");
+  expect(denied.lines).toHaveLength(0);
+  const review = await centerData("one", false, "2026-01", "review", 0, false, "agreement");
+  expect(review.lines.map((l) => l.origin)).toEqual(["agreement"]);
+});

@@ -1,5 +1,5 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { TransactionDemo } from "./transaction-demo";
 import { SolutionSimulator } from "./solution-simulator";
 import { contactDefaults, contactLink, managementPlan, validNumbers } from "./solution-quote";
@@ -35,14 +35,19 @@ it.each([
   [51, 1, "Enterprise"],
   [1, 2, "Pro"],
   [1, 4, "Enterprise"],
-] as const)("recommande un abonnement par volume maximal de %i lots dans %i sociétés", (lots, companies, plan) => {
-  expect(managementPlan({ ...needs, lots, companies })).toBe(plan);
-});
+] as const)(
+  "recommande un abonnement par volume maximal de %i lots dans %i sociétés",
+  (lots, companies, plan) => {
+    expect(managementPlan({ ...needs, lots, companies })).toBe(plan);
+  },
+);
 
 it("n’accepte que des besoins chiffrés et des formules prévues", () => {
   const read = (query: string) => contactDefaults(new URLSearchParams(query));
   expect(read("offre=__proto__")).toBeNull();
-  expect(read("offre=marque&lots=<script>&companies=2&storage=10&signatures=3")?.message).not.toContain("<script>");
+  expect(read("offre=marque&lots=<script>&companies=2&storage=10&signatures=3")?.message).not.toContain(
+    "<script>",
+  );
   expect(read("offre=marque&lots=1&companies=1&storage=10&signatures=-1")?.message).not.toContain("-1");
   expect(validNumbers({ ...needs, signatures: 0.5 })).toBe(false);
   expect(validNumbers({ ...needs, lots: 100001 })).toBe(false);
@@ -52,7 +57,8 @@ it("n’accepte que des besoins chiffrés et des formules prévues", () => {
 
 it("distingue l’ordre de grandeur des suppléments renseignés et omet les coûts dans le lien", () => {
   const { container } = render(<SolutionSimulator />);
-  const change = (name: RegExp, value: string) => fireEvent.change(screen.getByLabelText(name), { target: { value } });
+  const change = (name: RegExp, value: string) =>
+    fireEvent.change(screen.getByLabelText(name), { target: { value } });
   change(/Votre besoin/, "transfert");
   change(/Stockage total/, "10");
   change(/Enveloppes de signature/, "20");
@@ -73,4 +79,33 @@ it("distingue l’ordre de grandeur des suppléments renseignés et omet les co�
   expect(content()).not.toContain("41 €");
   change(/Stockage total/, "-1");
   expect(screen.queryByRole("link", { name: /Préparer ma demande/ })).toBeNull();
+});
+
+it("copie une estimation indicative et réinitialise les volumes sans envoyer de demande", async () => {
+  const writeText = vi.fn().mockResolvedValue(undefined);
+  const old = Object.getOwnPropertyDescriptor(navigator, "clipboard");
+  Object.defineProperty(navigator, "clipboard", { configurable: true, value: { writeText } });
+  try {
+    render(<SolutionSimulator />);
+    const field = screen.getByLabelText("Enveloppes de signature par mois") as HTMLInputElement;
+    fireEvent.change(field, { target: { value: "500" } });
+    fireEvent.click(screen.getByText("Copier l’estimation"));
+    await screen.findByText("Estimation copiée.");
+    expect(writeText.mock.calls[0][0]).toContain("500 par mois · coût non inclus");
+    expect(writeText.mock.calls[0][0]).toContain("à confirmer par devis");
+    fireEvent.click(screen.getByText("Réinitialiser"));
+    expect(field.value).toBe("0");
+  } finally {
+    if (old) Object.defineProperty(navigator, "clipboard", old);
+    else Reflect.deleteProperty(navigator, "clipboard");
+  }
+});
+
+it("attend le chargement du navigateur avant de proposer la première action", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const content = renderToStaticMarkup(<TransactionDemo />);
+  expect(content).toContain("Chargement de la démonstration");
+  expect(content).not.toContain("Simuler l’invitation");
+  render(<TransactionDemo />);
+  expect((screen.getByText("Simuler l’invitation") as HTMLButtonElement).disabled).toBe(false);
 });

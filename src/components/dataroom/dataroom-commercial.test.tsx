@@ -60,3 +60,17 @@ it("n’affiche aucun lien avant la demande et permet l’effacement", async () 
   expect(await screen.findByText("Liste effacée.")).toBeTruthy();
   expect(screen.queryByText("Ouvrir")).toBeNull();
 });
+
+it("filtre les invitations actives par groupe et activité sans envoyer de relance", () => {
+  const update = vi.fn();
+  const other = { ...row, id: "two", email: "visit@example.com", group: "Banque", downloads: 0 };
+  render(<CommercialDashboard rows={[row, other]} rules={[]} update={update} pending={false} />);
+  fireEvent.change(screen.getByLabelText("Rechercher un invité ou un groupe"), {
+    target: { value: "BANQUE" },
+  });
+  expect(screen.queryByText(row.email)).toBeNull();
+  expect(screen.getByText(other.email)).toBeTruthy();
+  fireEvent.change(screen.getByLabelText("Activité des invités"), { target: { value: "downloaded" } });
+  expect(screen.getByText(/Aucune invitation ne correspond/)).toBeTruthy();
+  expect(update).not.toHaveBeenCalled();
+});

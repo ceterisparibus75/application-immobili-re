@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import { ArrowRight, Check, FileText, RotateCcw } from "lucide-react";
 
 const files = [
@@ -22,10 +22,22 @@ const offers = [
     terms: "Prêt à obtenir sous 60 jours",
     delay: "Signature sous 90 jours",
   },
-  { name: "Foncière du Parc", price: "4 320 000 €", terms: "Fonds propres", delay: "Signature sous 45 jours" },
+  {
+    name: "Foncière du Parc",
+    price: "4 320 000 €",
+    terms: "Fonds propres",
+    delay: "Signature sous 45 jours",
+  },
 ];
 
+// Évite un premier clic sans effet sur une connexion lente pendant l’hydratation.
+const subscribe = () => () => {};
 export function TransactionDemo() {
+  const ready = useSyncExternalStore(
+    subscribe,
+    () => true,
+    () => false,
+  );
   const [step, setStep] = useState(0);
   const [role, setRole] = useState<Role>("Acquéreur");
   const [agreement, setAgreement] = useState(false);
@@ -38,7 +50,9 @@ export function TransactionDemo() {
     setSelection("");
     setViewed([]);
   }
-  const visible = files.flatMap(([label, text], i) => (rights[role][i] === "Masquée" ? [] : [{ label, text, i }]));
+  const visible = files.flatMap(([label, text], i) =>
+    rights[role][i] === "Masquée" ? [] : [{ label, text, i }],
+  );
   const selected = offers.find((o) => o.name === selection);
   const primary =
     "inline-flex min-h-11 items-center gap-2 rounded-xl bg-primary px-5 py-3 text-sm font-semibold text-white hover:opacity-90 disabled:opacity-50";
@@ -59,7 +73,9 @@ export function TransactionDemo() {
             <li
               key={title}
               aria-current={index === step ? "step" : undefined}
-              className={"flex items-center gap-3 text-sm " + (index === step ? "font-bold" : "text-white/75")}
+              className={
+                "flex items-center gap-3 text-sm " + (index === step ? "font-bold" : "text-white/75")
+              }
             >
               <span
                 className={
@@ -95,6 +111,7 @@ export function TransactionDemo() {
           <button
             type="button"
             className="flex min-h-10 items-center gap-2 text-muted-foreground hover:underline"
+            disabled={!ready}
             onClick={reset}
           >
             <RotateCcw size={15} aria-hidden />
@@ -110,6 +127,7 @@ export function TransactionDemo() {
                   <button
                     key={r}
                     type="button"
+                    disabled={!ready}
                     aria-pressed={role === r}
                     onClick={() => setRole(r)}
                     className="min-h-11 rounded-lg border px-4 text-sm font-semibold aria-pressed:bg-primary aria-pressed:text-white"
@@ -125,7 +143,9 @@ export function TransactionDemo() {
                       <FileText size={17} aria-hidden />
                       {name}
                     </span>
-                    <span className="font-semibold text-[var(--vitrine-cuivre-texte)]">{rights[role][i]}</span>
+                    <span className="font-semibold text-[var(--vitrine-cuivre-texte)]">
+                      {rights[role][i]}
+                    </span>
                   </li>
                 ))}
               </ul>
@@ -140,8 +160,8 @@ export function TransactionDemo() {
               {!agreement ? (
                 <>
                   <p>
-                    Les documents restent fermés jusqu’à la vérification de l’adresse et la signature de l’accord de
-                    confidentialité.
+                    Les documents restent fermés jusqu’à la vérification de l’adresse et la signature de
+                    l’accord de confidentialité.
                   </p>
                   <button type="button" className={primary} onClick={() => setAgreement(true)}>
                     Simuler le code et la signature
@@ -153,19 +173,23 @@ export function TransactionDemo() {
               ) : (
                 <>
                   <p className="text-sm text-muted-foreground">
-                    Ouvrez une fiche pour consulter un extrait fictif. Les pièces masquées ont disparu de la liste.
+                    Ouvrez une fiche pour consulter un extrait fictif. Les pièces masquées ont disparu de la
+                    liste.
                   </p>
                   {visible.map(({ label, text, i }) => (
                     <details
                       key={label}
                       className="rounded-xl border p-4"
                       onToggle={(event) => {
-                        if (event.currentTarget.open) setViewed((rows) => (rows.includes(i) ? rows : [...rows, i]));
+                        if (event.currentTarget.open)
+                          setViewed((rows) => (rows.includes(i) ? rows : [...rows, i]));
                       }}
                     >
                       <summary className="cursor-pointer font-semibold">
                         {label}{" "}
-                        <span className="ml-1 text-xs font-normal text-muted-foreground">{rights[role][i]}</span>
+                        <span className="ml-1 text-xs font-normal text-muted-foreground">
+                          {rights[role][i]}
+                        </span>
                       </summary>
                       <p className="mt-3 text-sm leading-relaxed">{text}</p>
                     </details>
@@ -178,8 +202,8 @@ export function TransactionDemo() {
             <>
               <h3 className="text-2xl font-semibold">Quelle offre retenir ?</h3>
               <p className="text-sm text-muted-foreground">
-                De retour dans l’espace du vendeur, comparez deux offres. Le prix le plus élevé suppose 45 jours de
-                délai en plus.
+                De retour dans l’espace du vendeur, comparez deux offres. Le prix le plus élevé suppose 45
+                jours de délai en plus.
               </p>
               <div className="grid gap-3 sm:grid-cols-2 md:grid-cols-1 lg:grid-cols-2">
                 {offers.map((o) => (
@@ -220,7 +244,8 @@ export function TransactionDemo() {
                 <li>Accès fictif révoqué à la clôture</li>
               </ul>
               <p className="text-sm text-muted-foreground">
-                Aucun engagement n’a été pris. Dans une vente réelle, préparez l’archive avant de fermer les accès.
+                Aucun engagement n’a été pris. Dans une vente réelle, préparez l’archive avant de fermer les
+                accès.
               </p>
             </>
           )}
@@ -234,11 +259,13 @@ export function TransactionDemo() {
             !(step === 1 && !agreement) && (
               <button
                 type="button"
-                disabled={step === 2 && !selection}
+                disabled={!ready || (step === 2 && !selection)}
                 className={primary}
                 onClick={() => setStep(step + 1)}
               >
-                {["Simuler l’invitation", "Voir les offres du vendeur", "Simuler la clôture"][step]}{" "}
+                {!ready
+                  ? "Chargement de la démonstration…"
+                  : ["Simuler l’invitation", "Voir les offres du vendeur", "Simuler la clôture"][step]}{" "}
                 <ArrowRight size={17} aria-hidden />
               </button>
             )
