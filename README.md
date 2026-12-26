@@ -44,6 +44,8 @@ Le rapprochement exclut les paiements en préparation et la ventilation compare 
 
 ## Tableau de bord
 
+Les filtres d’« À traiter » regroupent la facturation, la banque, les charges, les imports en erreur, le RGPD et les tâches de location et de patrimoine selon vos droits. Un échec de livraison passe avant un envoi ou une relance pour la même pièce. Après correction des lignes rejetées, marquez le lot d’import traité. Seuls les rejets consignés avec leur nombre sont visibles.
+
 La carte « À traiter » ouvre `/a-traiter` pour la société active. La page affiche 50 tâches à la fois après tri et filtrage. Le badge et la carte comptent toutes les tâches ouvertes de l’utilisateur. Une affectation rouvre la tâche pour son destinataire et conserve son ancien état en historique. Le tableau multi-sociétés du propriétaire conserve son sélecteur de société.
 
 **Avant le déploiement**, appliquer `scripts/20261226_work_item_state.sql` (copie de la migration `20261227060000_work_item_state`). Vérifier les deux index uniques partiels et régénérer le client Prisma. La lecture sans table ne permet aucun suivi persistant. Les tests `work-items-postgres`, `work-queue-volume` et `work-queue-badge` couvrent la migration, les volumes et le rafraîchissement du compteur.

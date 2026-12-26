@@ -1,8 +1,9 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { prismaMock as db } from "@/test/mocks/prisma";
-import { countOpenWorkItems, fetchWorkItems, isWorkItemOpen, WORK_ITEM_TYPES } from "./work-queue";
+import { countOpenWorkItems, fetchWorkItems, isWorkItemOpen } from "./work-queue";
 
 vi.mock("@/lib/permissions", () => ({
+  hasMinRole: () => false,
   getEffectivePermissions: async () => ({
     permissions: { relances: ["read"], baux: ["read"], patrimoine: ["read"], locataires: ["read"] },
   }),
@@ -50,7 +51,7 @@ it("parcourt les six sources au-delà d’un lot soldé ou traité et ouvre les 
   }
   const open = (await fetchWorkItems("s", "u")).filter(isWorkItemOpen);
   expect(open).toHaveLength(6);
-  expect(new Set(open.map(item => item.type))).toEqual(new Set(WORK_ITEM_TYPES));
+  expect(new Set(open.map(item => item.type))).toEqual(new Set(["ticket_open", "invoice_overdue", "rent_revision", "candidate_active", "lease_expiring", "diagnostic_expiring"]));
   expect(open.find(item => item.type === "rent_revision")?.href).toBe("/baux/bail?tab=loyer");
   expect(open.find(item => item.type === "candidate_active")?.href).toBe("/candidatures/000501");
   expect(open.find(item => item.type === "invoice_overdue")?.amountCents).toBe(12000);

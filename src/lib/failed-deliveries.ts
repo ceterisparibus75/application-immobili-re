@@ -1,3 +1,4 @@
+import { deliveryFailureStatuses as FAILURE_STATUSES } from "./invoice-queue-filters";
 import { prisma } from "@/lib/prisma";
 
 /**
@@ -6,7 +7,7 @@ import { prisma } from "@/lib/prisma";
  * (la plus récente) est dans un de ces états — un renvoi ultérieur qui aurait
  * réussi (status = DELIVERED) masque la panne précédente.
  */
-const FAILURE_STATUSES = ["BOUNCED", "COMPLAINED", "FAILED"] as const;
+
 type FailureStatus = (typeof FAILURE_STATUSES)[number];
 
 export type FailedInvoiceDelivery = {
@@ -69,7 +70,7 @@ export async function getInvoicesWithFailedDelivery(
       societyId,
       invoiceId: { in: candidateIds },
     },
-    orderBy: [{ invoiceId: "asc" }, { createdAt: "desc" }],
+    orderBy: [{ invoiceId: "asc" }, { createdAt: "desc" }, { id: "desc" }],
     distinct: ["invoiceId"],
     select: {
       invoiceId: true,

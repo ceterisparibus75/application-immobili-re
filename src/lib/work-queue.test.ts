@@ -43,7 +43,7 @@ function makeState(overrides: Partial<WorkItemStateRow> = {}): WorkItemStateRow 
 }
 
 describe("work-queue — clés d'items", () => {
-  it("round-trip build/parse pour les 6 types", () => {
+  it("round-trip build/parse pour toutes les sources", () => {
     for (const type of WORK_ITEM_TYPES) {
       const key = buildItemKey(type, "abc123");
       expect(parseItemKey(key)).toEqual({ type, entityId: "abc123" });

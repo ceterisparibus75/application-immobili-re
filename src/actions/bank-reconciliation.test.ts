@@ -888,7 +888,20 @@ describe("getUnreconciledTransactions", () => {
     expect(r).toEqual([]);
   });
 
+  it("déduit aussi les reprises de solde du montant proposé", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    prismaMock.bankTransaction.findMany.mockResolvedValue([
+      { id: TX_ID, amount: 10.1, reconciliations: [{ amount: 3.02 }] },
+    ] as never);
+    prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([
+      { reconciledBankTransactionId: TX_ID, amount: 1.03 },
+    ] as never);
+    const [row] = await getUnreconciledTransactions(SOCIETY_ID, ACCOUNT_ID);
+    expect(row).toMatchObject({ remainingAmount: 6.05, alreadyAllocated: 4.05, isPartiallyAllocated: true });
+  });
+
   it("retourne les transactions non rapprochées", async () => {
+    prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([]);
     mockAuthSession(UserRole.LECTURE);
     prismaMock.bankTransaction.findMany.mockResolvedValue([
       {

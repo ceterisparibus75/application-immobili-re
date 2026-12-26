@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
+import { usePathname } from "next/navigation";
 import Link from "next/link";
 import { ListChecks } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
@@ -13,6 +14,15 @@ import { useSociety } from "@/providers/society-provider";
  * badge ne doit jamais casser le header.
  */
 export function WorkQueueBadge() {
+  const pathname = usePathname();
+  const previous = useRef(pathname);
+  useEffect(() => {
+    if (previous.current !== pathname && (pathname === "/a-traiter" || pathname === "/dashboard")) {
+      window.dispatchEvent(new Event("work-queue:changed"));
+    }
+    previous.current = pathname;
+  }, [pathname]);
+
   const { activeSociety } = useSociety();
   const societyId = activeSociety?.id;
   const [result, setResult] = useState<{ societyId: string; count: number } | null>(null);

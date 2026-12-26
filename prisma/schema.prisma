@@ -5698,8 +5698,7 @@ model WorkItemState {
 
   societyId String
   itemKey   String
-  /// Type d'item : invoice_overdue | rent_revision | lease_expiring |
-  /// diagnostic_expiring | ticket_open | candidate_active (src/lib/work-queue.ts).
+  /// Types autorisés par WORK_ITEM_TYPES dans src/lib/work-queue.ts.
   itemType  String
   userId    String
   /// DONE | IGNORED | ASSIGNED ou ARCHIVED_DONE | ARCHIVED_IGNORED après réassignation.

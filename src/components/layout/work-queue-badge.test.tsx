@@ -4,7 +4,8 @@ import { WorkQueueBadge } from "./work-queue-badge";
 import { WorkItemRow, type WorkItemRowData } from "@/app/(app)/a-traiter/_components/work-item-row";
 
 vi.mock("@/providers/society-provider", () => ({ useSociety: () => ({ activeSociety: { id: "s" } }) }));
-vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn() }) }));
+let path = "/banque";
+vi.mock("next/navigation", () => ({ usePathname: () => path, useRouter: () => ({ refresh: vi.fn() }) }));
 vi.mock("@/actions/work-items", () => ({ setWorkItemState: async () => ({ success: true }) }));
 
 const response = (count: number, societyId = "s") => Response.json({ societyId, count });
@@ -37,4 +38,13 @@ it("masque le compteur si un autre onglet change de société", async () => {
   fireEvent.focus(window);
   await waitFor(() => expect(screen.queryByText("3")).not.toBeInTheDocument());
   expect(screen.queryByText("9")).not.toBeInTheDocument();
+});
+
+it("actualise le compteur au retour depuis un écran métier", async () => {
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValueOnce(response(3)).mockResolvedValueOnce(response(2)));
+  const { rerender } = render(<WorkQueueBadge />);
+  await screen.findByText("3");
+  path = "/a-traiter";
+  rerender(<WorkQueueBadge />);
+  await screen.findByText("2");
 });

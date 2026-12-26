@@ -1,4 +1,5 @@
 "use server";
+import { loadOpenBankAmounts } from "@/lib/bank-open-amount";
 import { loadBankTransactionShares } from "@/lib/tenant-bank-share";
 import { toCents } from "@/lib/money-cents";
 import { tenantResidual } from "@/lib/tenant-residual";
@@ -66,9 +67,9 @@ export async function getUnreconciledTransactions(
   // Expose la part déjà allouée + le reste à affecter + un flag tenant unique
   // (pour que l'UI puisse proposer "clôturer en créditant le reste" sans aller
   // chercher d'autres infos).
+  const amounts = await loadOpenBankAmounts(societyId, rows);
   return rows.map((tx) => {
-    const alreadyAllocated = tx.reconciliations.reduce((s, r) => s + r.amount, 0);
-    const remainingAmount = Math.round((tx.amount - alreadyAllocated) * 100) / 100;
+    const { allocated, remaining } = amounts(tx);
     const tenantIds = new Set<string>();
     const tenants: Array<{ id: string; name: string }> = [];
     for (const r of tx.reconciliations) {
@@ -89,9 +90,9 @@ export async function getUnreconciledTransactions(
       label: tx.label,
       reference: tx.reference,
       journalEntryId: tx.journalEntryId,
-      alreadyAllocated: Math.round(alreadyAllocated * 100) / 100,
-      remainingAmount,
-      isPartiallyAllocated: alreadyAllocated > 0.005,
+      alreadyAllocated: allocated / 100,
+      remainingAmount: remaining / 100,
+      isPartiallyAllocated: allocated > 0,
       allocatedTenants: tenants,
     };
   });
@@ -585,10 +586,9 @@ export async function getAllocationContextForTransaction(
   const residual = transaction.isReconciled
     ? tenantResidual((await loadBankTransactionShares([transaction], societyId)).get(transaction.id)) : null;
   if (transaction.isReconciled && !residual) return null;
-  const alreadyAllocated = residual ? round2(transaction.amount - residual.amount) : round2(
-    transaction.reconciliations.reduce((s, r) => s + r.amount, 0),
-  );
-  const remaining = round2(transaction.amount - alreadyAllocated);
+  const open = residual ? null : (await loadOpenBankAmounts(societyId, [transaction]))(transaction);
+  const alreadyAllocated = open ? open.allocated / 100 : round2(transaction.amount - residual!.amount);
+  const remaining = open ? open.remaining / 100 : round2(transaction.amount - alreadyAllocated);
 
   if (remaining <= 0) {
     return {

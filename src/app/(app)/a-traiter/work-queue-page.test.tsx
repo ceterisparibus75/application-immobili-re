@@ -47,3 +47,17 @@ it("enchaîne la fin des tâches ouvertes et les traités sans répéter la page
   for (const i of [50, 51, 52]) expect(screen.getByText(`Ticket ${i}`)).toBeInTheDocument();
   expect(screen.getByText("Précédente")).toHaveAttribute("href", "/a-traiter?page=1&inclus=traites");
 });
+
+it("filtre la facturation avant pagination sans modifier le total global", async () => {
+  const invoices = Array.from({ length: 52 }, (_, i): WorkItem => ({
+    ...task(i), type: i === 0 ? "invoice_overdue" : "invoice_send",
+    itemKey: `invoice_send:f${i}`, title: `Facture ${i}`, href: `/facturation/f${i}`,
+  }));
+  vi.mocked(fetchWorkItems).mockResolvedValue([task(9), ...invoices]);
+  render(await WorkQueuePage({ searchParams: Promise.resolve({ volet: "facturation", page: "2" }) }));
+  expect(screen.getByText("52 tâches ouvertes dans cette société")).toBeInTheDocument();
+  expect(screen.getByText("Facturation (51)")).toHaveAttribute("aria-current", "page");
+  expect(screen.getByText("Facture 50")).toHaveAttribute("href", "/facturation/f50");
+  expect(screen.getByText("Précédente")).toHaveAttribute("href", "/a-traiter?page=1&volet=facturation");
+  expect(screen.getByText(/Voir mes traités/)).toHaveAttribute("href", "/a-traiter?inclus=traites&page=2&volet=facturation#traites");
+});
