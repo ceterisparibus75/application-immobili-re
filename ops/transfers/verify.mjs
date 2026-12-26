@@ -24,6 +24,11 @@ try {
     ),
   );
   const config = parseTOML(await readFile(join(stage, "fly.toml"), "utf8"));
+  assert.equal(config.files[0].guest_path, "/etc/mygestia-ca.crt");
+  assert.equal(config.files[0].local_path, "mg-supa-ca.crt");
+  const { X509Certificate } = await import("node:crypto");
+  const ca = new X509Certificate(await readFile(join(stage, "mg-supa-ca.crt")));
+  assert.ok(ca.ca && Date.parse(ca.validTo) > Date.now());
   assert.equal(config.restart[0].policy, "always");
   assert.equal(config.mounts[0].destination, "/var/lib/clamav");
   assert.equal(config.mounts[0].scheduled_snapshots, false);

@@ -23,3 +23,7 @@ kill_timeout = 120
   destination = "/var/lib/clamav"
   initial_size = "1gb"
   scheduled_snapshots = false
+
+[[files]]
+  guest_path = "/etc/mygestia-ca.crt"
+  local_path = "mg-supa-ca.crt"

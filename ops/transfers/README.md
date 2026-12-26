@@ -24,6 +24,8 @@ La vérification reconstruit un contexte temporaire limité aux sources nécessa
 
 ## Préparation en recette
 
+Le contexte inclut le [certificat racine public Supabase](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt), à renouveler avant le 26 mai 2031. Fly le monte dans /etc/mygestia-ca.crt. Configurer le pooler avec sslmode=verify-full et sslrootcert=/etc/mygestia-ca.crt. Au premier lancement, si le volume manque, exécuter `flyctl volumes create clamav_db --app "$SCAN_APP" --region fra --size 1 --count 1 --scheduled-snapshots=false`. Vérifier ensuite que les instantanés sont désactivés.
+
 Utiliser une application Fly dédiée, sans IP publique, distincte de l’application web et de la production. Vérifier l’organisation, la région et les coûts avant toute création de ressource. Un compte connecté est nécessaire. Le nom de l’application n’est jamais déduit du dépôt.
 
 ```sh
