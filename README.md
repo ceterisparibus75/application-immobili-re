@@ -472,3 +472,9 @@ La lecture d’un PDF de bail et la signature utilisent la même empreinte du ch
 Après un dépôt explicite sur la fiche du bail, le serveur renvoie la référence versionnée du fichier enregistré. La consultation et la signature partagent cette référence dès confirmation, avant même le rafraîchissement de la fiche. En cas d’échec, vérifiez le document courant avant de relancer le dépôt. Voir `lease-detail-tabs.test.tsx` et `upload-security-routes.test.ts`.
 
 En data room, après 30 secondes sans confirmation de la consultation de l’accord, de l’envoi ou du renvoi du code, les champs sont de nouveau disponibles. Une réponse tardive est ignorée. La demande peut avoir atteint le serveur, donc seul le visiteur déclenche une nouvelle tentative. Voir `dataroom-share-client.test.tsx`.
+
+## PDF du bail après plusieurs dépôts
+
+Après un dépôt confirmé, la fiche garde la même référence pour « Voir » et la signature. Si un rafraîchissement annonce un autre PDF, `getCurrentLeasePdf` relit le bail non supprimé de la société avec le droit de lecture des baux. En l’absence de fichier direct, la même sélection GED que sur la fiche s’applique. Seule la référence interne ou une absence de fichier est retournée.
+
+Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture échoue, la fiche signale l’erreur et conserve la dernière référence confirmée. Rechargez la fiche avant de signer. Voir `lease-detail-tabs.test.tsx` et `src/actions/lease.test.ts`.

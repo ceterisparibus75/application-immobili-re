@@ -429,6 +429,21 @@ export async function getLeaseFinancialSummary(societyId: string, leaseId: strin
   return { totalFactureHT, totalFactureTTC, totalAvoir, totalEncaisse, totalImpaye, tenantBalance, nbFactures, nbImpayees };
 }
 
+/** Relire la référence courante en cas de rafraîchissement contradictoire après dépôt. */
+export async function getCurrentLeasePdf(societyId: string, leaseId: string) {
+  const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
+  if (!context) return null;
+  const lease = await prisma.lease.findFirst({
+    where: { id: leaseId, societyId, deletedAt: null },
+    select: { id: true, leaseFileUrl: true, leaseFileStoragePath: true },
+  });
+  if (!lease) return null;
+  const href = withLeaseLink(lease, societyId).leaseFileUrl;
+  if (href) return href;
+  const documents = await getLeaseDocuments(societyId, leaseId);
+  return documents.find(doc => doc.category === "bail")?.fileUrl || null;
+}
+
 export async function getLeaseDocuments(societyId: string, leaseId: string) {
   const context = await getOptionalSocietyActionContext(societyId, { module: "baux", permission: "read" });
   if (!context) return [];

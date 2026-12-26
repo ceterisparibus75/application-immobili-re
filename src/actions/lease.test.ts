@@ -1,3 +1,4 @@
+import { getCurrentLeasePdf } from "@/actions/lease-queries";
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers"
 import {
@@ -560,6 +561,39 @@ describe("getLeaseFinancialSummary", () => {
 });
 
 // ── getLeaseDocuments ─────────────────────────────────────────────
+
+describe("getCurrentLeasePdf", () => {
+  it("renvoie uniquement la référence courante du bail demandé", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValueOnce({
+      id: LEASE_ID, leaseFileStoragePath: `documents/${SOCIETY_ID}/actuel.pdf`, leaseFileUrl: null,
+    } as never);
+    expect(await getCurrentLeasePdf(SOCIETY_ID, LEASE_ID)).toContain(
+      `/api/storage/view?kind=lease&id=${LEASE_ID}&societyId=${SOCIETY_ID}&version=`
+    );
+    expect(prismaMock.lease.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: LEASE_ID, societyId: SOCIETY_ID, deletedAt: null },
+    }));
+  });
+
+  it("reprend la pièce GED visible si le bail n'a plus de fichier direct", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID, leaseFileUrl: null, leaseFileStoragePath: null } as never);
+    prismaMock.document.findMany.mockResolvedValueOnce([
+      { id: "annexe", category: "avenant" },
+      { id: "secours", category: "bail", storagePath: `documents/${SOCIETY_ID}/secours.pdf` },
+    ] as never);
+    expect(await getCurrentLeasePdf(SOCIETY_ID, LEASE_ID)).toContain("kind=document&id=secours");
+  });
+
+  it("ne renvoie pas de référence si le bail est absent ou la session terminée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValueOnce(null);
+    expect(await getCurrentLeasePdf(SOCIETY_ID, LEASE_ID)).toBeNull();
+    mockUnauthenticated();
+    expect(await getCurrentLeasePdf(SOCIETY_ID, LEASE_ID)).toBeNull();
+  });
+});
 
 describe("getLeaseDocuments", () => {
   it("retire les pièces bancaires et retourne uniquement un lien interne pour la pièce autorisée", async () => {

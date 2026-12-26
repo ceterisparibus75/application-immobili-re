@@ -231,3 +231,9 @@ La page /transfer/[token] et POST /api/transfer/[token] utilisent une invitation
 Voir les [contrôles complémentaires et risques résiduels](securite-vague2.md).
 
 La [suite de la revue indépendante](securite-vague2.md#suite-de-la-revue-indépendante) complète les conditions de reprise des notifications, les délais de sélection d’un dossier, le contrôle du PDF à signer et le traitement des quotas pendant une interruption Redis.
+
+## PDF du bail après plusieurs dépôts
+
+Après un dépôt confirmé, la fiche garde la même référence pour « Voir » et la signature. Si un rafraîchissement annonce un autre PDF, `getCurrentLeasePdf` relit le bail non supprimé de la société avec le droit de lecture des baux. En l’absence de fichier direct, la même sélection GED que sur la fiche s’applique. Seule la référence interne ou une absence de fichier est retournée.
+
+Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture échoue, la fiche signale l’erreur et conserve la dernière référence confirmée. Rechargez la fiche avant de signer. Voir `lease-detail-tabs.test.tsx` et `src/actions/lease.test.ts`.
