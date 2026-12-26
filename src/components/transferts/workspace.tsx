@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { RefreshCw, Send } from "lucide-react";
 import { useConfirm } from "@/components/ui/confirm-dialog";
+import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { formatFileSize } from "@/lib/file-size";
 import {
@@ -51,9 +52,48 @@ function label(row: Row, expired: boolean) {
   return "Envoyé";
 }
 
+function fold(text: string) {
+  return text
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "");
+}
+
+function canSend(row: Row) {
+  return row.collection || (row.files.length > 0 && row.files.every((f) => f.status === "CLEAN"));
+}
+
+function matches(row: Row, scope: string, query: string, now: number, enabled: boolean) {
+  const end = +new Date(row.expiresAt);
+  const active = row.status !== "REVOKED" && end > now;
+  if (scope === "history" && active) return false;
+  if (scope !== "all" && scope !== "history" && !active) return false;
+  if (scope === "soon" && end - now > 48 * 3600000) return false;
+  if (scope === "collect" && !row.collection) return false;
+  if (scope === "send" && row.collection) return false;
+  if (scope === "rejected" && !row.files.some((f) => f.status === "REJECTED")) return false;
+  if (
+    scope === "ready" &&
+    (!row.recipients.some((r) => !r.sentAt && !r.revokedAt) || !enabled || !canSend(row))
+  )
+    return false;
+  return (
+    !query ||
+    fold(row.title).includes(query) ||
+    row.recipients.some((r) => fold(r.email).includes(query)) ||
+    row.files.some((f) => fold(relativeName(f)).includes(query))
+  );
+}
+
 export function Transfers({ societyId, initial, sources, room, initialIds }: Props) {
   const [tags, setTags] = useState<Record<string, string>>({});
   const [data, setData] = useState(initial);
+  const [query, setQuery] = useState("");
+  const [scope, setScope] = useState("all");
+  function resetSearch() {
+    setQuery("");
+    setScope("all");
+  }
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
@@ -62,6 +102,8 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
 
   const [paused, setPaused] = useState<{ id: string; queue: Upload[] }>();
   const [now, setNow] = useState(() => new Date().getTime());
+  const needle = fold(query.trim());
+  const visible = data.rows.filter((row) => matches(row, scope, needle, now, data.enabled));
   const tracking = useRef<HTMLElement>(null);
   const controller = useRef<AbortController | null>(null);
   const confirm = useConfirm();
@@ -78,18 +120,40 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
     [],
   );
   useEffect(() => {
+    const tick = () => setNow(Date.now());
+    const upcoming = data.rows.reduce((next, row) => {
+      if (row.status === "REVOKED") return next;
+      const end = +new Date(row.expiresAt);
+      const soon = end - 48 * 3600000;
+      return Math.min(next, soon > now ? soon : end > now ? end : Infinity);
+    }, Infinity);
+    const clock = Number.isFinite(upcoming)
+      ? setTimeout(tick, Math.min(2147483647, Math.max(1, upcoming - Date.now())))
+      : undefined;
+    document.addEventListener("visibilitychange", tick);
+    return () => {
+      clearTimeout(clock);
+      document.removeEventListener("visibilitychange", tick);
+    };
+  }, [data.rows, now]);
+  useEffect(() => {
     if (busy || !pending) return;
     let stopped = false;
+    let refreshing = false;
     const interval = setInterval(async () => {
-      if (document.hidden) return;
+      if (document.hidden || refreshing) return;
+      refreshing = true;
       try {
         const fresh = await getTransfers(societyId);
         if (!stopped) {
           setData(fresh);
+          setError((previous) => (previous === "Actualisation automatique indisponible." ? "" : previous));
           setNow(new Date().getTime());
         }
       } catch {
         if (!stopped) setError("Actualisation automatique indisponible.");
+      } finally {
+        refreshing = false;
       }
     }, 25000);
     return () => {
@@ -171,6 +235,7 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
     tracking.current?.scrollIntoView?.({ block: "start" });
     void run(async () => {
       const result = await createTransfer(societyId, draft);
+      resetSearch();
       setKey((k) => k + 1);
       setNotice(
         draft.collection
@@ -336,18 +401,54 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
               </Button>
             </div>
           )}
+          {(data.rows.length > 0 || scope !== "all" || query) && (
+            <div className="space-y-2 rounded-xl border bg-card p-3 text-sm">
+              <Input
+                type="search"
+                aria-label="Rechercher un transfert"
+                placeholder="Titre, adresse, dossier ou fichier"
+                value={query}
+                onChange={(e) => setQuery(e.target.value)}
+              />
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  className="max-w-full rounded-md border bg-background p-2"
+                  aria-label="Filtrer les transferts"
+                  value={scope}
+                  onChange={(e) => setScope(e.target.value)}
+                >
+                  <option value="all">Tous les transferts</option>
+                  <option value="send">Envois actifs</option>
+                  <option value="collect">Collectes actives</option>
+                  <option value="ready">Envois à confirmer</option>
+                  <option value="soon">Échéance sous 48 h</option>
+                  <option value="rejected">Fichiers refusés</option>
+                  <option value="history">Expirés ou révoqués</option>
+                </select>
+                <span aria-live="polite">
+                  {visible.length} / {data.rows.length} affichés
+                </span>
+                {(scope !== "all" || query) && (
+                  <Button type="button" size="sm" variant="ghost" onClick={resetSearch}>
+                    Effacer les filtres
+                  </Button>
+                )}
+              </div>
+              {scope === "history" && (
+                <p>Les 100 derniers transferts expirés ou révoqués encore conservés.</p>
+              )}
+            </div>
+          )}
+          {!!data.rows.length && !visible.length && <p>Aucun transfert ne correspond à ces filtres.</p>}
           {!data.rows.length && (
             <p className="rounded-xl border border-dashed p-6 text-sm text-muted-foreground">
               Vos brouillons et vos envois apparaîtront ici.
             </p>
           )}
-          {data.rows.map((row) => {
+          {visible.map((row) => {
             const expired = +new Date(row.expiresAt) <= now;
             const active = row.status !== "REVOKED" && !expired;
-            const sendable =
-              data.enabled &&
-              active &&
-              (row.collection || (row.files.length > 0 && row.files.every((f) => f.status === "CLEAN")));
+            const sendable = data.enabled && active && canSend(row);
             const unsent = row.recipients.filter((r) => !r.revokedAt && !r.sentAt);
             return (
               <article key={row.id} className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm">

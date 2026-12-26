@@ -148,6 +148,7 @@ async function verify(
     ok: true,
     collection: !!t.collection,
     brand,
+    validForMs: Math.max(0, exp - Date.now()),
     session: exp + "." + sign(r, "session", exp),
     title: t.title,
     message: t.message ?? "",

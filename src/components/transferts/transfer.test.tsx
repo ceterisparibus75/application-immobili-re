@@ -1,5 +1,5 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
-import { cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { TransferAccess } from "./access";
 import { Compose } from "./compose";
 import { Transfers } from "./workspace";
@@ -24,6 +24,7 @@ const prepare = vi.fn();
 const form = { sources, prepare, busy: false, maxDays: 7, maxBytes: 1000, initialIds: ["plan"] };
 afterEach(() => {
   cleanup();
+  vi.useRealTimers();
   vi.unstubAllGlobals();
   vi.clearAllMocks();
 });
@@ -228,4 +229,88 @@ it("prépare la collecte sans remettre de fichier au déposant", () => {
     expect.objectContaining({ collection: true, emails: ["a@example.com"], documentIds: [], files: [] }),
     [],
   );
+});
+
+it("croise titre, courriel, chemin et échéance sans envoyer ni révoquer", () => {
+  const snapshot = structuredClone(data);
+  const draft = snapshot.rows[0];
+  draft.title = "Résidence du Lac";
+  draft.expiresAt = new Date(Date.now() + 3600000);
+  draft.files[0].directory = "Vérifications";
+  draft.files[0].status = "CLEAN";
+  snapshot.rows.push({ ...draft, id: "expired", title: "Dossier passé", expiresAt: new Date(0) });
+  render(<Transfers societyId="soc" initial={snapshot} sources={null} initialIds={[]} />);
+  const filter = screen.getByLabelText("Filtrer les transferts");
+  const search = screen.getByLabelText("Rechercher un transfert");
+  fireEvent.change(filter, { target: { value: "soon" } });
+  for (const value of ["residence", "R2@EXAMPLE", "verifications/plan"]) {
+    fireEvent.change(search, { target: { value } });
+    expect(screen.getByText("Résidence du Lac")).toBeTruthy();
+    expect(screen.queryByText("Dossier passé")).toBeNull();
+  }
+  fireEvent.change(filter, { target: { value: "collect" } });
+  expect(screen.getByText(/Aucun transfert ne correspond/)).toBeTruthy();
+  fireEvent.click(screen.getByText("Effacer les filtres"));
+  expect(screen.getByText("Dossier passé")).toBeTruthy();
+  expect(sendTransfer).not.toHaveBeenCalled();
+  expect(revokeTransfer).not.toHaveBeenCalled();
+});
+
+it("retire les commandes à échéance même sans analyse en attente", () => {
+  vi.useFakeTimers();
+  const snapshot = structuredClone(data);
+  snapshot.rows[0].expiresAt = new Date(Date.now() + 30000);
+  snapshot.rows[0].files[0].status = "CLEAN";
+  render(<Transfers societyId="soc" initial={snapshot} sources={null} initialIds={[]} />);
+  expect(screen.getByText("Envoyer les liens")).toBeTruthy();
+  act(() => vi.advanceTimersByTime(60000));
+  expect(screen.queryByText("Envoyer les liens")).toBeNull();
+  expect(screen.getByText("Expiré")).toBeTruthy();
+});
+
+it("attend avant un renvoi et ferme une session courte à la limite du serveur", async () => {
+  vi.useFakeTimers();
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(
+      Response.json({ ok: true, session: "test", validForMs: 90000, title: "Remise", files: [] }),
+    );
+  vi.stubGlobal("fetch", fetch);
+  render(<TransferAccess token="test" />);
+  await act(async () => {
+    fireEvent.click(screen.getByText("Recevoir un code par e-mail"));
+  });
+  expect((screen.getByText(/Renvoyer le code dans/) as HTMLButtonElement).disabled).toBe(true);
+  act(() => vi.advanceTimersByTime(30000));
+  expect((screen.getByText("Renvoyer le code") as HTMLButtonElement).disabled).toBe(false);
+  fireEvent.change(screen.getByLabelText("Code à 6 chiffres"), { target: { value: "123456" } });
+  await act(async () => {
+    fireEvent.click(screen.getByText("Accéder aux fichiers"));
+  });
+  act(() => vi.advanceTimersByTime(1));
+  expect(screen.getByText(/moins de deux minutes/)).toBeTruthy();
+  act(() => vi.advanceTimersByTime(90000));
+  expect(screen.queryByText("Remise")).toBeNull();
+  expect(screen.getByText(/session a expiré/)).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(2);
+});
+
+it("libère l’interface après 30 secondes sans répéter la demande de code", async () => {
+  vi.useFakeTimers();
+  const fetch = vi.fn(
+    (_url, init) =>
+      new Promise((_resolve, reject) =>
+        init.signal.addEventListener("abort", () => reject(new Error("timeout"))),
+      ),
+  );
+  vi.stubGlobal("fetch", fetch);
+  render(<TransferAccess token="test" />);
+  fireEvent.click(screen.getByText("Recevoir un code par e-mail"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30001);
+  });
+  expect(screen.getByText(/Délai dépassé/)).toBeTruthy();
+  expect(screen.getByText("Recevoir un code par e-mail")).toBeTruthy();
+  expect(fetch).toHaveBeenCalledTimes(1);
 });

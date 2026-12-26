@@ -323,3 +323,12 @@ it("refuse les dépôts avec une session de lecture même valide", async () => {
   expect((await call("reserve", { session, file })).status).toBe(403);
   expect((await call("confirm", { session, fileId: "f" })).status).toBe(403);
 });
+
+it("annonce la durée restante du lien si elle est inférieure à trente minutes", async () => {
+  r.transfer.expiresAt = new Date(Date.now() + 90000);
+  const otp = await code();
+  const res = await call("verify", { code: otp });
+  const result = await res.json();
+  expect(result.validForMs).toBeGreaterThan(0);
+  expect(result.validForMs).toBeLessThanOrEqual(90000);
+});

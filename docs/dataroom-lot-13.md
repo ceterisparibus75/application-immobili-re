@@ -52,3 +52,11 @@ Pour un envoi, le sélecteur de dossiers reprend jusqu’à douze niveaux, avec 
 La personnalisation est facultative. L’option révèle après le code la raison sociale, la couleur choisie et, si demandés, le logo de la société et une adresse de contact.
 
 Avant la mise en service, appliquer la migration additive `20261227020000_transfer_collection`, équivalente à `scripts/20261227_transfer_collection.sql`. Les envois existants restent des envois. Collectes et envois réutilisent les mêmes routes et contrôles d’accès par code, avec des opérations de dépôt et de téléchargement mutuellement exclusives. La machine de scan peut être mise à jour après la migration. En recette, vérifier notamment deux réservations concurrentes, la coupure avant confirmation, la révocation avant l’import, le plafond de la GED, les chemins homonymes et la survie de la copie GED après purge.
+
+## Recherche, échéances et accès
+
+La recherche ignore les accents et les majuscules. Elle compare le titre, les adresses des destinataires et les chemins des fichiers déjà visibles dans le suivi. Les filtres ne modifient pas les totaux de consommation. Le suivi inclut les transferts actifs et les 100 derniers transferts expirés ou révoqués encore conservés. Une création réussie efface les filtres pour rendre le nouveau brouillon visible.
+
+L’écran actualise les échéances à l’entrée dans la fenêtre de 48 heures, à l’expiration et au retour sur l’onglet. Deux actualisations automatiques ne se chevauchent pas. Ces contrôles d’affichage complètent les contrôles du serveur sur chaque action.
+
+Le bouton de renvoi indique les 30 secondes d’attente après confirmation d’envoi. Une demande de code, de vérification ou de lien de téléchargement sans réponse est interrompue au bout de 30 secondes, sans renvoi automatique. Ce délai ne limite pas la durée d’un transfert de fichier. La vérification renvoie la durée de session restante en millisecondes. L’interface tient compte du temps de requête et de la limite du lien et avertit à deux minutes de la fermeture. Une révocation peut mettre fin à l’accès plus tôt.

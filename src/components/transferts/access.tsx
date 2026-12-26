@@ -13,10 +13,36 @@ type Access = {
   title: string;
   message?: string;
   session: string;
+  endsAt: number;
   files: SharedFile[];
   collection?: boolean;
   brand?: { name: string; color: keyof typeof palette; logo?: string; contact?: string };
 };
+
+async function sendRequest(
+  token: string,
+  action: "code" | "verify" | "download",
+  code: string,
+  signal: AbortSignal,
+  fileId?: string,
+  session?: string,
+) {
+  const started = Date.now();
+  const response = await fetch("/api/transfer/" + encodeURIComponent(token), {
+    method: "POST",
+    signal,
+    cache: "no-store",
+    referrerPolicy: "no-referrer",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      action,
+      ...(action === "verify" && { code }),
+      ...(fileId && { fileId, session }),
+    }),
+  });
+  const result = response.status === 401 && action === "download" ? null : await response.json();
+  return { response, result, started, received: Date.now() };
+}
 
 export function TransferAccess({ token }: { token: string }) {
   const [access, setAccess] = useState<Access>();
@@ -24,10 +50,15 @@ export function TransferAccess({ token }: { token: string }) {
   const [code, setCode] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [expiring, setExpiring] = useState(false);
+  const [resendAt, setResendAt] = useState(0);
+  const [seconds, setSeconds] = useState(0);
+  const requestRef = useRef<AbortController | null>(null);
   const folder = useRef<AbortController | null>(null);
   const [saved, setSaved] = useState(false);
   useEffect(
     () => () => {
+      requestRef.current?.abort();
       folder.current?.abort();
     },
     [],
@@ -58,13 +89,18 @@ export function TransferAccess({ token }: { token: string }) {
       );
       setSaved(true);
     } catch {
-      setError("Enregistrement interrompu. Vérifiez les fichiers déjà enregistrés avant de reprendre.");
+      if (!controller.signal.aborted)
+        setError("Enregistrement interrompu. Vérifiez les fichiers déjà enregistrés avant de reprendre.");
     } finally {
       folder.current = null;
       setBusy(false);
     }
   }
   function reset() {
+    requestRef.current?.abort();
+    setExpiring(false);
+    setResendAt(0);
+    setSeconds(0);
     folder.current?.abort();
     setSaved(false);
     setAccess(undefined);
@@ -73,38 +109,57 @@ export function TransferAccess({ token }: { token: string }) {
     setError("");
   }
   useEffect(() => {
+    if (!sent || access || !resendAt) return;
+    const interval = setInterval(() => {
+      const remaining = Math.max(0, Math.ceil((resendAt - Date.now()) / 1000));
+      setSeconds(remaining);
+      if (!remaining) clearInterval(interval);
+    }, 1000);
+    return () => clearInterval(interval);
+  }, [access, sent, resendAt]);
+  useEffect(() => {
     if (!access) return;
-    const timeout = setTimeout(
-      () => {
+    const { endsAt } = access;
+    function check() {
+      const left = endsAt - Date.now();
+      if (left <= 0) {
         reset();
-        setError("Votre session a expiré. Demandez un nouveau code.");
-      },
-      30 * 60 * 1000,
-    );
-    return () => clearTimeout(timeout);
+        setError("Votre session a expiré. Demandez un nouveau code si le lien est encore valide.");
+      } else setExpiring(left <= 120000);
+    }
+    const remaining = access.endsAt - Date.now();
+    const warning = setTimeout(check, Math.max(0, remaining - 120000));
+    const timeout = setTimeout(check, Math.max(0, remaining));
+    document.addEventListener("visibilitychange", check);
+    return () => {
+      clearTimeout(warning);
+      clearTimeout(timeout);
+      document.removeEventListener("visibilitychange", check);
+    };
   }, [access]);
   async function request(action: "code" | "verify" | "download", fileId?: string) {
-    if (busy) return;
+    if (busy || requestRef.current || (action === "code" && seconds > 0)) return;
+    const controller = new AbortController();
+    requestRef.current = controller;
+    const timeout = setTimeout(() => controller.abort("timeout"), 30000);
     setBusy(true);
     setError("");
     try {
-      const response = await fetch("/api/transfer/" + encodeURIComponent(token), {
-        method: "POST",
-        cache: "no-store",
-        referrerPolicy: "no-referrer",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          action,
-          ...(action === "verify" && { code }),
-          ...(fileId && { fileId, session: access?.session }),
-        }),
-      });
+      const { response, result, started, received } = await sendRequest(
+        token,
+        action,
+        code,
+        controller.signal,
+        fileId,
+        access?.session,
+      );
+      if (controller.signal.aborted) return;
       if (response.status === 401 && action === "download") {
         reset();
         setError("Votre session a expiré. Demandez un nouveau code.");
         return;
       }
-      const result = await response.json();
+
       if (!response.ok || !result.ok) {
         if (action === "download" && response.status === 403) reset();
         setError(result.error || "Ce lien n’est plus disponible.");
@@ -112,9 +167,18 @@ export function TransferAccess({ token }: { token: string }) {
       }
       if (action === "code") {
         setSent(true);
+        setResendAt(received + 30000);
+        setSeconds(30);
         setCode("");
       } else if (action === "verify" && result.session && Array.isArray(result.files)) {
-        setAccess(result);
+        const duration = Number.isFinite(result.validForMs) ? Math.min(1800000, result.validForMs) : 1800000;
+        const endsAt = started + duration;
+        if (endsAt <= received) {
+          reset();
+          setError("Ce transfert est arrivé à échéance.");
+          return;
+        }
+        setAccess({ ...result, endsAt });
         setCode("");
       } else if (action === "download" && result.url) {
         const url = new URL(result.url);
@@ -132,8 +196,13 @@ export function TransferAccess({ token }: { token: string }) {
         a.remove();
       } else throw new Error();
     } catch {
-      setError("La demande n’a pas abouti. Vérifiez votre connexion et réessayez.");
+      if (controller.signal.reason === "timeout") {
+        setError("Délai dépassé. Vérifiez votre messagerie ou votre connexion avant de réessayer.");
+      } else if (!controller.signal.aborted)
+        setError("La demande n’a pas abouti. Vérifiez votre connexion et réessayez.");
     } finally {
+      clearTimeout(timeout);
+      requestRef.current = null;
       setBusy(false);
     }
   }
@@ -173,6 +242,15 @@ export function TransferAccess({ token }: { token: string }) {
                 </div>
               )}
               <h1 className="break-words text-2xl font-semibold">{access.title}</h1>
+              <p className="text-sm text-muted-foreground">
+                Fin de session au plus tard à {new Date(access.endsAt).toLocaleTimeString("fr-FR")}, heure
+                locale.
+              </p>
+              {expiring && (
+                <p role="status" className="text-sm text-warning">
+                  La session se termine dans moins de deux minutes.
+                </p>
+              )}
               {access.message && <p className="whitespace-pre-wrap break-words text-sm">{access.message}</p>}
               {access.collection ? (
                 <Collection token={token} session={access.session} files={access.files} />
@@ -222,11 +300,13 @@ export function TransferAccess({ token }: { token: string }) {
               <MailCheck className="size-7 text-primary" />
               <h1 className="text-2xl font-semibold">Consultez votre messagerie</h1>
               <p className="text-sm text-muted-foreground">
-                Le code envoyé à l’adresse du destinataire reste valable 10 minutes.
+                Le code envoyé à l’adresse du destinataire reste valable au maximum 10 minutes, dans la limite
+                de validité du lien.
               </p>
               <label className="block space-y-2 text-sm font-medium">
                 <span>Code à 6 chiffres</span>
                 <Input
+                  disabled={busy}
                   inputMode="numeric"
                   autoComplete="one-time-code"
                   pattern="[0-9]{6}"
@@ -238,8 +318,13 @@ export function TransferAccess({ token }: { token: string }) {
               </label>
               <div className="flex flex-wrap gap-2">
                 <Button disabled={busy || code.length !== 6}>Accéder aux fichiers</Button>
-                <Button type="button" variant="ghost" disabled={busy} onClick={() => request("code")}>
-                  Renvoyer le code
+                <Button
+                  type="button"
+                  variant="ghost"
+                  disabled={busy || seconds > 0}
+                  onClick={() => request("code")}
+                >
+                  {seconds > 0 ? "Renvoyer le code dans " + seconds + " s" : "Renvoyer le code"}
                 </Button>
               </div>
             </form>
@@ -250,7 +335,7 @@ export function TransferAccess({ token }: { token: string }) {
                 Pour ouvrir ce transfert, confirmez votre accès à la boîte e-mail qui a reçu le lien.
               </p>
               <Button disabled={busy} onClick={() => request("code")}>
-                Recevoir un code par e-mail
+                {busy ? "Envoi du code…" : "Recevoir un code par e-mail"}
               </Button>
             </>
           )}
