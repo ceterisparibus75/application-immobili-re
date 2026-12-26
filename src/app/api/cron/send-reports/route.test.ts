@@ -62,6 +62,7 @@ beforeEach(() => {
   vi.setSystemTime(new Date("2026-04-26T08:00:00.000Z"));
   process.env.CRON_SECRET = "cron-secret";
   prismaMock.dataroomInvitation.findMany.mockResolvedValue([]);
+  prismaMock.dataroom.findMany.mockResolvedValue([]);
   prismaMock.reportSchedule.findMany.mockResolvedValue([]);
   prismaMock.reportSchedule.updateMany.mockResolvedValue({ count: 1 } as never);
   prismaMock.emailDeliveryProof.findMany.mockResolvedValue([] as never);
