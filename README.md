@@ -514,3 +514,5 @@ Le [suivi des transferts](docs/dataroom-lot-13.md#recherche-échéances-et-accè
 La [démonstration et le simulateur](docs/dataroom-solutions.md) indiquent quand les commandes sont prêtes à recevoir le premier clic.
 
 Les invités peuvent [déposer des dossiers](docs/dataroom-lot-13.md#dépôt-de-dossiers-par-un-invité) avec leurs sous-dossiers, compléter la sélection et suivre la progression de l’ensemble.
+
+Avant un dépôt, les invités peuvent retirer en une fois les fichiers bloqués et choisir quelle version conserver en cas de doublon.

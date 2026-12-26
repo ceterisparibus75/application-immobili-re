@@ -68,3 +68,9 @@ Dans un navigateur compatible, « Ajouter un dossier et ses sous-dossiers » con
 Avant de déposer, vérifier la liste et la capacité restante. Les réservations comptent dans la limite de 50 fichiers et 2 Go par collecte. « Vider la sélection » laisse les dépôts et les réservations en place.
 
 La progression indique le fichier en cours et les octets transmis pour la sélection. Après une interruption, les fichiers confirmés restent déposés. Vérifier le fichier interrompu avant de relancer le dépôt. En cas de nouvelle sélection, conserver le même chemin relatif. La confirmation précède l’analyse antivirus. Une réponse 401 ou 403 lors de la réservation ou de la confirmation ferme la vue de collecte.
+
+### Trier les fichiers avant le dépôt
+
+La sélection indique les fichiers déjà déposés au même chemin, les reprises de taille différente, les noms ou formats refusés et les documents bancaires repérés par leur nom ou leur dossier. « Retirer les fichiers bloqués » agit uniquement sur la sélection locale, sans supprimer de réservation ni lancer de transfert.
+
+Deux versions admissibles au même chemin restent à départager manuellement. La taille et la date de modification aident à choisir. Les limites globales et les contrôles du serveur continuent de s’appliquer après le tri.

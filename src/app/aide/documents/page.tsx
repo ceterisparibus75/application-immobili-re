@@ -98,6 +98,7 @@ export default function DocumentsPage() {
       </HelpSection>
       <HelpSection id="dataroom" title="Dataroom partagée">
         <p>Pour déposer un dossier avec ses sous-dossiers, choisissez « Ajouter un dossier et ses sous-dossiers » dans un navigateur compatible. Vous pouvez ajouter des fichiers séparément. Vérifiez la liste avant de cliquer sur « Déposer les fichiers ». Vider la sélection conserve les fichiers déjà déposés.</p>
+        <p>Les fichiers bloqués portent un motif à côté de leur nom. « Retirer les fichiers bloqués » les enlève de la sélection sans toucher aux dépôts existants. Si deux versions ont le même chemin, comparez leur taille et leur date de modification puis retirez celle à écarter.</p>
         <p>La progression indique le volume envoyé pour toute la sélection. Après une interruption, vérifiez le dépôt en cours avant de reprendre. Les fichiers déjà confirmés restent déposés.</p>
         <p>Lors d’une collecte, le volume disponible tient compte des fichiers déposés et des places réservées. Retirez les doublons avant de lancer le dépôt. Pour reprendre un fichier interrompu, sélectionnez à nouveau le fichier d’origine.</p>
         <p>Dans le suivi commercial, recherchez un groupe ou une adresse puis filtrez par activité. Le contrôle de complétude permet de copier uniquement les pièces manquantes ou à renouveler. Relisez cette liste avant de la transmettre.</p>

@@ -94,3 +94,39 @@ it("transmet le chemin relatif, additionne les octets et conserve les dépôts c
   expect(screen.queryByLabelText("Retirer Plan.pdf")).toBeNull();
   expect(network).toHaveBeenCalledTimes(3);
 });
+
+it("retire les fichiers bloqués en une fois, sans envoyer ni perdre la reprise", () => {
+  const network = vi.fn();
+  vi.stubGlobal("fetch", network);
+  const old = { id: "1", name: "DPE.pdf", size: 2, uploaded: true };
+  render(<Collection files={[pending, old]} token="test" session="s" />);
+  const pdf = (name: string) => new File(["ok"], name, { type: "application/pdf" });
+  const bank = pdf("Document.pdf");
+  Object.defineProperty(bank, "webkitRelativePath", { value: "Vente/Banque/Document.pdf" });
+  choose([file, nested(), pdf("dpe.PDF"), bank, new File(["x"], "notes.txt")], true);
+  expect(screen.getByText(/Déjà déposé à cet emplacement/)).toBeTruthy();
+  expect(screen.getByText(/Document bancaire exclu/)).toBeTruthy();
+  expect(screen.getByText(/Format non pris/)).toBeTruthy();
+  expect((screen.getByText("Déposer les fichiers") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByText("Retirer les fichiers bloqués (3)"));
+  expect(screen.getByLabelText("Retirer Plan.pdf")).toBeTruthy();
+  expect(screen.getByLabelText("Retirer Vente/Annexes/Plan.pdf")).toBeTruthy();
+  expect(screen.getByText(/Après dépôt · 3/)).toBeTruthy();
+  expect((screen.getByText("Déposer les fichiers") as HTMLButtonElement).disabled).toBe(false);
+  expect(network).not.toHaveBeenCalled();
+});
+
+it("laisse le choix entre deux versions du même chemin après retrait des fichiers bloqués", () => {
+  render(<Collection files={[]} token="test" session="s" />);
+  choose([
+    file,
+    new File(["version 2"], "plan.PDF", { type: "application/pdf" }),
+    new File(["x"], "notes.txt"),
+  ]);
+  fireEvent.click(screen.getByText("Retirer les fichiers bloqués (1)"));
+  expect(screen.getAllByText(/Choisissez la version/)).toHaveLength(2);
+  expect((screen.getByText("Déposer les fichiers") as HTMLButtonElement).disabled).toBe(true);
+  fireEvent.click(screen.getByLabelText("Retirer plan.PDF"));
+  expect(screen.getByLabelText("Retirer Plan.pdf")).toBeTruthy();
+  expect((screen.getByText("Déposer les fichiers") as HTMLButtonElement).disabled).toBe(false);
+});

@@ -2,6 +2,7 @@
 import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { accept, fileInput, selectionIssue, uploadFile } from "./upload";
+import { isBankDocument } from "@/lib/bank-document";
 import { fileKey, relativeName } from "@/lib/transfer-details";
 import { formatFileSize } from "@/lib/file-size";
 
@@ -13,25 +14,28 @@ export function collectionPlan(entries: SharedFile[], selected: File[]) {
   const used = entries.reduce((sum, entry) => sum + entry.size, 0);
   const added = selected.filter((item) => !reserved.has(fileKey(fileInput(item))));
   const projected = used + added.reduce((sum, item) => sum + item.size, 0);
-  let issue = selectionIssue(selected, [], capacity);
-  if (!issue) {
-    for (const item of selected) {
-      const match = reserved.get(fileKey(fileInput(item)));
-      if (match?.uploaded) {
-        issue = relativeName(match) + " a déjà été déposé. Retirez-le de la sélection.";
-        break;
-      }
-      if (match && match.size !== item.size) {
-        issue =
-          "Pour reprendre " + relativeName(match) + ", sélectionnez le fichier d’origine de même taille.";
-        break;
-      }
-    }
+  const blocked = new Map<File, string>();
+  const seen = new Set<string>();
+  const duplicates = new Set<string>();
+  for (const item of selected) {
+    const meta = fileInput(item);
+    const key = fileKey(meta);
+    const match = reserved.get(key);
+    const invalid = selectionIssue([item], [], capacity);
+    if (match?.uploaded) blocked.set(item, "Déjà déposé à cet emplacement.");
+    else if (invalid) blocked.set(item, invalid);
+    else if (isBankDocument({ fileName: meta.name, storagePath: meta.directory }))
+      blocked.set(item, "Document bancaire exclu de la collecte.");
+    else if (match && match.size !== item.size)
+      blocked.set(item, "Pour reprendre le dépôt, sélectionnez le fichier d’origine de même taille.");
+    else if (seen.has(key)) duplicates.add(key);
+    else seen.add(key);
   }
-  if (!issue && selected.length) {
-    issue = selectionIssue(added, entries, capacity - used);
-  }
-  return { issue, used, projected, count: entries.length + added.length };
+  const issue =
+    blocked.values().next().value ||
+    selectionIssue(selected, [], capacity) ||
+    (selected.length ? selectionIssue(added, entries, capacity - used) : "");
+  return { issue, used, projected, count: entries.length + added.length, blocked, duplicates };
 }
 
 export function Collection({
@@ -58,7 +62,7 @@ export function Collection({
     },
     [],
   );
-  const { issue, used, projected, count } = collectionPlan(entries, selected);
+  const { issue, used, projected, count, blocked, duplicates } = collectionPlan(entries, selected);
   function addFiles(event: ChangeEvent<HTMLInputElement>) {
     const list = event.target.files;
     if (busy || !list?.length) return;
@@ -236,6 +240,14 @@ export function Collection({
             <li key={index} className="flex items-center justify-between gap-2 py-1">
               <span className="break-all">
                 {relativeName(fileInput(item))} · {formatFileSize(item.size)}
+                {blocked.has(item) ? (
+                  <span className="block text-destructive">Bloqué · {blocked.get(item)}</span>
+                ) : duplicates.has(fileKey(fileInput(item))) ? (
+                  <span className="block text-destructive">
+                    Même chemin. Choisissez la version à conserver. Modifié le{" "}
+                    {new Date(item.lastModified).toLocaleString("fr-FR")}
+                  </span>
+                ) : null}
               </span>
               <Button
                 type="button"
@@ -244,6 +256,7 @@ export function Collection({
                 aria-label={"Retirer " + relativeName(fileInput(item))}
                 onClick={() => {
                   setSelected((items) => items.filter((_, i) => i !== index));
+                  setNotice("");
                   setError("");
                 }}
               >
@@ -264,6 +277,19 @@ export function Collection({
           }}
         >
           Vider la sélection
+        </Button>
+      )}
+      {!busy && blocked.size > 0 && (
+        <Button
+          type="button"
+          variant="outline"
+          onClick={() => {
+            setSelected((items) => items.filter((item) => !blocked.has(item)));
+            setError("");
+            setNotice("Sélection mise à jour. Aucun fichier envoyé.");
+          }}
+        >
+          Retirer les fichiers bloqués ({blocked.size})
         </Button>
       )}
       {busy ? (
@@ -296,9 +322,10 @@ export function Collection({
         </p>
       )}
       {(issue || error) && (
-        <p role="alert" className="text-destructive">
-          {issue || error}
-        </p>
+        <div role="alert" className="text-destructive">
+          {error && <p>{error}</p>}
+          {issue && <p>{blocked.size ? "Vérifiez les fichiers bloqués avant le dépôt." : issue}</p>}
+        </div>
       )}
     </div>
   );
