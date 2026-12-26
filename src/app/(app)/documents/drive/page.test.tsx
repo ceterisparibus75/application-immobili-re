@@ -24,6 +24,13 @@ vi.mock("@/lib/prisma", () => ({
 }));
 vi.mock("@/lib/cloud-drive/sync", () => ({
   keyFor: () => "x",
+  categories: {
+    facture: "Factures et avoirs",
+    quittance: "Quittances",
+    bail: "Baux",
+    avenant: "Avenants",
+  },
+  preset: async () => [],
   allowed: st.allowed,
   decode: st.decode,
 }));
@@ -60,6 +67,7 @@ it("montre les arbitrages sans divulguer le jeton", async () => {
     userId: "u",
     refresh: "not-displayable",
     provider: "google",
+    exports: ["facture"],
     root: { name: "Dossier test" },
     scan: { ready: true, read: 2, skipped: 0 },
     review: [
@@ -77,6 +85,7 @@ it("montre les arbitrages sans divulguer le jeton", async () => {
   });
   const ui = await page();
   expect(ui.getByText("Conserver les deux")).toBeTruthy();
+  expect(ui.getByText("Tester une copie unique")).toBeTruthy();
   expect(ui.getByText("Ignorer")).toBeTruthy();
   expect(ui.container.textContent).not.toContain("not-displayable");
 });

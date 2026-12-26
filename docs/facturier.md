@@ -41,6 +41,10 @@ node scripts/facturier/controle-ventes.mjs
 
 ## Mon Drive
 
+Limiter les exports GED aux catégories cochées par société (facture, quittance, bail, avenant). En l’absence de sélection, aucun export. La préférence initiale drive-exports:v1 est lue à la connexion. Modifier la sélection en pause relance la comparaison. Contrôler à nouveau la catégorie de la version courante avant chaque copie. Ce filtre ne limite pas les imports.
+
+Pour une copie de contrôle Google, garder les automatismes en pause, sélectionner le dossier, saisir la référence d’une facture envoyée et confirmer « Tester une copie unique ». Le serveur exige une pièce GED unique et une preuve SENT ou DELIVERED concordante, compare le SHA-256 avant la copie puis relit le PDF sur Drive. Vérifier les droits et le résultat. Le sous-dossier MyGestia/<identifiant société>/Pilote est exclu des nouveaux inventaires. En cas d’échec de relecture, vérifier la présence du fichier avant de réessayer. Ne jamais activer automatiquement à la suite du test.
+
 Ouvrir Documents → Mon Drive ou le lien du facturier. Un administrateur de société disposant de l’écriture documentaire et de la lecture banque et facturation peut connecter un compte. Le mot de passe MyGestia est redemandé pour connecter, activer et déconnecter. Le compte autorisé par le fournisseur doit être celui de la société. Seul l’administrateur qui a établi la connexion pilote les échanges.
 
 1. En mode test Google, utiliser le seul compte invité. Le droit demandé couvre tout le Drive. Choisir un sous-dossier privé exclusivement consacré à la société. Ne pas déplacer ni partager le dossier après sélection. Une autorisation de test peut nécessiter un renouvellement après sept jours.

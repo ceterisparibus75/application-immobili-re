@@ -63,6 +63,13 @@ export async function driveAction(
   }
   if (op === "activate" && data.get("approve") !== "on")
     redirect(dest + "failed");
+  if (op === "scope") arg = JSON.stringify(data.getAll("category"));
+  if (op === "pilot") {
+    if (data.get("confirmPilot") !== "on") redirect(dest + "failed");
+    arg = String(data.get("reference") ?? "")
+      .trim()
+      .toUpperCase();
+  }
   let ok = false;
   try {
     ok = await operate(sid, user, op, arg);

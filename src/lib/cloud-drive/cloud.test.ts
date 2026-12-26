@@ -289,3 +289,15 @@ it("un historique identique bloque la réimportation sans jamais être exporté"
     compare([old, f, current]).pairs.map((p) => [p.file.side, p.conflict]),
   ).toEqual([["GED", true]]);
 });
+
+import { canExport, parseCategories } from "./sync";
+it("limite les exports aux catégories explicitement choisies", () => {
+  expect(canExport(undefined, "facture")).toBe(false);
+  const all = parseCategories(["bail", "facture", "avenant", "quittance"]);
+  for (const k of all) expect(canExport(all, k)).toBe(true);
+  expect(canExport(["bail"], "facture")).toBe(false);
+  for (const k of ["autre", "rib", "constructor", ""]) {
+    expect(canExport(all, k)).toBe(false);
+    expect(() => parseCategories([k])).toThrow();
+  }
+});

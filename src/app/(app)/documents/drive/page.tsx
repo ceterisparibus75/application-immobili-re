@@ -4,7 +4,15 @@ import { Cloud, Folder, FolderSync, ArrowRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
-import { allowed, keyFor, decode, identity } from "@/lib/cloud-drive/sync";
+import {
+  allowed,
+  keyFor,
+  decode,
+  identity,
+  categories,
+  preset,
+  type Category,
+} from "@/lib/cloud-drive/sync";
 import {
   providers,
   config,
@@ -82,6 +90,7 @@ export default async function Drive({
     searchParams,
   ]);
   const c = row ? decode(key, row.value) : null;
+  const selected = c ? (c.exports ?? []) : await preset(sid);
   const action = (op: string, arg = "") => driveAction.bind(null, sid, op, arg);
   const button = (op: string, title: string, arg = "") => (
     <form action={action(op, arg)}>
@@ -140,6 +149,8 @@ export default async function Drive({
           <section className={box}>
             <h2 className="font-semibold">Connecter un Drive professionnel</h2>
             <p>
+              Exports autorisés après connexion ·{" "}
+              {selected.map((k) => categories[k]).join(", ") || "aucun"}.
               Choisissez le compte professionnel puis un dossier réservé à{" "}
               {soc.name}. MyGestia compare les PDF avant la première copie. Les
               autres sociétés restent indépendantes.
@@ -284,6 +295,89 @@ export default async function Drive({
               </>
             )}
           </section>
+          {c.userId === ctx.userId && (
+            <section className={box}>
+              <h2 className="font-semibold">
+                Catégories exportées depuis la GED
+              </h2>
+              <form action={action("scope")} className="space-y-3">
+                <fieldset
+                  disabled={!!c.active}
+                  className="flex flex-wrap gap-4"
+                >
+                  {(Object.keys(categories) as Category[]).map((k) => (
+                    <label key={k}>
+                      <input
+                        type="checkbox"
+                        name="category"
+                        value={k}
+                        defaultChecked={selected.includes(k)}
+                      />{" "}
+                      {categories[k]}
+                    </label>
+                  ))}
+                </fieldset>
+                <p className="text-sm">
+                  Les catégories décochées restent dans la GED. La sélection ne
+                  limite pas les imports. Pour la modifier, suspendez les
+                  copies. L’enregistrement relance la comparaison sans activer
+                  la synchronisation.
+                </p>
+                {!c.active && (
+                  <button className={secondary}>
+                    Enregistrer les catégories
+                  </button>
+                )}
+              </form>
+            </section>
+          )}
+          {c.root &&
+            c.userId === ctx.userId &&
+            c.provider === "google" &&
+            !c.active &&
+            selected.includes("facture") && (
+              <section className={box}>
+                <h2 className="font-semibold">
+                  Tester un transfert depuis le serveur
+                </h2>
+                <p className="text-sm">
+                  Un seul original envoyé est copié dans MyGestia/{sid}/Pilote.
+                  Son empreinte doit correspondre à la preuve d’envoi et à la
+                  relecture depuis Google. Aucun envoi au locataire.
+                </p>
+                <form action={action("pilot")} className="space-y-3">
+                  <input
+                    required
+                    name="reference"
+                    aria-label="Référence de facture"
+                    placeholder="Référence de facture"
+                    maxLength={48}
+                    className="rounded-lg border p-2"
+                  />
+                  <label className="block">
+                    <input type="checkbox" required name="confirmPilot" />{" "}
+                    J’autorise cette copie dans le dossier sélectionné avec ses
+                    droits actuels.
+                  </label>
+                  <button className={secondary}>Tester une copie unique</button>
+                </form>
+                {c.pilot && (
+                  <p className="break-all text-sm">
+                    <a
+                      className="underline"
+                      href={
+                        "https://drive.google.com/open?id=" +
+                        encodeURIComponent(c.pilot.remote)
+                      }
+                    >
+                      Dernière copie vérifiée · {c.pilot.reference}
+                    </a>{" "}
+                    · {new Date(c.pilot.checked).toLocaleString("fr-FR")} ·
+                    SHA-256 {c.pilot.sha}
+                  </p>
+                )}
+              </section>
+            )}
           {c.root && c.userId === ctx.userId && scan && (
             <>
               <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
@@ -394,13 +488,14 @@ export default async function Drive({
                       )}
                     </div>
                   </section>
-                  {!c.active && (
+                  {!c.active && selected.length > 0 && (
                     <form className={box} action={action("activate")}>
                       <h2 className="font-semibold">
                         Activer les copies dans les deux sens
                       </h2>
                       <p>
-                        Les PDF existants et futurs sans conflit seront copiés
+                        Seules les catégories enregistrées seront exportées. Les
+                        PDF du Drive admissibles sans conflit seront importés
                         toutes les 15 minutes. Les exports vont dans MyGestia/
                         {sid}/GED sous le dossier sélectionné. Les suppressions
                         ne sont jamais répercutées.

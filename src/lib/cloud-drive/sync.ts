@@ -29,7 +29,43 @@ import {
   type Provider,
 } from "./providers";
 
+export const categories = {
+  facture: "Factures et avoirs",
+  quittance: "Quittances",
+  bail: "Baux",
+  avenant: "Avenants",
+} as const;
+export type Category = keyof typeof categories;
+export function parseCategories(raw: unknown): Category[] {
+  if (
+    !Array.isArray(raw) ||
+    raw.length > Object.keys(categories).length ||
+    raw.some((x) => typeof x !== "string" || !Object.hasOwn(categories, x))
+  )
+    throw Error();
+  return [...new Set<Category>(raw)].sort();
+}
+export function canExport(
+  selected: Category[] | undefined,
+  category?: string | null,
+) {
+  return (
+    !!category &&
+    Object.hasOwn(categories, category) &&
+    !!selected?.includes(category as Category)
+  );
+}
+export const presetKey = (sid: string) => "drive-exports:v1:" + sid;
+export async function preset(sid: string) {
+  const row = await prisma.appSetting.findUnique({
+    where: { key: presetKey(sid) },
+  });
+  if (!row) return [];
+  return parseCategories(JSON.parse(row.value));
+}
 export type Connection = {
+  exports?: Category[];
+  pilot?: { reference: string; sha: string; remote: string; checked: string };
   societyId: string;
   userId: string;
   provider: Provider;
@@ -97,6 +133,7 @@ export async function connect(
     userId,
     provider,
     refresh,
+    exports: await preset(societyId),
     since: new Date().toISOString(),
     run: nonce(),
   };
@@ -149,6 +186,7 @@ type Folder = {
 type Browser = { folder: Folder; dirs: Folder[]; next?: string };
 export type FileRef = Remote & {
   comparisonOnly?: boolean;
+  category?: string | null;
   path: string;
   side: "Drive" | "GED";
   sha: string;
@@ -283,6 +321,7 @@ export async function ged(societyId: string, includeProtected = false) {
     if (comparisonOnly && !includeProtected) continue;
     out.push({
       comparisonOnly,
+      category: d.category,
       id: d.id,
       name: d.fileName,
       dir: false,
@@ -323,14 +362,71 @@ async function bytes(c: Connection, access: string, x: FileRef) {
     throw Error();
   return b;
 }
-async function transfer(c: Connection, access: string, pair: Pair) {
+export async function verifiedInvoice(
+  sid: string,
+  ref: string,
+  selected?: Category[],
+) {
+  if (!canExport(selected, "facture") || !/^[A-Z0-9-]{3,48}$/.test(ref))
+    throw Error();
+  const invoice = await prisma.invoice.findFirst({
+    where: {
+      societyId: sid,
+      invoiceNumber: ref,
+      invoiceType: { notIn: ["AVOIR", "QUITTANCE"] },
+      status: { notIn: ["BROUILLON", "ANNULEE"] },
+      cancelledAt: null,
+      sentAt: { not: null },
+    },
+    select: { id: true, fileUrl: true },
+  });
+  if (!invoice?.fileUrl) throw Error();
+  const docs = (await ged(sid)).filter(
+    (d) =>
+      d.path === invoice.fileUrl && d.category === "facture" && eligible(d),
+  );
+  if (docs.length !== 1) throw Error();
+  const records = await prisma.emailDeliveryProof.findMany({
+    where: {
+      societyId: sid,
+      invoiceId: invoice.id,
+      status: { in: ["SENT", "DELIVERED"] },
+      attachmentSha256: { not: null },
+    },
+    select: { attachmentSha256: true, attachmentStoragePath: true },
+  });
+  const sha = records[0]?.attachmentSha256;
+  if (
+    !sha ||
+    !/^[a-f0-9]{64}$/.test(sha) ||
+    records.some(
+      (p) =>
+        p.attachmentSha256 !== sha ||
+        p.attachmentStoragePath !== invoice.fileUrl,
+    )
+  )
+    throw Error();
+  return { ...docs[0], sha };
+}
+async function transfer(
+  c: Connection,
+  access: string,
+  pair: Pair,
+  pilot?: string,
+) {
   const { societyId, userId, provider } = c,
     x = pair.file;
   if (!c.root || x.comparisonOnly || !eligible(x) || protectedPath(x.path))
     throw Error();
   if (
     x.side === "GED" &&
-    !(await ged(societyId)).some((d) => identity(d) === identity(x))
+    (!canExport(c.exports, x.category) ||
+      !(await ged(societyId)).some(
+        (d) =>
+          identity(d) === identity(x) &&
+          d.category === x.category &&
+          canExport(c.exports, d.category),
+      ))
   )
     throw Error();
   const b = await bytes(c, access, x);
@@ -353,11 +449,21 @@ async function transfer(c: Connection, access: string, pair: Pair) {
       provider,
       access,
       c.root.id,
-      ["MyGestia", societyId, "GED"],
-      filename,
+      ["MyGestia", societyId, pilot ? "Pilote" : "GED"],
+      pilot ? pilot + "_original_" + x.sha.slice(0, 20) : filename,
       b,
       c.accessStamp,
     );
+    if (pilot) {
+      const readback = await download(provider, access, { ...x, id: remote });
+      if (hash(readback) !== x.sha) throw Error();
+      c.pilot = {
+        reference: pilot,
+        remote,
+        sha: x.sha,
+        checked: new Date().toISOString(),
+      };
+    }
     await prisma.auditLog.create({
       data: {
         societyId,
@@ -369,6 +475,7 @@ async function transfer(c: Connection, access: string, pair: Pair) {
           provider,
           sha256: x.sha,
           remote: hash(remote),
+          pilot: !!pilot,
           conflict: pair.conflict,
         },
       },
@@ -426,6 +533,7 @@ async function transfer(c: Connection, access: string, pair: Pair) {
       });
     });
   }
+  if (pilot) return;
   c.copies = (c.copies || 0) + 1;
   c.known = [...new Set([...(c.known || []), x.sha])];
 }
@@ -443,7 +551,11 @@ async function advance(c: Connection, access: string, deadline: number) {
     for (const x of page.items) {
       const path = f.name + "/" + x.name;
       if (x.dir) {
-        if (!protectedPath(path)) scan.queue.push({ id: x.id, name: path });
+        if (
+          !protectedPath(path) &&
+          path !== c.root?.name + "/MyGestia/" + c.societyId + "/Pilote"
+        )
+          scan.queue.push({ id: x.id, name: path });
         else scan.skipped++;
       } else if (!protectedPath(path) && eligible(x))
         scan.items.push({ ...x, side: "Drive", path, sha: "" });
@@ -458,6 +570,7 @@ async function advance(c: Connection, access: string, deadline: number) {
     if (!scan.queue.length) {
       const driveSizes = new Set(scan.items.map((x) => x.size));
       for (const x of await ged(c.societyId, true)) {
+        if (!canExport(c.exports, x.category)) x.comparisonOnly = true;
         if (
           x.comparisonOnly
             ? driveSizes.has(x.size) && /\.pdf$/i.test(x.name)
@@ -543,6 +656,12 @@ export async function operate(
       const { userId, societyId, provider } = c;
       if (!config(provider)) throw Error();
       await allowed(userId, societyId);
+      if (op === "scope" && user !== null && !c.active) {
+        c.exports = parseCategories(JSON.parse(arg));
+        if (c.root) start(c);
+        await save();
+        return true;
+      }
       if (op === "pause") {
         c.active = false;
         await save();
@@ -560,7 +679,21 @@ export async function operate(
           c.root.ancestors?.at(-1),
         );
       }
-      if (!c.root && ["browse", "next", "select"].includes(op)) {
+      if (
+        c.root &&
+        provider === "google" &&
+        user !== null &&
+        op === "pilot" &&
+        !c.active
+      ) {
+        const file = await verifiedInvoice(sid, arg, c.exports);
+        await transfer(
+          c,
+          token.access,
+          { file, conflict: false, key: identity(file) },
+          arg,
+        );
+      } else if (!c.root && ["browse", "next", "select"].includes(op)) {
         const b = c.browser;
         if (arg && arg !== hash(JSON.stringify(b))) throw Error();
         const folder = b?.folder ?? { id: "", name: "" };
@@ -665,7 +798,13 @@ export async function operate(
         c.scan.blocked = undefined;
       } else if (c.root && op === "scan")
         await advance(c, token.access, Date.now() + 25000);
-      else if (c.root && op === "activate" && c.scan?.ready && c.review) {
+      else if (
+        c.root &&
+        op === "activate" &&
+        c.exports?.length &&
+        c.scan?.ready &&
+        c.review
+      ) {
         c.active = true;
         await prisma.auditLog.create({
           data: {
