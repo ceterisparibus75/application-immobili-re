@@ -1,6 +1,6 @@
 # Revue de sécurité du 26 décembre 2026
 
-Intégration sur `9e98e272` — Les partages conservent les invitations, les deux modes de signature et le choix de langue. La présentation de l’espace et le logo sont chargés après validation de l’accès. Conserver le nonce sur les liens de transfert et la purge horaire. Les références aux bases antérieures décrivent les recettes précédentes.
+Intégration sur `9e98e272` — Les partages conservent les invitations, les deux modes de signature et le choix de langue. Le sélecteur Enterprise et le titre générique bilingue sont accessibles avant la saisie du mot de passe. La présentation de l’espace et le logo sont chargés après validation de l’accès. Conserver le nonce sur les liens de transfert et la purge horaire. Les références aux bases antérieures décrivent les recettes précédentes.
 
 
 Base de travail vérifiée sur l’alias de production au départ de la branche, `1f8a4511`. La numérotation reprend la revue de `0c90787f`. Les contrôles ci-dessous concernent cette branche locale. Une suite verte ne démontre ni la configuration des prestataires ni l’absence de défaut. Les tests cités se trouvent dans `src/`, généralement à côté du module.
@@ -107,3 +107,9 @@ PostgreSQL 17, schéma avant classement avec index trigramme, 100 sociétés fic
 Chaque script a été exécuté dans sa propre transaction. Le premier a classé 2 500 pièces en 9,54 s. Une écriture concurrente lancée après 350 ms a pris 9,19 s. Le second a porté le total à 5 000 en 1,24 s, sans écart par rapport aux identifiants attendus. Le journal WAL du cluster a progressé d’environ 153 Mio sur ces deux passes. Une réexécution a conservé exactement le classement (0,06 s puis 1,05 s).
 
 Prévoir une période de faible activité, contrôler la capacité du journal et la disponibilité des écritures avant une éventuelle mise en service. Les durées locales ne garantissent pas celles d’une autre base.
+
+## Mise à jour du PDF et délai de confirmation
+
+Après un dépôt explicite sur la fiche du bail, le serveur renvoie la référence versionnée du fichier enregistré. La consultation et la signature partagent cette référence dès confirmation, avant même le rafraîchissement de la fiche. En cas d’échec, vérifiez le document courant avant de relancer le dépôt. Voir `lease-detail-tabs.test.tsx` et `upload-security-routes.test.ts`.
+
+En data room, après 30 secondes sans confirmation de la consultation de l’accord, de l’envoi ou du renvoi du code, les champs sont de nouveau disponibles. Une réponse tardive est ignorée. La demande peut avoir atteint le serveur, donc seul le visiteur déclenche une nouvelle tentative. Voir `dataroom-share-client.test.tsx`.

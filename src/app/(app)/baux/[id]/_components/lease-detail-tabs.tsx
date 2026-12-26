@@ -1,6 +1,7 @@
 "use client";
 
 import React from "react";
+import { useRouter } from "next/navigation";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -287,6 +288,13 @@ export function LeaseDetailTabs({
   arrearsSlot,
   canManageSignatures = false,
 }: LeaseDetailTabsProps) {
+  const router = useRouter();
+  // Conserver le dépôt entre onglets, puis reprendre la référence serveur dès son actualisation.
+  const [pdf, setPdf] = React.useState({ leaseId, source: documents.leaseFileUrl, href: documents.leaseFileUrl });
+  if (pdf.leaseId !== leaseId || pdf.source !== documents.leaseFileUrl) {
+    setPdf({ leaseId, source: documents.leaseFileUrl, href: documents.leaseFileUrl });
+  }
+
   return (
     <Tabs key={initialTab} defaultValue={initialTab} className="w-full">
       <TabsList className="w-full grid grid-cols-4 mb-4">
@@ -591,7 +599,12 @@ export function LeaseDetailTabs({
           <CardContent>
             <LeasePdfUpload
               leaseId={leaseId}
-              currentFileUrl={documents.leaseFileUrl}
+              currentFileUrl={pdf.href}
+              onRegistered={(href) => {
+                // Le rafraîchissement du dépôt précédent peut être arrivé pendant cet envoi.
+                setPdf(current => current.leaseId === leaseId ? { ...current, href } : current);
+                router.refresh();
+              }}
             />
           </CardContent>
         </Card>
@@ -600,7 +613,8 @@ export function LeaseDetailTabs({
         <div>
           <LeaseSignaturePanel
             leaseId={leaseId}
-            leaseFileUrl={documents.leaseFileUrl}
+            key={pdf.href}
+            leaseFileUrl={pdf.href}
             signatureRequests={documents.signatureRequests}
             societyId={societyId}
             canManage={canManageSignatures}

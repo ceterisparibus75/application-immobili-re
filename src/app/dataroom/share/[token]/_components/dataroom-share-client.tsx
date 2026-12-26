@@ -75,7 +75,7 @@ export function DataroomShareClient({ token, meta: initial }: {
   meta: Pick<Meta, "hasPassword" | "accessMode" | "ndaRequired" | "docuSign" | "english">;
 }) {
   const [meta, setMeta] = useState<Meta>({
-    ...initial, name: "Espace documentaire sécurisé", description: null, purpose: null,
+    ...initial, name: "", description: null, purpose: null,
     expiresAt: null, society: { name: "", logoUrl: null }, branding: null,
     allowDownload: false, watermarkEnabled: true, qnaEnabled: false,
   });
@@ -190,13 +190,21 @@ export function DataroomShareClient({ token, meta: initial }: {
     setErrorMsg("");
     setCodeInfo("");
     setSendingCode(true);
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => {
+      controller.abort();
+      setErrorMsg("Délai dépassé. La demande n’a pas été confirmée. Veuillez réessayer.");
+      setSendingCode(false);
+    }, 30_000);
     try {
       const res = await fetch(`/api/dataroom/${token}/email-code`, {
         method: "POST",
         headers: passwordHeaders(),
+        signal: controller.signal,
         body: JSON.stringify({ ...signing, previewAgreement: meta.ndaRequired && !agreement, email: viewerEmail.trim() }),
       });
       const data = await res.json();
+      if (controller.signal.aborted) return;
       if (!res.ok) {
         setErrorMsg(data.error ?? "Le code n'a pas pu être envoyé");
         return;
@@ -210,9 +218,11 @@ export function DataroomShareClient({ token, meta: initial }: {
       setCode("");
       setCodeInfo(`Un code à 6 chiffres a été envoyé à ${viewerEmail.trim()}. Il expire dans 10 minutes.`);
     } catch {
-      setErrorMsg("Erreur réseau. Veuillez réessayer.");
+      if (!controller.signal.aborted) setErrorMsg("Erreur réseau. Veuillez réessayer.");
     } finally {
-      setSendingCode(false);
+      window.clearTimeout(timeout);
+      // Une réponse tardive ne doit pas déverrouiller la demande suivante.
+      if (!controller.signal.aborted) setSendingCode(false);
     }
   }
 
@@ -337,9 +347,9 @@ export function DataroomShareClient({ token, meta: initial }: {
   return (
     <div lang={en?"en":"fr"} className="min-h-screen bg-muted/30">
       <div className="max-w-3xl mx-auto px-4 py-8">
-        {meta.presentation&&<div className="mb-4 space-y-3">
-          <div className="flex items-center justify-between text-sm"><span>{meta.presentation.contact&&<a className="underline" href={"mailto:"+meta.presentation.contact}>{meta.presentation.contact}</a>}</span><button onClick={()=>language(v=>!v)} className="rounded-md border bg-card px-3 py-1">{en?"Français":"English"}</button></div>
-          {meta.presentation.cover&&<Image src={meta.presentation.cover} alt="" width={900} height={250} unoptimized className="max-h-56 w-full rounded-xl object-cover"/>}
+        {(initial.english !== undefined || meta.presentation) && <div className="mb-4 space-y-3">
+          <div className="flex items-center justify-between text-sm"><span>{meta.presentation?.contact&&<a className="underline" href={"mailto:"+meta.presentation.contact}>{meta.presentation.contact}</a>}</span><button onClick={()=>language(v=>!v)} className="rounded-md border bg-card px-3 py-1">{en?"Français":"English"}</button></div>
+          {meta.presentation?.cover&&<Image src={meta.presentation.cover} alt="" width={900} height={250} unoptimized className="max-h-56 w-full rounded-xl object-cover"/>}
         </div>}
         <div className="text-center mb-8">
           {logoUrl && (
@@ -352,7 +362,7 @@ export function DataroomShareClient({ token, meta: initial }: {
               className="h-12 w-auto mx-auto mb-4 object-contain"
             />
           )}
-          <h1 className="text-2xl font-bold tracking-tight">{(en&&meta.presentation?.heading)||branding.welcomeTitle || meta.name}</h1>
+          <h1 className="text-2xl font-bold tracking-tight">{(en&&meta.presentation?.heading)||branding.welcomeTitle || meta.name || tr("Espace documentaire sécurisé", "Secure document room")}</h1>
           <p className="text-muted-foreground text-sm mt-1">{meta.society.name}</p>
           {((en&&meta.presentation?.intro)||branding.welcomeMessage || meta.description) && (
             <p className="text-sm text-muted-foreground mt-2 max-w-lg mx-auto">

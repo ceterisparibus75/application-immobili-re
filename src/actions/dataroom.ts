@@ -1064,7 +1064,7 @@ export async function getDataroomMeta(token: string) {
     accessMode: dataroom.ndaRequired || share.invite ? "EMAIL_REQUIRED" : dataroom.accessMode,
     ndaRequired: !config && dataroom.ndaRequired,
     ...(config ? { docuSign: true } : {}),
-    ...(dataroom.workspace && readWorkspace(dataroom.workspace).presentation.language === "en" &&
-      await hasDataroomTier(dataroom.societyId, "ENTERPRISE") ? { english: true } : {}),
+    ...(dataroom.workspace && await hasDataroomTier(dataroom.societyId, "ENTERPRISE")
+      ? { english: readWorkspace(dataroom.workspace).presentation.language === "en" } : {}),
   };
 }

@@ -8,6 +8,7 @@ import { FileText, Loader2, Upload, ExternalLink } from "lucide-react";
 interface LeasePdfUploadProps {
   leaseId: string;
   currentFileUrl: string | null;
+  onRegistered: (href: string) => void;
 }
 
 function extractErrorMessage(body: unknown): string {
@@ -23,8 +24,7 @@ function extractErrorMessage(body: unknown): string {
   return JSON.stringify(body);
 }
 
-export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps) {
-  const [fileUrl, setFileUrl] = useState(currentFileUrl);
+export function LeasePdfUpload({ leaseId, currentFileUrl: fileUrl, onRegistered }: LeasePdfUploadProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState("");
@@ -100,8 +100,11 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
       if (!registration.ok) {
         throw new Error("Enregistrement : " + extractErrorMessage(registration.body));
       }
-      const result = registration.body;
-      setFileUrl(result.document?.fileUrl ?? `/api/storage/view?path=${encodeURIComponent(storagePath)}`);
+      const href = registration.body.leaseFileUrl;
+      if (typeof href !== "string" || !href.startsWith("/api/storage/view?kind=lease&")) {
+        throw new Error("Dépôt enregistré sans référence de bail. Rechargez la fiche avant de signer.");
+      }
+      onRegistered(href);
       setUploadProgress(100);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur lors de l'upload du fichier");
@@ -175,6 +178,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
       <input
         ref={fileInputRef}
         type="file"
+        disabled={isUploading}
         accept="application/pdf"
         onChange={handleFileChange}
         className="hidden"
