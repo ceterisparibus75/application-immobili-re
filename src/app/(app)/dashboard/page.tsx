@@ -11,9 +11,8 @@ import { OverdueChart } from "@/components/dashboard/overdue-chart";
 import { PatrimonyChart } from "@/components/dashboard/patrimony-chart";
 import { RiskConcentrationChart } from "@/components/dashboard/risk-concentration-chart";
 import { LeaseTimeline } from "@/components/dashboard/lease-timeline";
-import { TodayTasks } from "@/components/dashboard/today-tasks";
-import { EcheancesPanel } from "@/components/dashboard/echeances-panel";
 import { ExportPdfButton } from "@/components/dashboard/export-pdf-button";
+import { WorkQueueCard } from "./_components/work-queue-card";
 import { KpiCards } from "./_components/kpi-cards";
 import { ActionsBar } from "./_components/actions-bar";
 import { TrackingPanel } from "./_components/tracking-panel";
@@ -163,21 +162,20 @@ export default async function DashboardPage() {
       )}
 
       {/* ── Contenu principal : Graphiques + Panneau de suivi ──
-          Petit écran (une colonne) : « Actions du jour » et « Échéances » d'abord,
-          puis les graphiques, puis le suivi (décision du 15/12/2026). L'ordre du
-          code suit celui du mobile (lecture et clavier cohérents) ; sur ordinateur
-          (lg) le placement CSS en grille garde la disposition d'avant : graphiques
-          sur 2/3 à gauche (deux rangées), à droite actions/échéances (rangée 1)
-          puis suivi (rangée 2, 1fr pour absorber la hauteur des graphiques). */}
+          Petit écran (une colonne) : la carte « À traiter » d'abord, puis les
+          graphiques, puis le suivi. Sur ordinateur (lg) le placement CSS en
+          grille garde la disposition : graphiques sur 2/3 à gauche (deux
+          rangées), à droite la carte « À traiter » (rangée 1) puis le suivi
+          (rangée 2). Les widgets « Actions du jour » et « Échéances » ont été
+          remplacés par cette carte le 26/12/2026 (décision DSI) : leurs
+          requêtes sont reprises par la file unifiée /a-traiter
+          (src/lib/work-queue.ts). La page proprietaire conserve son propre
+          widget TodayTasks (vue multi-sociétés du bailleur). */}
       <div className="grid gap-5 lg:grid-cols-3 lg:grid-rows-[auto_1fr]">
-        {/* Colonne droite (1/3), rangée 1 : actions du jour et échéances */}
+        {/* Colonne droite (1/3), rangée 1 : carte « À traiter » */}
         <div className="space-y-5 lg:col-start-3 lg:row-start-1">
-          <Suspense fallback={<DashboardPanelSkeleton title="Actions du jour" />}>
-            <TodayTasks societyId={societyId} />
-          </Suspense>
-
-          <Suspense fallback={<DashboardPanelSkeleton title="Échéances" />}>
-            <EcheancesPanel societyId={societyId} />
+          <Suspense fallback={<DashboardPanelSkeleton title="À traiter" />}>
+            <WorkQueueCard societyId={societyId} />
           </Suspense>
         </div>
 
