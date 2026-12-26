@@ -78,3 +78,11 @@ Deux versions admissibles au même chemin restent à départager manuellement. L
 ### Reprise après perte de la confirmation
 
 Une réservation ou une confirmation sans réponse pendant 30 secondes rend la main à l’invité. Le transfert des octets peut durer plus longtemps. Après une coupure, « Vérifier le dépôt » contrôle la version stockée. Une seconde confirmation de la même version ne crée aucune copie et laisse le calendrier antivirus intact. Les fichiers refusés ou remplacés et les accès révoqués ne peuvent pas être confirmés. Après vérification, relancer le dépôt pour envoyer les pièces restantes.
+
+### Reprendre un téléchargement par dossier
+
+Quand un transfert comporte des sous-dossiers et que le navigateur propose un sélecteur de répertoire, « Enregistrer avec les dossiers » crée un sous-dossier MyGestia. Le compteur avance après chaque fichier écrit en entier. Si la taille reçue diffère de la taille attendue, l’écriture est interrompue. Un fichier vide peut rester à cet emplacement.
+
+« Suspendre » puis « Reprendre l’enregistrement » permet de continuer dans le même onglet et la même session. Le fichier interrompu repart du début avec un nouveau lien. Les fichiers terminés sont ignorés, même si vous les avez déplacés entre-temps. Un fichier non vide trouvé à la place du fichier à reprendre bloque l’écriture.
+
+« Oublier la reprise » permet de choisir une nouvelle destination et de recommencer le lot. Cette commande laisse les fichiers déjà écrits en place. Recharger la page, fermer la session ou perdre l’accès efface également la progression en mémoire.

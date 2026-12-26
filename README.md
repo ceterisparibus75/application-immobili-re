@@ -518,3 +518,5 @@ Les invités peuvent [déposer des dossiers](docs/dataroom-lot-13.md#dépôt-de-
 Avant un dépôt, les invités peuvent retirer en une fois les fichiers bloqués et choisir quelle version conserver en cas de doublon.
 
 Si la confirmation d’une collecte se perd, l’invité peut vérifier le dépôt avant de renvoyer le fichier.
+
+Dans les navigateurs compatibles, un destinataire peut [suspendre et reprendre l’enregistrement d’un dossier](docs/dataroom-lot-13.md#reprendre-un-téléchargement-par-dossier) dans le même onglet.

@@ -336,3 +336,30 @@ it.each([401, 403])("ferme la collecte si l’accès change pendant un dépôt (
   expect(screen.queryByText("Collecte temporaire")).toBeNull();
   expect(fetch).toHaveBeenCalledTimes(3);
 });
+
+it.each([401, 403])("ferme la sauvegarde par dossier quand le lien renvoie %s", async (status) => {
+  const root = { getDirectoryHandle: async (): Promise<unknown> => root };
+  vi.stubGlobal("showDirectoryPicker", async () => root);
+  const network = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(
+      Response.json({
+        ok: true,
+        session: "test",
+        title: "Projet",
+        files: [{ id: "1", directory: "Maison", name: "Plan.pdf", size: 3 }],
+      }),
+    )
+    .mockResolvedValueOnce(new Response("", { status }));
+  vi.stubGlobal("fetch", network);
+  render(<TransferAccess token="test" />);
+  fireEvent.click(screen.getByText("Recevoir un code par e-mail"));
+  fireEvent.change(await screen.findByLabelText("Code à 6 chiffres"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByText("Accéder aux fichiers"));
+  fireEvent.click(await screen.findByText("Enregistrer avec les dossiers"));
+  expect((await screen.findByRole("alert")).textContent).toMatch(/expiré|plus disponible/);
+  expect(screen.queryByText("Maison/Plan.pdf")).toBeNull();
+  expect(screen.queryByText("Reprendre l’enregistrement")).toBeNull();
+  expect(network).toHaveBeenCalledTimes(3);
+});

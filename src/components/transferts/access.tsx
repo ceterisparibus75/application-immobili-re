@@ -1,6 +1,6 @@
 "use client";
 import { Collection, type SharedFile } from "./collection";
-import { saveFolder } from "./save-folder";
+import { downloadUrl, saveFolder, type FolderProgress } from "./save-folder";
 import { relativeName, palette } from "@/lib/transfer-details";
 import Image from "next/image";
 import { useEffect, useState, useRef } from "react";
@@ -55,6 +55,8 @@ export function TransferAccess({ token }: { token: string }) {
   const [seconds, setSeconds] = useState(0);
   const requestRef = useRef<AbortController | null>(null);
   const folder = useRef<AbortController | null>(null);
+  const [progress, setProgress] = useState<FolderProgress>();
+  const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   useEffect(
     () => () => {
@@ -64,36 +66,69 @@ export function TransferAccess({ token }: { token: string }) {
     [],
   );
   async function save() {
-    if (!access || busy || access.collection) return;
+    if (!access || busy || folder.current || access.collection) return;
     const controller = new AbortController();
     folder.current = controller;
     setBusy(true);
+    setSaving(true);
     setSaved(false);
     setError("");
     try {
       await saveFolder(
         access.files,
         async (fileId) => {
-          const res = await fetch("/api/transfer/" + encodeURIComponent(token), {
-            method: "POST",
-            signal: controller.signal,
-            cache: "no-store",
-            referrerPolicy: "no-referrer",
-            headers: { "Content-Type": "application/json" },
-            body: JSON.stringify({ action: "download", fileId, session: access.session }),
-          });
-          if (!res.ok) throw Error();
-          return (await res.json()).url;
+          const timer = setTimeout(() => controller.abort("timeout"), 30000);
+          try {
+            const res = await fetch("/api/transfer/" + encodeURIComponent(token), {
+              method: "POST",
+              signal: controller.signal,
+              cache: "no-store",
+              referrerPolicy: "no-referrer",
+              headers: { "Content-Type": "application/json" },
+              body: JSON.stringify({ action: "download", fileId, session: access.session }),
+            });
+            controller.signal.throwIfAborted();
+            if (res.status === 401 || res.status === 403) {
+              reset();
+              setError(
+                res.status === 401
+                  ? "Votre session a expiré. Demandez un nouveau code."
+                  : "Ce transfert n’est plus disponible.",
+              );
+              throw Error();
+            }
+            if (!res.ok) throw Error();
+            const result = await res.json();
+            if (!result.ok || !result.url) throw Error();
+            return result.url;
+          } finally {
+            clearTimeout(timer);
+          }
         },
         controller.signal,
+        progress,
+        (step) => {
+          if (folder.current === controller) setProgress(step);
+        },
       );
-      setSaved(true);
-    } catch {
-      if (!controller.signal.aborted)
-        setError("Enregistrement interrompu. Vérifiez les fichiers déjà enregistrés avant de reprendre.");
+      if (folder.current === controller) {
+        setProgress(undefined);
+        setSaved(true);
+      }
+    } catch (error) {
+      if (folder.current !== controller) return;
+      if (controller.signal.reason === "timeout")
+        setError("Délai dépassé. Vérifiez votre connexion puis reprenez l’enregistrement.");
+      else if (!controller.signal.aborted && !(error instanceof DOMException && error.name === "AbortError"))
+        setError(
+          "Enregistrement interrompu. Vérifiez la connexion et le dossier de destination avant de réessayer.",
+        );
     } finally {
-      folder.current = null;
-      setBusy(false);
+      if (folder.current === controller) {
+        folder.current = null;
+        setSaving(false);
+        setBusy(false);
+      }
     }
   }
   function reset() {
@@ -102,6 +137,10 @@ export function TransferAccess({ token }: { token: string }) {
     setResendAt(0);
     setSeconds(0);
     folder.current?.abort();
+    folder.current = null;
+    setProgress(undefined);
+    setSaving(false);
+    setBusy(false);
     setSaved(false);
     setAccess(undefined);
     setCode("");
@@ -181,14 +220,8 @@ export function TransferAccess({ token }: { token: string }) {
         setAccess({ ...result, endsAt });
         setCode("");
       } else if (action === "download" && result.url) {
-        const url = new URL(result.url);
-        if (
-          url.protocol !== "https:" &&
-          !(url.protocol === "http:" && ["localhost", "127.0.0.1"].includes(url.hostname))
-        )
-          throw new Error();
         const a = document.createElement("a");
-        a.href = url.href;
+        a.href = downloadUrl(result.url);
         a.rel = "noreferrer";
         a.referrerPolicy = "no-referrer";
         document.body.append(a);
@@ -269,9 +302,53 @@ export function TransferAccess({ token }: { token: string }) {
               ) : (
                 <>
                   {access.files.some((f) => f.directory) && "showDirectoryPicker" in window && (
-                    <Button disabled={busy} onClick={save}>
-                      Enregistrer avec les dossiers
-                    </Button>
+                    <div className="space-y-2 text-sm">
+                      {progress && (
+                        <div role="status" className="break-all">
+                          <p>
+                            {progress.completed} sur {access.files.length} fichiers enregistrés
+                          </p>
+                          <progress
+                            aria-label="Fichiers enregistrés"
+                            className="w-full"
+                            value={progress.completed}
+                            max={access.files.length}
+                          />
+                          {saving && access.files[progress.completed] && (
+                            <p>{relativeName(access.files[progress.completed])}</p>
+                          )}
+                          {!saving && (
+                            <p>
+                              Reprise dans le même dossier pendant cette session. Le fichier interrompu sera
+                              repris depuis le début.
+                            </p>
+                          )}
+                        </div>
+                      )}
+                      {saving ? (
+                        <Button variant="outline" onClick={() => folder.current?.abort("pause")}>
+                          Suspendre
+                        </Button>
+                      ) : (
+                        <div className="flex flex-wrap gap-2">
+                          <Button disabled={busy} onClick={save}>
+                            {progress ? "Reprendre l’enregistrement" : "Enregistrer avec les dossiers"}
+                          </Button>
+                          {progress && (
+                            <Button
+                              variant="outline"
+                              disabled={busy}
+                              onClick={() => {
+                                setProgress(undefined);
+                                setError("");
+                              }}
+                            >
+                              Oublier la reprise
+                            </Button>
+                          )}
+                        </div>
+                      )}
+                    </div>
                   )}
                   {saved && <p role="status">Dossiers enregistrés.</p>}
                   <ul className="divide-y border-y">
@@ -285,7 +362,7 @@ export function TransferAccess({ token }: { token: string }) {
                         <Button
                           size="sm"
                           variant="outline"
-                          aria-label={"Télécharger " + file.name}
+                          aria-label={"Télécharger " + relativeName(file)}
                           disabled={busy}
                           onClick={() => request("download", file.id)}
                         >
@@ -351,7 +428,7 @@ export function TransferAccess({ token }: { token: string }) {
               </Button>
             </>
           )}
-          {busy && (
+          {busy && !saving && (
             <p role="status" className="text-sm">
               Demande en cours…
             </p>

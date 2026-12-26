@@ -1959,3 +1959,5 @@ En mode suspendu, POST /api/cron/cloud-drive avec le secret cron et l’identifi
 Collecte — pour les fichiers bancaires, appliquer isBankDocument au nom et au chemin dès la sélection. Conserver la validation serveur. Le retrait groupé reste explicite et ne tranche jamais entre deux versions admissibles.
 
 Collecte — une nouvelle confirmation exige une collecte ouverte et une version de stockage identique. Ne jamais reprogrammer un scan déjà prévu. Le délai de 30 secondes concerne chaque réservation et confirmation, y compris manuelle. L’envoi TUS conserve son propre mécanisme de reprise.
+
+Téléchargement de dossier — garder le répertoire et le nombre de fichiers terminés uniquement en mémoire pendant la session. À la reprise, demander un lien neuf et ne compter le fichier qu’après contrôle de la taille et fermeture du flux. Fermer la session sur 401 ou 403 de l’API de transfert.
