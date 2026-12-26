@@ -28,3 +28,7 @@ Le pilote plafonne tous les envois à 2 Go. Le plafond unitaire reste 2 Go en d�
 ## Recette réelle avant ouverture
 
 Tester sur mobile une coupure puis une reprise sans doublon. Contrôler le refus de publication avant analyse et lorsque le scanner est indisponible. Tester les limites cumulées avec plusieurs dépôts simultanés, l’isolation intersociétés, le retrait d’une pièce, les échecs de courriel, la révocation d’un destinataire sur deux, l’expiration et la suppression physique avec nouvelle tentative. Vérifier séparément le [parcours DocuSign Sandbox](dataroom-recette.md). Les tests unitaires simulent les prestataires et ne remplacent pas cette recette.
+
+## Provisionnement du stockage
+
+Avec les variables Supabase du projet cible déjà chargées côté serveur, exécuter `node --import tsx scripts/transfers-storage.ts REFERENCE_PROJET`. Le script vérifie la destination, crée le bucket privé absent puis vérifie ses paramètres. Si le plafond global est inférieur à 2 Go, l’option explicite `--inherit-project-limit` permet de préparer le bucket avec ce plafond plus bas. Garder les transferts désactivés jusqu’à validation de la capacité réelle. Pour les installations de ClamAV dont les certificats CVD sont hors du chemin par défaut, définir CVD_CERTS_DIR dans le service et CVDCertsDirectory dans freshclam.conf.

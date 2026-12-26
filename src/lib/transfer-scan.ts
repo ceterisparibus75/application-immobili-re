@@ -38,7 +38,15 @@ async function antivirus(path: string) {
         "--fail-if-cvd-older-than=2",
         path,
       ],
-      { timeout: 900000, env: { PATH: process.env.PATH, LANG: "C", NODE_ENV: process.env.NODE_ENV } },
+      {
+        timeout: 900000,
+        env: {
+          PATH: process.env.PATH,
+          LANG: "C",
+          NODE_ENV: process.env.NODE_ENV,
+          CVD_CERTS_DIR: process.env.CVD_CERTS_DIR,
+        },
+      },
       (error, stdout, stderr) => {
         if (error?.code === 1 && stdout.includes(" FOUND")) return reject(new Invalid());
         if (error || stderr.trim() || stdout.trim() !== path + ": OK") return reject(Error("Analyse indisponible"));
