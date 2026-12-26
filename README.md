@@ -26,6 +26,10 @@ Le test de connexion Chorus Pro est réservé aux administrateurs autorisés à 
 
 ---
 
+## Notifications
+
+Dans la cloche et sur la page Notifications, cliquez sur la ligne pour ouvrir le dossier associé, même après lecture. La coche permet de marquer la notification comme lue sans ouvrir le dossier.
+
 ## Protection des factures
 
 Le tri reconnaît la raison sociale avec ou sans espaces. Le pilote MTG OI INVEST écarte les mentions concurrentes de MTG France Invest, MTG Holding et AJ Hold. Le [facturier achats et ventes](docs/facturier.md) permet de retrouver une pièce par tiers, mois, état, origine ou nature. La présélection Apple Mail se fait sur le Mac, en lecture seule.

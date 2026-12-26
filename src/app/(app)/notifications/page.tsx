@@ -9,7 +9,7 @@ import { cn } from "@/lib/utils";
 import { MAX_NOTIFICATIONS_LIMIT, useNotifications } from "@/providers/notifications-provider";
 import { formatDistanceToNow, format } from "date-fns";
 import { fr } from "date-fns/locale";
-import Link from "next/link";
+import { NotificationRow } from "@/components/notifications/notification-row";
 
 const TYPE_LABELS: Record<string, string> = {
   BAIL_EXPIRING: "Bail",
@@ -107,36 +107,33 @@ export default function NotificationsPage() {
           {notifications.map((notif) => (
             <Card
               key={notif.id}
-              className={cn("transition-colors cursor-pointer hover:bg-accent/30", !notif.isRead && "border-primary/30 bg-primary/5")}
-              onClick={() => { if (!notif.isRead) markRead(notif.id); }}
+              className={cn("relative transition-colors hover:bg-accent/30", !notif.isRead && "border-primary/30 bg-primary/5")}
             >
-              <CardContent className="flex gap-4 p-4">
-                <div className="flex-1 min-w-0">
+              <CardContent className="p-0">
+                <NotificationRow
+                  link={notif.link}
+                  onRead={notif.isRead ? undefined : () => markRead(notif.id)}
+                  className={cn("block p-4", !notif.isRead && "pr-16")}
+                >
                   <div className="flex items-start gap-2 flex-wrap">
                     <Badge variant="outline" className={cn("text-xs", TYPE_COLORS[notif.type])}>
                       {TYPE_LABELS[notif.type] ?? notif.type}
                     </Badge>
                     {!notif.isRead && <div className="h-2 w-2 rounded-full bg-primary mt-1.5" />}
                   </div>
-                  {notif.link ? (
-                    <Link href={notif.link} className="block mt-1">
-                      <p className="font-medium text-sm">{notif.title}</p>
-                    </Link>
-                  ) : (
-                    <p className="font-medium text-sm mt-1">{notif.title}</p>
-                  )}
+                  <p className="font-medium text-sm mt-1">{notif.title}</p>
                   <p className="text-sm text-muted-foreground mt-0.5">{notif.message}</p>
                   <p className="text-xs text-muted-foreground mt-1">
                     {format(new Date(notif.createdAt), "dd/MM/yyyy HH:mm")} ·{" "}
                     {formatDistanceToNow(new Date(notif.createdAt), { addSuffix: true, locale: fr })}
                   </p>
-                </div>
+                </NotificationRow>
                 {!notif.isRead && (
                   <Button
                     variant="ghost"
                     size="icon"
-                    className="shrink-0 h-8 w-8"
-                    onClick={(e) => { e.stopPropagation(); markRead(notif.id); }}
+                    className="absolute right-4 top-4 h-8 w-8"
+                    onClick={() => markRead(notif.id)}
                     title="Marquer comme lu"
                   >
                     <Check className="h-4 w-4" />
