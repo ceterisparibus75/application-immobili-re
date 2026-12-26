@@ -117,6 +117,9 @@ export default auth(async (req) => {
         return noncePage();
       }
     }
+    if (pathname === "/login" && req.nextUrl.searchParams.get("callbackUrl") === "/documents/drive") {
+      return NextResponse.redirect(new URL("/documents/drive", req.url));
+    }
     return NextResponse.redirect(new URL("/proprietaire", req.url));
   }
 
@@ -199,6 +202,9 @@ export default auth(async (req) => {
         JSON.stringify({ error: "Vérification en deux étapes requise" }),
         { status: 401, headers: { "Content-Type": "application/json" } }
       );
+    }
+    if (pathname === "/documents/drive") {
+      return NextResponse.redirect(new URL("/login/two-factor?resume=drive", req.url));
     }
     return NextResponse.redirect(new URL(pathname === resume ? "/login/two-factor?resume=powens" : "/login/two-factor", req.url));
   }

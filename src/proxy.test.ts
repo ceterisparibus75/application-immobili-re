@@ -108,6 +108,19 @@ describe("proxy — limitation avant les routes publiques", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it("reprend uniquement la destination Drive prévue après connexion et second facteur", async () => {
+    const handle = proxy as unknown as Handler;
+    const user = { id: "u" };
+    const login = await handle(req("/documents/drive", "GET"));
+    expect(new URL(login.headers.get("location")!).searchParams.get("callbackUrl")).toBe("/documents/drive");
+    const half = await handle(req("/documents/drive", "GET", { user, requires2FA: true, twoFactorVerified: false }));
+    expect(half.headers.get("location")).toBe("http://localhost/login/two-factor?resume=drive");
+    const active = await handle(req("/login?callbackUrl=%2Fdocuments%2Fdrive", "GET", { user }));
+    expect(active.headers.get("location")).toBe("http://localhost/documents/drive");
+    const other = await handle(req("/login?callbackUrl=%2F%2Fexample.invalid", "GET", { user }));
+    expect(other.headers.get("location")).toBe("http://localhost/proprietaire");
+  });
+
   it("reprend le retour Powens après reconnexion et double facteur", async () => {
     const state = "conn." + "a".repeat(64);
     const handle = proxy as unknown as Handler;

@@ -1924,3 +1924,6 @@ Après un dépôt confirmé, la fiche garde la même référence pour « Voir »
 
 Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture échoue, la fiche signale l’erreur et conserve la dernière référence confirmée. Rechargez la fiche avant de signer. Voir `lease-detail-tabs.test.tsx` et `src/actions/lease.test.ts`.
 Le contrôle initial automatique MailFollowUpCheck est en lecture seule, sans réservation ni envoi. Un plan désactivé ne permet ce contrôle que pendant les premières 24 h avant échéance.
+
+### Connexion depuis Mon Drive
+Le lien /documents/drive ouvre le domaine configuré pour le fournisseur. La connexion et le second facteur reprennent cette destination fixe. Vérifier la société active avant de confirmer le mot de passe MyGestia, autoriser le compte chez le fournisseur puis choisir le dossier dans MyGestia. La connexion seule ne déclenche aucune copie.

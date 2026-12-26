@@ -31,7 +31,7 @@ function LoginForm() {
       if (result?.error) {
         setError("Email ou mot de passe incorrect");
       } else {
-        if (callbackUrl === "/banque/reprise") {
+        if (callbackUrl === "/banque/reprise" || callbackUrl === "/documents/drive") {
           window.location.assign(callbackUrl);
           return;
         }
@@ -48,6 +48,11 @@ function LoginForm() {
 
   return (
     <form onSubmit={handleSubmit} className="space-y-4">
+      {callbackUrl === "/documents/drive" && (
+        <p className="rounded-lg bg-muted p-3 text-sm">
+          Connectez-vous à MyGestia pour ouvrir Mon Drive. Vous choisirez votre compte professionnel à l’étape suivante.
+        </p>
+      )}
       {idleMessage && (
         <div className="rounded-xl bg-warning-soft border border-warning-border p-3 text-sm text-warning text-center">
           {idleMessage}

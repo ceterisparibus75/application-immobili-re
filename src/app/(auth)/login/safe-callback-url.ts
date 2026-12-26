@@ -14,3 +14,9 @@ export function safeCallbackUrl(raw: string | null | undefined, fallback = DEFAU
   if (raw.includes("\\")) return fallback;
   return raw;
 }
+
+export function resumeAfterSecondFactor(resume: string | null) {
+  if (resume === "drive") return "/documents/drive";
+  if (resume === "powens") return "/banque/reprise";
+  return null;
+}

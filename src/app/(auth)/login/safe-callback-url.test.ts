@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { safeCallbackUrl } from "./safe-callback-url";
+import { safeCallbackUrl, resumeAfterSecondFactor } from "./safe-callback-url";
 
 describe("safeCallbackUrl", () => {
   it("accepte un chemin interne", () => {
@@ -26,4 +26,11 @@ describe("safeCallbackUrl", () => {
     expect(safeCallbackUrl(null)).toBe("/proprietaire");
     expect(safeCallbackUrl(undefined)).toBe("/proprietaire");
   });
+});
+
+it("ne reprend que les deux parcours prévus après validation du code", () => {
+  expect(resumeAfterSecondFactor("drive")).toBe("/documents/drive");
+  expect(resumeAfterSecondFactor("powens")).toBe("/banque/reprise");
+  expect(resumeAfterSecondFactor("//example.invalid")).toBeNull();
+  expect(resumeAfterSecondFactor(null)).toBeNull();
 });

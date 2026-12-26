@@ -1,5 +1,6 @@
 "use client";
 
+import { resumeAfterSecondFactor } from "../safe-callback-url";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -31,8 +32,10 @@ export default function TwoFactorPage() {
     try {
       const result = await completeTwoFactorLogin(code);
       if (result.success) {
-        if (new URLSearchParams(window.location.search).get("resume") === "powens") {
-          window.location.assign("/banque/reprise");
+        const resume = new URLSearchParams(window.location.search).get("resume");
+        const destination = resumeAfterSecondFactor(resume);
+        if (destination) {
+          window.location.assign(destination);
           return;
         }
         router.push(result.data?.redirectTo ?? "/dashboard");
