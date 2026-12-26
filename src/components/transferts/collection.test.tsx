@@ -1,4 +1,4 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { Collection, collectionPlan } from "./collection";
 import { uploadFile } from "./upload";
@@ -10,6 +10,7 @@ afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
   vi.resetAllMocks();
+  vi.useRealTimers();
 });
 const file = new File(["test"], "Plan.pdf", { type: "application/pdf" });
 const pending = { id: "p", name: "plan.pdf", size: 4, uploaded: false };
@@ -129,4 +130,49 @@ it("laisse le choix entre deux versions du même chemin après retrait des fichi
   fireEvent.click(screen.getByLabelText("Retirer plan.PDF"));
   expect(screen.getByLabelText("Retirer Plan.pdf")).toBeTruthy();
   expect((screen.getByText("Déposer les fichiers") as HTMLButtonElement).disabled).toBe(false);
+});
+
+it("vérifie une confirmation perdue sans renvoyer le fichier et garde la suite du lot", async () => {
+  const network = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ok: true, fileId: "1", grant: {} }))
+    .mockRejectedValueOnce(Error("offline"))
+    .mockResolvedValueOnce(Response.json({ ok: true }));
+  vi.stubGlobal("fetch", network);
+  vi.mocked(uploadFile).mockResolvedValueOnce(undefined);
+  render(<Collection token="test" session="s" files={[]} />);
+  choose([file, nested()]);
+  fireEvent.click(screen.getByText("Déposer les fichiers"));
+  await screen.findByText(/Confirmation en attente pour Plan.pdf/);
+  fireEvent.click(screen.getByText("Vérifier le dépôt"));
+  await screen.findByText("Dépôt confirmé.");
+  expect(screen.queryByLabelText("Retirer Plan.pdf")).toBeNull();
+  expect(screen.getByLabelText("Retirer Vente/Annexes/Plan.pdf")).toBeTruthy();
+  expect(network.mock.calls.map(([, options]) => JSON.parse(options.body).action)).toEqual([
+    "reserve",
+    "confirm",
+    "confirm",
+  ]);
+  expect(uploadFile).toHaveBeenCalledTimes(1);
+});
+
+it("libère la sélection après 30 secondes sans réponse à la réservation", async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal(
+    "fetch",
+    vi.fn(
+      (_url, { signal }) =>
+        new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(Error("timeout")))),
+    ),
+  );
+  render(<Collection token="test" session="s" files={[]} />);
+  choose([file]);
+  fireEvent.click(screen.getByText("Déposer les fichiers"));
+  await act(async () => {
+    await vi.advanceTimersByTimeAsync(30000);
+  });
+  expect(screen.getByText(/Le serveur ne répond pas/)).toBeTruthy();
+  expect(screen.getByLabelText("Retirer Plan.pdf")).toBeTruthy();
+  expect((screen.getByText("Déposer les fichiers") as HTMLButtonElement).disabled).toBe(false);
+  expect(uploadFile).not.toHaveBeenCalled();
 });

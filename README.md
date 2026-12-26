@@ -516,3 +516,5 @@ La [démonstration et le simulateur](docs/dataroom-solutions.md) indiquent quand
 Les invités peuvent [déposer des dossiers](docs/dataroom-lot-13.md#dépôt-de-dossiers-par-un-invité) avec leurs sous-dossiers, compléter la sélection et suivre la progression de l’ensemble.
 
 Avant un dépôt, les invités peuvent retirer en une fois les fichiers bloqués et choisir quelle version conserver en cas de doublon.
+
+Si la confirmation d’une collecte se perd, l’invité peut vérifier le dépôt avant de renvoyer le fichier.

@@ -95,11 +95,24 @@ it("réserve le cumul une seule fois puis ferme la collecte dès la révocation"
   expect(files).toHaveLength(1);
   const [file] = files;
   expect((await submit(file.name)).fileId).toBe(file.id);
-  await confirmCollected(request, recipient, file.id);
+  const confirm = () => confirmCollected(request, recipient, file.id);
+  await Promise.all([confirm(), confirm()]);
   expect(await db.transferFile.findUnique({ where: { id: file.id } })).toMatchObject({
     status: "PENDING", storageRevision: "revision",
   });
+  const nextScanAt = new Date(Date.now() + 120000);
+  await db.transferFile.update({ where: { id: file.id }, data: { nextScanAt } });
+  await confirm();
+  expect((await db.transferFile.findUniqueOrThrow({ where: { id: file.id } })).nextScanAt).toEqual(nextScanAt);
+  await db.transferFile.update({ where: { id: file.id }, data: { status: "CLEAN" } });
+  await confirm();
+  await db.transferFile.update({ where: { id: file.id }, data: { storageRevision: "autre" } });
+  await expect(confirm()).rejects.toThrow();
+  await db.transferFile.update({ where: { id: file.id }, data: { status: "REJECTED", storageRevision: "revision" } });
+  await expect(confirm()).rejects.toThrow();
+  await db.transferFile.update({ where: { id: file.id }, data: { status: "CLEAN" } });
   await db.transferRecipient.update({ where: { id: recipient.id }, data: { revokedAt: new Date() } });
+  await expect(confirm()).rejects.toThrow();
   await expect(collectGrant(request, recipient, { ...deposit, name: "dernier.pdf", size: 128 })).rejects.toThrow();
   expect(await db.transferFile.count({ where: { transferId: request.id } })).toBe(1);
 });

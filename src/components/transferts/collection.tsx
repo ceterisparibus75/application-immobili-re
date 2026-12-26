@@ -77,22 +77,28 @@ export function Collection({
     event.target.value = "";
   }
 
-  async function post(data: object, signal: AbortSignal) {
-    const res = await fetch("/api/transfer/" + encodeURIComponent(token), {
-      method: "POST",
-      cache: "no-store",
-      referrerPolicy: "no-referrer",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ ...data, session }),
-      signal,
-    });
-    if (res.status === 401 || res.status === 403) {
-      onAccessLost?.(res.status === 401);
-      throw Error("Accès interrompu.");
+  async function post(data: object, controller: AbortController) {
+    const { signal } = controller;
+    const timeout = setTimeout(() => controller.abort("timeout"), 30000);
+    try {
+      const res = await fetch("/api/transfer/" + encodeURIComponent(token), {
+        method: "POST",
+        cache: "no-store",
+        referrerPolicy: "no-referrer",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ...data, session }),
+        signal,
+      });
+      if (res.status === 401 || res.status === 403) {
+        onAccessLost?.(res.status === 401);
+        throw Error("Accès interrompu.");
+      }
+      const result = await res.json();
+      if (!res.ok || !result.ok) throw Error(result.error || "Demande indisponible.");
+      return result;
+    } finally {
+      clearTimeout(timeout);
     }
-    const result = await res.json();
-    if (!res.ok || !result.ok) throw Error(result.error || "Demande indisponible.");
-    return result;
   }
   function mark(file: SharedFile) {
     setEntries((items) => [...items.filter((e) => e.id !== file.id), file]);
@@ -107,20 +113,24 @@ export function Collection({
     setNotice("");
     const total = selected.reduce((sum, item) => sum + item.size, 0);
     let completed = 0;
+    let confirming = "";
     setProgress({ sent: 0, total });
     try {
       for (const [index, file] of selected.entries()) {
         signal.throwIfAborted();
         const meta = fileInput(file);
         setNotice("Fichier " + (index + 1) + " sur " + selected.length + " · " + relativeName(meta));
-        const { fileId, grant } = await post({ action: "reserve", file: meta }, signal);
+        const { fileId, grant } = await post({ action: "reserve", file: meta }, controller);
         const offset = completed;
         mark({ ...meta, id: fileId });
         await uploadFile(file, grant, signal, (sent) =>
           setProgress({ sent: offset + Math.min(file.size, sent), total }),
         );
         signal.throwIfAborted();
-        await post({ action: "confirm", fileId }, signal);
+        confirming = relativeName(meta);
+        setNotice("Confirmation en cours · " + confirming);
+        await post({ action: "confirm", fileId }, controller);
+        confirming = "";
         completed += file.size;
         setProgress({ sent: completed, total });
         mark({ ...meta, id: fileId, uploaded: true });
@@ -136,9 +146,15 @@ export function Collection({
     } catch {
       setNotice("");
       setError(
-        signal.aborted
-          ? "Dépôt suspendu. Vérifiez le dépôt avant de le reprendre."
-          : "Dépôt interrompu ou refusé. Vérifiez le dépôt avant de reprendre avec le même fichier. Les documents bancaires ne sont pas acceptés.",
+        confirming
+          ? "Confirmation en attente pour " +
+              confirming +
+              ". Cliquez sur « Vérifier le dépôt » avant de renvoyer le fichier."
+          : signal.reason === "timeout"
+            ? "Le serveur ne répond pas. Votre sélection est conservée. Relancez le dépôt."
+            : signal.aborted
+              ? "Dépôt suspendu. Vérifiez le dépôt avant de le reprendre."
+              : "Dépôt interrompu ou refusé. Vérifiez le dépôt avant de reprendre avec le même fichier. Les documents bancaires ne sont pas acceptés.",
       );
     } finally {
       setBusy(false);
@@ -150,17 +166,20 @@ export function Collection({
     if (busy) return;
     setBusy(true);
     setError("");
-    setNotice("");
+    setNotice("Vérification en cours · " + relativeName(file));
     const controller = new AbortController();
     control.current = controller;
     try {
-      await post({ action: "confirm", fileId: file.id }, controller.signal);
+      await post({ action: "confirm", fileId: file.id }, controller);
       mark({ ...file, uploaded: true });
       setSelected((items) => items.filter((item) => fileKey(fileInput(item)) !== fileKey(file)));
       setNotice("Dépôt confirmé.");
     } catch {
+      setNotice("");
       setError(
-        "Confirmation impossible. Reprenez le dépôt avec le fichier d’origine ou demandez un nouveau code.",
+        controller.signal.reason === "timeout"
+          ? "Vérification sans réponse. Réessayez « Vérifier le dépôt » avant de renvoyer le fichier."
+          : "Confirmation impossible. Reprenez le dépôt avec le fichier d’origine ou demandez un nouveau code.",
       );
     } finally {
       setBusy(false);
@@ -322,7 +341,7 @@ export function Collection({
         </p>
       )}
       {(issue || error) && (
-        <div role="alert" className="text-destructive">
+        <div role="alert" className="break-all text-destructive">
           {error && <p>{error}</p>}
           {issue && <p>{blocked.size ? "Vérifiez les fichiers bloqués avant le dépôt." : issue}</p>}
         </div>

@@ -74,3 +74,7 @@ La progression indique le fichier en cours et les octets transmis pour la sélec
 La sélection indique les fichiers déjà déposés au même chemin, les reprises de taille différente, les noms ou formats refusés et les documents bancaires repérés par leur nom ou leur dossier. « Retirer les fichiers bloqués » agit uniquement sur la sélection locale, sans supprimer de réservation ni lancer de transfert.
 
 Deux versions admissibles au même chemin restent à départager manuellement. La taille et la date de modification aident à choisir. Les limites globales et les contrôles du serveur continuent de s’appliquer après le tri.
+
+### Reprise après perte de la confirmation
+
+Une réservation ou une confirmation sans réponse pendant 30 secondes rend la main à l’invité. Le transfert des octets peut durer plus longtemps. Après une coupure, « Vérifier le dépôt » contrôle la version stockée. Une seconde confirmation de la même version ne crée aucune copie et laisse le calendrier antivirus intact. Les fichiers refusés ou remplacés et les accès révoqués ne peuvent pas être confirmés. Après vérification, relancer le dépôt pour envoyer les pièces restantes.

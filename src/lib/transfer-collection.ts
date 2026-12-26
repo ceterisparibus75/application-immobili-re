@@ -79,7 +79,7 @@ export async function collectGrant(t: Transfer, r: TransferRecipient, input: z.i
 
 export async function confirmCollected(t: Transfer, r: TransferRecipient, fileId: string) {
   const file = await prisma.transferFile.findFirstOrThrow({
-    where: { id: fileId, transferId: t.id, status: "PENDING", transfer: open(t, r) },
+    where: { id: fileId, transferId: t.id, status: { in: ["PENDING", "CLEAN"] }, transfer: open(t, r) },
   });
   if (!validUploadPath(t, file)) throw denied();
   const revision = await transferRevision(TRANSFER_BUCKET, file.path, file.size);
@@ -94,5 +94,20 @@ export async function confirmCollected(t: Transfer, r: TransferRecipient, fileId
     },
     data: { storageRevision: revision, nextScanAt: new Date() },
   });
-  if (!result.count) throw denied();
+  if (result.count) return;
+  // Une confirmation précédente peut avoir abouti sans que le navigateur reçoive la réponse.
+  // Relire la version autorisée sans modifier la date de scan ni son résultat.
+  const confirmed = await prisma.transferFile.findFirst({
+    where: {
+      id: fileId,
+      transferId: t.id,
+      path: file.path,
+      size: file.size,
+      storageRevision: revision,
+      status: { in: ["PENDING", "CLEAN"] },
+      transfer: open(t, r),
+    },
+    select: { id: true },
+  });
+  if (!confirmed) throw denied();
 }
