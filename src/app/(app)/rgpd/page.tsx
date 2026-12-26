@@ -25,8 +25,8 @@ function staleProcessingCutoff(): number {
   return Date.now() - GDPR_STALE_MS;
 }
 
-export default async function RgpdPage({ searchParams }: { searchParams: Promise<{ verification?: string; demande?: string }> }) {
-  const { verification, demande } = await searchParams;
+export default async function RgpdPage({ searchParams }: { searchParams: Promise<{ verification?: string; demande?: string; unique?: string }> }) {
+  const { verification, demande, unique } = await searchParams;
   const h = await headers();
   const societyId = h.get("x-society-id");
   const session = await getFullSession();
@@ -80,7 +80,7 @@ export default async function RgpdPage({ searchParams }: { searchParams: Promise
 
   // Interrompues d'abord, puis les autres demandes commencées, puis les plus récentes (sans doublon).
   const startedIds = new Set(startedRequests.map((r) => r.id));
-  const displayed = [
+  const displayed = unique === "1" ? (focused ? [focused] : []) : [
     ...startedRequests.filter((r) => r.status === GDPR_INTERRUPTED_STATUS),
     ...startedRequests.filter((r) => r.status !== GDPR_INTERRUPTED_STATUS),
     ...requests.filter((r) => !startedIds.has(r.id)),

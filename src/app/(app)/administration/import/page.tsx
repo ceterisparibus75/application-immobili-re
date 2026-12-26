@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback, useTransition, useRef, useEffect } from "react";
+import { use, useState, useCallback, useTransition, useRef, useEffect } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import {
@@ -63,10 +63,11 @@ function parseEntityType(value: string | null): ImportEntityType | null {
   return null;
 }
 
-export default function ImportPage() {
+export default function ImportPage({ searchParams }: { searchParams?: Promise<{ type?: string }> } = {}) {
+  const initialType = searchParams ? parseEntityType(use(searchParams).type ?? null) : null;
   const confirmEndOfPeriod = useConfirm();
   const { activeSociety } = useSociety();
-  const [entityType, setEntityType] = useState<ImportEntityType>("tenants");
+  const [entityType, setEntityType] = useState<ImportEntityType>(initialType ?? "tenants");
   const [fileName, setFileName] = useState<string | null>(null);
   const [parsedData, setParsedData] = useState<ParsedFileResult | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -178,6 +179,7 @@ export default function ImportPage() {
   }, []);
 
   useEffect(() => {
+    if (initialType) return;
     const requestedType = parseEntityType(new URLSearchParams(window.location.search).get("type"));
     if (!requestedType) return;
 
@@ -185,7 +187,7 @@ export default function ImportPage() {
       setEntityType(requestedType);
       resetState();
     });
-  }, [resetState]);
+  }, [resetState, initialType]);
 
   const handleFile = useCallback(
     (selectedFile: File) => {

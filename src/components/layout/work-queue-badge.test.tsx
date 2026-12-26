@@ -24,7 +24,8 @@ it("actualise le badge dès le traitement et ignore une réponse tardive", async
   render(<><WorkQueueBadge /><WorkItemRow societyId="s" item={item} canAct members={[]} /></>);
   await screen.findByText("2");
   fireEvent.focus(window);
-  fireEvent.click(screen.getByRole("button", { name: "Traité" }));
+  fireEvent.click(screen.getByRole("button", { name: "Autres options de suivi" }));
+  fireEvent.click(screen.getByRole("button", { name: "Déjà traité" }));
   await screen.findByText("1");
   await act(async () => { finish(response(8)); await slow; });
   expect(screen.getByText("1")).toBeInTheDocument();

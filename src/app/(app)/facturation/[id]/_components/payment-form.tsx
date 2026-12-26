@@ -1,6 +1,8 @@
 "use client";
 
 import { useState } from "react";
+import { toCents } from "@/lib/money-cents";
+import { toast } from "sonner";
 import { recordPayment } from "@/actions/invoice";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -21,7 +23,9 @@ export default function PaymentForm({
   invoiceId,
   societyId,
   remaining,
+  fromQueue = false,
 }: {
+  fromQueue?: boolean;
   invoiceId: string;
   societyId: string;
   /** Reste à payer sur la facture, proposé par défaut comme montant. */
@@ -52,7 +56,7 @@ export default function PaymentForm({
     const data = Object.fromEntries(formData.entries()) as Record<string, string>;
 
     // Montant saisi en texte (virgule acceptée) : contrôlé et converti à l'envoi.
-    const amountError = checkNumberField({ id: "amount", label: "Montant", value: data.amount ?? "", required: true, min: 0.01 });
+    const amountError = checkNumberField({ id: "amount", label: "Montant", value: data.amount ?? "", required: true, min: 0.01, max: fromQueue ? remaining : undefined });
     if (amountError) {
       setError(amountError.message);
       setErrorField(amountError.id);
@@ -66,11 +70,17 @@ export default function PaymentForm({
       paidAt: data.paidAt!,
       method: data.method || null,
       reference: data.reference || null,
-    });
+    }, ...(fromQueue && remaining !== undefined ? [toCents(remaining)] : [])).catch(() => ({
+      success: false, error: "Réponse indisponible. Vérifiez les règlements avant de réessayer.",
+    }));
 
     setIsLoading(false);
 
     if (result.success) {
+      if (fromQueue) {
+        toast.success("Paiement enregistré.");
+        window.dispatchEvent(new Event("work-queue:changed"));
+      }
       router.refresh();
       setShowForm(false);
     } else {

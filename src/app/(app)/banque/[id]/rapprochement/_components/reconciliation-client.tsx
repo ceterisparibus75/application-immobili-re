@@ -147,6 +147,7 @@ function LoanComponentStatus({
 
 interface ReconciliationClientProps {
   initialId?:string;
+  focused?: boolean;
   societyId: string;
   bankAccountId: string;
   transactions: Transaction[];
@@ -160,6 +161,7 @@ interface ReconciliationClientProps {
 
 export default function ReconciliationClient({
   initialId,
+  focused = false,
   societyId,
   bankAccountId,
   transactions,
@@ -190,7 +192,7 @@ export default function ReconciliationClient({
   const [direction, filter] = useState("all");
   const [billQuery, searchBills] = useState("");
   function resetChoice() {
-    setSelectedTxId(null);
+    setSelectedTxId(focused ? initialId ?? null : null);
     setCheckedPaymentIds([]);
     searchBills("");
   }
@@ -232,7 +234,7 @@ export default function ReconciliationClient({
             const message = `${paymentIds.length} règlements rapprochés avec le virement`;
             toast.success(message);
             setOperationNotice({ type: "success", message });
-            setSelectedTxId(null);
+            setSelectedTxId(focused ? initialId ?? null : null);
             setCheckedPaymentIds([]);
             router.refresh();
           } else {
@@ -377,7 +379,7 @@ export default function ReconciliationClient({
             const message = "Rapprochement effectué";
             toast.success(message);
             setOperationNotice({ type: "success", message });
-            setSelectedTxId(null);
+            setSelectedTxId(focused ? initialId ?? null : null);
             router.refresh();
           } else {
             const message = result.error ?? "Erreur rapprochement";
@@ -436,7 +438,7 @@ export default function ReconciliationClient({
             const message = "Suggestion appliquée";
             toast.success(message);
             setOperationNotice({ type: "success", message });
-            setSelectedTxId(null);
+            setSelectedTxId(focused ? initialId ?? null : null);
             router.refresh();
           } else {
             const message = result.error ?? "Impossible d'appliquer la suggestion";
@@ -555,7 +557,7 @@ const KIND_LABELS: Record<string, string> = {
             {operationNotice.message}
           </div>
         )}
-        <Button
+        {!focused && <Button
           onClick={handleAutoReconcile}
           disabled={isPending}
           variant="outline"
@@ -566,7 +568,7 @@ const KIND_LABELS: Record<string, string> = {
             <Zap className="h-4 w-4" />
           )}
           Rapprochement automatique
-        </Button>
+        </Button>}
         {selectedTx && (
           selectedTx.journalEntryId ? (
             <Badge variant="outline" className="gap-1.5">
@@ -624,7 +626,7 @@ const KIND_LABELS: Record<string, string> = {
                     }
                   >
                     <button
-                      aria-pressed={tx.id === selectedTxId} onClick={() => toggleTx(tx.id)}
+                      aria-pressed={tx.id === selectedTxId} onClick={() => { if (!focused) toggleTx(tx.id); }}
                       className="w-full flex items-center justify-between p-4 text-left"
                     >
                       <div>

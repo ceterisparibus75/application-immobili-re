@@ -121,3 +121,24 @@ it("atteint la 501e preuve même si les 500 premières concernent des pièces an
   })) });
   expect(await keys(societyId)).toEqual(["invoice_delivery:proof-0"]);
 }, 30_000);
+
+it("réserve une seule relance et invalide le panneau après envoi", async () => {
+  const { reserveWorkReminder } = await import("./work-reminder");
+  const db = pg.prisma;
+  const societyId = "rappel";
+  const tenantId = "client";
+  const leaseId = "contrat";
+  const email = "client@example.org";
+  await db.tenant.create({ data: { id: tenantId, societyId, entityType: "PERSONNE_PHYSIQUE", email } });
+  await db.lease.create({ data: { id: leaseId, societyId, lotId: "local", tenantId, leaseType: "HABITATION",
+    startDate: past, endDate: past, baseRentHT: 50, currentRentHT: 50, depositAmount: 0 } });
+  await db.invoice.create({ data: { id: "piece", societyId, tenantId, leaseId, invoiceType: "APPEL_LOYER",
+    issueDate: past, dueDate: past, totalHT: 50, totalVAT: 10, totalTTC: 60, status: "ENVOYEE" } });
+  const reserve = () => reserveWorkReminder(societyId, "piece", { email, cents: 6000, lastId: null },
+    { leaseId, tenantId, invoiceIds: ["piece"], level: "RELANCE_1", totalAmount: 60, channel: "email", subject: "Test", body: "Test" });
+  const first = await reserve();
+  await expect(reserve()).rejects.toThrow("déjà en cours");
+  await db.reminder.update({ where: { id: first.id }, data: { emailStatus: "sent", isSent: true, sentAt: new Date() } });
+  await expect(reserve()).rejects.toThrow("ont changé");
+  expect(await db.reminder.count({ where: { leaseId } })).toBe(1);
+});

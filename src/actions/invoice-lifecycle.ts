@@ -11,7 +11,8 @@ import {
   type CreditNoteSurplus,
 } from "@/lib/credit-note-guards";
 import { invoiceOutstanding } from "@/lib/invoice-outstanding";
-import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON } from "@/lib/invoice-unpaid";
+import { toCents } from "@/lib/money-cents";
+import { INVOICE_REMAINING_DUE_SELECT, UNPAID_EPSILON, isInvoiceOverdue } from "@/lib/invoice-unpaid";
 import { invoiceRentRefusal, RentIssueError } from "@/lib/rent-issue-check";
 import { findBlockingRentCall, lockLeaseRentCalls, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 import { prisma } from "@/lib/prisma";
@@ -58,7 +59,8 @@ import { becamePaid, emitInvoiceEvents, emitPaymentOutcome } from "@/lib/webhook
 
 export async function recordPayment(
   societyId: string,
-  input: RecordPaymentInput
+  input: RecordPaymentInput,
+  expectedCents?: number,
 ): Promise<ActionResult<{ id: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
@@ -93,6 +95,13 @@ export async function recordPayment(
           throw new PaymentConflictError("Une quittance ne reçoit pas de paiement : enregistrez-le sur l'appel de loyer correspondant");
         }
 
+        if (expectedCents !== undefined) {
+          if (!isInvoiceOverdue(invoice, new Date()) || invoice.status === "LITIGIEUX" ||
+              toCents(invoiceOutstanding(invoice)) !== expectedCents || toCents(parsed.data.amount) > expectedCents ||
+              toCents(parsed.data.amount) / 100 !== parsed.data.amount) {
+            throw new PaymentConflictError("Vérifiez le montant et le reste dû actualisé avant d’enregistrer ce paiement.");
+          }
+        }
         const payment = await tx.payment.create({
           data: {
             invoiceId: parsed.data.invoiceId,

@@ -27,13 +27,15 @@ import {
 
 export async function getUnreconciledTransactions(
   societyId: string,
-  bankAccountId: string
+  bankAccountId: string,
+  transactionId?: string,
 ) {
   if (!(await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" }))) return [];
 
   const rows = await prisma.bankTransaction.findMany({
     where: {
       bankAccountId,
+      ...(transactionId && { id: transactionId }),
       isReconciled: false,
       bankAccount: { societyId },
     },
@@ -300,7 +302,8 @@ export async function getUnreconciledBalanceAdjustments(societyId: string) {
 
 export async function getBankReconciliationSuggestions(
   societyId: string,
-  bankAccountId: string
+  bankAccountId: string,
+  transactionId?: string,
 ): Promise<BankReconciliationSuggestion[]> {
   if (!(await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" }))) return [];
 
@@ -308,6 +311,7 @@ export async function getBankReconciliationSuggestions(
     prisma.bankTransaction.findMany({
       where: {
         bankAccountId,
+        ...(transactionId && { id: transactionId }),
         isReconciled: false,
         bankAccount: { societyId },
       },

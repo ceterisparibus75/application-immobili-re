@@ -7,15 +7,19 @@ import { CheckSquare, Inbox } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getFullSession } from "@/lib/auth-session";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-import { getEffectivePermissions } from "@/lib/permissions";
+import { getEffectivePermissions, hasMinRole } from "@/lib/permissions";
 import {
   fetchWorkItems,
+  canExecuteWorkItem,
   isWorkItemOpen,
   WORK_ITEM_TYPE_CONFIG,
   type WorkItem,
   type WorkItemUrgency,
 } from "@/lib/work-queue";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Suspense } from "react";
+import { WorkExecution } from "./_components/work-execution";
+import { WorkPanel } from "./_components/work-panel";
 import { WorkItemRow, type WorkItemRowData } from "./_components/work-item-row";
 
 export const metadata: Metadata = { title: "À traiter" };
@@ -82,7 +86,7 @@ function workGroup({ type }: WorkItem): keyof typeof groups {
 export default async function WorkQueuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ inclus?: string; page?: string; volet?: string }>;
+  searchParams: Promise<{ inclus?: string; page?: string; volet?: string; action?: string }>;
 }) {
   const headersList = await headers();
   // WQ-9 (revue 26/12/2026) : même garde que /api/work-queue/count
@@ -156,8 +160,27 @@ export default async function WorkQueuePage({
   const canAct = (item: WorkItem) =>
     Boolean(permissions?.[item.sourceModule]?.includes("write"));
 
+  const canPay = Boolean(effective?.role && hasMinRole(effective.role, "COMPTABLE") &&
+    permissions?.facturation?.includes("read") && permissions.facturation.includes("write"));
+  const canRemind = Boolean(effective?.role && hasMinRole(effective.role, "GESTIONNAIRE") && permissions?.relances?.includes("write"));
+  const canExecute = (item: WorkItem) => canExecuteWorkItem(effective, item.type);
+  const back = pageLink(page);
+  const selected = open.find(item => item.itemKey === params.action && canExecute(item));
+  function actionHref(item: WorkItem) {
+    if (!canExecute(item)) return;
+    return `${back}&action=${encodeURIComponent(item.itemKey)}`;
+  }
+
   return (
     <div className="space-y-6 max-w-5xl">
+      {params.action && <WorkPanel key={params.action} title={selected?.title ?? "Tâche sortie de la file"}
+        description={selected?.subtitle ?? "Cette tâche ne figure plus dans votre liste ouverte."}
+        back={back} compact={!selected || selected.type === "invoice_overdue"}>
+        {selected ? <Suspense fallback={<p role="status">Chargement du dossier…</p>}>
+          <WorkExecution item={selected} societyId={societyId} back={back} canPay={canPay} canRemind={canRemind}
+            canSeeBalance={Boolean(permissions?.locataires?.includes("read"))} />
+        </Suspense> : <Link className="underline" replace scroll={false} href={back}>Revenir aux tâches</Link>}
+      </WorkPanel>}
       <div className="flex flex-wrap gap-3 items-center justify-between">
         <div>
           <h1 className="text-2xl font-semibold tracking-tight text-[var(--color-brand-deep)]">
@@ -228,6 +251,9 @@ export default async function WorkQueuePage({
                   societyId={societyId}
                   item={toRowData(item, now, userId)}
                   canAct={canAct(item)}
+                  actionHref={actionHref(item)}
+                  actionLabel={item.type === "invoice_overdue" && !(canPay && canRemind)
+                    ? canPay ? "Enregistrer un paiement" : "Relancer" : undefined}
                   members={members}
                 />
               ))}

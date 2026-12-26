@@ -30,6 +30,7 @@ function makeInvoice(overrides = {}) {
     totalTTC: 1200,
     dueDate: new Date("2025-01-31"),
     lease: {
+      societyId: SOCIETY_ID,
       tenant: {
         id: TENANT_ID,
         email: "locataire@example.com",
@@ -157,6 +158,7 @@ describe("sendManualReminder", () => {
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({
       status: "PARTIELLEMENT_PAYE",
       totalTTC: 1000,
+      updatedAt: new Date("2026-12-11"),
       stripePaymentPaidAt: new Date("2026-12-10"),
       payments: [{ amount: 400 }, { amount: 600 }, { amount: -400 }],
       lease: {
@@ -170,6 +172,11 @@ describe("sendManualReminder", () => {
     const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
     expect(result.success).toBe(true);
     expect(createInvoicePaymentLink).toHaveBeenCalledWith(SOCIETY_ID, INVOICE_ID);
+    // Le lien Stripe modifie updatedAt. Un paiement concomitant change le statut.
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
+      where: { id: INVOICE_ID, societyId: SOCIETY_ID, status: "PARTIELLEMENT_PAYE" },
+      data: { status: "RELANCEE" },
+    });
     expect(JSON.stringify(vi.mocked(sendReminderEmail).mock.calls.at(-1))).toContain("https://example.org/payer");
   });
 
@@ -228,10 +235,10 @@ describe("sendManualReminder", () => {
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ status: "EN_ATTENTE" }) as never);
     prismaMock.reminder.create.mockResolvedValue({ id: REMINDER_ID } as never);
     prismaMock.reminder.update.mockResolvedValue({} as never);
-    prismaMock.invoice.update.mockResolvedValue({} as never);
+    prismaMock.invoice.updateMany.mockResolvedValue({} as never);
 
     await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
-    expect(prismaMock.invoice.update).toHaveBeenCalledWith(
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: "RELANCEE" } })
     );
   });
@@ -241,10 +248,10 @@ describe("sendManualReminder", () => {
     prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ status: "VALIDEE" }) as never);
     prismaMock.reminder.create.mockResolvedValue({ id: REMINDER_ID } as never);
     prismaMock.reminder.update.mockResolvedValue({} as never);
-    prismaMock.invoice.update.mockResolvedValue({} as never);
+    prismaMock.invoice.updateMany.mockResolvedValue({} as never);
 
     await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1");
-    expect(prismaMock.invoice.update).toHaveBeenCalledWith(
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: "RELANCEE" } })
     );
   });
@@ -262,7 +269,7 @@ describe("sendManualReminder", () => {
     expect(result.success).toBe(true);
     expect(result.data?.reminderId).toBe(REMINDER_ID);
     expect(result.error).toMatch(/email/);
-    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
   });
 
   it("calcule le montant restant en soustrayant les paiements", async () => {
@@ -343,7 +350,7 @@ describe("sendManualReminder", () => {
         }),
       })
     );
-    expect(prismaMock.invoice.update).toHaveBeenCalledWith(
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({ data: { status: "RELANCEE" } })
     );
   });
@@ -458,4 +465,18 @@ describe("sendBulkReminders", () => {
     expect(result.data?.sent).toBe(0);
     expect(result.data?.failed).toBe(1);
   });
+});
+
+it.each(["email", "cents", "lastId"])("refuse un envoi depuis la file après changement de %s", async key => {
+  mockAuthSession("GESTIONNAIRE", SOCIETY_ID);
+  prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ tenantId: TENANT_ID }) as never);
+  prismaMock.reminder.findFirst.mockResolvedValue(null);
+  prismaMock.$transaction.mockImplementation(async (run: (tx: typeof prismaMock) => Promise<unknown>) => run(prismaMock));
+  const expected = { email: "locataire@example.com", cents: 120000, lastId: null as string | null };
+  if (key === "email") expected.email = "autre@example.com";
+  if (key === "cents") expected.cents -= 1;
+  if (key === "lastId") expected.lastId = "autre";
+  const result = await sendManualReminder(SOCIETY_ID, INVOICE_ID, "RELANCE_1", expected);
+  expect(result.error).toContain("ont changé");
+  expect(prismaMock.reminder.create).not.toHaveBeenCalled();
 });

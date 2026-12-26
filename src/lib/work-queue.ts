@@ -85,6 +85,16 @@ export function canReadWorkItem(access: Access, type: WorkItemType): boolean {
   return !type.startsWith("import_") || access.permissions[sourceModule].includes("write");
 }
 
+export function canExecuteWorkItem(access: Access, type: WorkItemType): boolean {
+  if (!access || !canReadWorkItem(access, type)) return false;
+  if (type === "invoice_overdue" && hasMinRole(access.role, "COMPTABLE") &&
+      access.permissions.facturation?.includes("read") && access.permissions.facturation.includes("write")) return true;
+  const { sourceModule, minRole } = WORK_ITEM_TYPE_CONFIG[type];
+  const minimum = minRole ?? (["invoice_send", "invoice_delivery", "bank_reconcile"].includes(type)
+    ? "COMPTABLE" : "GESTIONNAIRE");
+  return Boolean(access.permissions[sourceModule]?.includes("write") && hasMinRole(access.role, minimum));
+}
+
 export interface WorkItem {
   itemKey: string;
   type: WorkItemType;

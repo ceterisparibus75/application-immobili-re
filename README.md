@@ -48,6 +48,8 @@ Le rapprochement exclut les paiements en préparation et la ventilation compare 
 
 ## Tableau de bord
 
+Chaque tâche modifiable propose une action métier dans un panneau ou une attribution à un membre habilité. Le menu secondaire permet de classer une tâche pour soi sans modifier le dossier.
+
 Les filtres d’« À traiter » regroupent la facturation, la banque, les charges, les imports en erreur, le RGPD et les tâches de location et de patrimoine selon vos droits. Un échec de livraison passe avant un envoi ou une relance pour la même pièce. Après correction des lignes rejetées, marquez le lot d’import traité. Seuls les rejets consignés avec leur nombre sont visibles.
 
 La carte « À traiter » ouvre `/a-traiter` pour la société active. La page affiche 50 tâches à la fois après tri et filtrage. Le badge et la carte comptent toutes les tâches ouvertes de l’utilisateur. Une affectation rouvre la tâche pour son destinataire et conserve son ancien état en historique. Le tableau multi-sociétés du propriétaire conserve son sélecteur de société.
