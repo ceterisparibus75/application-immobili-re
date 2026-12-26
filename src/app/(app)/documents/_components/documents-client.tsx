@@ -23,7 +23,7 @@ import {
   Download, Trash2, FileDown, Maximize2, Database, Save,
   History, Upload, Sparkles,
 } from "lucide-react";
-import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_GROUPS } from "@/lib/document-categories";
+import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_GROUPS, TENANT_INSURANCE_HINT } from "@/lib/document-categories";
 import { reloadDocuments, updateDocument, deleteDocument, bulkUpdateCategory } from "@/actions/document";
 import { addDocumentToDataroom, addDocumentsToDataroom } from "@/actions/dataroom";
 import { toast } from "sonner";
@@ -153,6 +153,8 @@ const CATEGORY_BADGE: Record<string, string> = {
   statuts: _PURPLE, pv_ag: _PURPLE, kbis: _PURPLE, mandat_gestion: _PURPLE, reglement_copro: _PURPLE,
   // Financier
   comptes_annuels: _AMBER, liasse_fiscale: _AMBER, budget: _AMBER, expertise: _AMBER, facture: _AMBER,
+  facture_sinistre: _AMBER, constat_sinistre: _BLUE, courrier_assureur: _CYAN, courrier_expert: _CYAN,
+  justificatif_charges: _AMBER, decompte_charges: _AMBER, emprunt: _AMBER,
   // Assurance
   assurance: _GREEN, police_assurance: _GREEN, attestation_decennale: _GREEN,
   // Administratif
@@ -408,6 +410,24 @@ function selectionZoneClick(e: React.MouseEvent, selected: boolean, onChange: (c
   onChange(!selected);
 }
 
+function DocumentKind({ doc }: { doc: DocumentItem }) {
+  return (
+    <span className={cn("inline-block max-w-full rounded-md px-2 py-1 text-xs leading-4 break-words", CATEGORY_BADGE[doc.category ?? "autre"] ?? CATEGORY_BADGE.autre)}>
+      {getCategoryLabel(doc.category)}
+    </span>
+  );
+}
+
+function DocumentTags({ doc }: { doc: DocumentItem }) {
+  const tags = (doc.userTags ?? []).filter(tag => !/^loan:/.test(tag));
+  if (!tags.length) return null;
+  return (
+    <p className="mt-1 truncate text-xs text-muted-foreground" title={tags.join(" · ")}>
+      {tags.join(" · ")}
+    </p>
+  );
+}
+
 function FileRow({ doc, selected, onSelect, onOpen }: {
   doc: DocumentItem; selected: boolean;
   onSelect: (id: string, checked: boolean) => void; onOpen: (doc: DocumentItem) => void;
@@ -423,22 +443,17 @@ function FileRow({ doc, selected, onSelect, onOpen }: {
       <td className="py-2.5 pr-3">
         <div className="flex items-center gap-2">
           <FileTypeIcon mimeType={doc.mimeType} className="flex-shrink-0 text-muted-foreground" />
-          <span className="truncate font-medium min-w-0">{doc.fileName}</span>
+          <span className="break-all font-medium min-w-0">{doc.fileName}</span>
           {doc.versions.length > 0 && (
             <span className="text-xs px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border flex-shrink-0">
               v{doc.versionNumber + doc.versions.length}
             </span>
           )}
         </div>
-        {doc.userTags && doc.userTags.length > 0 && (
-          <div className="flex flex-wrap gap-1 mt-0.5">
-            {doc.userTags.slice(0, 3).map(tag => (
-              <span key={tag} className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">{tag}</span>
-            ))}
-          </div>
-        )}
+        <div className="mt-1 md:hidden"><DocumentKind doc={doc} /></div>
+        <DocumentTags doc={doc} />
       </td>
-      <td className="py-2.5 pr-3 hidden md:table-cell"><span className={cn("text-xs px-1.5 py-0.5 rounded", CATEGORY_BADGE[doc.category ?? "autre"] ?? CATEGORY_BADGE.autre)}>{getCategoryLabel(doc.category)}</span></td>
+      <td className="py-2.5 pr-3 hidden md:table-cell"><DocumentKind doc={doc} /></td>
       <td className="py-2.5 pr-3 hidden lg:table-cell text-muted-foreground text-xs">{doc.building?.name ?? "—"}</td>
       <td className="py-2.5 pr-3 hidden xl:table-cell text-muted-foreground text-xs">{doc.fileSize ? formatFileSize(doc.fileSize) : "—"}</td>
       <td className="py-2.5 pr-3 text-xs">
@@ -475,22 +490,16 @@ function FileGridCard({ doc, selected, onSelect, onOpen }: {
           <span className="text-xs px-1.5 py-0.5 rounded-full bg-info-soft text-info border border-info-border">v{doc.versionNumber + doc.versions.length}</span>
         )}
       </div>
-      <p className="text-sm font-medium truncate">{doc.fileName}</p>
+      <p className="text-sm font-medium line-clamp-2 break-all">{doc.fileName}</p>
       <div className="flex items-center justify-between gap-1">
-        <span className={cn("text-xs px-1.5 py-0.5 rounded", CATEGORY_BADGE[doc.category ?? "autre"] ?? CATEGORY_BADGE.autre)}>{getCategoryLabel(doc.category)}</span>
+        <DocumentKind doc={doc} />
         {doc.expiresAt && (exp || soon) && (
           <span className={cn("text-xs flex items-center gap-0.5", exp ? "text-danger" : "text-warning")}>
             <Clock className="h-3 w-3" />{new Date(doc.expiresAt).toLocaleDateString("fr-FR")}
           </span>
         )}
       </div>
-      {doc.userTags && doc.userTags.length > 0 && (
-        <div className="flex flex-wrap gap-1">
-          {doc.userTags.slice(0, 3).map(tag => (
-            <span key={tag} className="text-xs px-1.5 py-0.5 rounded-full bg-muted text-muted-foreground border border-border">{tag}</span>
-          ))}
-        </div>
-      )}
+      <DocumentTags doc={doc} />
     </div>
   );
 }
@@ -657,7 +666,8 @@ function EditForm({ doc, societyId, onSuccess, onDirtyChange }: {
       )}
       <div className="space-y-1.5">
         <Label className="text-xs">Catégorie</Label>
-        <NativeSelect options={CATEGORIES_OPTIONS} value={category} onChange={e => setCategory(e.target.value)} />
+        <NativeSelect aria-label="Catégorie du document" options={CATEGORIES_OPTIONS} value={category} onChange={e => setCategory(e.target.value)} />
+        {category === "assurance" && <p className="text-xs text-muted-foreground">{TENANT_INSURANCE_HINT}</p>}
       </div>
       <div className="space-y-1.5">
         <Label className="text-xs">Description</Label>
@@ -799,7 +809,8 @@ function BulkRecategorizeDialog({ open, onOpenChange, docIds, societyId, onSucce
           <DialogDescription>Attribuer une catégorie à tous les documents sélectionnés</DialogDescription>
         </DialogHeader>
         <div className="py-2">
-          <NativeSelect options={CATEGORIES_OPTIONS} value={category} onChange={e => setCategory(e.target.value)} />
+          <NativeSelect aria-label="Catégorie du document" options={CATEGORIES_OPTIONS} value={category} onChange={e => setCategory(e.target.value)} />
+        {category === "assurance" && <p className="text-xs text-muted-foreground">{TENANT_INSURANCE_HINT}</p>}
         </div>
         <DialogFooter>
           <Button variant="outline" onClick={() => onOpenChange(false)} disabled={saving}>Annuler</Button>
@@ -1392,12 +1403,14 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
         const q = search.toLowerCase();
         const inName = d.fileName.toLowerCase().includes(q) || (browse && (paths.get(d.id) ?? []).some(p => p.toLowerCase().includes(q)));
         const inDesc = d.description?.toLowerCase().includes(q) ?? false;
-        const inTags = (d.userTags ?? []).some(t => t.includes(q));
+        const inTags = (d.userTags ?? []).some(t => t.toLowerCase().includes(q));
+        const inCategory = getCategoryLabel(d.category).toLowerCase().includes(q) ||
+          DOCUMENT_CATEGORY_GROUPS.some(group => group.group.toLowerCase().includes(q) && group.items.some(item => item.value === d.category));
         // Texte extrait : résultat de la recherche sur serveur.
         const inFull = contentIds?.has(d.id) ?? false;
         // Résumé IA de la dernière version analysée (jamais celui d'une version remplacée).
         const inAi = latestDocumentAiReading(d)?.aiSummary?.toLowerCase().includes(q) ?? false;
-        if (!inName && !inDesc && !inTags && !inFull && !inAi) return false;
+        if (!inName && !inDesc && !inTags && !inCategory && !inFull && !inAi) return false;
       }
       return true;
     });
@@ -1511,7 +1524,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
             )}
           </div>
           <NativeSelect options={[{ value: "all", label: "Toutes catégories" }, ...CATEGORIES_OPTIONS]}
-            value={category} onChange={e => { setSelectedIds(new Set()); setCategory(e.target.value); }} className="w-44 h-8 text-sm" />
+            value={category} onChange={e => { setSelectedIds(new Set()); setCategory(e.target.value); }} className="w-56 max-w-full h-8 text-sm" />
           <div className="flex items-center gap-1">
             <Button aria-label="Affichage en liste" size="icon" variant={viewMode === "list" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("list")}><List className="h-4 w-4" /></Button>
             <Button aria-label="Affichage en grille" size="icon" variant={viewMode === "grid" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("grid")}><Grid3X3 className="h-4 w-4" /></Button>
@@ -1606,7 +1619,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
                     <ResizeHandle onMouseDown={e => startResize("name", e)} />
                   </th>
                   <th className="py-2.5 pr-3 text-left hidden md:table-cell relative" style={{ width: colWidths.category }}>
-                    <span className="text-xs font-medium text-muted-foreground">Catégorie</span>
+                    <span className="text-xs font-medium text-muted-foreground">Type de document</span>
                     <ResizeHandle onMouseDown={e => startResize("category", e)} />
                   </th>
                   <th className="py-2.5 pr-3 text-left hidden lg:table-cell relative" style={{ width: colWidths.building }}>

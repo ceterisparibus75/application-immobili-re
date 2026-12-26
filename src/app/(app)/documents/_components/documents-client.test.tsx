@@ -79,3 +79,13 @@ describe("DocumentsClient", () => {
     expect(download.getAttribute("download")).toBe("Bail v3.pdf");
   });
 });
+
+it("retrouve le dossier sinistre par thème et par référence sans englober les attestations", () => {
+  const doc = { ...documentItem, category: "courrier_expert", userTags: ["AssureurTest"], fileName: "Expert.pdf" };
+  render(<DocumentsClient societyId="society-1" initialDocuments={[doc, { ...documentItem, id: "att", category: "assurance", fileName: "Attestation.pdf" }]} datarooms={[]} />);
+  for (const q of ["sinistres", "courrier de l’expert", "assureurtest"]) {
+    fireEvent.change(screen.getByPlaceholderText(/Rechercher dans les documents/i), { target: { value: q } });
+    expect(screen.getByText("Expert.pdf")).toBeInTheDocument();
+    expect(screen.queryByText("Attestation.pdf")).not.toBeInTheDocument();
+  }
+});

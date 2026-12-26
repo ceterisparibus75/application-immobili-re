@@ -49,6 +49,9 @@ export const DOCUMENT_CATEGORY_GROUPS = [
       { value: "budget", label: "Budget prévisionnel" },
       { value: "expertise", label: "Rapport d'expertise / évaluation" },
       { value: "facture", label: "Facture" },
+      { value: "emprunt", label: "Emprunt" },
+      { value: "justificatif_charges", label: "Justificatif de charges" },
+      { value: "decompte_charges", label: "Décompte de charges" },
     ],
   },
   {
@@ -57,6 +60,15 @@ export const DOCUMENT_CATEGORY_GROUPS = [
       { value: "assurance", label: "Attestation d'assurance locataire" },
       { value: "police_assurance", label: "Police d'assurance immeuble" },
       { value: "attestation_decennale", label: "Attestation décennale" },
+    ],
+  },
+  {
+    group: "Sinistres",
+    items: [
+      { value: "facture_sinistre", label: "Facture de travaux (sinistre)" },
+      { value: "constat_sinistre", label: "Constat amiable" },
+      { value: "courrier_assureur", label: "Courrier de l’assureur" },
+      { value: "courrier_expert", label: "Courrier de l’expert" },
     ],
   },
   {
@@ -87,3 +99,6 @@ export const DOCUMENT_CATEGORIES: ReadonlyArray<{ readonly value: DocumentCatego
 export function isDocumentCategory(value: unknown): boolean {
   return value === "document_immeuble" || DOCUMENT_CATEGORIES.some(item => item.value === value);
 }
+
+export const TENANT_INSURANCE_HINT =
+  "Réservez cette catégorie à l’attestation fournie par le locataire. Pour une facture de réparation, un constat ou un courrier d’expert, choisissez une catégorie du groupe Sinistres.";

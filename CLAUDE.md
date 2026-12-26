@@ -1024,6 +1024,10 @@ Rappels automatiques : tâche `/api/cron/insurance-reminder` (voir « Tâches pl
 
 ## Facturation, quittances, avoirs et relances
 
+### GED et sinistres
+
+Classer les pièces selon leur nature. Réserver assurance aux attestations locataires. Pour un sinistre, utiliser facture_sinistre, constat_sinistre, courrier_assureur ou courrier_expert. Conserver les références du dossier en tags et le rattachement à l’immeuble. Une facture de réparation ne doit pas intégrer les factures émises du pilote Drive. Tester les libellés, les filtres et la recherche.
+
 ### Mon Drive
 
 Avant la saisie, orienter vers le domaine OAuth configuré. Garder le libellé MyGestia visible même après remplissage. Le fournisseur reçoit la demande d’autorisation après confirmation locale. Distinguer une erreur de mot de passe du délai après plusieurs tentatives.

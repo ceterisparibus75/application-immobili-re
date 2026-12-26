@@ -8,7 +8,7 @@ import { Label } from "@/components/ui/label";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { ArrowLeft, Loader2, FileUp, FolderOpen, CheckCircle2, X, Upload, File as FileIcon } from "lucide-react";
 import Link from "next/link";
-import { DOCUMENT_CATEGORY_GROUPS } from "@/lib/document-categories";
+import { DOCUMENT_CATEGORY_GROUPS, TENANT_INSURANCE_HINT } from "@/lib/document-categories";
 import { cn } from "@/lib/utils";
 import { collectDrop, queuedDrop, relativeName, selectLocalFiles, type FolderSelection } from "@/lib/folder-import";
 import { encodeFolders } from "@/lib/document-folders";
@@ -324,6 +324,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
                   </optgroup>
                 ))}
               </select>
+              {category === "assurance" && <p className="text-sm text-muted-foreground">{TENANT_INSURANCE_HINT}</p>}
             </div>
             <div className="space-y-2">
               <Label htmlFor="entityType">Rattacher à</Label>
