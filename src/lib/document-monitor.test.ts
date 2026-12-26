@@ -4,7 +4,7 @@ import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import { prismaMock } from "@/test/mocks/prisma";
 import { generateFacturX } from "@/lib/einvoice-generator";
-import { monitor, review, verifyHybrid } from "./document-monitor";
+import { monitor, reviewCategories, review, verifyHybrid } from "./document-monitor";
 import { GET } from "@/app/api/cron/document-monitor/route";
 
 const mock = vi.hoisted(() => ({ send: vi.fn(), download: vi.fn() }));
@@ -22,6 +22,7 @@ const event = {
 const state = new Map<string,string>();
 beforeEach(() => {
   state.clear();
+  prismaMock.document.findMany.mockResolvedValue([]);
   mock.send.mockReset().mockResolvedValue({ success: true });
   mock.download.mockReset();
   prismaMock.$executeRaw.mockResolvedValue(1);
@@ -111,4 +112,15 @@ describe("Contrôle documentaire", () => {
     expect(await monitor(now)).toBe(false);
     expect(state.has("document-monitor:v1:inventory")).toBe(false);
   });
+});
+
+it("contrôle toutes les pages une fois par jour sans conserver de nom ni modifier la GED", async () => {
+  const doc = { id: "d", category: "bail", fileName: "Bail confidentiel.pdf" };
+  prismaMock.document.findMany.mockResolvedValueOnce(Array(500).fill(doc))
+    .mockResolvedValueOnce([{...doc,id:"e",category:"autre"}] as never);
+  await reviewCategories(now);
+  await reviewCategories(new Date(+now+60000));
+  expect(prismaMock.document.findMany).toHaveBeenCalledTimes(2);
+  expect(JSON.parse(state.get("document-monitor:v1:classification")!)).toEqual({at:now.toISOString(),scanned:501,pending:1});
+  expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
 });

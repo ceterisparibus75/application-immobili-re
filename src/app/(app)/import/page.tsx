@@ -1,5 +1,6 @@
 "use client";
 
+import { incompatibleCategory } from "@/lib/document-classification";
 import { useState, useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
@@ -135,6 +136,12 @@ export default function ImportPage() {
     if (!selected) return;
     if (selected.type !== "application/pdf") {
       setAnalyzeError("Seuls les fichiers PDF sont acceptés");
+      return;
+    }
+    const issue = incompatibleCategory({ fileName: selected.name, category: "bail" });
+    if (issue) {
+      setFile(null);
+      setAnalyzeError(issue);
       return;
     }
     setFile(selected);

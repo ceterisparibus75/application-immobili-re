@@ -1,4 +1,5 @@
 "use server";
+import { syndicCategory } from "@/lib/document-classification";
 import {confirmedNoticeLogin,powimoNotices} from "@/lib/syndic-powimo";
 import {decrypt,encrypt} from "@/lib/encryption";
 import {directAccount,allowedOrigins,matchesReference} from "@/lib/syndic-automatic";
@@ -68,7 +69,7 @@ export async function importSyndic(societyId:string,input:unknown,pdf?:FormData)
       const changed=await tx.syndicSource.updateMany({where,data:{revision}});
       if(!changed.count)throw Error("stale");
       if(await tx.syndicEvidence.findUnique({where:{buildingId_digest:{buildingId,digest}},select:{documentId:true}}))return null;
-      const doc=await tx.document.create({data:{...fields,societyId,buildingId,category:"autre",description:"Pièce du syndic · "+source.label,
+      const doc=await tx.document.create({data:{...fields,societyId,buildingId,category:syndicCategory(kind),description:"Pièce du syndic · "+source.label,
         userTags:["Syndic"],aiTags:[],syndicEvidence:{create:{societyId,buildingId,digest,kind,fiscalYear,
           remote:channel+"/"+new URL(source.portalUrl!).hostname}}},select:{id:true}});
       await tx.auditLog.create({data:{societyId,userId,entity:"Document",entityId:doc.id,action:"CREATE",
@@ -97,6 +98,8 @@ export async function assignEvidence(societyId:string,input:unknown){
         where:{societyId,buildingId,documentId,version,document:{buildingId,societyId,deletedAt:null,building:{societyId},thirdPartyStatement:null}},
         data:{kind,fiscalYear:year,version:{increment:1}}});
       if(!changed.count)throw new Error("stale");
+      await tx.document.updateMany({where:{id:documentId,societyId,buildingId,deletedAt:null,
+        category:{in:["autre","appel_syndic","decompte_syndic","justificatif_syndic"]}},data:{category:syndicCategory(kind)}});
       await tx.auditLog.create({data:{societyId,userId,entity:"SyndicEvidence",entityId:documentId,action:"UPDATE",details:{buildingId,kind,fiscalYear:year,version}}});
     });
     refresh();

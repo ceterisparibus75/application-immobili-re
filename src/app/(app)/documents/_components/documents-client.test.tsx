@@ -89,3 +89,12 @@ it("retrouve le dossier sinistre par thème et par référence sans englober les
     expect(screen.queryByText("Attestation.pdf")).not.toBeInTheDocument();
   }
 });
+
+it("isole les classements à vérifier sans modifier les documents", () => {
+  const unknown = { ...documentItem, id: "other", category: "autre", fileName: "Divers.pdf" };
+  render(<DocumentsClient societyId="society-1" initialDocuments={[documentItem, unknown]} datarooms={[]} />);
+  fireEvent.change(screen.getByLabelText("Filtrer par type de document"), { target: { value: "review" } });
+  expect(screen.getByText("Divers.pdf")).toBeInTheDocument();
+  expect(screen.queryByText("Bail Marie Dupont.pdf")).not.toBeInTheDocument();
+  expect(unknown.category).toBe("autre");
+});

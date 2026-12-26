@@ -1,5 +1,6 @@
 "use client";
 
+import { classificationIssue } from "@/lib/document-classification";
 import { quotedCsvText } from "@/lib/export-csv";
 
 function PlainArea({ children }: { children: React.ReactNode }) { return <>{children}</>; }
@@ -74,6 +75,7 @@ type DocumentItem = {
   leaseId: string | null;
   tenantId: string | null;
   createdAt: Date;
+  syndicEvidence?: { kind: string } | null;
   userTags: string[];
   versionOf: string | null;
   versionNumber: number;
@@ -411,10 +413,12 @@ function selectionZoneClick(e: React.MouseEvent, selected: boolean, onChange: (c
 }
 
 function DocumentKind({ doc }: { doc: DocumentItem }) {
-  return (
+  const issue = classificationIssue(doc);
+  return (<>
+    {issue && <span className="block text-xs font-medium text-warning" title={issue}>Classement à vérifier</span>}
     <span className={cn("inline-block max-w-full rounded-md px-2 py-1 text-xs leading-4 break-words", CATEGORY_BADGE[doc.category ?? "autre"] ?? CATEGORY_BADGE.autre)}>
       {getCategoryLabel(doc.category)}
-    </span>
+    </span></>
   );
 }
 
@@ -1260,6 +1264,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
   const [activeDoc, setActiveDoc] = useState<DocumentItem | null>(() => findDocumentById(initialDocuments, initialDocumentId));
   const [building, setBuilding] = useState(initBuildingId ?? "all");
   const [category, setCategory] = useState("all");
+  const pendingCount = useMemo(() => documents.filter(d => classificationIssue(d)).length, [documents]);
   const [themeFilter, setThemeFilter] = useState("all");
   const [expirationFilter, setExpirationFilter] = useState<ExpirationFilter>("all");
   const [tagFilter, setTagFilter] = useState("");
@@ -1395,7 +1400,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
         const cats = THEME_CATEGORY_MAP[themeFilter];
         if (cats && !cats.has(d.category ?? "autre")) return false;
       }
-      if (category !== "all" && d.category !== category) return false;
+      if (category === "review" ? !classificationIssue(d) : category !== "all" && d.category !== category) return false;
       if (expirationFilter === "expired" && !isExpired(d.expiresAt)) return false;
       if (expirationFilter === "expiring" && !isExpiringSoon(d.expiresAt)) return false;
       if (tagFilter && !(d.userTags ?? []).includes(tagFilter)) return false;
@@ -1523,7 +1528,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
               </span>
             )}
           </div>
-          <NativeSelect options={[{ value: "all", label: "Toutes catégories" }, ...CATEGORIES_OPTIONS]}
+          <NativeSelect aria-label="Filtrer par type de document" options={[{ value: "all", label: "Toutes catégories" }, { value: "review", label: `Classement à vérifier (${pendingCount})` }, ...CATEGORIES_OPTIONS]}
             value={category} onChange={e => { setSelectedIds(new Set()); setCategory(e.target.value); }} className="w-56 max-w-full h-8 text-sm" />
           <div className="flex items-center gap-1">
             <Button aria-label="Affichage en liste" size="icon" variant={viewMode === "list" ? "secondary" : "ghost"} className="h-8 w-8" onClick={() => setViewMode("list")}><List className="h-4 w-4" /></Button>

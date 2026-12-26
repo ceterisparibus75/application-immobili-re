@@ -1,3 +1,4 @@
+import { incompatibleCategory } from "@/lib/document-classification";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
@@ -26,6 +27,8 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: "Fichier et ID du bail requis" }, { status: 400 });
     }
 
+    const issue = incompatibleCategory({ fileName: file.name, category: "bail" });
+    if (issue) return NextResponse.json({ error: issue }, { status: 400 });
     if (file.size > 20 * 1024 * 1024) {
       return NextResponse.json({ error: "Fichier trop volumineux (max 20 Mo)" }, { status: 400 });
     }
