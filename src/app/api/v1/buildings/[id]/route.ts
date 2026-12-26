@@ -1,4 +1,4 @@
-import { prisma } from "@/lib/prisma";
+import { withApiTenant } from "@/lib/public-api/tenant-db";
 import { withPublicApi } from "@/lib/public-api/auth";
 import { apiError, apiJson, isPlausibleId } from "@/lib/public-api/responses";
 import { buildingSelect, serializeBuilding } from "@/lib/public-api/serializers";
@@ -12,10 +12,10 @@ export async function GET(req: Request, { params }: { params: Promise<{ id: stri
     const { id } = await params;
     if (!isPlausibleId(id)) return apiError("NOT_FOUND", "Immeuble introuvable.");
 
-    const building = await prisma.building.findFirst({
+    const building = await withApiTenant(societyId, prisma => prisma.building.findFirst({
       where: { id, societyId },
       select: buildingSelect,
-    });
+    }));
     if (!building) return apiError("NOT_FOUND", "Immeuble introuvable.");
     return apiJson({ data: serializeBuilding(building) });
   });
