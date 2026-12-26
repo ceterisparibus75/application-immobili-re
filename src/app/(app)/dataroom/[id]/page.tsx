@@ -1,3 +1,4 @@
+import {dataroomTier} from "@/lib/dataroom-entitlements";
 import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect, notFound } from "next/navigation";
@@ -14,9 +15,10 @@ export default async function DataroomDetailPage({ params }: { params: Promise<{
   if (!societyId) redirect("/dashboard");
 
   const { id } = await params;
+  const tier=await dataroomTier(societyId);
   const dataroom = await getDataroom(societyId, id);
   if (!dataroom) notFound();
 
   // A273 : la GED n'est plus chargée ici ; le sélecteur la cherche à son ouverture.
-  return <DataroomDetail societyId={societyId} dataroom={dataroom} />;
+  return <DataroomDetail tier={tier} societyId={societyId} dataroom={dataroom} />;
 }

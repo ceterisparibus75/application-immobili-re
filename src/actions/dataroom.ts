@@ -1,9 +1,12 @@
 "use server";
 
+import {signaturePolicy} from "@/lib/dataroom-signature-policy";
 import {externalGroups} from "@/lib/dataroom-policy";
+import { roomFolder } from "@/lib/dataroom-folders";
 import { suggestSection } from "@/lib/dataroom-preparation";
 import { resolveShare } from "@/lib/dataroom-invitation";
-import {checkSignatureFeature} from "@/lib/plan-limits";
+import {readWorkspace} from "@/lib/dataroom-workspace";
+import {checkDataroomSignature,hasDataroomTier} from "@/lib/dataroom-entitlements";
 import { documentLink } from "@/lib/society-storage";
 
 import { isBankDocument, bankSelection, bankRelations } from "@/lib/bank-document";
@@ -49,7 +52,7 @@ export async function getDatarooms(societyId: string) {
 
   const rooms = await prisma.dataroom.findMany({
     where: { societyId },
-    omit: { shareToken: true },
+    omit: { shareToken: true, workspace: true, visionRules: true },
     include: {
       creator: { select: { name: true, email: true } },
       _count: { select: { documents: { where: DATAROOM_ACTIVE_DOCUMENT_WHERE }, accesses: true } },
@@ -58,7 +61,7 @@ export async function getDatarooms(societyId: string) {
   });
   // Empreintes du lien de partage et du mot de passe : jamais vers le navigateur
   // (revue de sécurité du 20/12/2026).
-  return rooms.map(({ password, ...room }) => ({ ...room, hasPassword: password !== null }));
+  return rooms.map(({ password, ndaDocuSign, ...room }) => ({ ...room, docuSignEnabled: ndaDocuSign!=null, hasPassword: password !== null }));
 }
 
 export async function getDataroom(societyId: string, dataroomId: string) {
@@ -107,9 +110,10 @@ export async function getDataroom(societyId: string, dataroomId: string) {
   // A268 : agrégats sur toute la période (count / groupBy), pas sur les 50 accès chargés.
   const stats = await getDataroomAccessStats(prisma, dataroom.id, new Date(Date.now() - 7 * 24 * 60 * 60 * 1000));
   // Ni empreinte du lien de partage ni empreinte du mot de passe vers le navigateur.
-  const { password, ...room } = dataroom;
+  const { password, ndaDocuSign, ...room } = dataroom;
   return {
     ...room,
+    docuSignEnabled: ndaDocuSign!=null,
     documents: room.documents?.filter(d => d.document.societyId===societyId&&!isBankDocument(d.document)).map(d => ({
       ...d, document: { ...d.document, suggestedSection:suggestSection(d.document), fileUrl: documentLink(societyId, d.document.storagePath, d.document.fileUrl), versions: undefined, parentDocument: undefined, aiSummary: undefined, aiTags: undefined, userTags: undefined },
     })),
@@ -134,7 +138,7 @@ export async function getDataroom(societyId: string, dataroomId: string) {
 export async function searchDocumentsForDataroom(
   societyId: string,
   dataroomId: string,
-  input: { query?: string; cursor?: string | null; buildingIds?:string[]; lotIds?:string[]; from?:string; to?:string; category?:string },
+  input: { query?: string; driveOnly?: boolean; cursor?: string | null; buildingIds?:string[]; lotIds?:string[]; from?:string; to?:string; category?:string },
 ): Promise<{
   items: Array<{ id: string; fileName: string; category: string | null }>;
   hasMore: boolean;
@@ -157,6 +161,7 @@ export async function searchDocumentsForDataroom(
       versionOf: null,
       dataroomDocuments: { none: { dataroomId } },
       ...(input.category?{category:input.category}:{}),
+      ...(input.driveOnly === true ? {userTags: {has:"Drive"}} : {}),
       ...(input.from||input.to?{createdAt:{...(input.from?{gte:new Date(input.from)}:{}),...(input.to?{lte:new Date(input.to+"T23:59:59.999Z")}:{})}}:{}),
       ...(input.lotIds?.length?{OR:[{lotId:{in:input.lotIds}},{lease:{societyId,lotId:{in:input.lotIds}}}]}:input.buildingIds?.length?{OR:[{buildingId:{in:input.buildingIds}},{lot:{buildingId:{in:input.buildingIds}}},{lease:{societyId,lot:{buildingId:{in:input.buildingIds}}}}]}:{}),
       ...(query ? { fileName: { contains: query, mode: "insensitive" as const } } : {}),
@@ -209,7 +214,7 @@ export async function createDataroom(
     if (!parsed.success)
       return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
 
-    if(parsed.data.ndaRequired&&!(await checkSignatureFeature(societyId)).allowed)return {success:false,error:"La signature de confidentialité nécessite la formule Enterprise."};
+    if(parsed.data.ndaRequired&&!(await checkDataroomSignature(societyId)).allowed)return {success:false,error:"La signature de confidentialité nécessite la formule Business ou Enterprise."};
     const passwordHash = parsed.data.password ? await bcrypt.hash(parsed.data.password, 10) : null;
 
     // Lien de partage : seule l'empreinte est stockée, le jeton n'est rendu qu'ici.
@@ -347,7 +352,7 @@ export async function updateDataroom(
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
 
-    if(parsed.data.ndaRequired&&!dr.ndaRequired&&!(await checkSignatureFeature(societyId)).allowed)return {success:false,error:"La signature de confidentialité nécessite la formule Enterprise."};
+    if(parsed.data.ndaRequired&&!dr.ndaRequired&&!(await checkDataroomSignature(societyId)).allowed)return {success:false,error:"La signature de confidentialité nécessite la formule Business ou Enterprise."};
     if (parsed.data.qna !== undefined) {
       return { success: false, error: "Utilisez les actions dédiées aux questions et réponses." };
     }
@@ -487,7 +492,8 @@ export async function addDocumentsToDataroom(
   societyId: string,
   dataroomId: string,
   documentIds: string[],
-  prepareHidden = false
+  prepareHidden = false,
+  folder?: string
 ): Promise<ActionResult<{ added: number }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
@@ -512,8 +518,15 @@ export async function addDocumentsToDataroom(
         where: { dataroomId }, orderBy: { sortOrder: "desc" }, select: { sortOrder: true },
       });
       const first = (last?.sortOrder ?? -1) + 1;
+      const section = typeof folder === "string" ? roomFolder(folder) : null;
+      if (folder !== undefined && (!section || !prepareHidden)) return {error:"Chemin de dossier invalide"};
+      // Éviter la diffusion immédiate ou l’envoi du nom avant validation des droits.
+      const hidden = prepareHidden || room.visionRules != null;
       const inserted = await tx.dataroomDocument.createManyAndReturn({
-        data: ids.map((documentId, i) => ({ dataroomId, documentId, sortOrder: first + i,...(prepareHidden?{accessLevel:"HIDDEN",section:suggestSection(docs.find(d=>d.id===documentId)!)}:{}) })),
+        data: ids.map((documentId, i) => ({
+          dataroomId, documentId, sortOrder: first + i,
+          ...(hidden ? { accessLevel:"HIDDEN", section:section ?? suggestSection(docs.find(d=>d.id===documentId)!) } : {}),
+        })),
         skipDuplicates: true,
         select: { documentId: true, sortOrder: true },
       });
@@ -525,7 +538,7 @@ export async function addDocumentsToDataroom(
     if (!result.room) return { success: false, error: result.error };
 
     const { room, names, count } = result;
-    if (!prepareHidden && !room.invitationsOnly && names.length && room.status === "ACTIF" && room.recipientEmail &&
+    if (!prepareHidden && room.visionRules == null && !room.invitationsOnly && names.length && room.status === "ACTIF" && room.recipientEmail &&
         (!room.expiresAt || room.expiresAt > new Date())) {
       try {
         if (!(await consumeEmailQuota(societyId))) {
@@ -601,8 +614,9 @@ export async function updateDataroomDocumentSettings(
     const dr = await prisma.dataroom.findFirst({ where: { id: dataroomId, societyId } });
     if (!dr) return { success: false, error: "Dataroom introuvable" };
 
-    await prisma.dataroomDocument.updateMany({
-      where: { dataroomId, documentId },
+    const preserveFolder = dr.visionRules != null && input.section !== undefined && input.accessLevel !== "HIDDEN";
+    const updated = await prisma.dataroomDocument.updateMany({
+      where: { dataroomId, documentId, ...(preserveFolder && { section: input.section }) },
       data: {
         ...(input.accessLevel !== undefined && { accessLevel: input.accessLevel }),
         ...(input.allowDownload !== undefined && { allowDownload: input.allowDownload }),
@@ -611,6 +625,9 @@ export async function updateDataroomDocumentSettings(
         ...(input.section !== undefined && { section: input.section }),
       },
     });
+
+    if (preserveFolder && updated.count === 0)
+      return { success: false, error: "Masquez la pièce lors du changement de dossier, puis vérifiez les droits avant de la publier." };
 
     await createAuditLog({
       societyId,
@@ -1036,8 +1053,9 @@ export async function getDataroomMeta(token: string) {
       allowDownload: true,
       watermarkEnabled: true,
       ndaRequired: true,
+      ndaDocuSign: true,
       qnaEnabled: true,
-      branding: true,
+      branding: true,workspace:true,societyId:true,
       society: { select: { name: true, logoUrl: true } },
     },
   });
@@ -1046,6 +1064,8 @@ export async function getDataroomMeta(token: string) {
   if(share.invite&&!externalGroups(dataroom).some(g=>g.id===share.invite?.groupId))return null;
   if (dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date()) return null;
 
+  const config = signaturePolicy(dataroom.ndaDocuSign,share.invite?.groupId);
+  if(config==="blocked")return null;
   return {
     name: dataroom.name,
     description: dataroom.description,
@@ -1056,8 +1076,10 @@ export async function getDataroomMeta(token: string) {
     accessMode: dataroom.ndaRequired||share.invite?"EMAIL_REQUIRED":dataroom.accessMode,
     allowDownload: dataroom.allowDownload,
     watermarkEnabled: dataroom.watermarkEnabled,
-    ndaRequired: dataroom.ndaRequired,
+    ndaRequired: !config && dataroom.ndaRequired,
+    ...(config ? {docuSign:true} : {}),
     qnaEnabled: dataroom.qnaEnabled,
     branding: dataroom.branding,
+    ...(dataroom.workspace && await hasDataroomTier(dataroom.societyId,"ENTERPRISE")?{presentation:readWorkspace(dataroom.workspace).presentation}:{}),
   };
 }

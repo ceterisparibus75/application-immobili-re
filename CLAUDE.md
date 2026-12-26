@@ -1865,3 +1865,7 @@ Depuis Charges → Comptes rendus, générez la facture ou l’avoir à partir d
 ## Trésorerie groupe
 
 Voir [Prévisionnel et rapprochement des flux](docs/tresorerie-groupe.md) pour les habilitations, les hypothèses, la migration et la recette fictive.
+
+## Dataroom avancée
+
+Voir [le guide](docs/dataroom-plus.md). Conserver le contrôle commun des invitations et la projection des pièces visibles pour tout nouveau canal. Tester aussi les déclassements d’offre. Ne jamais exposer les notes personnelles dans un rapport ni les originaux internes dans une archive destinée à un tiers. Synchroniser les niveaux de src/lib/dataroom-plans.ts avec la vitrine sans changer les prix Stripe.

@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -15,6 +16,7 @@ export function PrepareRoom({ societyId, id }: { societyId: string; id: string }
   const [properties, setProperties] = useState<Awaited<ReturnType<typeof roomProperties>> | null>(null);
   const [buildings, setBuildings] = useState<string[]>([]);
   const [lots, setLots] = useState<string[]>([]);
+  const [driveOnly, setDriveOnly] = useState(false);
   const [category, setCategory] = useState("");
   const [from, setFrom] = useState("");
   const [to, setTo] = useState("");
@@ -39,6 +41,7 @@ export function PrepareRoom({ societyId, id }: { societyId: string; id: string }
         return;
       }
       const result = await searchDocumentsForDataroom(societyId, id, {
+        driveOnly,
         buildingIds: buildings,
         lotIds: lots,
         from,
@@ -110,6 +113,29 @@ export function PrepareRoom({ societyId, id }: { societyId: string; id: string }
           {properties ? "Fermer la sélection" : "Sélectionner dans le patrimoine"}
         </Button>
       </div>
+      <div className="flex items-center flex-wrap gap-3">
+        <Button
+          size="sm"
+          variant="outline"
+          type="button"
+          disabled={pending}
+          onClick={() => {
+            reset();
+            setBuildings([]);
+            setLots([]);
+            setDriveOnly(true);
+            setProperties([]);
+          }}
+        >
+          Sélectionner les imports Drive
+        </Button>
+        <Link className="underline underline-offset-4" href="/documents/drive">
+          Gérer les connexions cloud
+        </Link>
+        <p className="text-xs text-muted-foreground">
+          Les PDF déjà importés dans la GED sont identifiés par le tag Drive.
+        </p>
+      </div>
       <label
         className="block cursor-pointer rounded-lg border border-dashed p-3 text-center text-muted-foreground hover:bg-muted"
         onDragOver={(e) => e.preventDefault()}
@@ -132,49 +158,62 @@ export function PrepareRoom({ societyId, id }: { societyId: string; id: string }
       </label>
       {properties && (
         <fieldset disabled={pending} className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
-            <label>
-              Immeubles · tous par défaut
-              <select
-                multiple
-                className="block w-full rounded border bg-background p-2"
-                value={buildings}
-                onChange={(e) => {
-                  reset();
-                  setBuildings(Array.from(e.target.selectedOptions, (o) => o.value));
-                  setLots([]);
-                }}
-              >
-                {properties.map((b) => (
-                  <option key={b.id} value={b.id}>
-                    {b.name}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label>
-              Lots · limite la sélection aux lots choisis
-              <select
-                multiple
-                className="block w-full rounded border bg-background p-2"
-                value={lots}
-                onChange={(e) => {
-                  reset();
-                  setLots(Array.from(e.target.selectedOptions, (o) => o.value));
-                }}
-              >
-                {properties
-                  .filter((b) => !buildings.length || buildings.includes(b.id))
-                  .flatMap((b) =>
-                    b.lots.map((l) => (
-                      <option key={l.id} value={l.id}>
-                        {b.name} · {l.number}
-                      </option>
-                    )),
-                  )}
-              </select>
-            </label>
-          </div>
+          <label className="flex items-center gap-2">
+            <input
+              type="checkbox"
+              checked={driveOnly}
+              onChange={(e) => {
+                reset();
+                setDriveOnly(e.target.checked);
+              }}
+            />
+            Pièces marquées Drive uniquement
+          </label>
+          {properties.length > 0 && (
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label>
+                Immeubles · tous par défaut
+                <select
+                  multiple
+                  className="block w-full rounded border bg-background p-2"
+                  value={buildings}
+                  onChange={(e) => {
+                    reset();
+                    setBuildings(Array.from(e.target.selectedOptions, (o) => o.value));
+                    setLots([]);
+                  }}
+                >
+                  {properties.map((b) => (
+                    <option key={b.id} value={b.id}>
+                      {b.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Lots · limite la sélection aux lots choisis
+                <select
+                  multiple
+                  className="block w-full rounded border bg-background p-2"
+                  value={lots}
+                  onChange={(e) => {
+                    reset();
+                    setLots(Array.from(e.target.selectedOptions, (o) => o.value));
+                  }}
+                >
+                  {properties
+                    .filter((b) => !buildings.length || buildings.includes(b.id))
+                    .flatMap((b) =>
+                      b.lots.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {b.name} · {l.number}
+                        </option>
+                      )),
+                    )}
+                </select>
+              </label>
+            </div>
+          )}
           <div className="flex flex-wrap items-end gap-3">
             <select
               className="h-9 max-w-full rounded border bg-background"
@@ -221,8 +260,8 @@ export function PrepareRoom({ societyId, id }: { societyId: string; id: string }
               Générer l’état locatif PDF
             </Button>
             <span className="text-xs">
-              Par lot principal sélectionné, sans nom de locataire. État actuel, indépendant des dates de dépôt. Ajout
-              masqué dans la dataroom.
+              Par lot principal sélectionné, sans nom de locataire. État actuel, indépendant des dates de dépôt.
+              Ajout masqué dans la dataroom.
             </span>
           </div>
           {page && (

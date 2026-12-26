@@ -1,5 +1,14 @@
 "use client";
 
+import {readWorkspace,dueTasks} from "@/lib/dataroom-workspace";
+import {RoomOperations} from "@/components/dataroom/room-operations";
+import {DataroomVision} from "@/components/dataroom/vision";
+import {DataroomSignatures} from "@/components/dataroom/dataroom-signatures";
+import {InvestmentDesk} from "@/components/dataroom/investment-desk";
+import {ClosingDesk} from "@/components/dataroom/closing-desk";
+import {FolderTree} from "@/components/dataroom/folder-tree";
+import {SellerReview} from "@/components/dataroom/seller-review";
+import type {RoomTier} from "@/lib/dataroom-plans";
 import { downloadReceipt, type Receipt } from "@/lib/dataroom-nda";
 import { Invitations } from "./invitations";
 import { PrepareRoom, RoomAssistant } from "./prepare-room";
@@ -105,13 +114,14 @@ function getPurposeLabel(value: string | null): string {
 }
 
 export type DataroomFull = {
+  docuSignEnabled?:boolean; workspace?:unknown; visionRules?:unknown;
   signatures: Receipt[];
   invitationsOnly: boolean;
   invitations: {
     id: string;
     email: string;
     groupId: string;
-    delivery: string;
+    delivery: string; createdAt?:Date;
     openedAt: Date | null;
     acceptedAt: Date | null;
     revokedAt: Date | null;
@@ -231,7 +241,7 @@ function readReportSettings(value: unknown): ReportSettings {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as ReportSettings) : {};
 }
 
-export function DataroomDetail({ societyId, dataroom }: { societyId: string; dataroom: DataroomFull }) {
+export function DataroomDetail({ societyId, dataroom,tier="PRO" }: {tier?:RoomTier; societyId: string; dataroom: DataroomFull }) {
   const router = useRouter();
 
   const [pending, startTransition] = useTransition();
@@ -354,7 +364,14 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
         (contentMatches?.query === filterText && contentMatches.ids.includes(item.document.id))),
   );
   const filtered = visibleRows.length !== indexed.length;
+  const now=new Date();
+  const liveInvites=dataroom.invitations.filter(i=>!i.revokedAt&&i.expiresAt>now);
   const tasks = [
+    {target:"pieces",title:"Pièces expirées à vérifier",count:dataroom.documents.filter(d=>d.document.expiresAt&&d.document.expiresAt<=now).length},
+    {target:"partage",title:"Invitations non ouvertes depuis 48 h",count:liveInvites.filter(i=>i.createdAt&&!i.openedAt&&Number(now)-Number(i.createdAt)>=172800000).length},
+    {target:"partage",title:"Invitations expirant sous 7 jours",count:liveInvites.filter(i=>Number(i.expiresAt)-Number(now)<=604800000).length},
+    {target:"pieces",title:"Dépôts en attente de validation",count:dataroom.documents.filter(d=>d.accessLevel==="HIDDEN"&&d.section==="Dépôts à vérifier").length},
+    {target:"pilotage",title:"Actions internes en retard",count:tier==="PRO"?0:dueTasks(readWorkspace(dataroom.workspace).comments,now).filter(c=>c.late).length},
     {
       target: "preparation",
       title: "Points obligatoires à vérifier",
@@ -827,14 +844,14 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                     { label: "Impression autorisée", checked: editAllowPrint, onChange: setEditAllowPrint },
                     { label: "Filigrane dynamique", checked: editWatermarkEnabled, onChange: setEditWatermarkEnabled },
                     {
-                      label: "Signature électronique de confidentialité (Enterprise)",
+                      label: "Signature électronique de confidentialité (Business ou Enterprise)",
                       checked: editNdaRequired,
                       onChange: setEditNdaRequired,
                     },
                   ].map((option) => (
                     <label key={option.label} className="flex items-center gap-2 rounded-md border p-2 text-sm">
                       <Checkbox
-                        checked={option.checked}
+                        disabled={tier==="PRO"&&!dataroom.ndaRequired&&option.label.startsWith("Signature")} checked={option.checked}
                         onCheckedChange={(checked) => option.onChange(checked === true)}
                       />
                       {option.label}
@@ -874,14 +891,19 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
         </div>
       </div>
 
-      <nav aria-label="Sections de la dataroom" className="flex gap-1 overflow-x-auto border-b">
+      <nav aria-label="Sections de la dataroom" className="flex gap-1 overflow-x-auto border-b lg:flex-wrap">
         {(
           [
             ["home", "Vue d’ensemble", BarChart3],
             ["pieces", "Documents", FileText],
             ["partage", "Accès", Users],
             ["questions", "Questions", MessageSquare],
+            ["confidentialite", "Signatures", ShieldCheck],
+            ["droits", "Publication et droits", Lock],
+            ["pilotage", "Pilotage", ListChecks],
+            ["finance", "Investissement", BarChart3],
             ["reports", "Rapports", Calendar],
+            ["cloture", "Clôture", Archive],
           ] as const
         ).map(([id, label, Icon]) => (
           <button
@@ -898,6 +920,12 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
           </button>
         ))}
       </nav>
+      {(["droits","pilotage","finance"].includes(tab)&&tier==="PRO"||tab==="finance"&&tier==="BUSINESS")&&<div className="rounded-xl border bg-card p-5"><h2 className="font-semibold">Dataroom {tab==="finance"?"Enterprise":"Business"}</h2><p className="my-2 text-sm">{tab==="finance"?"Préparez vos dossiers investisseurs et bancaires et comparez les offres.":"Activez la lecture protégée, les permissions avancées et le suivi des participants."}</p><Link className="text-sm text-primary underline" href="/pricing#dataroom">Comparer les formules</Link></div>}
+      {tab==="confidentialite"&&<DataroomSignatures societyId={societyId} dataroomId={dataroom.id}/>}
+      {tier!=="PRO"&&tab==="droits"&&<DataroomVision societyId={societyId} dataroomId={dataroom.id}/>}
+      {tier!=="PRO"&&tab==="pilotage"&&<RoomOperations societyId={societyId} room={dataroom} tier={tier}/>}
+      {tier==="ENTERPRISE"&&tab==="finance"&&<InvestmentDesk societyId={societyId} dataroomId={dataroom.id}/>}
+      {tab==="cloture"&&<ClosingDesk room={dataroom} societyId={societyId}/>}
       {tab === "home" && (
         <>
           <div className="grid grid-cols-2 gap-3 lg:grid-cols-4">
@@ -1063,8 +1091,8 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
                 </div>
                 <div className="flex items-center justify-between">
                   <span className="text-muted-foreground">Confidentialité</span>
-                  <Badge variant={dataroom.ndaRequired ? "default" : "secondary"}>
-                    {dataroom.ndaRequired ? "Signature requise" : "Simple"}
+                  <Badge variant={dataroom.docuSignEnabled||dataroom.ndaRequired ? "default" : "secondary"}>
+                    {dataroom.docuSignEnabled?"DocuSign selon les groupes":dataroom.ndaRequired ? "Signature requise" : "Sans accord"}
                   </Badge>
                 </div>
               </CardContent>
@@ -1274,6 +1302,8 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
       {tab === "pieces" && (
         <>
           <PrepareRoom societyId={societyId} id={dataroom.id} />
+          <FolderTree societyId={societyId} dataroomId={dataroom.id}/>
+          {tier==="ENTERPRISE"&&<SellerReview societyId={societyId} dataroomId={dataroom.id}/>}
           <Dialog
             open={!!aiDoc}
             onOpenChange={(v) => {
@@ -1912,7 +1942,7 @@ export function DataroomDetail({ societyId, dataroom }: { societyId: string; dat
           <section className="space-y-3 rounded-xl border bg-card p-5 text-sm">
             <h2 className="text-lg font-semibold">Index de clôture</h2>
             <p>
-              Photographie des pièces visibles à la date de l’export. Le ZIP interne contient les originaux, y compris
+              Inventaire interne par groupe. Les règles individuelles et les versions publiées sont contrôlées dans Clôture. Le ZIP interne contient les originaux, y compris
               les fiches sans téléchargement. Ne le transmettez pas aux invités.
             </p>
             <div className="flex flex-wrap gap-2">

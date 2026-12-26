@@ -1,6 +1,6 @@
 import { challengeScope, signerName, recordSignature, signedScope } from "@/lib/dataroom-nda-server";
 import { agreementText } from "@/lib/dataroom-nda";
-import { checkSignatureFeature } from "@/lib/plan-limits";
+import { checkDataroomSignature } from "@/lib/dataroom-entitlements";
 import { NextRequest, NextResponse } from "next/server";
 import { z } from "zod";
 import { loadEmailRequiredDataroom } from "@/lib/dataroom-share-access";
@@ -49,7 +49,7 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
         { error: "Vérifiez votre prénom, votre nom et l’accord à signer. Rechargez la page si le dossier a changé." },
         { status: 400 },
       );
-    if (!(await checkSignatureFeature(room.societyId)).allowed)
+    if (!(await checkDataroomSignature(room.societyId)).allowed)
       return NextResponse.json({ error: "Signature indisponible. Contactez le gestionnaire." }, { status: 403 });
     name = value.data;
   }

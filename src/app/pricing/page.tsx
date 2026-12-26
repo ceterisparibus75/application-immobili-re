@@ -1,3 +1,4 @@
+import { DataroomPricing } from "@/components/landing/dataroom-offer";
 import { breadcrumbJsonLd, publicPageMetadata } from "@/lib/seo";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
@@ -38,6 +39,7 @@ export default function PricingPage() {
         </div>
 
         <PricingPlans planHeading="h2" />
+        <DataroomPricing />
 
         <section className="mt-20" aria-labelledby="questions-frequentes">
           <h2 id="questions-frequentes" className="text-2xl font-bold mb-8 text-center">Questions fréquentes</h2>

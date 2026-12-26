@@ -93,7 +93,7 @@ type DataroomItem = {
   _count: { documents: number; accesses: number };
 };
 
-export function DataroomList({ societyId, datarooms }: { societyId: string; datarooms: DataroomItem[] }) {
+export function DataroomList({ societyId, datarooms,tier }: {tier?:import("@/lib/dataroom-plans").RoomTier; societyId: string; datarooms: DataroomItem[] }) {
   const router = useRouter();
   const [query, setQuery] = useState("");
   const [scope, setScope] = useState("ALL");
@@ -379,7 +379,7 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                     <div>
                       <h3 className="text-base font-semibold">Sécurité globale</h3>
                       <p className="text-sm text-muted-foreground">
-                        Ces réglages s'appliquent à toute la dataroom en Lot 1.
+                        Ces réglages s’appliquent à toute la dataroom.
                       </p>
                     </div>
                     <div>
@@ -412,11 +412,11 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                         { label: "Téléchargement autorisé", checked: allowDownload, onChange: setAllowDownload },
                         { label: "Impression autorisée", checked: allowPrint, onChange: setAllowPrint },
                         { label: "Filigrane dynamique", checked: watermarkEnabled, onChange: setWatermarkEnabled },
-                        { label: "Signature électronique de confidentialité (Enterprise)", checked: ndaRequired, onChange: setNdaRequired },
+                        { label: "Signature électronique de confidentialité (Business ou Enterprise)", checked: ndaRequired, onChange: setNdaRequired },
                       ].map((option) => (
                         <label key={option.label} className="flex items-center gap-2 rounded-md border p-3 text-sm">
                           <Checkbox
-                            checked={option.checked}
+                            disabled={tier==="PRO"&&option.label.startsWith("Signature")} checked={option.checked}
                             onCheckedChange={(checked) => option.onChange(checked === true)}
                           />
                           {option.label}
@@ -430,7 +430,7 @@ export function DataroomList({ societyId, datarooms }: { societyId: string; data
                   <div className="space-y-4">
                     <div>
                       <h3 className="text-base font-semibold">Invités et groupes</h3>
-                      <p className="text-sm text-muted-foreground">Les groupes restent globaux dans ce premier lot.</p>
+                      <p className="text-sm text-muted-foreground">Ajustez les droits par groupe et par pièce après la création.</p>
                     </div>
                     <div className="grid grid-cols-2 gap-3">
                       <div>

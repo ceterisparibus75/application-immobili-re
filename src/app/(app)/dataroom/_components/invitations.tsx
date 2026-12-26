@@ -103,7 +103,9 @@ export function Invitations({
                         ? (events.find((e) => e.kind === "view")?.count ?? 0) +
                           " ouvertures · " +
                           (events.find((e) => e.kind === "download")?.count ?? 0) +
-                          " téléchargements"
+                          " téléchargements · " +
+                          events.filter(e=>e.kind.startsWith("page:")).reduce((n,e)=>n+e.count,0) +
+                          " pages demandées"
                         : "Aucune demande"}
                     </span>
                   </div>
@@ -245,7 +247,7 @@ export function Invitations({
               {i.events.map((e) => (
                 <p key={e.id}>
                   {e.createdAt.toLocaleString("fr-FR")} ·{" "}
-                  {e.kind === "view" ? "Ouverture" : e.kind === "upload" ? "Dépôt" : "Téléchargement"} ·{" "}
+                  {e.kind.startsWith("page:") ? "Page "+e.kind.slice(5) : e.kind === "view" ? "Ouverture" : e.kind === "upload" ? "Dépôt" : "Téléchargement"} ·{" "}
                   {room.documents.find((d) => d.document.id === e.documentId)?.document.fileName ?? "Pièce retirée"}
                 </p>
               ))}

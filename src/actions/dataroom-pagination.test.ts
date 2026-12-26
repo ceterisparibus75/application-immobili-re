@@ -17,7 +17,7 @@ vi.mock("@/lib/email", () => ({
 }));
 vi.mock("@/lib/env", () => ({ env: { AUTH_URL: "https://app.example.com" } }));
 
-import { searchDocumentsForDataroom } from "./dataroom";
+import { searchDocumentsForDataroom, updateDataroomDocumentSettings } from "./dataroom";
 
 const SOCIETY_ID = "society-1";
 const DATAROOM_ID = "dr-1";
@@ -149,4 +149,26 @@ describe("A273 — pagination par curseur du sélecteur de documents", () => {
     expect(second.hasMore).toBe(false);
     expect(second.nextCursor).toBeNull();
   });
+});
+
+it("filtre les imports Drive dans la GED autorisée et exclut les pièces déjà jointes",async()=>{
+ mockAuthSession(UserRole.GESTIONNAIRE);
+ prismaMock.dataroom.findFirst.mockResolvedValue({id:DATAROOM_ID} as never);
+ prismaMock.document.findMany.mockResolvedValue([]);
+ await searchDocumentsForDataroom(SOCIETY_ID,DATAROOM_ID,{driveOnly:true});
+ expect(prismaMock.document.findMany).toHaveBeenLastCalledWith(expect.objectContaining({where:expect.objectContaining({
+   userTags:{has:"Drive"},societyId:SOCIETY_ID,deletedAt:null,dataroomDocuments:{none:{dataroomId:DATAROOM_ID}}
+ })}));
+});
+
+it("impose le masquage lors d’un déplacement entre dossiers à droits différenciés", async () => {
+  mockAuthSession(UserRole.GESTIONNAIRE, SOCIETY_ID);
+  prismaMock.dataroom.findFirst.mockResolvedValue({ id: DATAROOM_ID, visionRules: {} } as never);
+  prismaMock.dataroomDocument.updateMany.mockResolvedValueOnce({ count: 0 }).mockResolvedValueOnce({ count: 1 });
+  const update = (accessLevel: "VISIBLE" | "HIDDEN") =>
+    updateDataroomDocumentSettings(SOCIETY_ID, DATAROOM_ID, "doc", { section: "Visites", accessLevel });
+  expect((await update("VISIBLE")).success).toBe(false);
+  expect(prismaMock.dataroomDocument.updateMany.mock.calls[0][0]?.where).toMatchObject({ section: "Visites" });
+  expect((await update("HIDDEN")).success).toBe(true);
+  expect(prismaMock.dataroomDocument.updateMany.mock.calls[1][0]?.where).not.toHaveProperty("section");
 });

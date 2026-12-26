@@ -433,3 +433,7 @@ Depuis Charges → Comptes rendus, générez la facture ou l’avoir à partir d
 ## Trésorerie groupe
 
 Voir [Prévisionnel et rapprochement des flux](docs/tresorerie-groupe.md) pour les habilitations, les hypothèses, la migration et la recette fictive.
+
+## Dataroom immobilière
+
+[Offres, parcours, limites et migration](docs/dataroom-plus.md) · [Recette](docs/dataroom-recette.md) · [Projet de transferts volumineux](docs/dataroom-lot-13.md)

@@ -196,6 +196,7 @@ export interface DocuSignSigner {
   clientUserId?: string;
   /** Numero de page ou placer la signature (defaut : derniere page) */
   signPage?: number;
+  routingOrder?: number;
   signX?: number;
   signY?: number;
 }
@@ -244,6 +245,7 @@ export async function createEnvelope(options: CreateEnvelopeOptions): Promise<st
     email: s.email,
     name: s.name,
     recipientId: String(i + 1),
+    ...(s.routingOrder ? { routingOrder: String(s.routingOrder) } : {}),
     ...(s.clientUserId ? { clientUserId: s.clientUserId } : {}),
     tabs: {
       signHereTabs: [
@@ -390,4 +392,12 @@ export function validateWebhookSignature(
   } catch {
     return false;
   }
+}
+
+// Relecture du circuit de l’enveloppe avant d’ouvrir un dossier après signature.
+export async function getEnvelopeSigners(envelopeId:string) {
+  const data = await docuSignFetch<{signers?:Array<{email:string;name:string;recipientId:string;clientUserId?:string;status:string}>}>(
+    "GET", "/envelopes/"+encodeURIComponent(envelopeId)+"/recipients"
+  );
+  return data.signers??[];
 }

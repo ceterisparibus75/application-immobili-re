@@ -22,11 +22,11 @@ L’assistant global analyse jusqu’à 200 pièces, dans la limite de 160 000 c
 
 Le lien général reste indépendant des invitations. Cocher « Limiter l’accès aux seules invitations » pour le suspendre. Si le lien général est réactivé, le dernier lien généré redevient utilisable. Le renouveler si nécessaire. Communiquer le mot de passe par un canal séparé. Les invitations nominatives imposent en plus un code envoyé à l’adresse de l’invité. Révoquer une invitation n’invalide ni les autres invitations ni les URL de fichier déjà délivrées. Celles-ci durent au plus 30 secondes pour les invitations et une heure pour le lien général, dans la limite de l’échéance.
 
-Une restriction par groupe exclut le lien général. Le masquage prime sur les groupes. Le blocage global ou individuel du téléchargement conserve seulement la fiche. Le filigrane s’applique aux PDF de 15 Mo maximum, avec l’adresse vérifiée si elle est disponible. Les autres fichiers concernés restent bloqués.
+Une restriction par groupe exclut le lien général. Le masquage prime sur les groupes. Le blocage du téléchargement conserve la fiche et, si elle est autorisée, la consultation protégée. Le filigrane s’applique aux PDF de 15 Mo maximum, avec l’adresse vérifiée si elle est disponible. Les autres fichiers concernés restent bloqués.
 
 ## Signature de l’accord de confidentialité
 
-Sur une société Enterprise, activer « Signature électronique de confidentialité » à la création ou dans Modifier. La signature électronique simple intégrée à MyGestia est indépendante de DocuSign. Elle repose sur un nom déclaré et une adresse vérifiée par code, sans contrôle de pièce d’identité ni certificat qualifié.
+Sur une société Pro ou Enterprise, activer « Signature électronique de confidentialité » à la création ou dans Modifier. La signature électronique simple intégrée à MyGestia est indépendante de DocuSign. Elle repose sur un nom déclaré et une adresse vérifiée par code, sans contrôle de pièce d’identité ni certificat qualifié.
 
 Le visiteur lit le texte affiché, renseigne son prénom et son nom puis donne son consentement. Il demande son code de signature, le saisit et choisit « Signer et accéder ». Le code est valable dix minutes pour cette adresse, cet accord et ce nom. La signature est exigée aussi via le lien général. Une nouvelle session de signature produit un nouveau justificatif. L’accès exige toujours le mot de passe, un partage actif et les droits en vigueur.
 
@@ -41,3 +41,5 @@ Les rappels optionnels sont traités par send-reports après deux puis quatre jo
 ## Exploitation
 
 Appliquer la migration PostgreSQL 20261226180000_dataroom_invites avant le nouveau code et régénérer le client Prisma. Elle ajoute Dataroom.invitationsOnly à faux par défaut, DataroomInvitation, DataroomEvent et DataroomSignature. Aucun partage existant n’est renouvelé. Vérifier AUTH_URL, le stockage privé, la messagerie et le quota IA sur un environnement de recette. Les nouvelles tables sont supprimées en cascade avec la dataroom. Revenir au code précédent rétablirait les anciennes règles de partage. Suspendre les dossiers concernés avant tout retour arrière.
+
+Voir aussi [les niveaux et le guide des douze lots](dataroom-plus.md).

@@ -1,5 +1,3 @@
-import { agreementText } from "@/lib/dataroom-nda";
-import { signedScope, validReceipt } from "@/lib/dataroom-nda-server";
 import { isSocietyStoragePath } from "@/lib/society-storage";
 import { trustedIp } from "@/lib/trusted-ip";
 /**
@@ -7,120 +5,28 @@ import { trustedIp } from "@/lib/trusted-ip";
  * Valide le token, vérifie le mot de passe si applicable, enregistre l'accès,
  * retourne les URLs signées des documents.
  */
-import { isBankDocument, bankMetadata } from "@/lib/bank-document";
+import { visiblePieces } from "@/lib/dataroom-vision";
+import { hasDataroomTier } from "@/lib/dataroom-entitlements";
+import { digestOf, renderPage } from "@/lib/dataroom-page";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { createClient } from "@supabase/supabase-js";
-import { checkRoomScope, checkRoomPassword } from "@/lib/dataroom-share-access";
+import { getDataroomViewer } from "@/lib/dataroom-share-access";
 import { createAuditLog } from "@/lib/audit";
 import { sendDataroomAccessEmail } from "@/lib/email";
-import { getApiRatelimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
 import { escapeHtml } from "@/lib/escape-html";
 import { consumeEmailQuota } from "@/lib/email-quota";
-import { DATAROOM_PUBLIC_DOCUMENT_WHERE } from "@/lib/dataroom-documents";
-import { resolveShare, viewerScopeHash } from "@/lib/dataroom-invitation";
-import { canList, externalGroups } from "@/lib/dataroom-policy";
+
 import { randomUUID } from "node:crypto";
-import { bankRelations } from "@/lib/bank-document";
-import { verifyViewerToken } from "@/lib/dataroom-viewer";
 
 export async function GET(req: NextRequest, { params }: { params: Promise<{ token: string }> }) {
   const { token } = await params;
 
-  // Rate limiting par IP
-  const ip = trustedIp(req.headers) ?? "127.0.0.1";
-  const limiter = getApiRatelimit();
-  const { success: rateLimitOk } = await limiter.limit(ip);
-  if (!rateLimitOk) {
-    return NextResponse.json({ error: "Trop de requêtes. Réessayez dans quelques instants." }, { status: 429 });
-  }
-
-  // Seule l'empreinte du jeton est stockée (src/lib/dataroom-share-token.ts) ; un
-  // jeton mal formé (ancien CUID compris) ne déclenche aucune requête.
-  const share = await resolveShare(token);
-  const invite = share?.invite;
-  const candidate = share
-    ? await prisma.dataroom.findUnique({
-        where: share.where,
-        include: {
-          documents: {
-            // Documents supprimés (corbeille) et masqués exclus d'office — règle commune
-            // avec l'administration (A270, src/lib/dataroom-documents.ts).
-            where: DATAROOM_PUBLIC_DOCUMENT_WHERE,
-            orderBy: [{ sortOrder: "asc" }, { id: "asc" }],
-            include: {
-              document: {
-                select: {
-                  id: true,
-                  societyId: true,
-                  ...bankMetadata,
-                  ...bankRelations,
-                  fileSize: true,
-                  mimeType: true,
-                  description: true,
-                },
-              },
-            },
-          },
-          society: { select: { name: true } },
-          creator: { select: { email: true } },
-        },
-      })
-    : null;
-
-  const dataroom = checkRoomScope(candidate);
-  if (!dataroom) {
-    return NextResponse.json({ error: "Dataroom introuvable ou inactive" }, { status: 404 });
-  }
-
-  if (dataroom === "expired") {
-    return NextResponse.json({ error: "Cette dataroom a expiré" }, { status: 410 });
-  }
-
-  const group = invite ? externalGroups(dataroom).find((g) => g.id === invite.groupId) : null;
+  const access = await getDataroomViewer(req, token);
+  if (access instanceof NextResponse) return access;
+  const { dataroom, invite, group, viewerEmail, viewerEmailVerified, signer, receiptId } = access;
   const denied = () => NextResponse.json({ error: "Accès indisponible" }, { status: 403 });
-  if ((invite && !group) || (!invite && dataroom.invitationsOnly)) return denied();
-  const receiptId = req.headers.get("x-nda-receipt");
-  if (dataroom.ndaRequired && (!receiptId || !/^[a-f0-9-]{36}$/.test(receiptId)))
-    return NextResponse.json({ error: "Signez l’accord de confidentialité" }, { status: 403 });
-  // Adresse du visiteur (revue de sécurité du 20/12/2026, constat 6) :
-  //  - mode « E-mail requis » : seule l'adresse VÉRIFIÉE par code compte, lue dans le
-  //    jeton de visiteur signé (src/lib/dataroom-viewer.ts) — l'en-tête x-viewer-email
-  //    est ignoré ;
-  //  - mode « Lien » : adresse facultative, déclarée par le visiteur (non vérifiée).
-  let viewerEmail: string | null;
-  let viewerEmailVerified = false;
-  let signer: string | undefined;
-  const key = viewerScopeHash(dataroom.shareToken, invite?.id);
-  if (dataroom.ndaRequired || invite || dataroom.accessMode === "EMAIL_REQUIRED") {
-    viewerEmail = verifyViewerToken(
-      { dataroomId: dataroom.id, shareTokenHash: dataroom.ndaRequired ? signedScope(key, receiptId!) : key },
-      req.headers.get("x-viewer-token"),
-    );
-    if (!viewerEmail || (invite && viewerEmail !== invite.email)) {
-      return NextResponse.json(
-        { error: "Confirmez votre adresse email pour accéder à cette dataroom", requiresEmailVerification: true },
-        { status: 401 },
-      );
-    }
-    if (dataroom.ndaRequired) {
-      const receipt = await prisma.dataroomSignature.findFirst({
-        where: { id: receiptId!, dataroomId: dataroom.id, invitationId: invite?.id ?? null, email: viewerEmail },
-      });
-      if (!receipt || !validReceipt(receipt, agreementText(dataroom.society.name, dataroom.name))) return denied();
-      signer = receipt.signer;
-    }
-    viewerEmailVerified = true;
-  } else {
-    // En-tête fourni par le visiteur : longueur bornée, jamais réinjecté tel quel en HTML.
-    const rawViewerEmail = req.headers.get("x-viewer-email")?.trim() || null;
-    viewerEmail = rawViewerEmail ? rawViewerEmail.slice(0, 254) : null;
-  }
-
-  const denial = await checkRoomPassword(req, dataroom.password);
-  if (denial) return denial;
-
   // Durée bornée par la fin du partage, y compris pour les téléchargements.
   const secondsLeft = Math.floor((new Date(dataroom.expiresAt).getTime() - Date.now()) / 1000);
   if (!(secondsLeft > 0)) return NextResponse.json({ error: "Partage expiré" }, { status: 410 });
@@ -129,17 +35,15 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
   const bucket = env.SUPABASE_STORAGE_BUCKET ?? "documents";
   const supabase = supabaseUrl && supabaseKey ? createClient(supabaseUrl, supabaseKey) : null;
 
-  const visibleDataroomDocuments = dataroom.documents.filter(
-    (dd) =>
-      canList(dd, group?.id) &&
-      // Défense en profondeur : seul un document de la société de la dataroom est exposé.
-      dd.document.societyId === dataroom.societyId &&
-      !isBankDocument(dd.document),
-  );
+  const visibleDataroomDocuments = visiblePieces(dataroom, group, invite);
+  // Lors d'un déclassement, conserver toutes les restrictions et ne pas
+  // remplacer les pages protégées par le fichier original.
+  const pageTier =
+    visibleDataroomDocuments.some((d) => d.rights.previewEnabled) &&
+    (await hasDataroomTier(dataroom.societyId, "BUSINESS"));
   const questions = Array.isArray(dataroom.qna) ? dataroom.qna : [];
   const canAsk = !!invite && group?.permission !== "VIEW" && dataroom.qnaEnabled;
-  const downloadable = (dd: (typeof visibleDataroomDocuments)[number]) =>
-    dataroom.allowDownload === true && dd.allowDownload !== false && (!group || group.permission === "VIEW_DOWNLOAD");
+  const downloadable = (dd: (typeof visibleDataroomDocuments)[number]) => dd.rights.download;
   if (invite) {
     const live = await prisma.dataroomInvitation.updateMany({
       where: {
@@ -185,24 +89,96 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     }
     if (
       !dd ||
-      !downloadable(dd) ||
       !supabase ||
       !dd.document.storagePath ||
-      !isSocietyStoragePath(dd.document.storagePath, dataroom.societyId) ||
-      !["view", "download"].includes(input?.kind)
+      !isSocietyStoragePath(dd.document.storagePath, dataroom.societyId)
     )
       return denied();
+    // Un changement de droits, de version, de masques ou de session pendant
+    // le rendu invalide également la réponse en cours.
+    const stillVisible = async (action: "page" | "download") => {
+      const current = await getDataroomViewer(req, token);
+      if (
+        current instanceof NextResponse ||
+        current.invite?.id !== invite?.id ||
+        current.dataroom.id !== dataroom.id
+      )
+        return false;
+      const live = visiblePieces(current.dataroom, current.group, current.invite).find((d) => d.id === dd.id);
+      if (
+        !live ||
+        live.document.storagePath !== dd.document.storagePath ||
+        live.rights.digest !== dd.rights.digest ||
+        (live.watermarkEnabled ?? current.dataroom.watermarkEnabled) !==
+          (dd.watermarkEnabled ?? dataroom.watermarkEnabled)
+      )
+        return false;
+      return action === "page"
+        ? live.rights.previewEnabled && JSON.stringify(live.rights.masks) === JSON.stringify(dd.rights.masks)
+        : live.rights.download;
+    };
+    if (input?.kind === "page") {
+      if (
+        !pageTier ||
+        !dd.rights.previewEnabled ||
+        !Number.isInteger(input.page) ||
+        input.page < 1 ||
+        input.page > 1000
+      )
+        return denied();
+      try {
+        const { data } = await supabase.storage.from(bucket).download(dd.document.storagePath);
+        if (!data || data.size > 15000000) return denied();
+        const bytes = new Uint8Array(await data.arrayBuffer());
+        if (dd.rights.digest && digestOf(bytes) !== dd.rights.digest) return denied();
+        const mark = [
+          dataroom.society.name,
+          signer,
+          viewerEmailVerified ? viewerEmail : "Visiteur",
+          new Date().toISOString().slice(0, 16),
+        ]
+          .filter(Boolean)
+          .join(" · ");
+        const rendered = await renderPage(bytes, dd.document.mimeType, input.page, dd.rights.masks, mark);
+        if (!(await stillVisible("page"))) return denied();
+        if (invite)
+          await prisma.dataroomEvent.create({
+            data: { invitationId: invite.id, documentId: dd.document.id, kind: "page:" + input.page },
+          });
+        return new NextResponse(new Uint8Array(rendered.jpeg), {
+          headers: {
+            "Content-Type": "image/jpeg",
+            "Cache-Control": "private, no-store",
+            "X-Content-Type-Options": "nosniff",
+            "X-Page-Count": String(rendered.total),
+          },
+        });
+      } catch {
+        return NextResponse.json({ error: "Affichage protégé indisponible pour cette page." }, { status: 422 });
+      }
+    }
+    if (!downloadable(dd) || !["view", "download"].includes(input?.kind)) return denied();
     const marked = dd.watermarkEnabled ?? dataroom.watermarkEnabled;
-    if (!invite && !marked) return denied();
+    if (!invite && !marked && !dd.rights.controlled) return denied();
     let result: NextResponse;
+    // Une version validée est toujours transmise depuis les octets vérifiés.
+    let verified: Uint8Array<ArrayBuffer> | undefined;
+    if (dd.rights.digest) {
+      const { data } = await supabase.storage.from(bucket).download(dd.document.storagePath);
+      if (!data || data.size > 15000000) return denied();
+      verified = new Uint8Array(await data.arrayBuffer());
+      if (digestOf(verified) !== dd.rights.digest) return denied();
+    }
     if (marked) {
       if (dd.document.mimeType !== "application/pdf" || !dd.document.fileSize || dd.document.fileSize > 15000000)
         return NextResponse.json({ error: "Filigrane disponible sur les PDF jusqu’à 15 Mo." }, { status: 422 });
       try {
         const { PDFDocument, StandardFonts, rgb, degrees } = await import("pdf-lib");
-        const { data } = await supabase.storage.from(bucket).download(dd.document.storagePath);
-        if (!data || data.size > 15000000) return denied();
-        const pdf = await PDFDocument.load(await data.arrayBuffer());
+        const data = verified
+          ? null
+          : (await supabase.storage.from(bucket).download(dd.document.storagePath)).data;
+        if (!verified && (!data || data.size > 15000000)) return denied();
+        const pdf = await PDFDocument.load(verified ?? (await data!.arrayBuffer()));
         const font = await pdf.embedFont(StandardFonts.Helvetica);
         const label = (
           "CONFIDENTIEL · " +
@@ -226,8 +202,19 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
       } catch {
         return NextResponse.json({ error: "Impossible d’apposer le filigrane." }, { status: 422 });
       }
+    } else if (verified) {
+      const mime = dd.document.mimeType;
+      if (!mime || !["application/pdf", "image/png", "image/jpeg"].includes(mime)) return denied();
+      result = new NextResponse(new Uint8Array(verified), {
+        headers: {
+          "Content-Type": mime,
+          "Cache-Control": "private, no-store",
+          "X-Content-Type-Options": "nosniff",
+          "Content-Disposition": "attachment",
+        },
+      });
     } else {
-      const ttl = Math.min(secondsLeft, 30, Math.floor((+invite!.expiresAt - Date.now()) / 1000));
+      const ttl = Math.min(secondsLeft, 30, invite ? Math.floor((+invite.expiresAt - Date.now()) / 1000) : 30);
       if (ttl < 1) return denied();
       const { data } = await supabase.storage
         .from(bucket)
@@ -235,6 +222,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
       if (!data) return denied();
       result = NextResponse.json({ url: data.signedUrl }, { headers: { "Cache-Control": "private, no-store" } });
     }
+    if (dd.rights.controlled && !(await stillVisible("download"))) return denied();
     if (invite)
       await prisma.dataroomEvent.create({
         data: { invitationId: invite.id, documentId: dd.document.id, kind: input.kind },
@@ -245,7 +233,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     visibleDataroomDocuments.map(async (dd) => {
       let signedUrl: string | null = null;
       const documentAllowsDownload = downloadable(dd);
-      const onDemand = !!invite || !!(dd.watermarkEnabled ?? dataroom.watermarkEnabled);
+      const onDemand = dd.rights.controlled || !!invite || !!(dd.watermarkEnabled ?? dataroom.watermarkEnabled);
 
       if (
         !onDemand &&
@@ -268,6 +256,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
         category: dd.document.category,
         description: dd.document.description,
         signedUrl,
+        previewEnabled: pageTier && dd.rights.previewEnabled,
         onDemand: onDemand && documentAllowsDownload,
         section: dd.section,
         sortOrder: dd.sortOrder,
@@ -306,7 +295,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     entityId: dataroom.id,
     details: {
       event: "SHARE_VIEW",
-      ndaSignatureId: dataroom.ndaRequired ? receiptId : null,
+      ndaSignatureId: signer ? receiptId : null,
       viewerEmailVerified,
       signedUrlsIssued: documents.filter((d) => d.signedUrl).length,
     },
@@ -320,7 +309,7 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
       to: dataroom.creator.email,
       dataroomName: dataroom.name,
       // Valeurs contrôlées par le visiteur (en-têtes) : échappées avant le gabarit HTML.
-      viewerIp: escapeHtml(ip.slice(0, 64)),
+      viewerIp: escapeHtml((clientIp ?? "127.0.0.1").slice(0, 64)),
       viewerEmail: viewerEmail ? escapeHtml(viewerEmail) : null,
       viewerEmailVerified,
       accessedAt: new Date().toLocaleString("fr-FR"),
@@ -348,7 +337,10 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
               (q.documentId && !visibleDataroomDocuments.some((d) => d.document.id === q.documentId))
             )
               return [];
-            return [{ question: q.question, answer: q.answer, category: q.category }];
+            const currentTitle =
+              q.documentId &&
+              visibleDataroomDocuments.find((d) => d.document.id === q.documentId)?.document.fileName;
+            return [{ question: q.question, answer: q.answer, category: currentTitle || q.category }];
           })
         : [],
       documents,

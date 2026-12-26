@@ -838,7 +838,7 @@ describe("lien de partage — revue de sécurité du 20/12/2026", () => {
   it("ne renvoie au navigateur ni l'empreinte du lien ni celle du mot de passe", async () => {
     prismaMock.dataroom.findMany.mockResolvedValue([{ ...buildDataroom({ password: "$2a$hash" }), shareToken: undefined }] as never);
     const rooms = await getDatarooms(SOCIETY_ID);
-    expect(prismaMock.dataroom.findMany).toHaveBeenCalledWith(expect.objectContaining({ omit: { shareToken: true } }));
+    expect(prismaMock.dataroom.findMany).toHaveBeenCalledWith(expect.objectContaining({ omit: { shareToken: true, workspace: true, visionRules: true } }));
     expect(rooms[0]).not.toHaveProperty("password");
     expect(rooms[0].hasPassword).toBe(true);
   });

@@ -1,3 +1,4 @@
+import { DataroomShowcase } from "@/components/landing/dataroom-offer";
 import type { Metadata } from "next";
 import {
   Navbar,
@@ -49,6 +50,7 @@ export default function HomePage() {
       <HighlightsBanner />
       <HowItWorks />
       <GrandsPatrimoines />
+        <DataroomShowcase />
       <Pricing />
       <Solutions />
       <Comparison />

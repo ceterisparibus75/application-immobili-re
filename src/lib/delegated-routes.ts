@@ -73,6 +73,9 @@ export const delegatedRoutes = {
   dataroom: [
     "[token]",
     "[token]/email-code",
+    "[token]/invest",
+    "[token]/workspace",
+    "[token]/envelope",
     "[token]/verify-email",
   ],
 } as const;

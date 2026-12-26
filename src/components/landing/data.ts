@@ -239,6 +239,7 @@ export const plans: Plan[] = [
       "Facturation et quittances PDF",
       "Charges et régularisations",
       "Dossier documentaire",
+      "Dataroom Pro avec invitations",
       "Import guidé du premier bail",
       "Tableau de bord analytique",
       "Support par email",
@@ -258,6 +259,7 @@ export const plans: Plan[] = [
       "Recouvrement par relances progressives",
       "Portail locataire sécurisé",
       "Reporting propriétaire consolidé",
+      "Dataroom Business et signature par code",
       "Support prioritaire",
     ],
     highlighted: false,
@@ -272,7 +274,8 @@ export const plans: Plan[] = [
       "Tout Pro +",
       "Lots et sociétés illimités",
       "Assistant IA (chatbot, courriers, prédiction)",
-      "Signature électronique",
+      "Signature électronique des baux",
+      "Dataroom Enterprise et dossiers investisseurs",
       "Import documentaire assisté par IA",
       "Facture électronique via plateforme agréée et e-reporting (intégration en cours)",
       "Accès API & intégrations",
@@ -310,7 +313,7 @@ export const faqs: Faq[] = [
   },
   {
     q: "Quelles fonctionnalités sont réservées au plan Enterprise ?",
-    a: "Le plan Enterprise inclut : lots et sociétés illimités, assistant IA (chatbot, génération de courriers, prédiction des impayés), signature électronique, import documentaire assisté par IA, accès API et support dédié. La facturation électronique B2B 2026 y est en cours d'intégration.",
+    a: "Le plan Enterprise inclut : lots et sociétés illimités, assistant IA (chatbot, génération de courriers, prédiction des impayés), signature électronique des baux, import documentaire assisté par IA, accès API et support dédié. La facturation électronique B2B 2026 y est en cours d'intégration.",
   },
   {
     q: "À partir de quand MyGestia est-il pertinent ?",
@@ -342,7 +345,7 @@ export const pricingFaqs: Faq[] = [
   },
   {
     q: "Quelles fonctionnalités sont réservées au plan Enterprise ?",
-    a: "Le plan Enterprise inclut : lots et sociétés illimités, assistant IA (chatbot conversationnel, génération de courriers, prédiction des impayés), signature électronique, import documentaire assisté par IA, accès API et intégrations, et un support dédié. La facturation électronique B2B 2026 est en cours d'intégration.",
+    a: "Le plan Enterprise inclut : lots et sociétés illimités, assistant IA (chatbot conversationnel, génération de courriers, prédiction des impayés), signature électronique des baux, import documentaire assisté par IA, accès API et intégrations, et un support dédié. La facturation électronique B2B 2026 est en cours d'intégration.",
   },
   {
     q: "Puis-je importer mes données existantes ?",

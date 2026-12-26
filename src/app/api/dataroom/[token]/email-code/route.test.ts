@@ -1,8 +1,8 @@
 import { agreementText, receiptText } from "@/lib/dataroom-nda";
 import { validReceipt, signedScope } from "@/lib/dataroom-nda-server";
 import { verifyViewerToken } from "@/lib/dataroom-viewer";
-import { checkSignatureFeature } from "@/lib/plan-limits";
-vi.mock("@/lib/plan-limits", () => ({ checkSignatureFeature: vi.fn(async () => ({ allowed: true })) }));
+import { checkDataroomSignature } from "@/lib/dataroom-entitlements";
+vi.mock("@/lib/dataroom-entitlements", () => ({ checkDataroomSignature: vi.fn(async () => ({ allowed: true })) }));
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const mocks = vi.hoisted(() => ({
@@ -88,7 +88,7 @@ describe("vérification d'adresse d'une dataroom (revue du 20/12/2026, constat 6
       for (const input of [{ consent: false }, { signer: "Jean" }, { agreement: "ancien texte" }]) {
         expect((await requestCode(post("email-code", { ...identity, ...input }), params)).status).toBe(400);
       }
-      vi.mocked(checkSignatureFeature).mockResolvedValueOnce({ allowed: false });
+      vi.mocked(checkDataroomSignature).mockResolvedValueOnce({ allowed: false });
       expect((await requestCode(post("email-code", identity), params)).status).toBe(403);
       expect(mocks.send).not.toHaveBeenCalled();
     });

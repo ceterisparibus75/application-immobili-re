@@ -3700,6 +3700,8 @@ model DataroomSignature {
 }
 
 model DataroomInvitation {
+  bids DataroomBid[]
+  personal DataroomPersonal[]
   id String @id @default(uuid())
   dataroomId String
   room Dataroom @relation(fields: [dataroomId], references: [id], onDelete: Cascade)
@@ -3729,6 +3731,11 @@ model DataroomEvent {
 }
 
 model Dataroom {
+  ndaDocuSign Json?
+  visionRules Json?
+  investment DataroomInvestment?
+  workspace Json?
+  personal DataroomPersonal[]
   invitationsOnly Boolean @default(false)
   invitations DataroomInvitation[]
   signatures DataroomSignature[]
@@ -3783,6 +3790,7 @@ model Dataroom {
 
 /// Document inclus dans une dataroom
 model DataroomDocument {
+  vision Json?
   id               String   @id @default(cuid())
   createdAt        DateTime @default(now())
   dataroomId       String
@@ -5470,4 +5478,93 @@ model TreasuryArbitrage {
   credit        String? @unique
   checkedAt     DateTime?
   completedAt   DateTime?
+}
+
+/// Dossier chiffré soumis à validation explicite. Les vues externes ne lisent jamais le brouillon.
+model DataroomInvestment {
+  dataroomId String @id
+  room Dataroom @relation(fields: [dataroomId], references: [id], onDelete: Cascade)
+  buildingIds String[] @default([])
+  syncMode String @default("ASSISTED")
+  audience String[] @default([])
+  deadline DateTime?
+  offerType String @default("CLOSED")
+  draft Json?
+  published Json?
+  revision Int @default(0)
+  updatedAt DateTime @updatedAt
+}
+
+/// Offre indicative et non contractuelle. Une modification ajoute une nouvelle version.
+model DataroomBid {
+  id String @id @default(uuid())
+  invitationId String
+  invitation DataroomInvitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  requestId String
+  createdAt DateTime @default(now())
+  amount Decimal @db.Decimal(14, 2)
+  terms Json
+  kind String
+  status String @default("RECEIVED")
+  @@unique([invitationId, requestId])
+  @@index([invitationId, createdAt])
+}
+
+model DataroomPersonal {
+  id String @id @default(uuid())
+  dataroomId String
+  room Dataroom @relation(fields: [dataroomId], references: [id], onDelete: Cascade)
+  invitationId String
+  invitation DataroomInvitation @relation(fields: [invitationId], references: [id], onDelete: Cascade)
+  documentId String
+  note String @default("")
+  favorite Boolean @default(false)
+  reviewed Boolean @default(false)
+  seconds Int @default(0)
+  lastActive DateTime?
+  updatedAt DateTime @updatedAt
+  @@unique([invitationId, documentId])
+  @@index([dataroomId])
+}
+// Immutable template library. The room configuration references a published template.
+model DataroomAgreementTemplate {
+  id String @id @default(uuid())
+  societyId String
+  createdAt DateTime @default(now())
+  title String
+  text String @db.Text
+  pdf Bytes?
+  fingerprint String
+
+  @@index([societyId, createdAt])
+}
+
+// No FK to room/invitation. Archiving or deleting the room must not erase the evidence.
+model DataroomEnvelope {
+  id String @id @default(uuid())
+  societyId String
+  dataroomId String
+  invitationId String
+  revision String
+  signer String
+  email String
+  circuit Json
+  title String
+  templateId String
+  createdAt DateTime @default(now())
+  envelopeId String? @unique
+  status String @default("CREATING")
+  completedAt DateTime?
+  original Bytes
+  originalHash String
+  signed Bytes?
+  signedHash String?
+  certificate Bytes?
+  certificateHash String?
+  history Json @default("[]")
+
+  @@unique([invitationId,revision])
+  @@index([societyId, createdAt])
+  @@index([dataroomId, createdAt])
+  @@index([status, createdAt])
 }

@@ -49,6 +49,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   const summary = event.data?.envelopeSummary;
   const envelopeId = summary?.envelopeId ?? event.data?.envelopeId;
   const status = summary?.status;
+  // Connect peut envoyer un événement sans inclure le résumé. Pour les NDA,
+  // une relecture auprès du fournisseur suffit à déterminer le statut.
+  if (!status && typeof envelopeId==="string" && /^[0-9a-f-]{36}$/i.test(envelopeId)) {
+    const {syncEnvelopeEvent}=await import("@/lib/dataroom-envelope");
+    try { await syncEnvelopeEvent(envelopeId); }
+    catch { return NextResponse.json({error:"Confirmation différée"},{status:503}); }
+  }
 
   if (!envelopeId || !status) {
     return NextResponse.json({ ok: true }); // evenement ignorable
@@ -76,7 +83,18 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   if (!signatureRequest) {
-    // Enveloppe inconnue (peut etre creee hors app), on ignore
+    // Route indépendante des signatures de bail. Le statut reçu ne fait pas foi :
+    // contrôle du compte, des signataires et archivage relus côté serveur.
+    if (/^[0-9a-f-]{36}$/i.test(envelopeId)) {
+      const {DATAROOM_FIELD,syncEnvelopeEvent}=await import("@/lib/dataroom-envelope");
+      const correlation=summary?.customFields?.textCustomFields?.find(f=>f?.name===DATAROOM_FIELD)?.value;
+      try {
+        await syncEnvelopeEvent(envelopeId,correlation);
+      } catch {
+        // Connect pourra réessayer après une indisponibilité de l'API.
+        return NextResponse.json({error:"Confirmation différée"},{status:503});
+      }
+    }
     return NextResponse.json({ ok: true });
   }
 

@@ -208,3 +208,7 @@ La fiche utilisateur transmet les 16 modules définis dans `permissions-shared.t
 GET et POST sur /api/dataroom/[token] partagent les contrôles de société, échéance, statut, mot de passe, engagement et droits de groupe. Une invitation exige le code de l’adresse liée. Le POST sert les fichiers à la demande, collecte les questions privées et accepte les pièces des contributeurs en mode masqué. Les opérations internes de préparation, publication et invitation exigent documents.write et le rôle gestionnaire. L’état locatif exige aussi patrimoine.read et baux.read. Voir [le guide](dataroom.md).
 
 En mode signature Enterprise, le serveur lie le défi à l’accord et au nom déclaré. Une transaction sous verrou de salle vérifie le partage et enregistre la preuve avec une empreinte unique du défi. Le jeton de lecture est lié à la référence du justificatif. Les routes de lecture et de dépôt contrôlent le sceau. La suppression applicative d’une salle signée est bloquée sous le même verrou.
+
+### Parcours avancés de dataroom
+
+Les routes envelope, invest et workspace sous /api/dataroom/[token] sont déléguées. La première contrôle l’invitation avant signature et le retour DocuSign est traité par le webhook authentifié. Les deux autres imposent une invitation et les contrôles du visiteur. Vérifier les droits de publication pour chaque destinataire. Les notes sont privées par invitation. Les actions de clôture exigent un gestionnaire avec documents en écriture. Voir [le guide](dataroom-plus.md).

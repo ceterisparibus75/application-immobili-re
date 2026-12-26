@@ -1,4 +1,5 @@
 "use server";
+import {visionRules,publication} from "@/lib/dataroom-vision";
 import {maskIbansInText} from "@/lib/iban-text-mask";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext } from "@/lib/action-society";
@@ -48,6 +49,7 @@ export async function batchRoomDocuments(societyId: string, id: string, raw: unk
   const input = z
     .object({
       ids: z.array(z.string().min(1)).min(1).max(100),
+      prepareHidden:z.boolean().optional(),
       kind: z.enum(["hide", "show", "move", "classify", "groups"]),
       section: z.string().trim().max(120).optional(),
       groups: z.array(z.string().min(1)).max(50).optional(),
@@ -62,9 +64,14 @@ export async function batchRoomDocuments(societyId: string, id: string, raw: unk
     });
     if (rows.length !== ids.length || rows.some((r) => isBankDocument(r.document)))
       throw Error("Sélection indisponible");
+    const room=await tx.dataroom.findFirstOrThrow({where:{id,societyId},select:{visionRules:true}});
+    const policy=room.visionRules==null?null:visionRules.parse(room.visionRules);
+    if(input.kind==="show" && policy?.review && rows.some(r=>!publication.safeParse(r.vision).success))
+       throw Error("Chaque pièce doit être validée depuis la matrice des droits.");
+    const maskOnMove = input.prepareHidden || policy?.grants.some(g=>g.scope==="folder") ? {accessLevel:"HIDDEN"} : {};
     if (input.kind === "classify") {
       for (const row of rows)
-        await tx.dataroomDocument.update({ where: { id: row.id }, data: { section: suggestSection(row.document) } });
+        await tx.dataroomDocument.update({ where: { id: row.id }, data: { ...maskOnMove,section: suggestSection(row.document) } });
     } else {
       if ((input.kind === "move" && !input.section) || (input.kind === "groups" && !input.groups?.length))
         throw Error("Sélection incomplète");
@@ -74,7 +81,7 @@ export async function batchRoomDocuments(societyId: string, id: string, raw: unk
           input.kind === "groups"
             ? { visibleToGroups: input.groups }
             : input.kind === "move"
-              ? { section: input.section }
+              ? { ...maskOnMove,section: input.section }
               : { accessLevel: input.kind === "hide" ? "HIDDEN" : "VISIBLE" },
       });
     }

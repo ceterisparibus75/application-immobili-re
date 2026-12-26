@@ -22,7 +22,8 @@ export async function manageInvitation(
   if (!room) return "Dataroom introuvable";
   let sendId = "";
   if (input.kind === "restrict" && typeof input.value === "boolean") {
-    await prisma.dataroom.update({ where: { id, societyId }, data: { invitationsOnly: input.value } });
+    if(!input.value && room.ndaDocuSign!=null)return "Le lien général est suspendu tant que DocuSign est activé.";
+    await prisma.dataroom.update({ where: { id, societyId, updatedAt: room.updatedAt }, data: { invitationsOnly: input.value } });
   } else if (input.kind === "invite") {
     const email = z.string().trim().email().max(254).safeParse(input.email);
     const expiresAt = input.expires ? new Date(input.expires + "T23:59:59Z") : room.expiresAt;

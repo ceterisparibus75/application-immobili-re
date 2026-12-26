@@ -34,7 +34,7 @@ const atouts = [
   {
     icon: Bot,
     titre: "IA, signature électronique et API",
-    texte: "Import documentaire assisté par IA, assistant IA, signature électronique et accès API, réservés à l'offre Enterprise.",
+    texte: "Import documentaire assisté par IA, assistant IA, signature des baux et accès API, réservés à l'offre Enterprise.",
   },
   {
     icon: UserCheck,
