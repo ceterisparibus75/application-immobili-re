@@ -377,6 +377,8 @@ async function updateProofSafely(update: () => Promise<unknown>): Promise<string
 
 /** Options complémentaires d'un envoi. */
 export type SendMailOptions = {
+  /** Identifiant du message auquel répondre, issu du dossier des envoyés. */
+  parentMessageId?: string;
   /** Tags Resend supplémentaires (renvoyés dans les événements du webhook). */
   tags?: Array<{ name: string; value: string }>;
   /**
@@ -458,6 +460,8 @@ export async function sendMail(
     if (isDemoEmailAddress(to) || (await isDemoSociety(resolvedSocietyId))) {
       return { success: false, error: DEMO_EMAIL_BLOCKED_MESSAGE };
     }
+    if (options?.parentMessageId !== undefined && !/^<[^<>\s@]+@[^<>\s@]+>$/.test(options.parentMessageId))
+      return {success:false,error:"Identifiant du fil invalide"};
     const resolved = await resolveFrom(resolvedSocietyId);
     const from = options?.fromOverride ?? resolved.from;
     const fromAddress = resolved.fromAddress;
@@ -532,6 +536,9 @@ export async function sendMail(
           to,
           subject,
           html,
+          ...(options?.parentMessageId ? { headers: {
+            "In-Reply-To": options.parentMessageId, References: options.parentMessageId,
+          } } : {}),
           replyTo: replyTo ?? fromAddress,
           ...(bccList.length > 0 ? { bcc: bccList } : {}),
           ...(attachments?.length

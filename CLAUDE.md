@@ -1890,3 +1890,6 @@ Conserver le contrôle des imports sous le compte clamav dans le Dockerfile, mê
 Conserver /api/cron/transfers-purge à la minute 17 dans vercel.json et cron-config.test.ts. Les segments demo et transferts figurent dans les libellés de navigation.
 
 Fusions et dataroom. Transfer.unitId désigne le lot, Transfer.buildingId désigne l’immeuble. Maintenir les deux rattachements dans la transaction de fusion par société. Les recherches par section doivent protéger les caractères de motif et le lecteur doit employer les couleurs sémantiques.
+
+### Relance ponctuelle d’un courrier
+Voir docs/mail-followup.md. Le serveur lit uniquement les enveloppes et références IMAP de Gandi. Contrôle sans envoi avant activation, arrêt de toute relance locale concurrente, puis activation dans Vault. Ne jamais effacer une réservation après une erreur de livraison. Vérifier la preuve avant toute intervention manuelle.

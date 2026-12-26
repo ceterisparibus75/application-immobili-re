@@ -64,6 +64,7 @@
     "date-fns": "^4.1.0",
     "exceljs": "^4.4.0",
     "fast-xml-parser": "5.12.1",
+    "imapflow": "2.15.2",
     "jose": "^6.2.2",
     "jsonrepair": "^3.13.3",
     "jszip": "^3.10.1",

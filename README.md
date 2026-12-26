@@ -449,3 +449,5 @@ La construction Linux vérifie que le compte système ClamAV peut charger le sca
 Le fil d’Ariane couvre les pages Démonstration et Transferts. La purge horaire des transferts s’exécute à la minute 17.
 
 Lors d’une fusion, les transferts de la société suivent l’immeuble ou le lot cible. Les noms de sections sont recherchés littéralement dans la revue vendeur.
+
+La [relance conditionnelle d’un courrier](docs/mail-followup.md) fonctionne sur le serveur de production avec une boîte Gandi dédiée au contrôle.
