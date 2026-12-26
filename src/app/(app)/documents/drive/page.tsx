@@ -199,7 +199,7 @@ export default async function Drive({
               )}
             </div>
             {c.issue && (
-              <p role="alert" className="text-amber-700">
+              <p role="alert" className="text-warning">
                 Contrôle incomplet. Vérifiez les droits sur le dossier et les
                 fichiers avant de reprendre.
               </p>
@@ -352,7 +352,7 @@ export default async function Drive({
                               : r.file.sha.slice(0, 16)}
                           </p>
                           {r.conflict && (
-                            <p className="break-all text-sm text-amber-700">
+                            <p className="break-all text-sm text-warning">
                               Conflit ·{" "}
                               {r.against?.split("/").pop() ||
                                 "Copie précédemment rapprochée"}
