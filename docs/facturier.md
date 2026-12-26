@@ -60,3 +60,4 @@ Pour Google Mon Drive, seuls les dossiers appartenant au compte connecté et par
 
 ### Connexion depuis Mon Drive
 Le lien /documents/drive ouvre le domaine configuré pour le fournisseur. La connexion et le second facteur reprennent cette destination fixe. Vérifier la société active avant de confirmer le mot de passe MyGestia, autoriser le compte chez le fournisseur puis choisir le dossier dans MyGestia. La connexion seule ne déclenche aucune copie.
+Sur app.mygestia.immo, contrôler que la redirection de Mon Drive vers la connexion et le second facteur reste sur ce domaine, même si Auth.js indique www.

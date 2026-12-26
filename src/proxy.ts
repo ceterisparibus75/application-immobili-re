@@ -48,6 +48,9 @@ export default auth(async (req) => {
     req.headers.get("x-forwarded-host")?.split(",")[0]?.trim().split(":")[0] ??
     req.headers.get("host")?.split(":")[0] ??
     req.nextUrl.hostname;
+  // Auth.js peut réécrire req.url vers www. Garder la session Drive sur
+  // l’hôte applicatif, sans interpoler un en-tête dans la destination.
+  const driveBase = requestHostname === "app.mygestia.immo" ? "https://app.mygestia.immo" : req.url;
   if (shouldRedirectAppHostToWww(requestHostname, pathname)) {
     const url = req.nextUrl.clone();
     url.hostname = "www.mygestia.immo";
@@ -118,7 +121,7 @@ export default auth(async (req) => {
       }
     }
     if (pathname === "/login" && req.nextUrl.searchParams.get("callbackUrl") === "/documents/drive") {
-      return NextResponse.redirect(new URL("/documents/drive", req.url));
+      return NextResponse.redirect(new URL("/documents/drive", driveBase));
     }
     return NextResponse.redirect(new URL("/proprietaire", req.url));
   }
@@ -189,7 +192,7 @@ export default auth(async (req) => {
 
   // Toutes les autres routes : authentification requise
   if (!req.auth) {
-    const loginUrl = new URL("/login", req.url);
+    const loginUrl = new URL("/login", pathname === "/documents/drive" ? driveBase : req.url);
     loginUrl.searchParams.set("callbackUrl", pathname);
     return NextResponse.redirect(loginUrl);
   }
@@ -204,7 +207,7 @@ export default auth(async (req) => {
       );
     }
     if (pathname === "/documents/drive") {
-      return NextResponse.redirect(new URL("/login/two-factor?resume=drive", req.url));
+      return NextResponse.redirect(new URL("/login/two-factor?resume=drive", driveBase));
     }
     return NextResponse.redirect(new URL(pathname === resume ? "/login/two-factor?resume=powens" : "/login/two-factor", req.url));
   }

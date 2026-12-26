@@ -108,6 +108,19 @@ describe("proxy — limitation avant les routes publiques", () => {
     } finally { vi.unstubAllEnvs(); }
   });
 
+  it.each([
+    ["/documents/drive", null, "/login?callbackUrl=%2Fdocuments%2Fdrive"],
+    ["/documents/drive", { user: { id: "u" }, requires2FA: true }, "/login/two-factor?resume=drive"],
+    ["/login?callbackUrl=%2Fdocuments%2Fdrive", { user: { id: "u" } }, "/documents/drive"],
+  ] as const)("conserve le domaine applicatif sur %s même si Auth.js présente www", async (path, session, expected) => {
+    const request = req(path, "GET", session);
+    request.url = "https://www.mygestia.immo" + path;
+    request.nextUrl = new URL(request.url);
+    request.headers.set("x-forwarded-host", "app.mygestia.immo");
+    const result = await (proxy as unknown as Handler)(request);
+    expect(result.headers.get("location")).toBe("https://app.mygestia.immo" + expected);
+  });
+
   it("reprend uniquement la destination Drive prévue après connexion et second facteur", async () => {
     const handle = proxy as unknown as Handler;
     const user = { id: "u" };
