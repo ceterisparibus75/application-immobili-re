@@ -156,9 +156,10 @@ export async function googleAccess(
   expected?: AccessStamp,
   parent?: string,
   folder = true,
+  expectedName?: string,
 ) {
   const fields =
-    "id,mimeType,parents,trashed,ownedByMe,permissions(id,type,role,deleted,pendingOwner,expirationTime)";
+    "id,name,mimeType,parents,trashed,ownedByMe,permissions(id,type,role,deleted,pendingOwner,expirationTime)";
   const file = await read(
     await request(
       google + "/" + id(fileId) + "?fields=" + encodeURIComponent(fields),
@@ -167,6 +168,7 @@ export async function googleAccess(
   );
   if (
     file.id !== fileId ||
+    (expectedName !== undefined && file.name !== expectedName) ||
     file.trashed !== false ||
     file.ownedByMe !== true ||
     file.mimeType !==
@@ -397,6 +399,7 @@ function ascii(v: unknown) {
   );
 }
 export type Remote = {
+  checksum?: string;
   id: string;
   name: string;
   dir: boolean;
@@ -414,7 +417,8 @@ export async function list(
   if (p === "google") {
     const query = new URLSearchParams({
       q: "trashed = false and '" + id(folder || "root") + "' in parents",
-      fields: "nextPageToken,files(id,name,mimeType,size,version)",
+      fields:
+        "nextPageToken,files(id,name,mimeType,size,version,sha256Checksum)",
       pageSize: "200",
       ...(cursor ? { pageToken: cursor } : {}),
     });
@@ -427,6 +431,7 @@ export async function list(
         dir: x.mimeType === "application/vnd.google-apps.folder",
         size: Number(x.size || 0),
         rev: x.version,
+        checksum: x.sha256Checksum,
       })),
     };
   }

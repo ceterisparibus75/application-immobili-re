@@ -301,3 +301,50 @@ it("limite les exports aux catégories explicitement choisies", () => {
     expect(() => parseCategories([k])).toThrow();
   }
 });
+
+import { automatic, markHistory, type Connection } from "./sync";
+import { POST } from "@/app/api/cron/cloud-drive/route";
+it("réserve les imports automatiques au dossier Google identifié", () => {
+  const c = {
+    provider: "google",
+    root: { name: "Soc" },
+    scan: { inbox: "in" },
+  } as Connection;
+  const file = {
+    ...f,
+    parentId: "in",
+    path: "Soc/MyGestia - Imports/Bail.pdf",
+  };
+  const p = { key: "p", file, conflict: false };
+  expect(automatic(c, p)).toBe(true);
+  expect(automatic(c, { ...p, conflict: true })).toBe(false);
+  expect(automatic(c, { ...p, historical: true })).toBe(false);
+  expect(automatic({ ...c, provider: "dropbox" }, p)).toBe(false);
+  for (const x of [
+    { parentId: "other" },
+    { path: "Soc/Archives/Bail.pdf" },
+    { path: "Soc/MyGestia - Imports/Sous/Bail.pdf" },
+  ])
+    expect(automatic(c, { ...p, file: { ...file, ...x } })).toBe(false);
+});
+it("n’identifie un historique qu’avec une empreinte envoyée unique retrouvée des deux côtés", () => {
+  const x = { ...f, name: "ABC-2026-0020.pdf" },
+    other = { ...x, id: "other", sha: hash("other") };
+  const items = [x, other, { ...x, side: "GED" as const }];
+  const { pairs } = compare(items);
+  for (const proofs of [
+    [null],
+    [x.sha, other.sha],
+    [other.sha],
+    [hash("missing")],
+    [x.sha],
+  ]) {
+    markHistory(items, pairs, new Map([["abc-2026-0020", new Set(proofs)]]));
+    expect(!!pairs[0].historical).toBe(
+      proofs.length === 1 && proofs[0] === x.sha,
+    );
+  }
+});
+it("refuse un contrôle ciblé non authentifié", async () => {
+  expect((await POST(new Request("https://example.invalid"))).status).toBe(401);
+});

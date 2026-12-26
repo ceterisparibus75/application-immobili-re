@@ -112,11 +112,13 @@ export default async function Drive({
     scan = c?.scan;
   const review = c?.review ?? [];
   const filtered = review.filter((r) =>
-    q.view === "conflicts"
-      ? r.conflict
-      : q.view === "Drive" || q.view === "GED"
-        ? r.file.side === q.view
-        : true,
+    q.view === "history"
+      ? r.historical
+      : q.view === "conflicts"
+        ? r.conflict && !r.historical
+        : q.view === "Drive" || q.view === "GED"
+          ? r.file.side === q.view
+          : true,
   );
   const page = Math.min(
     Math.max(1, Math.floor(Number(q.page) || 1)),
@@ -485,7 +487,10 @@ export default async function Drive({
                   ["PDF examinés", scan.read],
                   ["Identiques", scan.matched ?? 0],
                   ["Fichiers écartés", scan.skipped],
-                  ["Conflits", review.filter((r) => r.conflict).length],
+                  [
+                    "Conflits",
+                    review.filter((r) => r.conflict && !r.historical).length,
+                  ],
                   ["Copies réalisées", c.copies || 0],
                 ].map(([label, n]) => (
                   <section className={box} key={label}>
@@ -522,6 +527,10 @@ export default async function Drive({
                       Écarts à examiner · {review.length}
                     </h2>
                     <p className="text-sm">
+                      {c.provider === "google" &&
+                        (scan?.inbox
+                          ? "Dossier MyGestia - Imports détecté. "
+                          : "Dossier MyGestia - Imports absent ou ambigu. Aucun import automatique possible. ")}
                       Les PDF identiques sont écartés, y compris les copies déjà
                       conservées en historique. Pour un conflit, conserver les
                       deux crée une copie distincte. Ignorer laisse les deux
@@ -531,6 +540,12 @@ export default async function Drive({
                       {[
                         ["", "Tous"],
                         ["conflicts", "Conflits"],
+                        [
+                          "history",
+                          "Historique (" +
+                            review.filter((r) => r.historical).length +
+                            ")",
+                        ],
                         ["Drive", "Depuis le Drive"],
                         ["GED", "Depuis la GED"],
                       ].map(([v, title]) => (
@@ -557,20 +572,41 @@ export default async function Drive({
                               ? r.file.path
                               : r.file.sha.slice(0, 16)}
                           </p>
-                          {r.conflict && (
-                            <p className="break-all text-sm text-warning">
-                              Conflit ·{" "}
-                              {r.against?.split("/").pop() ||
-                                "Copie précédemment rapprochée"}
+                          {r.historical ? (
+                            <p className="text-sm">
+                              Version historique · le PDF envoyé est déjà
+                              présent des deux côtés. Aucun transfert.
                             </p>
+                          ) : (
+                            r.conflict && (
+                              <p className="break-all text-sm text-warning">
+                                Conflit ·{" "}
+                                {r.against?.split("/").pop() ||
+                                  "Copie précédemment rapprochée"}
+                              </p>
+                            )
                           )}
                         </div>
                         <div className="flex flex-wrap gap-2">
-                          {button(
-                            "copy",
-                            r.conflict ? "Conserver les deux" : "Copier",
-                            r.key,
-                          )}
+                          {!r.historical &&
+                            (r.conflict ? (
+                              <form action={action("approveBoth", r.key)}>
+                                <label className="block text-sm">
+                                  <input
+                                    type="checkbox"
+                                    required
+                                    name="confirmConflict"
+                                  />{" "}
+                                  J’ai vérifié ces versions et je souhaite une
+                                  copie distincte.
+                                </label>
+                                <button className={secondary}>
+                                  Conserver les deux
+                                </button>
+                              </form>
+                            ) : (
+                              button("copy", "Copier", r.key)
+                            ))}
                           {button("ignore", "Ignorer", r.key)}
                         </div>
                       </article>
@@ -588,29 +624,35 @@ export default async function Drive({
                       )}
                     </div>
                   </section>
-                  {!c.active && selected.length > 0 && (
-                    <form className={box} action={action("activate")}>
-                      <h2 className="font-semibold">
-                        Activer les copies dans les deux sens
-                      </h2>
-                      <p>
-                        Seules les catégories enregistrées seront exportées. Les
-                        PDF du Drive admissibles sans conflit seront importés
-                        toutes les 15 minutes. Les exports vont dans MyGestia/
-                        {sid}/GED sous le dossier sélectionné. Les suppressions
-                        ne sont jamais répercutées.
-                      </p>
-                      <label className="block">
-                        <input type="checkbox" required name="approve" /> Je
-                        confirme que ce dossier est réservé à {soc.name} et que
-                        son partage est adapté.
-                      </label>
-                      <Password />
-                      <button className={primary}>
-                        Activer la synchronisation
-                      </button>
-                    </form>
-                  )}
+                  {!c.active &&
+                    scan?.policy === 2 &&
+                    !c.issue &&
+                    selected.length > 0 && (
+                      <form className={box} action={action("activate")}>
+                        <h2 className="font-semibold">
+                          Activer les copies dans les deux sens
+                        </h2>
+                        <p>
+                          Seules les catégories enregistrées seront exportées.
+                          Les imports automatiques sont limités aux PDF sans
+                          conflit déposés directement dans le dossier Google
+                          Drive « MyGestia - Imports » à la racine sélectionnée.
+                          Tout autre dossier reste manuel. Les exports vont dans
+                          MyGestia/
+                          {sid}/GED sous le dossier sélectionné. Les
+                          suppressions ne sont jamais répercutées.
+                        </p>
+                        <label className="block">
+                          <input type="checkbox" required name="approve" /> Je
+                          confirme que ce dossier est réservé à {soc.name} et
+                          que son partage est adapté.
+                        </label>
+                        <Password />
+                        <button className={primary}>
+                          Activer la synchronisation
+                        </button>
+                      </form>
+                    )}
                 </>
               )}
             </>

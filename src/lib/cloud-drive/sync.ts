@@ -194,6 +194,7 @@ type Folder = {
 };
 type Browser = { folder: Folder; dirs: Folder[]; next?: string };
 export type FileRef = Remote & {
+  parentId?: string;
   comparisonOnly?: boolean;
   category?: string | null;
   path: string;
@@ -201,6 +202,8 @@ export type FileRef = Remote & {
   sha: string;
 };
 type Scan = {
+  policy?: number;
+  inbox?: string | null;
   queue: Folder[];
   items: FileRef[];
   skipped: number;
@@ -214,6 +217,7 @@ export type Pair = {
   file: FileRef;
   conflict: boolean;
   against?: string;
+  historical?: boolean;
 };
 const clean = (s: string) => s.normalize("NFC").toLowerCase().trim();
 const logical = (s: string) => {
@@ -522,6 +526,23 @@ async function transfer(
       ))
   )
     throw Error();
+  if (
+    x.side === "Drive" &&
+    provider === "google" &&
+    c.active &&
+    automatic(c, pair)
+  ) {
+    if (!c.accessStamp || !x.parentId) throw new AccessChanged();
+    await googleAccess(
+      access,
+      x.parentId,
+      c.accessStamp,
+      c.root.id,
+      true,
+      inboxName,
+    );
+    await googleAccess(access, x.id, c.accessStamp, x.parentId, false, x.name);
+  }
   const b = await bytes(c, access, x).catch(() => {
     throw new Refusal("PDF source inaccessible, incomplet ou invalide.");
   });
@@ -664,20 +685,100 @@ async function transfer(
   if (!reused) c.copies = (c.copies || 0) + 1;
   c.known = [...new Set([...(c.known || []), x.sha])];
 }
+export const inboxName = "MyGestia - Imports";
+export function automatic(c: Connection, p: Pair) {
+  if (p.conflict || p.historical || p.file.comparisonOnly) return false;
+  if (p.file.side === "GED") return canExport(c.exports, p.file.category);
+  return (
+    c.provider === "google" &&
+    !!c.root &&
+    !!c.scan?.inbox &&
+    p.file.parentId === c.scan.inbox &&
+    p.file.path === c.root.name + "/" + inboxName + "/" + p.file.name &&
+    eligible(p.file) &&
+    !protectedPath(p.file.path)
+  );
+}
+// A variant is historical only when both sides contain the same proved outgoing copy.
+export function markHistory(
+  items: FileRef[],
+  pairs: Pair[],
+  proofs: Map<string, Set<string | null>>,
+) {
+  const gedHashes = new Set(
+    items.filter((x) => x.side === "GED").map((x) => x.sha),
+  );
+  const originals = new Set<string>();
+  for (const x of items) {
+    if (x.side !== "Drive" || !gedHashes.has(x.sha)) continue;
+    const k = logical(x.name),
+      p = proofs.get(k);
+    if (p?.size === 1 && p.has(x.sha)) originals.add(k);
+  }
+  for (const p of pairs) {
+    if (p.file.side === "Drive" && originals.has(logical(p.file.name))) {
+      p.historical = true;
+      p.conflict = true;
+    }
+  }
+}
+async function classify(sid: string, items: FileRef[], pairs: Pair[]) {
+  const refs = [
+    ...new Set(
+      pairs
+        .filter((p) => p.file.side === "Drive")
+        .map((p) => logical(p.file.name))
+        .filter((k) => /^[a-z0-9]{2,16}-20\d\d-\d{4,}$/.test(k))
+        .map((k) => k.toUpperCase()),
+    ),
+  ];
+  if (!refs.length) return;
+  const invoices = await prisma.invoice.findMany({
+    where: { societyId: sid, invoiceNumber: { in: refs } },
+    select: { id: true, invoiceNumber: true },
+  });
+  const byId = new Map(
+    invoices.map((i) => [i.id, i.invoiceNumber?.toLowerCase()]),
+  );
+  const proofs = new Map<string, Set<string | null>>();
+  for (const row of await prisma.emailDeliveryProof.findMany({
+    where: {
+      societyId: sid,
+      invoiceId: { in: [...byId.keys()] },
+      status: { in: ["SENT", "DELIVERED"] },
+    },
+    select: { invoiceId: true, attachmentSha256: true },
+  })) {
+    const ref = row.invoiceId && byId.get(row.invoiceId);
+    if (!ref) continue;
+    const set = proofs.get(ref) ?? new Set<string | null>();
+    set.add(row.attachmentSha256);
+    proofs.set(ref, set);
+  }
+  markHistory(items, pairs, proofs);
+}
 function start(c: Connection) {
   if (!c.root || protectedPath(c.root.name)) throw Error();
-  c.scan = { queue: [{ ...c.root }], items: [], skipped: 0, read: 0 };
+  c.scan = {
+    policy: 2,
+    queue: [{ ...c.root }],
+    items: [],
+    skipped: 0,
+    read: 0,
+  };
   c.review = undefined;
 }
 async function advance(c: Connection, access: string, deadline: number) {
-  if (!c.scan || c.scan.ready) start(c);
+  if (c.scan?.policy !== 2 || c.scan.ready) start(c);
   const scan = c.scan!;
-  for (let i = 0; i < 20 && scan.queue.length && Date.now() < deadline; i++) {
+  for (let i = 0; i < 100 && scan.queue.length && Date.now() < deadline; i++) {
     const f = scan.queue[0];
     const page = await list(c.provider, access, f.id, f.cursor);
     for (const x of page.items) {
       const path = f.name + "/" + x.name;
       if (x.dir) {
+        if (f.id === c.root?.id && x.name === inboxName)
+          scan.inbox = scan.inbox === undefined ? x.id : null;
         if (
           !protectedPath(path) &&
           path !== c.root?.name + "/MyGestia/" + c.societyId + "/Pilote"
@@ -685,7 +786,7 @@ async function advance(c: Connection, access: string, deadline: number) {
           scan.queue.push({ id: x.id, name: path });
         else scan.skipped++;
       } else if (!protectedPath(path) && eligible(x))
-        scan.items.push({ ...x, side: "Drive", path, sha: "" });
+        scan.items.push({ ...x, parentId: f.id, side: "Drive", path, sha: "" });
       else scan.skipped++;
     }
     if (page.next) f.cursor = page.next;
@@ -714,6 +815,13 @@ async function advance(c: Connection, access: string, deadline: number) {
   while (scan.read < scan.items.length && Date.now() < deadline && work < 24) {
     const x = scan.items[scan.read],
       k = identity(x);
+    if (
+      x.side === "Drive" &&
+      c.provider === "google" &&
+      x.checksum &&
+      /^[a-f0-9]{64}$/.test(x.checksum)
+    )
+      cache[k] = x.checksum;
     if (!cache[k]) {
       scan.blocked = x.comparisonOnly ? "Document protégé" : x.name;
       cache[k] = hash(await bytes(c, access, x));
@@ -727,11 +835,12 @@ async function advance(c: Connection, access: string, deadline: number) {
   c.cache = Object.fromEntries(scan.items.map((x) => [identity(x), x.sha]));
   const { pairs, matched } = compare(scan.items, c.known, c.ignored);
   c.known = [...new Set([...(c.known || []), ...matched])];
+  await classify(c.societyId, scan.items, pairs);
   scan.matched = matched.length;
   c.review = pairs;
   scan.ready = true;
   if (c.active) {
-    for (const pair of pairs.filter((p) => !p.conflict).slice(0, 5)) {
+    for (const pair of pairs.filter((p) => automatic(c, p)).slice(0, 5)) {
       if (Date.now() > deadline) break;
       await transfer(c, access, pair);
       c.review = c.review.filter((p) => p.key !== pair.key);
@@ -765,7 +874,16 @@ export async function operate(
     if (!active) return false;
     const c = decode(key, active.value);
     if (user !== null && user !== c.userId) throw Error();
-    if (user === null && (!c.root || (!c.active && c.scan?.ready))) return true;
+    if (op === "inspect" && (user !== null || c.active || !c.root))
+      return false;
+    if (
+      user === null &&
+      (!c.root ||
+        (!c.active &&
+          c.scan?.ready &&
+          (op !== "inspect" || c.scan.policy === 2)))
+    )
+      return true;
     let version = active.value;
     const save = async () => {
       const value = encrypt(JSON.stringify(c));
@@ -924,13 +1042,15 @@ export async function operate(
         c.scan.items.splice(c.scan.read, 1);
         c.scan.skipped++;
         c.scan.blocked = undefined;
-      } else if (c.root && op === "scan")
+      } else if (c.root && (op === "scan" || op === "inspect"))
         await advance(c, token.access, Date.now() + 25000);
       else if (
         c.root &&
         op === "activate" &&
         c.exports?.length &&
         c.scan?.ready &&
+        c.scan.policy === 2 &&
+        !c.issue &&
         c.review
       ) {
         c.active = true;
@@ -944,11 +1064,18 @@ export async function operate(
             details: { event: "ACTIVATE", provider, folder: hash(c.root.id) },
           },
         });
-      } else if (c.review && (op === "copy" || op === "ignore")) {
+      } else if (
+        c.review &&
+        user !== null &&
+        (op === "copy" || op === "approveBoth" || op === "ignore")
+      ) {
         const pair = c.review.find((x) => x.key === arg);
         if (!pair) throw Error();
-        if (op === "copy") await transfer(c, token.access, pair);
-        else c.ignored = [...(c.ignored ?? []), arg];
+        if (op !== "ignore") {
+          if (pair.historical || pair.conflict !== (op === "approveBoth"))
+            throw Error();
+          await transfer(c, token.access, pair);
+        } else c.ignored = [...(c.ignored ?? []), arg];
         c.review = c.review.filter((x) => x.key !== arg);
       } else throw Error();
       c.issueAttempt = undefined;

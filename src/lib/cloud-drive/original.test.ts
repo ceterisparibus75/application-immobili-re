@@ -4,6 +4,7 @@ import { operate, ged, decode, keyFor } from "./sync";
 import { hash, AccessChanged } from "./providers";
 import { encrypt } from "../encryption";
 const m = vi.hoisted(() => ({
+  list: vi.fn(),
   invoice: vi.fn(),
   docs: vi.fn(),
   proof: vi.fn(),
@@ -43,6 +44,7 @@ vi.mock("@/lib/society-storage", async (importOriginal) => ({
 }));
 vi.mock("./providers", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./providers")>()),
+  list: m.list,
   config: () => ({}),
   exchange: async () => ({ access: "test", refresh: "test" }),
   googleAccess: m.access,
@@ -218,4 +220,39 @@ it("différencie l’échec de relecture de l’écriture", async () => {
   m.upload.mockRejectedValueOnce(new Error());
   expect(await run()).toBe(false);
   expect(decode(key, value).issueReason).toMatch(/Écriture Google/);
+});
+
+it("le contrôle ciblé refuse une connexion active avant tout transfert", async () => {
+  value = encrypt(JSON.stringify({ ...decode(key, value), active: true }));
+  expect(await operate("demo", null, "inspect")).toBe(false);
+  expect(m.upload).not.toHaveBeenCalled();
+  expect(m.save).not.toHaveBeenCalled();
+});
+it("termine un passage suspendu sans copier, même avec un PDF dans le dossier dédié", async () => {
+  m.docs.mockResolvedValue([]);
+  m.list
+    .mockResolvedValueOnce({
+      items: [{ id: "dir", dir: true, name: "MyGestia - Imports" }],
+    })
+    .mockResolvedValueOnce({
+      items: [
+        {
+          id: "file",
+          dir: false,
+          name: "bail.pdf",
+          size: pdf.length,
+          rev: "1",
+          checksum: hash(pdf),
+        },
+      ],
+    });
+  expect(await operate("demo", null, "inspect")).toBe(true);
+  const c = decode(key, value);
+  expect(c.scan?.ready).toBe(true);
+  expect(c.active).toBe(false);
+  expect(c.review?.[0].file.sha).toBe(hash(pdf));
+  expect(m.upload).not.toHaveBeenCalled();
+  expect(m.download).not.toHaveBeenCalled();
+  expect(await operate("demo", null, "inspect")).toBe(true);
+  expect(m.list).toHaveBeenCalledTimes(2);
 });
