@@ -10,10 +10,11 @@ import {
   readWorkspace,
 } from "@/lib/dataroom-workspace";
 import { downloadSocietyStorageFile } from "@/lib/society-storage";
-import { readPdfText } from "@/lib/document-fulltext";
+import { readPdfPages } from "@/lib/document-fulltext";
 import { consumeAiQuota } from "@/lib/ai-quota";
 import { reviewRoomInventory } from "@/lib/document-ai";
-import { maskIbansInText } from "@/lib/iban-text-mask";
+import { pageRequest, verifiedCitations } from "@/lib/dataroom-citations";
+import { isSocietyAiEnabled } from "@/lib/society-ai";
 
 export const maxDuration = 60;
 const json = (value: unknown, status = 200) =>
@@ -55,7 +56,8 @@ export async function POST(
     d.document.fileSize &&
     d.document.fileSize <= 5000000;
   const searchable = docs.filter((d) => eligible(d, room.watermarkEnabled));
-  const aiAllowed = tier === "ENTERPRISE" && presentation.enabledAI;
+  const aiAllowed = tier === "ENTERPRISE" && presentation.enabledAI &&
+    (op.kind === "load" || op.kind === "query") && await isSocietyAiEnabled(room.societyId);
   const scope = { dataroomId: room.id, invitationId: invite.id };
   if (op.kind === "load") {
     const personal = await prisma.dataroomPersonal.findMany({
@@ -89,22 +91,14 @@ export async function POST(
               d.rights.digest)
         )
           return denied();
-        const text = maskIbansInText(
-          (await readPdfText(file.buffer, { timeoutMs: 5500 })).slice(0, 25000),
-        );
-        if (text.trim())
-          sources.push({
-            id: d.document.id,
-            fichier: d.document.fileName,
-            extrait: text,
-          });
+        const pages = await readPdfPages(file.buffer);
+        if (pages.some(page => page.trim())) sources.push({ id: d.document.id, pages });
       }
       if (!sources.length)
         return json({ error: "Aucun texte lisible sur les PDF choisis." }, 422);
-      const answer = await reviewRoomInventory(
-        JSON.stringify(sources),
-        op.question,
-      );
+      if (!(await isSocietyAiEnabled(room.societyId))) return denied();
+      const request = pageRequest(sources, op.question);
+      const answer = await reviewRoomInventory(request.payload, request.instructions);
       // A revoked invitation or change of publication during generation cancels the answer.
       const fresh = await getDataroomViewer(req, token);
       if (
@@ -116,7 +110,8 @@ export async function POST(
         fresh.dataroom.id !== room.id ||
         fresh.dataroom.societyId !== room.societyId ||
         (await dataroomTier(room.societyId)) !== "ENTERPRISE" ||
-        !readWorkspace(fresh.dataroom.workspace).presentation.enabledAI
+        !readWorkspace(fresh.dataroom.workspace).presentation.enabledAI ||
+        !(await isSocietyAiEnabled(room.societyId))
       )
         return denied();
       const now = visiblePieces(fresh.dataroom, fresh.group, fresh.invite);
@@ -134,10 +129,9 @@ export async function POST(
         )
       )
         return denied();
-      return json({
-        answer: maskIbansInText(answer),
-        sources: sources.map((x) => x.id),
-      });
+      const citations = verifiedCitations(sources, answer);
+      if (!citations.length) return json({ error: "Aucune citation vérifiable dans les pages analysées." }, 422);
+      return json({ citations });
     } catch {
       return json(
         {

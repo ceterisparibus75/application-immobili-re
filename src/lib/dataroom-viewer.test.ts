@@ -53,3 +53,11 @@ describe("vérification de l'adresse d'un visiteur de dataroom (revue du 20/12/2
     expect(verifyViewerToken(scope, "pirate@exemple.fr", NOW)).toBeNull();
   });
 });
+
+it.each(["ceremony", "signed", "completed"])("limite la session %s à 30 minutes", (kind) => {
+  const confidential = { ...scope, shareTokenHash: scope.shareTokenHash + ":" + kind + ":ref" };
+  const token = issueViewerToken(confidential, "a@b.fr", NOW);
+  expect(verifyViewerToken(confidential, token, NOW + 1_799_999)).toBe("a@b.fr");
+  expect(verifyViewerToken(confidential, token, NOW + 1_800_000)).toBeNull();
+  expect(verifyViewerToken(scope, token, NOW)).toBeNull();
+});

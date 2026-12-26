@@ -574,6 +574,7 @@ model TreasuryForecast {
 
 /// Société propriétaire (tenant principal)
 model Society {
+  signatureWorkspace SignatureWorkspace?
   transfers Transfer[]
   outgoingArbitrages TreasuryArbitrage[] @relation("ArbitrageSource")
   incomingArbitrages TreasuryArbitrage[] @relation("ArbitrageTarget")
@@ -5542,6 +5543,9 @@ model DataroomAgreementTemplate {
 
 // No FK to room/invitation. Archiving or deleting the room must not erase the evidence.
 model DataroomEnvelope {
+  integrityCheckedAt DateTime?
+  integrityValid Boolean?
+  @@index([status, integrityCheckedAt, id], map: "DataroomEnvelope_integrity_idx")
   id String @id @default(uuid())
   societyId String
   dataroomId String
@@ -5571,6 +5575,8 @@ model DataroomEnvelope {
 }
 
 model Transfer {
+  collection Boolean @default(false)
+  presentation Json?
   nextPurgeAt DateTime @default(now())
   sweptAt DateTime?
   id String @id @default(cuid())
@@ -5593,6 +5599,8 @@ model Transfer {
   @@index([purgedAt,expiresAt])
 }
 model TransferFile {
+  directory String?
+  importedDocumentId String?
   id String @id @default(cuid())
   transferId String
   transfer Transfer @relation(fields:[transferId],references:[id],onDelete:Cascade)
@@ -5625,4 +5633,29 @@ model TransferRecipient {
   downloads Int @default(0)
   lastDownloadAt DateTime?
   @@unique([transferId,email])
+}
+
+model DataroomHealth {
+  id String @id
+  checkedAt DateTime
+  healthy Boolean
+  failureAt DateTime?
+  reason String?
+}
+
+model SignatureWorkspace {
+  societyId String @id
+  society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
+  monthlyQuota Int?
+  unitCents Int?
+  monthlyBudgetCents Int?
+  provider String?
+  accountLabel String?
+  linkedAt DateTime?
+  linkedBy String?
+  credentials String?
+  oauthStateHash String?
+  oauthUserId String?
+  oauthExpiresAt DateTime?
+  updatedAt DateTime @updatedAt
 }

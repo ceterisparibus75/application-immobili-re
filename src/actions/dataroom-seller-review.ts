@@ -1,5 +1,6 @@
 "use server";
 
+import { unmasked } from "@/lib/dataroom-diligence";
 import { escapeLikeWildcards } from "@/lib/prisma-like";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
@@ -48,10 +49,11 @@ async function inventory(societyId: string, id: string, q: z.infer<typeof queryS
       documents: {
         where: {
           document: { societyId, deletedAt: null },
-          ...(q.publishedOnly ? { accessLevel: { not: "HIDDEN" } } : {}),
+          accessLevel: { not: "HIDDEN" },
           ...(q.section ? { section: { equals: escapeLikeWildcards(q.section), mode: "insensitive" as const } } : {}),
         },
         select: {
+          vision: true,
           section: true,
           accessLevel: true,
           document: { select: { ...bankSelection, id: true, expiresAt: true, versionNumber: true } },
@@ -73,7 +75,7 @@ export async function searchSellerInventory(
   const rows = await inventory(societyId, dataroomId, q);
   if (rows.length > 200) return { error: "Plus de 200 pièces. Indiquez la section exacte à analyser." };
   const source = rows
-    .filter((r) => !isBankDocument(r.document))
+    .filter((r) => !isBankDocument(r.document) && unmasked(r.vision,r.document))
     .map(({ document: d, section, accessLevel }, index) => {
       const text = [
         d.fileName,

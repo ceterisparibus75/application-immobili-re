@@ -1,0 +1,21 @@
+name: Surveillance des datarooms
+on:
+  schedule:
+    - cron: '4,19,34,49 * * * *'
+  workflow_dispatch:
+permissions: {}
+jobs:
+  heartbeat:
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    steps:
+      - name: Vérifier le scanner, la purge et les preuves de signature
+        env:
+          PROBE_TOKEN: ${{ secrets.MYGESTIA_PROBE_TOKEN }}
+        shell: bash
+        run: |
+          status=$(curl -q -H "Authorization: Bearer $PROBE_TOKEN" --silent --show-error --max-time 15 --retry 2 --retry-delay 4 --output /dev/null --write-out '%{http_code}' https://app.mygestia.immo/api/dataroom-health)
+          if [ "$status" != "204" ]; then
+            echo "::error::Vérifier la supervision des datarooms et les journaux du scanner. Le contrôle a renvoyé $status."
+            exit 1
+          fi

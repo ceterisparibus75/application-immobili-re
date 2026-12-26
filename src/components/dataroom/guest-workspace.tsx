@@ -47,7 +47,7 @@ export function GuestWorkspace({ token, headers, documents, en }: Props) {
   const [chosen, setChosen] = useState("");
   const [mode, setMode] = useState("all");
   const [busy, setBusy] = useState(false);
-  const [answer, setAnswer] = useState<{ answer: string; sources: string[] }>();
+  const [answer, setAnswer] = useState<{ citations: {id:string; page:number; quote:string; answer:string}[] }>();
   const [record, setRecord] = useState(false);
   const translate = (fr: string, eng: string) => (en ? eng : fr);
   const serialized = JSON.stringify(headers);
@@ -237,16 +237,18 @@ export function GuestWorkspace({ token, headers, documents, en }: Props) {
             </Button>
           </form>
           {answer && (
-            <div className="mt-3 whitespace-pre-line">
-              {answer.answer}
-              <p className="mt-2 font-semibold">Sources</p>
-              {documents
-                .filter((d) => answer.sources.includes(d.id))
-                .map((d) => (
-                  <button key={d.id} onClick={() => jump(d.id)} className="block text-primary underline">
-                    {d.fileName}
+            <div aria-live="polite" className="mt-3 space-y-3">
+              {answer.citations.map((c,index) => {
+                const doc=documents.find(d=>d.id===c.id);
+                return doc && <article key={index} className="space-y-1 break-words rounded-lg border p-3">
+                  <p>{c.answer}</p>
+                  <blockquote className="border-l-2 pl-3 text-muted-foreground">« {c.quote} »</blockquote>
+                  <button type="button" onClick={()=>jump(c.id)} className="text-primary underline">
+                    {doc.fileName} · p. {c.page}
                   </button>
-                ))}
+                </article>;
+              })}
+              <p className="text-xs text-muted-foreground">{translate("Extraits vérifiés dans la limite de 60 pages et 25 000 caractères par pièce. L’interprétation reste à contrôler.","Excerpts verified within 60 pages and 25,000 characters per document. Check the interpretation.")}</p>
             </div>
           )}
         </details>

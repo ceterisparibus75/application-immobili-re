@@ -1,4 +1,6 @@
 "use client";
+import { compareAcquisitions } from "@/lib/dataroom-commercial";
+import type { Brochure } from "@/lib/dataroom-invest-pdf";
 import { useEffect, useState } from "react";
 import { investmentDesk, type DeskCommand, type InvestmentState } from "@/actions/dataroom-invest";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -10,7 +12,7 @@ import { stages } from "@/lib/dataroom-vision";
 import { InvestmentSummary } from "./investment-summary";
 import { PrivateSimulation } from "./investor-space";
 
-type Props = { societyId: string; dataroomId: string };
+type Props = { societyId: string; dataroomId: string; brochure?: Brochure };
 type Run = (cmd: DeskCommand) => Promise<void>;
 type Controls = { data: InvestmentState; run: Run };
 const panel = "min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm";
@@ -22,12 +24,16 @@ function save(blob: Blob, name: string) {
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 30000);
 }
-async function pdf(s: Summary) {
+async function pdf(s: Summary, brochure?: Brochure) {
   const { investorPdf } = await import("@/lib/dataroom-invest-pdf");
-  const bytes = await investorPdf(s);
+  const bytes = await investorPdf(s, brochure);
   save(
     new Blob([new Uint8Array(bytes)], { type: "application/pdf" }),
-    "Dossier-" + (s.debt ? "financement" : "investisseur") + "-" + s.at.slice(0, 10) + ".pdf",
+    (brochure ? "Presentation-" : "Dossier-") +
+      (s.debt ? "financement" : "investisseur") +
+      "-" +
+      s.at.slice(0, 10) +
+      ".pdf",
   );
 }
 function payment(b: Bid) {
@@ -43,6 +49,7 @@ function comparison({ bids }: InvestmentState) {
     b.kind === "FINANCING" ? String(b.months) : "",
     b.kind === "FINANCING" ? String(b.fees) : "",
     b.kind === "FINANCING" ? String(payment(b)) : b.financing,
+    b.kind === "ACQUISITION" ? String(b.closingDays ?? "") : "",
     b.conditions,
     bidLabels[b.status],
     String(b.revision),
@@ -61,6 +68,7 @@ function comparison({ bids }: InvestmentState) {
             "Mois",
             "Frais EUR",
             "Mensualité indicative ou financement",
+            "Délai de signature (jours)",
             "Conditions",
             "Suivi",
             "Révision dossier",
@@ -75,6 +83,7 @@ function comparison({ bids }: InvestmentState) {
   );
 }
 function Bids({ data, run }: Controls) {
+  const acquisitions = compareAcquisitions(data.bids, data.revision);
   const [latest, setLatest] = useState(true);
   const seen = new Set<string>();
   const shown = data.bids.filter((b) => {
@@ -93,6 +102,35 @@ function Bids({ data, run }: Controls) {
           </Button>
         )}
       </div>
+      {acquisitions.length > 0 && !data.truncated && (
+        <div className="space-y-3 rounded-lg bg-muted/40 p-3">
+          <h4 className="font-semibold">Offres d’achat à comparer · version {data.revision}</h4>
+          <p className="text-xs text-muted-foreground">
+            Dernière proposition par adresse, hors offres écartées. Écarts calculés par rapport au prix le
+            plus élevé. Vérifiez le financement, les délais et les réserves avant toute décision.
+          </p>
+          <div className="grid gap-3 md:grid-cols-2 xl:grid-cols-3">
+            {acquisitions.map(
+              (b) =>
+                b.kind === "ACQUISITION" && (
+                  <article key={b.id} className="min-w-0 space-y-1 rounded-lg border bg-background p-3">
+                    <p className="break-all text-xs">{b.email}</p>
+                    <p className="text-lg font-semibold tabular-nums">{eur(b.amount)}</p>
+                    <p className="text-xs font-medium text-primary">
+                      {b.difference ? eur(b.difference) + " de moins" : "Prix le plus élevé"}
+                    </p>
+                    <p>
+                      {b.financing} · {b.closingDays ? b.closingDays + " jours" : "Délai non précisé"}
+                    </p>
+                    <p className="whitespace-pre-line break-words text-xs text-muted-foreground">
+                      {b.conditions || "Aucune réserve renseignée"}
+                    </p>
+                  </article>
+                ),
+            )}
+          </div>
+        </div>
+      )}
       {!shown.length ? (
         <p>Aucune proposition reçue.</p>
       ) : (
@@ -130,7 +168,7 @@ function Bids({ data, run }: Controls) {
                     <td className="whitespace-nowrap font-medium">{eur(b.amount)}</td>
                     <td>
                       {b.kind === "ACQUISITION" ? (
-                        "Achat · " + b.financing
+                        "Achat · " + b.financing + (b.closingDays ? " · " + b.closingDays + " jours" : "")
                       ) : (
                         <>
                           {b.rate} % sur {b.months} mois
@@ -446,7 +484,7 @@ function Files({ data, run }: Controls) {
 export function InvestmentDesk(props: Props) {
   return <Desk key={props.societyId + ":" + props.dataroomId} {...props} />;
 }
-function Desk({ societyId, dataroomId }: Props) {
+function Desk({ societyId, dataroomId, brochure }: Props) {
   const [data, setData] = useState<InvestmentState>();
   const [busy, setBusy] = useState(true);
   const [error, setError] = useState("");
@@ -562,6 +600,27 @@ function Desk({ societyId, dataroomId }: Props) {
               )}
               <Publication key={data.revision} data={data} run={run} />
             </>
+          )}
+          {brochure && data.published && (
+            <section className={panel}>
+              <h3 className="font-semibold">Présentation commerciale</h3>
+              <p>
+                Cette présentation reprend la synthèse publiée le {date(data.published.issuedAt)}, avec la
+                couleur du dossier. Vérifiez les données avant toute diffusion externe.
+              </p>
+              <Button
+                size="sm"
+                type="button"
+                variant="outline"
+                onClick={() =>
+                  void pdf(data.published!.summary, brochure).catch(() =>
+                    setError("Présentation indisponible."),
+                  )
+                }
+              >
+                Télécharger la présentation PDF
+              </Button>
+            </section>
           )}
           <Bids data={data} run={run} />
         </>

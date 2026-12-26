@@ -43,3 +43,16 @@ it("A608 — les sources de la vitrine déclenchent IndexNow", () => {
     expect(workflow).toContain(`- "${path}"`);
   }
 });
+
+it("préremplit une demande de devis sans cocher le consentement ni saisir de coordonnées", () => {
+  state.query = new URLSearchParams("offre=dataroom&lots=12&companies=1&storage=20&signatures=3");
+  const { container } = render(<Contact />);
+  const form = container.querySelector("form")!;
+  expect(new FormData(form).get("plan")).toBe("dataroom");
+  expect(new FormData(form).get("portfolioSize")).toBe("10-50");
+  expect(form.querySelector("textarea")?.value).toContain("20 Go");
+  expect(new FormData(form).get("rgpd")).toBeNull();
+  expect(new FormData(form).get("email")).toBe("");
+  expect(new FormData(form).get("website")).toBe("");
+  state.query = new URLSearchParams();
+});

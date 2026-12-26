@@ -19,9 +19,19 @@ import { transferEnabled, transferStorage, transferRevision, TRANSFER_BUCKET } f
 import { notifyTransferDownload, sendTransferCode } from "@/lib/transfer-mail";
 import { validateTransferSources } from "@/lib/transfer-source";
 
+import { depositSchema, presentationSchema } from "@/lib/transfer-details";
+import { collectGrant, confirmCollected } from "@/lib/transfer-collection";
+import { loadSocietyLogoDataUrl } from "@/lib/society-logo";
+
 export const maxDuration = 60;
 const operation = z.discriminatedUnion("action", [
   z.object({ action: z.literal("code") }),
+  z.object({ action: z.literal("reserve"), session: z.string().max(120), file: depositSchema }),
+  z.object({
+    action: z.literal("confirm"),
+    session: z.string().max(120),
+    fileId: z.string().min(1).max(128),
+  }),
   z.object({ action: z.literal("verify"), code: z.string().regex(/^\d{6}$/) }),
   z.object({
     action: z.literal("download"),
@@ -58,7 +68,8 @@ function active(t: Transfer, r: TransferRecipient) {
     transfer: {
       societyId: t.societyId,
       society: { isActive: true, isDemo: false },
-      status: "READY",
+      status: t.collection ? "DRAFT" : "READY",
+      collection: !!t.collection,
       purgedAt: null,
       expiresAt: { gt: new Date(), equals: t.expiresAt },
     },
@@ -118,12 +129,31 @@ async function verify(
   if (!matches || !consumed.count) return invalid();
   const exp = Math.min(deadline, Date.now() + 1800000);
   if (exp <= Date.now()) return denied();
+  const config = presentationSchema.safeParse(t.presentation);
+  const society = config.success
+    ? await prisma.society.findFirst({
+        where: { id: t.societyId, isActive: true, isDemo: false },
+        select: { name: true, logoUrl: true },
+      })
+    : null;
+  const brand =
+    society && config.success
+      ? {
+          ...config.data,
+          name: society.name,
+          logo: config.data.showLogo ? await loadSocietyLogoDataUrl(society.logoUrl, t.societyId) : null,
+        }
+      : undefined;
   return response({
     ok: true,
+    collection: !!t.collection,
+    brand,
     session: exp + "." + sign(r, "session", exp),
     title: t.title,
     message: t.message ?? "",
-    files: t.files.map(({ id, name, size }) => ({
+    files: t.files.map(({ id, name, size, directory, storageRevision }) => ({
+      ...(directory ? { directory } : {}),
+      ...(t.collection ? { uploaded: !!storageRevision } : {}),
       id,
       name,
       size: Number(size),
@@ -228,7 +258,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     if (!transferEnabled() || !/^[a-f0-9]{64}$/.test(token)) return denied();
     if (
       req.headers.get("content-type")?.split(";")[0].trim().toLowerCase() !== "application/json" ||
-      Number(req.headers.get("content-length")) > 2048
+      Number(req.headers.get("content-length")) > 4096
     )
       return badRequest();
     const parsed = operation.safeParse(await req.json().catch(() => null));
@@ -241,19 +271,21 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     if (!r || r.revokedAt || !r.sentAt) return denied();
     const t = r.transfer;
     if (
-      t.status !== "READY" ||
+      t.status !== (t.collection ? "DRAFT" : "READY") ||
       t.purgedAt ||
       t.expiresAt <= new Date() ||
-      !t.files.length ||
-      t.files.some(
-        (f) =>
-          f.transferId !== t.id ||
-          f.status !== "CLEAN" ||
-          !f.storageRevision ||
-          !f.digest ||
-          !/^[0-9a-f]{64}$/.test(f.digest) ||
-          f.size <= BigInt(0),
-      )
+      (t.collection
+        ? !!t.dataroomId || !!r.invitationId
+        : !t.files.length ||
+          t.files.some(
+            (f) =>
+              f.transferId !== t.id ||
+              f.status !== "CLEAN" ||
+              !f.storageRevision ||
+              !f.digest ||
+              !/^[0-9a-f]{64}$/.test(f.digest) ||
+              f.size <= BigInt(0),
+          ))
     )
       return denied();
     if (
@@ -263,7 +295,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
       }))
     )
       return denied();
-    const until = await validateTransferSources(t, r, t.files).catch(() => false as const);
+    const until = t.collection
+      ? null
+      : await validateTransferSources(t, r, t.files).catch(() => false as const);
     if (until === false) return denied();
     const deadline = Math.min(t.expiresAt.getTime(), until?.getTime() ?? Infinity);
     if (deadline <= Date.now()) return denied();
@@ -273,7 +307,22 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
         return await requestCode(t, r, deadline);
       case "verify":
         return await verify(t, r, deadline, op.code);
+      case "reserve":
+      case "confirm": {
+        if (!t.collection) return denied();
+        const match = /^(\d{13})\.([a-f0-9]{64})$/.exec(op.session);
+        if (!match || +match[1] <= Date.now() || !safeEqual(sign(r, "session", +match[1]), match[2]))
+          return response({ error: "Session expirée." }, 401);
+        try {
+          if (op.action === "reserve") return response({ ok: true, ...(await collectGrant(t, r, op.file)) });
+          await confirmCollected(t, r, op.fileId);
+          return response({ ok: true });
+        } catch {
+          return response({ error: "Dépôt impossible. Vérifiez le format, la taille et les doublons." }, 409);
+        }
+      }
       case "download":
+        if (t.collection) return denied();
         return await download(t, r, op.session, op.fileId, deadline);
     }
   } catch {

@@ -76,6 +76,7 @@ export const delegatedRoutes = {
     "[token]",
     "[token]/email-code",
     "[token]/invest",
+    "[token]/portfolio",
     "[token]/workspace",
     "[token]/envelope",
     "[token]/verify-email",

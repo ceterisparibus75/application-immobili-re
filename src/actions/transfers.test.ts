@@ -243,3 +243,36 @@ it("ne réveille l’analyse qu’après vérification du fichier dans le stocka
     }),
   );
 });
+
+it("prépare un lien de collecte individuel de 48 heures sans fichier initial", async () => {
+  const now = Date.now();
+  await createTransfer("s", { ...input, files: [], collection: true });
+  const data = db.transfer.create.mock.calls[0][0].data;
+  expect(data).toMatchObject({ collection: true, status: "DRAFT", files: { create: [] } });
+  expect(+new Date(data.expiresAt)).toBeGreaterThanOrEqual(now + 48 * 3600000);
+  expect(+new Date(data.expiresAt)).toBeLessThanOrEqual(Date.now() + 48 * 3600000);
+  await expect(createTransfer("s", { ...input, collection: true })).rejects.toThrow();
+  await expect(
+    createTransfer("s", { ...input, files: [], collection: true, emails: [email, "b@example.fr"] }),
+  ).rejects.toThrow();
+});
+it("une invitation à déposer ne publie jamais les pièces au déposant", async () => {
+  setup({ collection: true, files: [] });
+  await sendTransfer("s", "t");
+  expect(db.transfer.updateMany).not.toHaveBeenCalled();
+  expect(sendTransferInvitation).toHaveBeenCalledWith(
+    expect.objectContaining({ collection: true, status: "DRAFT" }),
+    expect.anything(),
+    expect.anything(),
+  );
+});
+it("accepte les homonymes dans des dossiers distincts et vérifie le plafond global", async () => {
+  const files = ["Nord", "Sud"].map((directory) => ({ ...file, directory, size: 50 }));
+  await createTransfer("s", { ...input, files });
+  await expect(
+    createTransfer("s", { ...input, files: [files[0], { ...files[1], size: 51 }] }),
+  ).rejects.toThrow();
+  await expect(
+    createTransfer("s", { ...input, files: [{ ...file, directory: "../Sortie" }] }),
+  ).rejects.toThrow();
+});

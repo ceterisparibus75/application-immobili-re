@@ -64,6 +64,7 @@ export async function closingManifest(societyId: string, id: string, raw: unknow
           invitationId: invite.id,
           email: invite.email,
           status: "COMPLETED",
+          OR: [{ integrityValid: null }, { integrityValid: true }],
           completedAt: { not: null },
           signedHash: { not: null },
           certificateHash: { not: null },
@@ -147,4 +148,57 @@ export async function closingManifest(societyId: string, id: string, raw: unknow
     },
   });
   return { files, internal, issued: new Date().toISOString(), recipient: owner ? room.society.name : invite.email };
+}
+
+// L'archive est locale. L'empreinte déclarée à la création permet de retrouver
+// cette copie exacte, sans charger l'archive ni prétendre en certifier le contenu.
+export async function registerClosingCopy(societyId: string, id: string, digest: string) {
+  const { userId } = await requireSocietyActionContext(societyId, {
+    minRole: "GESTIONNAIRE",
+    module: "documents",
+    permission: "write",
+  });
+  const sha256 = z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .parse(digest);
+  await prisma.dataroom.findFirstOrThrow({ where: { id, societyId }, select: { id: true } });
+  await prisma.auditLog.create({
+    data: {
+      userId,
+      societyId,
+      action: "EXPORT",
+      entity: "Dataroom",
+      entityId: id,
+      details: { event: "closing-copy", sha256 },
+    },
+  });
+}
+
+export async function verifyClosingCopy(societyId: string, id: string, digest: string) {
+  await requireSocietyActionContext(societyId, {
+    minRole: "GESTIONNAIRE",
+    module: "documents",
+    permission: "write",
+  });
+  const sha256 = z
+    .string()
+    .regex(/^[a-f0-9]{64}$/)
+    .parse(digest);
+  await prisma.dataroom.findFirstOrThrow({ where: { id, societyId }, select: { id: true } });
+  const copy = await prisma.auditLog.findFirst({
+    where: {
+      societyId,
+      action: "EXPORT",
+      entity: "Dataroom",
+      entityId: id,
+      AND: [
+        { details: { path: ["event"], equals: "closing-copy" } },
+        { details: { path: ["sha256"], equals: sha256 } },
+      ],
+    },
+    orderBy: { createdAt: "asc" },
+    select: { createdAt: true },
+  });
+  return copy?.createdAt.toISOString() ?? null;
 }

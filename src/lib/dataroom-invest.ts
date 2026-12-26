@@ -24,6 +24,7 @@ export const proposal = z.discriminatedUnion("kind", [
   form.extend({
     kind: z.literal("ACQUISITION"),
     financing: z.enum(["Fonds propres", "Emprunt", "Mixte"]),
+    closingDays: number.int().min(1).max(730).optional(),
   }),
   form.extend({
     kind: z.literal("FINANCING"),

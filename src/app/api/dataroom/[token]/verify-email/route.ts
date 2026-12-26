@@ -9,7 +9,7 @@ import { getDataroomViewerVerifyRatelimit } from "@/lib/rate-limit";
 
 /**
  * Dataroom en mode « E-mail requis » : vérifie le code reçu par le visiteur et délivre
- * un jeton de visiteur signé (24 h) qui porte son adresse vérifiée
+ * un jeton de visiteur signé (30 minutes avec signature, 24 h sinon) qui porte son adresse vérifiée
  * (src/lib/dataroom-viewer.ts, revue de sécurité du 20/12/2026). 5 essais par
  * 15 minutes par dataroom et adresse.
  */
@@ -90,5 +90,5 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
       );
     }
   }
-  return NextResponse.json({ viewerToken: issueViewerToken(scope, email), email });
+  return NextResponse.json({ viewerToken: issueViewerToken(scope, email), email }, { headers: { "Cache-Control": "private, no-store" } });
 }

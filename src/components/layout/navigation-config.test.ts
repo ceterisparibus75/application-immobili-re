@@ -24,8 +24,8 @@ const ENTREES_EXISTANTES = [
   "/administration", "/administration/audit", "/administration/fusions",
 ];
 
-const allOn = { showThirdPartyManagement: true };
-const allOff = { showThirdPartyManagement: false };
+const allOn = { showThirdPartyManagement: true, showSignatureCenter: true };
+const allOff = { showThirdPartyManagement: false, showSignatureCenter: false };
 
 function hrefsOf(groupId: string, flags = allOn) {
   const group = getNavRubriques(flags).find((g) => g.id === groupId);
@@ -65,6 +65,11 @@ describe("navigation-config — 6 rubriques", () => {
     expect(hrefsOf("documents-reglages")).toEqual(
       expect.arrayContaining(["/documents", "/courriers", "/parametres", "/compte", "/administration"]),
     );
+  });
+
+  it("ne montre le centre de signatures qu’aux gestionnaires autorisés", () => {
+    expect(hrefsOf("documents-reglages", allOn)).toContain("/signatures");
+    expect(hrefsOf("documents-reglages", allOff)).not.toContain("/signatures");
   });
 
   it("ne propose les transferts que lorsque le service est activé", () => {

@@ -27,6 +27,7 @@
   Package,
   Receipt,
   ScrollText,
+  Signature,
   Send,
   Settings,
   Shield,
@@ -50,7 +51,7 @@ import type { ComponentType } from "react";
  */
 
 /** Condition d'affichage d'une entrée (calculée par (app)/layout.tsx). */
-export type NavRequirement = "thirdPartyManagement";
+export type NavRequirement = "thirdPartyManagement" | "signatureCenter";
 
 export interface NavItem {
   name: string;
@@ -77,6 +78,7 @@ export interface NavGroup {
 
 export interface NavigationFeatureFlags {
   showThirdPartyManagement: boolean;
+  showSignatureCenter?: boolean;
 }
 
 export const DASHBOARD_ITEM: NavItem = {
@@ -169,6 +171,7 @@ export const NAV_RUBRIQUES: NavGroup[] = [
       { name: "Documents", href: "/documents", icon: FolderOpen, section: "Documents" },
       ...(process.env.NEXT_PUBLIC_TRANSFER_MENU === "on" ? [{ name: "Transferts", href: "/transferts", icon: Send, section: "Documents" } as const] : []),
       { name: "Dataroom", href: "/dataroom", icon: FolderLock, section: "Documents" },
+      { name: "Signatures", href: "/signatures", icon: Signature, section: "Documents", requires: "signatureCenter" },
       { name: "Courriers", href: "/courriers", icon: Mail, section: "Documents" },
       { name: "Preuves d'envoi", href: "/documents/preuves-envoi", icon: MailCheck, section: "Documents" },
       { name: "Import données", href: "/import", icon: Upload, section: "Documents" },
@@ -192,6 +195,7 @@ export const NAV_RUBRIQUES: NavGroup[] = [
       "/documents",
       "/dataroom",
       "/transferts",
+      "/signatures",
       "/courriers",
       "/import",
       "/assistant",
@@ -209,6 +213,7 @@ export const NAV_RUBRIQUES: NavGroup[] = [
 ];
 
 function isRequirementMet(requirement: NavRequirement | undefined, flags: NavigationFeatureFlags) {
+  if (requirement === "signatureCenter") return flags.showSignatureCenter === true;
   if (requirement === "thirdPartyManagement") return flags.showThirdPartyManagement;
   return true;
 }

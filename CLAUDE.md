@@ -1890,3 +1890,7 @@ Conserver le contrôle des imports sous le compte clamav dans le Dockerfile, mê
 Conserver /api/cron/transfers-purge à la minute 17 dans vercel.json et cron-config.test.ts. Les segments demo et transferts figurent dans les libellés de navigation.
 
 Fusions et dataroom. Transfer.unitId désigne le lot, Transfer.buildingId désigne l’immeuble. Maintenir les deux rattachements dans la transaction de fusion par société. Les recherches par section doivent protéger les caractères de motif et le lecteur doit employer les couleurs sémantiques.
+
+## Dataroom · phases A à F
+
+Suivre [le guide de livraison](docs/dataroom-phases-a-f.md). Maintenir ensemble les migrations Prisma et leurs copies SQL, le contexte du scanner et la sonde de supervision. Tester les droits Documents et Baux par société sur la liste, le détail et les compteurs. Une liaison OAuth DocuSign identifie un compte uniquement. Elle ne modifie pas les envois existants. Préserver le plafond pilote des transferts et distinguer les simulations commerciales de la facturation.

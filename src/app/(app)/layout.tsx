@@ -1,3 +1,4 @@
+import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import { auth } from "@/lib/auth";
 import { isHalfLoggedSession } from "@/lib/auth-jwt";
 import { redirect } from "next/navigation";
@@ -56,7 +57,7 @@ export default async function AppLayout({
   // vers la base avant le premier octet de chaque page). Les redirections gardent leur ordre.
   const cookieStore = await cookies();
   const activeSocietyIdFromCookie = cookieStore.get("active-society-id")?.value;
-  const [user, societies, cookieSocietyHasThirdPartyLease] = await Promise.all([
+  const [user, societies, cookieSocietyHasThirdPartyLease, signatureSocietyId] = await Promise.all([
     isSecurityPage
       ? null
       : prisma.user.findUnique({
@@ -66,6 +67,9 @@ export default async function AppLayout({
     getSocieties(),
     // Lu par anticipation pour la société du cookie ; utilisé seulement si l'utilisateur en est membre.
     activeSocietyIdFromCookie ? hasThirdPartyManagedLease(activeSocietyIdFromCookie) : false,
+    getOptionalAccessibleActiveSocietyId(session.user.id, {
+      minRole: "GESTIONNAIRE", module: "documents", permission: "read",
+    }),
   ]);
 
   if (!isSecurityPage && !user?.twoFactorEnabled) {
@@ -100,6 +104,7 @@ export default async function AppLayout({
 
   // Ici, soit le cookie désigne une société de l'utilisateur, soit il n'en a aucune.
   const navigationFeatures = {
+    showSignatureCenter: cookieMatchesMembership && signatureSocietyId === activeSocietyIdFromCookie,
     showThirdPartyManagement: cookieMatchesMembership ? cookieSocietyHasThirdPartyLease : false,
   };
 

@@ -9,7 +9,7 @@ cp package.json package-lock.json prisma.config.ts tsconfig.json "$stage/"
 cp prisma/schema.prisma "$stage/prisma/"
 cp ops/transfers/mg-supa-ca.crt ops/transfers/fly.toml ops/transfers/Dockerfile "$stage/"
 cp ops/transfers/start.sh ops/transfers/worker.ts "$stage/ops/transfers/"
-for module in transfer-scan prisma zod-fr number-input env transfer transfer-plans \
+for module in dataroom-health transfer-scan prisma zod-fr number-input env transfer transfer-plans \
   dataroom-entitlements plan-limits stripe proprietaire-access demo-society \
   stripe-subscription-state subscription-coverage dataroom-plans transfer-source \
   document-upload-security storage-paths bank-document society-storage dataroom-policy \

@@ -144,6 +144,7 @@ it("vérifie la preuve DocuSign avec certificat et révision", async () => {
         invitationId: "i",
         email: invite.email,
         status: "COMPLETED",
+        OR: [{ integrityValid: null }, { integrityValid: true }],
         completedAt: { not: null },
         signedHash: { not: null },
         certificateHash: { not: null },

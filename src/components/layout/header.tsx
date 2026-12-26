@@ -53,14 +53,14 @@ export function Header({
 
   return (
     <>
-      <header className="sticky top-0 z-40 flex h-16 items-center gap-4 border-b border-border/50 bg-background/80 backdrop-blur-xl px-6">
+      <header className="sticky top-0 z-40 flex h-16 items-center gap-2 sm:gap-4 border-b border-border/50 bg-background/80 backdrop-blur-xl px-3 sm:px-6">
         <Button variant="ghost" size="icon" className="lg:hidden -ml-2" onClick={() => setMobileMenuOpen(true)} aria-label="Ouvrir le menu">
           <Menu className="h-5 w-5" />
         </Button>
 
         {activeSociety && (
-          <div className="flex-1 lg:hidden">
-            <p className="text-sm font-semibold truncate">{activeSociety.name}</p>
+          <div className="min-w-0 flex-1 lg:hidden">
+            <p title={activeSociety.name} className="text-sm font-semibold truncate">{activeSociety.name}</p>
           </div>
         )}
 

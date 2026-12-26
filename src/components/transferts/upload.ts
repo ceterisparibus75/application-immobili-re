@@ -1,4 +1,5 @@
 import { hasAllowedDocumentExtension } from "@/lib/document-upload-security";
+import { hasCollision, validDirectory, validSegment } from "@/lib/transfer-details";
 import type { getTransferUpload } from "@/actions/transfers";
 
 export type Grant = Awaited<ReturnType<typeof getTransferUpload>>;
@@ -16,15 +17,24 @@ export function addresses(raw: string) {
   ];
 }
 
-export function selectionIssue(files: File[], docs: { name: string; size?: number | null }[], maxBytes: number) {
+export function fileInput(file: File) {
+  const directory = file.webkitRelativePath?.split("/").slice(0, -1).join("/");
+  return { name: file.name, size: file.size, mime: file.type, ...(directory ? { directory } : {}) };
+}
+
+export function selectionIssue(
+  files: File[],
+  docs: { name: string; size?: number | null }[],
+  maxBytes: number,
+) {
   if (files.length + docs.length > 50) return "Sélectionnez 50 fichiers au maximum.";
   if ([...docs, ...files].some((f) => (f.size ?? 0) > 2_000_000_000))
     return "Chaque fichier doit peser au maximum 2 Go.";
-  const names = [...docs, ...files].map((f) => f.name.trim().normalize().toLowerCase());
-  if (new Set(names).size !== names.length)
+  if (hasCollision([...docs, ...files.map(fileInput)]))
     return "Deux fichiers portent le même nom. Retirez ou renommez le doublon.";
   for (const f of files) {
-    if (!f.size || !f.name.trim() || f.name.length > 200 || /[\\/]/.test(f.name))
+    const { directory } = fileInput(f);
+    if (!f.size || !validSegment(f.name) || (directory && !validDirectory(directory)))
       return "Vérifiez la taille et le nom du fichier " + f.name + ".";
     if (!hasAllowedDocumentExtension(f.name, f.type)) return "Format non pris en charge pour " + f.name + ".";
   }
@@ -57,7 +67,9 @@ export async function uploadFile(
     metadata,
     removeFingerprintOnSuccess: true,
     fingerprint: async () =>
-      ["mygestia-transfer", endpoint.origin, grant.bucket, grant.path, file.lastModified, file.size].join("|"),
+      ["mygestia-transfer", endpoint.origin, grant.bucket, grant.path, file.lastModified, file.size].join(
+        "|",
+      ),
     onBeforeRequest: (req) => {
       if (new URL(req.getURL()).origin !== endpoint.origin) throw Error("Destination du dépôt invalide");
     },

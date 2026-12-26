@@ -449,3 +449,7 @@ La construction Linux vérifie que le compte système ClamAV peut charger le sca
 Le fil d’Ariane couvre les pages Démonstration et Transferts. La purge horaire des transferts s’exécute à la minute 17.
 
 Lors d’une fusion, les transferts de la société suivent l’immeuble ou le lot cible. Les noms de sections sont recherchés littéralement dans la revue vendeur.
+
+## Dataroom, transferts et signatures
+
+Les [six phases A à F](docs/dataroom-phases-a-f.md) couvrent la supervision, la collecte de fichiers, le suivi des acquéreurs, les contrôles immobiliers, le centre de signatures et le simulateur commercial. Le guide précise les limites de la recette locale et les opérations à effectuer avant publication.

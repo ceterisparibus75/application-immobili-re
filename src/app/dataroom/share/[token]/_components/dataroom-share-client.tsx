@@ -2,6 +2,7 @@
 
 import {PageReader} from "@/components/dataroom/page-reader";
 import {InvestorSpace} from "@/components/dataroom/investor-space";
+import {CommercialPortal} from "@/components/dataroom/dataroom-commercial-portal";
 import {GuestWorkspace} from "@/components/dataroom/guest-workspace";
 import type {Presentation} from "@/lib/dataroom-workspace";
 import { agreementText, downloadReceipt, type Receipt } from "@/lib/dataroom-nda";
@@ -553,6 +554,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
         {phase === "documents" && (
           <div className="space-y-3">
             {token.startsWith("i-")&&viewerToken&&<>
+              <CommercialPortal key={token} token={token} headers={auth} en={en}/>
               <GuestWorkspace token={token} headers={auth} documents={documents} en={en}/>
               <InvestorSpace en={en} token={token} headers={auth}/>
             </>}

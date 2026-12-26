@@ -6,6 +6,8 @@ import { useConfirm } from "@/components/ui/confirm-dialog";
 import { Button } from "@/components/ui/button";
 import { formatFileSize } from "@/lib/file-size";
 import {
+  downloadCollectedFile,
+  importCollectedFile,
   createTransfer,
   confirmTransferUpload,
   getTransfers,
@@ -14,6 +16,8 @@ import {
   revokeTransfer,
   type getTransferSources,
 } from "@/actions/transfers";
+import { relativeName, proposedCategory, gedCategories, gedLimit } from "@/lib/transfer-details";
+import { TransferUsage } from "./usage";
 import { Compose } from "./compose";
 import { accept, uploadFile } from "./upload";
 
@@ -33,6 +37,14 @@ function label(row: Row, expired: boolean) {
   if (row.status === "REVOKED") return "Révoqué";
   if (expired) return "Expiré";
   if (row.files.some((f) => f.status === "REJECTED")) return "Fichier refusé";
+  if (row.collection)
+    return !row.recipients[0]?.sentAt
+      ? "Demande à envoyer"
+      : !row.files.length
+        ? "En attente de dépôt"
+        : row.files.every((f) => f.status === "CLEAN")
+          ? "Documents reçus"
+          : "Collecte en cours";
   if (row.files.some((f) => f.status !== "CLEAN")) return "En attente";
   if (row.status === "DRAFT") return "Prêt à envoyer";
   if (row.recipients.some((r) => !r.revokedAt && !r.sentAt)) return "Envoi incomplet";
@@ -40,6 +52,7 @@ function label(row: Row, expired: boolean) {
 }
 
 export function Transfers({ societyId, initial, sources, room, initialIds }: Props) {
+  const [tags, setTags] = useState<Record<string, string>>({});
   const [data, setData] = useState(initial);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState("");
@@ -53,7 +66,10 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
   const controller = useRef<AbortController | null>(null);
   const confirm = useConfirm();
   const pending = data.rows.some(
-    (r) => r.status === "DRAFT" && +new Date(r.expiresAt) > now && r.files.some((f) => f.status === "PENDING"),
+    (r) =>
+      r.status === "DRAFT" &&
+      +new Date(r.expiresAt) > now &&
+      (r.files.some((f) => f.status === "PENDING") || (r.collection && !!r.recipients[0]?.sentAt)),
   );
   useEffect(
     () => () => {
@@ -112,7 +128,8 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
     try {
       for (const entry of queue) {
         const { file } = entry;
-        const update = (sent: number) => setProgress({ id: entry.id, name: file.name, sent, total: file.size });
+        const update = (sent: number) =>
+          setProgress({ id: entry.id, name: file.name, sent, total: file.size });
         update(0);
         const grant = await getTransferUpload(societyId, id, entry.id);
         await uploadFile(file, grant, abort.signal, update);
@@ -125,7 +142,9 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
                 ? row
                 : {
                     ...row,
-                    files: row.files.map((file) => (file.id === entry.id ? { ...file, uploaded: true } : file)),
+                    files: row.files.map((file) =>
+                      file.id === entry.id ? { ...file, uploaded: true } : file,
+                    ),
                   },
             ),
           }));
@@ -153,7 +172,11 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
     void run(async () => {
       const result = await createTransfer(societyId, draft);
       setKey((k) => k + 1);
-      setNotice("Brouillon créé. Les fichiers doivent être vérifiés avant l’envoi.");
+      setNotice(
+        draft.collection
+          ? "Demande prête. Confirmez son envoi dans le suivi."
+          : "Brouillon créé. Les fichiers doivent être vérifiés avant l’envoi.",
+      );
       if (files.length) {
         await refresh();
         await upload(
@@ -194,7 +217,9 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
         ? "Révoquer l’accès ?"
         : person?.sentAt
           ? "Remplacer le lien précédent ?"
-          : "Envoyer les liens personnels ?",
+          : row.collection
+            ? "Envoyer la demande de fichiers ?"
+            : "Envoyer les liens personnels ?",
       description: (
         <span className="block break-words">
           {row.title} · {row.files.length} fichier(s)
@@ -205,7 +230,9 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
             ? "Les copies déjà téléchargées resteront chez les destinataires."
             : person?.sentAt
               ? "Le lien et le code précédents ne fonctionneront plus."
-              : "Vérifiez les fichiers et les adresses. Chaque destinataire recevra son propre lien."}
+              : row.collection
+                ? "Cette personne pourra déposer des fichiers pendant la durée restante de la demande."
+                : "Vérifiez les fichiers et les adresses. Chaque destinataire recevra son propre lien."}
         </span>
       ),
       confirmLabel: revoke ? "Révoquer" : "Envoyer",
@@ -241,6 +268,7 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
           </p>
         )
       )}
+      {data.enabled && <TransferUsage rows={data.rows} now={now} />}
       <div className="grid items-start gap-5 xl:grid-cols-[minmax(0,5fr)_minmax(0,6fr)]">
         {sources && data.enabled && (
           <Compose
@@ -317,25 +345,33 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
             const expired = +new Date(row.expiresAt) <= now;
             const active = row.status !== "REVOKED" && !expired;
             const sendable =
-              data.enabled && active && row.files.length > 0 && row.files.every((f) => f.status === "CLEAN");
+              data.enabled &&
+              active &&
+              (row.collection || (row.files.length > 0 && row.files.every((f) => f.status === "CLEAN")));
             const unsent = row.recipients.filter((r) => !r.revokedAt && !r.sentAt);
             return (
               <article key={row.id} className="min-w-0 space-y-3 rounded-xl border bg-card p-4 text-sm">
                 <div className="flex flex-wrap items-start justify-between gap-2">
                   <div className="min-w-0">
-                    <h3 className="break-words font-semibold">{row.title}</h3>
+                    <h3 className="break-words font-semibold">
+                      {row.collection ? "Collecte · " : ""}
+                      {row.title}
+                    </h3>
                     <p className="text-xs text-muted-foreground">Échéance le {date(row.expiresAt)} · Paris</p>
                   </div>
-                  <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium">{label(row, expired)}</span>
+                  <span className="rounded-md bg-muted px-2 py-1 text-xs font-medium">
+                    {label(row, expired)}
+                  </span>
                 </div>
                 <details open={active && row.status === "DRAFT" ? true : undefined}>
                   <summary className="cursor-pointer text-xs font-medium">
-                    {row.files.length} fichier(s) · {formatFileSize(row.files.reduce((n, f) => n + f.size, 0))}
+                    {row.files.length} fichier(s) ·{" "}
+                    {formatFileSize(row.files.reduce((n, f) => n + f.size, 0))}
                   </summary>
                   <ul className="mt-1 divide-y">
                     {row.files.map((file) => (
                       <li key={file.id} className="flex flex-wrap items-center gap-2 py-2">
-                        <span className="min-w-0 flex-1 break-words">{file.name}</span>
+                        <span className="min-w-0 flex-1 break-words">{relativeName(file)}</span>
                         <span className="text-xs text-muted-foreground">
                           {file.status === "CLEAN"
                             ? "Vérifié"
@@ -347,7 +383,67 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
                                   ? "Dépôt en cours"
                                   : "Dépôt à confirmer"}
                         </span>
+                        {active && data.enabled && row.collection && file.status === "CLEAN" && (
+                          <div className="flex basis-full flex-wrap items-center gap-2">
+                            <Button
+                              variant="outline"
+                              size="sm"
+                              disabled={busy}
+                              onClick={() =>
+                                run(async () => {
+                                  const link = document.createElement("a");
+                                  link.href = await downloadCollectedFile(societyId, row.id, file.id);
+                                  link.referrerPolicy = "no-referrer";
+                                  link.click();
+                                }, "Le téléchargement est indisponible.")
+                              }
+                            >
+                              Télécharger
+                            </Button>
+                            {file.imported ? (
+                              <span>Importé dans la GED</span>
+                            ) : file.size > gedLimit ? (
+                              <span className="text-xs">Import GED limité à 50 Mio</span>
+                            ) : (
+                              <>
+                                <label className="text-xs">
+                                  Classement proposé
+                                  <select
+                                    className="ml-1 rounded border bg-card p-1"
+                                    disabled={busy}
+                                    value={tags[file.id] ?? proposedCategory(file.name)}
+                                    onChange={(e) => setTags({ ...tags, [file.id]: e.target.value })}
+                                  >
+                                    {Object.entries(gedCategories).map(([v, n]) => (
+                                      <option key={v} value={v}>
+                                        {n}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </label>
+                                <Button
+                                  size="sm"
+                                  disabled={busy}
+                                  onClick={() =>
+                                    run(async () => {
+                                      await importCollectedFile(
+                                        societyId,
+                                        row.id,
+                                        file.id,
+                                        tags[file.id] ?? proposedCategory(file.name),
+                                      );
+                                      setNotice("Copie importée dans la GED de la société.");
+                                    }, "Import non confirmé. Vérifiez le classement, le statut de la collecte et la GED.")
+                                  }
+                                >
+                                  Importer dans la GED
+                                </Button>
+                              </>
+                            )}
+                          </div>
+                        )}
                         {active &&
+                          !row.collection &&
                           data.enabled &&
                           row.status === "DRAFT" &&
                           !file.documentId &&
@@ -395,13 +491,13 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
                             : r.sentAt
                               ? "Envoyé le " + date(r.sentAt)
                               : "Non envoyé"}{" "}
-                          · {r.downloads} accès au téléchargement
+                          {row.collection ? "" : "· " + r.downloads + " accès au téléchargement"}
                           {r.lastDownloadAt ? " · dernier le " + date(r.lastDownloadAt) : ""}
                         </p>
                       </div>
                       {active && !r.revokedAt && (
                         <>
-                          {sendable && row.status === "READY" && (
+                          {sendable && (row.status === "READY" || (row.collection && r.sentAt)) && (
                             <Button
                               disabled={busy}
                               variant="outline"
@@ -430,11 +526,19 @@ export function Transfers({ societyId, initial, sources, room, initialIds }: Pro
                     {sendable && unsent.length > 0 && (
                       <Button disabled={busy} size="sm" onClick={() => act(row, "send")}>
                         <Send />
-                        {row.status === "DRAFT" ? "Envoyer les liens" : "Relancer les envois manquants"}
+                        {row.collection
+                          ? "Envoyer la demande"
+                          : row.status === "DRAFT"
+                            ? "Envoyer les liens"
+                            : "Relancer les envois manquants"}
                       </Button>
                     )}
                     <Button disabled={busy} size="sm" variant="outline" onClick={() => act(row, "revoke")}>
-                      {row.status === "DRAFT" ? "Annuler le brouillon" : "Tout révoquer"}
+                      {row.collection
+                        ? "Fermer la collecte"
+                        : row.status === "DRAFT"
+                          ? "Annuler le brouillon"
+                          : "Tout révoquer"}
                     </Button>
                   </div>
                 )}

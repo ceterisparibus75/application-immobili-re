@@ -210,6 +210,7 @@ export async function getDataroomViewer(req: Request, token: string) {
           revision,
           email: viewerEmail,
           status: "COMPLETED",
+          OR: [{ integrityValid: null }, { integrityValid: true }],
           completedAt: { not: null },
           signedHash: { not: null },
           certificateHash: { not: null },

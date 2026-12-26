@@ -9,7 +9,8 @@ import { formatFileSize } from "@/lib/file-size";
 import { Textarea } from "@/components/ui/textarea";
 
 import type { createTransfer, getTransferSources } from "@/actions/transfers";
-import { accept, addresses, selectionIssue } from "./upload";
+import { palette, relativeName } from "@/lib/transfer-details";
+import { accept, addresses, selectionIssue, fileInput } from "./upload";
 
 type Sources = Awaited<ReturnType<typeof getTransferSources>>;
 type Draft = Parameters<typeof createTransfer>[1];
@@ -28,6 +29,11 @@ function toggle(ids: string[], id: string) {
 }
 
 export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, prepare }: Props) {
+  const [collection, setCollection] = useState(false);
+  const [color, setColor] = useState<keyof typeof palette>("lagoon");
+  const [showLogo, setShowLogo] = useState(false);
+  const [contact, setContact] = useState("");
+  const [custom, setCustom] = useState(false);
   const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
   const [days, setDays] = useState(Math.min(14, maxDays));
@@ -63,7 +69,8 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
       return setError("Vérifiez les adresses e-mail.");
     if ((room ? invites : recipients).length < 1 || (room ? invites : recipients).length > 20)
       return setError("Choisissez entre 1 et 20 destinataires.");
-    if (issue || !totalFiles) return setError(issue || "Sélectionnez au moins un fichier.");
+    if (collection && recipients.length !== 1) return setError("Indiquez une seule adresse par demande.");
+    if (!collection && (issue || !totalFiles)) return setError(issue || "Sélectionnez au moins un fichier.");
     setError("");
     prepare(
       {
@@ -75,10 +82,12 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
         unitId: unit || undefined,
         dataroomId: room,
         invitationIds: room ? invites : undefined,
-        documentIds: ids,
-        files: files.map((f) => ({ name: f.name, size: f.size, mime: f.type })),
+        collection,
+        presentation: custom ? { color, showLogo, contact: contact.trim() || undefined } : undefined,
+        documentIds: collection ? [] : ids,
+        files: collection ? [] : files.map(fileInput),
       },
-      files,
+      collection ? [] : files,
     );
   }
   return (
@@ -97,6 +106,31 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
             50 fichiers · {(maxBytes / 1e9).toLocaleString("fr-FR") + " Go"} maximum
           </span>
         </div>
+        {!room && !initialIds.length && (
+          <div className="grid grid-cols-2 gap-1 rounded-xl bg-muted p-1 text-sm">
+            {["Envoyer", "Demander des fichiers"].map((item, i) => (
+              <button
+                type="button"
+                key={item}
+                aria-pressed={collection === !!i}
+                className="rounded-lg p-2 aria-pressed:bg-card aria-pressed:shadow-sm"
+                onClick={() => {
+                  setCollection(!!i);
+                  setEmails("");
+                  setError("");
+                }}
+              >
+                {item}
+              </button>
+            ))}
+          </div>
+        )}
+        {collection && (
+          <p className="text-sm text-muted-foreground">
+            Un seul déposant par lien. Après vérification par code e-mail, il pourra déposer des documents
+            pendant 48 h. Importez les pièces vérifiées dans la GED avant l’échéance.
+          </p>
+        )}
         {room && (
           <div className="space-y-2 rounded-lg bg-muted p-3 text-sm">
             Sélectionnez les pièces accessibles à tous les invités choisis. Les droits, les signatures et les
@@ -143,7 +177,7 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
             </label>
           </div>
         )}
-        {!room && (
+        {!room && !collection && (
           <>
             <label
               className="flex cursor-pointer flex-col items-center gap-1 rounded-xl border border-dashed border-primary/40 bg-muted/40 p-4 text-center text-sm hover:bg-muted focus-within:ring-2 focus-within:ring-primary"
@@ -170,11 +204,24 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
                 }}
               />
             </label>
+            <label className="block cursor-pointer text-sm font-medium text-primary underline focus-within:ring-2">
+              Ajouter un dossier et ses sous-dossiers
+              <input
+                type="file"
+                className="sr-only"
+                multiple
+                {...{ webkitdirectory: "" }}
+                onChange={(e) => {
+                  setFiles([...files, ...Array.from(e.target.files ?? [])]);
+                  e.target.value = "";
+                }}
+              />
+            </label>
             {files.length > 0 && (
               <ul className="max-h-44 divide-y overflow-auto text-sm">
                 {files.map((file, i) => (
                   <li className="flex items-center gap-2 py-1" key={i}>
-                    <span className="min-w-0 flex-1 break-words">{file.name}</span>
+                    <span className="min-w-0 flex-1 break-words">{relativeName(fileInput(file))}</span>
                     <span className="text-xs text-muted-foreground">{formatFileSize(file.size)}</span>
                     <Button
                       variant="ghost"
@@ -192,37 +239,42 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
             )}
           </>
         )}
-        <details open={room || initialIds.length ? true : undefined} className="rounded-lg border p-3 text-sm">
-          <summary className="cursor-pointer font-medium">
-            {room ? "Pièces de la dataroom" : "Ajouter depuis la GED"} ({ids.length})
-          </summary>
-          {missing > 0 && (
-            <p role="alert" className="mt-2 text-destructive">
-              {missing} pièce(s) de la sélection initiale indisponible(s). Vérifiez la liste.
-            </p>
-          )}
-          <Input
-            className="my-2"
-            aria-label="Rechercher une pièce"
-            placeholder="Rechercher une pièce"
-            value={query}
-            onChange={(e) => setQuery(e.target.value)}
-          />
-          <div className="max-h-48 overflow-auto">
-            {filtered.map((doc) => (
-              <label key={doc.id} className="flex items-start gap-2 py-1">
-                <input
-                  className="mt-1"
-                  type="checkbox"
-                  checked={ids.includes(doc.id)}
-                  onChange={() => setIds(toggle(ids, doc.id))}
-                />
-                <span className="min-w-0 break-words">{doc.name}</span>
-              </label>
-            ))}
-            {!filtered.length && <p>Aucune pièce disponible.</p>}
-          </div>
-        </details>
+        {!collection && (
+          <details
+            open={room || initialIds.length ? true : undefined}
+            className="rounded-lg border p-3 text-sm"
+          >
+            <summary className="cursor-pointer font-medium">
+              {room ? "Pièces de la dataroom" : "Ajouter depuis la GED"} ({ids.length})
+            </summary>
+            {missing > 0 && (
+              <p role="alert" className="mt-2 text-destructive">
+                {missing} pièce(s) de la sélection initiale indisponible(s). Vérifiez la liste.
+              </p>
+            )}
+            <Input
+              className="my-2"
+              aria-label="Rechercher une pièce"
+              placeholder="Rechercher une pièce"
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <div className="max-h-48 overflow-auto">
+              {filtered.map((doc) => (
+                <label key={doc.id} className="flex items-start gap-2 py-1">
+                  <input
+                    className="mt-1"
+                    type="checkbox"
+                    checked={ids.includes(doc.id)}
+                    onChange={() => setIds(toggle(ids, doc.id))}
+                  />
+                  <span className="min-w-0 break-words">{doc.name}</span>
+                </label>
+              ))}
+              {!filtered.length && <p>Aucune pièce disponible.</p>}
+            </div>
+          </details>
+        )}
         {room ? (
           <fieldset className="max-h-40 overflow-auto text-sm">
             <legend className="font-medium">Invitations de la dataroom</legend>
@@ -240,11 +292,11 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
           </fieldset>
         ) : (
           <label className={field}>
-            Destinataires
+            {collection ? "Adresse du déposant" : "Destinataires"}
             <Textarea
               required
               rows={2}
-              placeholder="Jusqu’à 20 adresses séparées par une virgule"
+              placeholder={collection ? "Une adresse e-mail" : "Jusqu’à 20 adresses séparées par une virgule"}
               value={emails}
               onChange={(e) => setEmails(e.target.value)}
             />
@@ -254,39 +306,85 @@ export function Compose({ maxDays, maxBytes, sources, room, initialIds, busy, pr
           Message facultatif
           <Textarea maxLength={2000} rows={2} value={message} onChange={(e) => setMessage(e.target.value)} />
         </label>
-        <label className={field}>
-          Durée à partir de la préparation
-          <NativeSelect
-            options={[7, 14, 30]
-              .filter((d) => d <= maxDays)
-              .map((d) => ({ label: d + " jours", value: String(d) }))}
-            value={days}
-            onChange={(e) => setDays(Number(e.target.value))}
-          />
+        <label className="flex items-center gap-2 text-sm">
+          <input type="checkbox" checked={custom} onChange={(e) => setCustom(e.target.checked)} />
+          Personnaliser la page après vérification
         </label>
-        <div className="space-y-2 border-t pt-4 text-sm">
-          <p>
-            {totalFiles} fichier{totalFiles > 1 ? "s" : ""} · {formatFileSize(knownSize)}
-            {selected.some((d) => !d.size) ? " + pièces de taille inconnue" : ""}
-          </p>
-          <progress
-            aria-label="Volume sélectionné"
-            className="block h-1.5 w-full accent-primary"
-            max={maxBytes}
-            value={knownSize}
-          />
-          <p className="text-xs text-muted-foreground">
-            Les fichiers seront vérifiés avant diffusion. Confirmez ensuite l’envoi dans le suivi.
-          </p>
-          {(issue || error) && (
-            <p role="alert" className="break-words text-destructive">
-              {issue || error}
+        {custom && (
+          <div
+            className="space-y-3 rounded-xl border-l-4 bg-muted/40 p-3 text-sm"
+            style={{ borderColor: palette[color].color }}
+          >
+            <p>La raison sociale sera visible après saisie du code.</p>
+            <label className="flex items-center gap-2">
+              <input type="checkbox" checked={showLogo} onChange={(e) => setShowLogo(e.target.checked)} />
+              Afficher le logo de la société si disponible
+            </label>
+            <label className={field}>
+              Couleur
+              <NativeSelect
+                value={color}
+                options={Object.entries(palette).map(([value, c]) => ({ value, label: c.name }))}
+                onChange={(e) => setColor(e.target.value as keyof typeof palette)}
+              />
+            </label>
+            <label className={field}>
+              E-mail de contact facultatif
+              <Input
+                type="email"
+                maxLength={254}
+                value={contact}
+                onChange={(e) => setContact(e.target.value)}
+              />
+            </label>
+          </div>
+        )}
+        {!collection && (
+          <label className={field}>
+            Durée à partir de la préparation
+            <NativeSelect
+              options={[7, 14, 30]
+                .filter((d) => d <= maxDays)
+                .map((d) => ({ label: d + " jours", value: String(d) }))}
+              value={days}
+              onChange={(e) => setDays(Number(e.target.value))}
+            />
+          </label>
+        )}
+        {collection ? (
+          <>
+            {error && (
+              <p role="alert" className="text-sm text-destructive">
+                {error}
+              </p>
+            )}
+            <Button className="w-full">Préparer la demande</Button>
+          </>
+        ) : (
+          <div className="space-y-2 border-t pt-4 text-sm">
+            <p>
+              {totalFiles} fichier{totalFiles > 1 ? "s" : ""} · {formatFileSize(knownSize)}
+              {selected.some((d) => !d.size) ? " + pièces de taille inconnue" : ""}
             </p>
-          )}
-          <Button disabled={!!issue || !totalFiles} className="w-full">
-            Préparer le transfert
-          </Button>
-        </div>
+            <progress
+              aria-label="Volume sélectionné"
+              className="block h-1.5 w-full accent-primary"
+              max={maxBytes}
+              value={knownSize}
+            />
+            <p className="text-xs text-muted-foreground">
+              Les fichiers seront vérifiés avant diffusion. Confirmez ensuite l’envoi dans le suivi.
+            </p>
+            {(issue || error) && (
+              <p role="alert" className="break-words text-destructive">
+                {issue || error}
+              </p>
+            )}
+            <Button disabled={!!issue || !totalFiles} className="w-full">
+              Préparer le transfert
+            </Button>
+          </div>
+        )}
       </fieldset>
     </form>
   );

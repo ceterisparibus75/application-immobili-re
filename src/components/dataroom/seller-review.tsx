@@ -1,4 +1,5 @@
 "use client";
+import { Diligence } from "./dataroom-diligence";
 import { useState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -20,7 +21,7 @@ export function SellerReview({ societyId, dataroomId }: { societyId: string; dat
         await searchSellerInventory(societyId, dataroomId, {
           question: query,
           section: String(form.get("section") ?? ""),
-          publishedOnly: !form.has("hidden"),
+          publishedOnly: true,
         }),
       );
     } catch {
@@ -30,6 +31,8 @@ export function SellerReview({ societyId, dataroomId }: { societyId: string; dat
     }
   }
   return (
+    <>
+    <Diligence key={societyId+dataroomId} societyId={societyId} dataroomId={dataroomId}/>
     <details className="min-w-0 rounded-xl border bg-card p-4 text-sm">
       <summary className="cursor-pointer font-semibold">Recherche par sens et audit immobilier guidé</summary>
       <p className="my-3 text-muted-foreground">
@@ -74,12 +77,9 @@ export function SellerReview({ societyId, dataroomId }: { societyId: string; dat
             maxLength={120}
             placeholder="Section exacte, facultative"
           />
-          <label className="block">
-            <input type="checkbox" name="hidden" /> Inclure également les pièces masquées de cette dataroom
-          </label>
           <p className="text-xs text-muted-foreground">
             Usage interne, sans simulation des droits d’un invité. Inventaire transmis à Anthropic, hors
-            pièces bancaires détectées. Vérifiez les recommandations sur les originaux.
+            pièces masquées ou bancaires détectées. Vérifiez les recommandations sur les originaux.
           </p>
           <Button size="sm" type="submit" disabled={query.trim().length < 4}>
             {busy ? "Analyse en cours…" : "Rechercher avec l’IA"}
@@ -116,6 +116,6 @@ export function SellerReview({ societyId, dataroomId }: { societyId: string; dat
           ))}
         </section>
       )}
-    </details>
+    </details></>
   );
 }

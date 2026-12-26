@@ -16,7 +16,19 @@ try {
   // `pageJoiner: ""` : sans repère « -- N of M -- » entre les pages (ajouté par défaut
   // par pdf-parse 2, il faisait d'un PDF scanné un texte non vide).
   const result = await parser.getText({ first: maxPages, pageJoiner: "" });
-  parentPort.postMessage({ ok: true, text: (result.text ?? "").trim().slice(0, maxLength) });
+  if (workerData.includePages) {
+    let remaining = Math.min(maxLength, 25000);
+    const pages = [];
+    for (const page of result.pages) {
+      if (!remaining) break;
+      const text = page.text.trim().slice(0, remaining);
+      pages.push(text);
+      remaining -= text.length;
+    }
+    parentPort.postMessage({ ok: true, text: "", pages });
+  } else {
+    parentPort.postMessage({ ok: true, text: (result.text ?? "").trim().slice(0, maxLength) });
+  }
 } catch (error) {
   parentPort.postMessage({
     ok: false,

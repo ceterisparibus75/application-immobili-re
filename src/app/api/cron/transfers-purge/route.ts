@@ -1,3 +1,4 @@
+import { checkProofs, recordHealth } from "@/lib/dataroom-health";
 import { prisma } from "@/lib/prisma";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { validUploadPath } from "@/lib/transfer-source";
@@ -7,6 +8,26 @@ const hour = 3600000;
 export async function GET(req: Request) {
   if (!verifyCronSecret(req.headers.get("authorization")))
     return Response.json({ error: "Non autorisé" }, { status: 401 });
+  let purge;
+  try {
+    purge = await purgeTransfers();
+  } catch {
+    await recordHealth("purge", "storage").catch(() => undefined);
+    return Response.json({ error: "Purge indisponible" }, { status: 500 });
+  }
+  // La maintenance des preuves ne doit jamais empêcher la suppression physique.
+  try {
+    await recordHealth("purge", purge.failed ? "storage" : undefined);
+    const valid = await checkProofs();
+    await recordHealth("proofs", valid ? undefined : "proofs");
+  } catch {
+    await recordHealth("proofs", "unavailable").catch(() => undefined);
+    return Response.json(purge, { status: 500 });
+  }
+  return Response.json(purge, { status: purge.failed ? (purge.done ? 207 : 500) : 200 });
+}
+
+async function purgeTransfers() {
   const now = new Date();
   const due = {
     nextPurgeAt: { lte: now },
@@ -57,5 +78,5 @@ export async function GET(req: Request) {
       failed++;
     }
   }
-  return Response.json({ done, failed }, { status: failed ? (done ? 207 : 500) : 200 });
+  return { done, failed };
 }

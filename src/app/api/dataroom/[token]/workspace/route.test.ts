@@ -7,6 +7,7 @@ const f = vi.hoisted(() => ({
   tier: vi.fn(),
   personal: vi.fn(),
   quota: vi.fn(),
+  enabled: vi.fn(),
   ai: vi.fn(),
   read: vi.fn(),
   download: vi.fn(),
@@ -24,7 +25,8 @@ vi.mock("@/lib/document-ai", () => ({ reviewRoomInventory: f.ai }));
 vi.mock("@/lib/society-storage", () => ({
   downloadSocietyStorageFile: f.download,
 }));
-vi.mock("@/lib/document-fulltext", () => ({ readPdfText: f.read }));
+vi.mock("@/lib/document-fulltext", () => ({ readPdfPages: f.read }));
+vi.mock("@/lib/society-ai", () => ({ isSocietyAiEnabled: f.enabled }));
 import { POST } from "./route";
 const payload = { kind: "query", ids: ["p"], question: "Quels loyers ?" };
 const call = (input: unknown, token = "i-token") =>
@@ -72,11 +74,12 @@ function access(watermarkEnabled = false, tracking = false) {
 beforeEach(() => {
   vi.resetAllMocks();
   f.viewer.mockResolvedValue(access());
+  f.enabled.mockResolvedValue(true);
   f.tier.mockResolvedValue("ENTERPRISE");
   f.personal.mockResolvedValue([]);
   f.download.mockResolvedValue({ buffer: Buffer.from("ab") });
-  f.read.mockResolvedValue("Bail à échéance");
-  f.ai.mockResolvedValue("Résultat");
+  f.read.mockResolvedValue(["", "Bail à échéance"]);
+  f.ai.mockResolvedValue(JSON.stringify([{fichier:1,page:2,citation:"Bail à échéance",constat:"Résultat"}]));
 });
 describe("Accès personnel et IA de l’invité", () => {
   it("réserve les notes aux invitations identifiées", async () => {
@@ -175,10 +178,13 @@ describe("Accès personnel et IA de l’invité", () => {
   it("ne transmet que le texte autorisé et attribue ses sources", async () => {
     const response = await call(payload);
     expect(await response.json()).toEqual({
-      answer: "Résultat",
-      sources: ["p"],
+      citations: [{id:"p",page:2,quote:"Bail à échéance",answer:"Résultat"}],
     });
     expect(f.ai.mock.calls[0][0]).not.toContain("secret");
+  });
+  it("écarte une citation qui existe seulement sur une autre page", async () => {
+    f.ai.mockResolvedValue(JSON.stringify([{fichier:1,page:1,citation:"Bail à échéance",constat:"Résultat"}]));
+    expect((await call(payload)).status).toBe(422);
   });
   it("respecte la désactivation du suivi et le quota de la société", async () => {
     expect((await call({ kind: "pulse", documentId: "p" })).status).toBe(403);
@@ -186,4 +192,17 @@ describe("Accès personnel et IA de l’invité", () => {
     expect((await call(payload)).status).toBe(429);
     expect(f.download).not.toHaveBeenCalled();
   });
+});
+
+it("n’expose aucune sélection IA si la société la désactive", async () => {
+  f.enabled.mockResolvedValue(false);
+  expect((await (await call({ kind: "load" })).json()).searchable).toEqual([]);
+  expect((await call(payload)).status).toBe(403);
+  expect(f.quota).not.toHaveBeenCalled();
+  expect(f.download).not.toHaveBeenCalled();
+});
+it("revérifie l’activation après la lecture PDF", async () => {
+  f.enabled.mockResolvedValueOnce(true).mockResolvedValue(false);
+  expect((await call(payload)).status).toBe(403);
+  expect(f.ai).not.toHaveBeenCalled();
 });

@@ -83,7 +83,9 @@ export default auth(async (req) => {
     pathname.startsWith("/reset-password");
 
   // Pages marketing (landing, pricing) : rediriger les utilisateurs connectés vers /dashboard
-  const isMarketingPage = pathname === "/" || pathname.startsWith("/pricing");
+  // Le simulateur est aussi utilisable par un client qui compare une autre formule.
+  const isMarketingPage = pathname === "/" ||
+    (pathname.startsWith("/pricing") && !/^\/pricing\/solutions\/?$/.test(pathname));
 
   if ((isAuthPage || isMarketingPage) && req.auth) {
     const authData = req.auth as { requires2FA?: boolean; twoFactorVerified?: boolean };

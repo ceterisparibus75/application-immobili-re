@@ -1,5 +1,6 @@
 "use server";
 
+import { solutions } from "@/components/landing/solution-quote";
 import { z } from "zod";
 import { redirect } from "next/navigation";
 import { escapeHtml } from "@/lib/html-escape";
@@ -10,10 +11,10 @@ const contactSchema = z.object({
   name: z.string().min(2, "Nom requis").max(100, "Nom trop long"),
   email: z.string().email("Email invalide").max(254, "Email trop long"),
   society: z.string().min(2, "Société requise").max(200, "Nom de société trop long"),
-  portfolioSize: z.enum(["<10", "10-50", "50-200", "200+"], {
+  portfolioSize: z.enum(["none", "<10", "10-50", "50-200", "200+"], {
     errorMap: () => ({ message: "Taille du portefeuille requise" }),
   }),
-  plan: z.enum(["starter", "pro", "enterprise", "unknown"], {
+  plan: z.enum(["starter", "pro", "enterprise", "unknown", "dataroom", "transfert", "marque"], {
     errorMap: () => ({ message: "Plan requis" }),
   }),
   message: z
@@ -28,9 +29,13 @@ const PLAN_LABELS: Record<string, string> = {
   pro: "Pro — 79 € HT/mois",
   enterprise: "Enterprise — 199 € HT/mois",
   unknown: "Je ne sais pas encore",
+  dataroom: solutions.dataroom,
+  transfert: solutions.transfert,
+  marque: solutions.marque,
 };
 
 const PORTFOLIO_LABELS: Record<string, string> = {
+  none: "Sans portefeuille immobilier",
   "<10": "Moins de 10 lots",
   "10-50": "10 à 50 lots",
   "50-200": "50 à 200 lots",

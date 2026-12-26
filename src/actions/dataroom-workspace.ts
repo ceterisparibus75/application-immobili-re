@@ -4,12 +4,13 @@ import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext } from "@/lib/action-society";
 import { dataroomTier } from "@/lib/dataroom-entitlements";
-import { presentation, readWorkspace } from "@/lib/dataroom-workspace";
+import { followUp, presentation, readWorkspace } from "@/lib/dataroom-workspace";
 import { externalGroups } from "@/lib/dataroom-policy";
 import { visiblePieces, visionSelect } from "@/lib/dataroom-vision";
 import { createAuditLog } from "@/lib/audit";
 import { revalidatePath } from "next/cache";
 const input = z.discriminatedUnion("kind", [
+  z.object({ kind: z.literal("followUp"), id: z.string().uuid(), value: followUp.nullable() }),
   z.object({ kind: z.literal("settings"), value: presentation }),
   z.object({
     kind: z.literal("comment"),
@@ -31,8 +32,37 @@ export async function saveWorkspace(societyId: string, id: string, revision: num
     const row = await tx.dataroom.findFirstOrThrow({ where: { id, societyId }, select: { workspace: true } });
     const cfg = readWorkspace(row.workspace);
     if (cfg.revision !== revision) throw Error("Actualisez le dossier");
-    if (op.kind === "settings") {
-      cfg.presentation = tier === "ENTERPRISE" ? op.value : { ...cfg.presentation, tracking: op.value.tracking };
+    if (op.kind === "followUp") {
+      const remaining = cfg.followUps.filter((f) => f.id !== op.id);
+      if (op.value) {
+        if (op.value.id !== op.id || remaining.length >= 100) throw Error("Relance invalide");
+        const invite = await tx.dataroomInvitation.findFirstOrThrow({
+          where: {
+            id: op.id,
+            dataroomId: id,
+            revokedAt: null,
+            delivery: "SENT",
+            openedAt: { not: null },
+            expiresAt: { gt: new Date() },
+            reminderCount: { lt: 3 },
+            bids: { none: {} },
+            room: {
+              societyId,
+              status: "ACTIF",
+              expiresAt: { gt: new Date() },
+              society: { isDemo: false, isActive: true },
+            },
+          },
+          select: { groupId: true, room: { select: { groups: true, templateKey: true } } },
+        });
+        if (!externalGroups(invite.room).some((g) => g.id === invite.groupId))
+          throw Error("Groupe indisponible");
+        remaining.push(op.value);
+      }
+      cfg.followUps = remaining;
+    } else if (op.kind === "settings") {
+      cfg.presentation =
+        tier === "ENTERPRISE" ? op.value : { ...cfg.presentation, tracking: op.value.tracking };
     } else if (op.kind === "comment") {
       if (cfg.comments.length >= 500) throw Error("Limite atteinte");
       await tx.dataroomDocument.findFirstOrThrow({
@@ -84,7 +114,10 @@ export async function participantReport(societyId: string, id: string) {
         orderBy: { createdAt: "desc" },
         take: 501,
         include: {
-          personal: { where: { dataroomId: id }, select: { documentId: true, seconds: true, lastActive: true } },
+          personal: {
+            where: { dataroomId: id },
+            select: { documentId: true, seconds: true, lastActive: true },
+          },
           _count: { select: { events: true } },
         },
       },
@@ -93,7 +126,10 @@ export async function participantReport(societyId: string, id: string) {
   const groups = externalGroups(room);
   const events = await prisma.dataroomEvent.groupBy({
     by: ["invitationId", "documentId", "kind"],
-    where: { invitation: { dataroomId: id }, invitationId: { in: room.invitations.slice(0, 500).map((i) => i.id) } },
+    where: {
+      invitation: { dataroomId: id },
+      invitationId: { in: room.invitations.slice(0, 500).map((i) => i.id) },
+    },
     _count: { _all: true },
     _max: { createdAt: true },
   });
@@ -106,12 +142,32 @@ export async function participantReport(societyId: string, id: string) {
       const ids = new Map(available.map((a) => [a.document.id, a.document.fileName]));
       const history = (byInvite.get(i.id) ?? []).filter((e) => ids.has(e.documentId));
       const seen = new Set(history.map((e) => e.documentId));
+      const requests = history.filter(
+        (e) => e.kind === "download" || e.kind === "view" || e.kind.startsWith("page:"),
+      );
+      const contributions = history.filter((e) => e.kind === "upload");
       const personal = i.personal.filter((x) => ids.has(x.documentId));
       return {
         id: i.id,
         email: i.email,
         group: group?.name ?? "Retiré",
-        active: !i.revokedAt && i.expiresAt > new Date(),
+        active:
+          !!group &&
+          room.status === "ACTIF" &&
+          !!room.expiresAt &&
+          room.expiresAt > new Date() &&
+          !i.revokedAt &&
+          i.expiresAt > new Date(),
+        viewed: new Set(requests.map((e) => e.documentId)).size,
+        downloads: requests.filter((e) => e.kind === "download").reduce((n, e) => n + e._count._all, 0),
+        contributions: contributions.reduce((n, e) => n + e._count._all, 0),
+        lastRequest: history.reduce<Date | null>(
+          (last, e) => (e._max.createdAt && (!last || e._max.createdAt > last) ? e._max.createdAt : last),
+          null,
+        ),
+        reminders: i.reminders,
+        delivery: i.delivery,
+        reminderCount: i.reminderCount,
         opened: i.openedAt,
         seconds: personal.reduce((s, x) => s + x.seconds, 0),
         total: ids.size,

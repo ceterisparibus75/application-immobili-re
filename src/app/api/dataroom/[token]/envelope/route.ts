@@ -34,7 +34,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     const where = { societyId: room.societyId, dataroomId: room.id, invitationId, email, revision: ceremony.revision };
     if (action === "signed") {
       const proof = await prisma.dataroomEnvelope.findFirst({
-        where: { ...where, status: "COMPLETED" },
+        where: { ...where, status: "COMPLETED", OR: [{ integrityValid: null }, { integrityValid: true }] },
         select: { signed: true, signedHash: true },
       });
       if (!proof?.signed || digest(proof.signed) !== proof.signedHash) return error("Document signé indisponible.");
@@ -54,6 +54,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ token: 
     if (row.signer !== signer && row.status !== "COMPLETED")
       return error("Une signature est déjà réservée sous un autre nom. Contactez le gestionnaire.", 409);
     const live = action === "refresh" ? await refreshEnvelope(row) : row;
+    if (live.integrityValid === false) return error("Preuve indisponible. Contactez le gestionnaire.");
     if (live.status === "COMPLETED" && live.completedAt && live.signedHash && live.certificateHash) {
       const result = await prisma.dataroomInvitation.updateMany({
         where: {

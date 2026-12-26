@@ -1,6 +1,6 @@
 import { beforeEach, expect, it, vi } from "vitest";
 import { prismaMock as db } from "@/test/mocks/prisma";
-import { closingManifest } from "./dataroom-closing";
+import { closingManifest, registerClosingCopy, verifyClosingCopy } from "./dataroom-closing";
 import { requireSocietyActionContext } from "@/lib/action-society";
 import { createAuditLog } from "@/lib/audit";
 import { agreementRevision } from "@/lib/dataroom-signature-policy";
@@ -225,4 +225,34 @@ it("rejette volumes excessifs, chemins étrangers et historique incomplet avant 
   db.dataroomEvent.findMany.mockResolvedValueOnce(Array(10001).fill({}));
   await expect(manifest("owner")).rejects.toThrow();
   expect(createAuditLog).not.toHaveBeenCalled();
+});
+it("n'enregistre et ne compare une copie qu'en écriture dans la bonne société", async () => {
+  const sha256 = "ab".repeat(32);
+  await registerClosingCopy("s", "dr", sha256);
+  expect(db.auditLog.create).toHaveBeenCalledWith({
+    data: {
+      userId: "admin",
+      societyId: "s",
+      action: "EXPORT",
+      entity: "Dataroom",
+      entityId: "dr",
+      details: { event: "closing-copy", sha256 },
+    },
+  });
+  db.auditLog.findFirst.mockResolvedValueOnce({ createdAt: expiration } as never);
+  expect(await verifyClosingCopy("s", "dr", sha256)).toBe(expiration.toISOString());
+  expect(db.auditLog.findFirst.mock.calls[0][0]?.where).toMatchObject({
+    societyId: "s",
+    entityId: "dr",
+    entity: "Dataroom",
+    action: "EXPORT",
+    AND: [{ details: { path: ["event"], equals: "closing-copy" } }, { details: { path: ["sha256"], equals: sha256 } }],
+  });
+  vi.mocked(requireSocietyActionContext).mockRejectedValueOnce(Error("Refus"));
+  await expect(verifyClosingCopy("autre", "dr", sha256)).rejects.toThrow("Refus");
+  expect(db.auditLog.findFirst).toHaveBeenCalledTimes(1);
+});
+it("refuse les empreintes mal formées avant toute écriture", async () => {
+  await expect(registerClosingCopy("s", "dr", "document.pdf")).rejects.toThrow();
+  expect(db.auditLog.create).not.toHaveBeenCalled();
 });

@@ -43,6 +43,7 @@ export function DataroomShowcase() {
           >
             Comparer les niveaux de dataroom <ArrowRight aria-hidden="true" size={17} />
           </Link>
+          <p className="mt-4"><Link className="font-semibold text-primary underline underline-offset-4" href="/pricing/solutions#demo">Essayer une vente fictive</Link></p>
         </div>
         <div className="rounded-2xl bg-[var(--vitrine-nuit)] p-4 text-white shadow-brand-lg sm:p-8">
           <div className="mb-6 flex items-center justify-between gap-2 text-sm">
@@ -116,6 +117,11 @@ export function DataroomPricing() {
         . Le lecteur protégé concerne les PDF, PNG et JPEG de 15 Mo maximum. Les fonctions IA dépendent des quotas et
         des réglages de la société.
       </p>
+      <div className="mt-7 flex flex-wrap gap-4 rounded-xl border bg-white p-5 text-sm font-semibold underline underline-offset-4">
+        <Link href="/pricing/solutions#demo">Essayer la démo de vente</Link>
+        <Link href="/pricing/solutions#simulateur">Estimer mon budget</Link>
+        <Link href="/pricing/solutions#projets">Offres autonomes et marque blanche sur demande</Link>
+      </div>
     </section>
   );
 }

@@ -38,3 +38,17 @@ Le dépôt TUS signé utilise /storage/v1/upload/resumable/sign. Le menu et les 
 La page principale Documents masque aussi le bouton « Gros fichiers » quand le service est désactivé.
 
 Les transferts rattachés suivent la fusion des lots et des immeubles dans la société active.
+
+## Collecte et suivi des transferts (phase B, lots 25 à 30)
+
+Le plafond des envois reste piloté par `TRANSFERS_CAP_GB` et la formule. Conserver la valeur 2 tant que le débit, le coût des sorties, le coût du stockage et le temps de scan n’ont pas été validés sur un jeu de charge. La collecte est limitée à 2 Go cumulés même sur les paliers supérieurs.
+
+Dans Transferts, choisir **Demander des fichiers**, indiquer une adresse, préciser dans le message les pièces attendues et, au besoin, sélectionner l’immeuble et le lot. Confirmer l’envoi dans le suivi. L’invité sans compte reçoit son lien personnel puis un code par e-mail. Une collecte est ouverte pendant 48 heures à partir de sa préparation. Un accès de collecte ne permet aucun téléchargement. En cas d’interruption, vérifier le dépôt ou sélectionner à nouveau le fichier d’origine. Une réservation compte dans la limite de 50 pièces et dans le volume disponible. Les pièces bancaires identifiées par leur nom sont refusées.
+
+Dans le suivi, reprendre les pièces avant l’échéance. Seules les pièces ayant passé le contrôle antivirus et la vérification de version sont accessibles. Pour les fichiers jusqu’à 50 Mio, vérifier la catégorie proposée à partir du nom puis choisir **Importer dans la GED**. Cette copie indépendante fait l’objet d’un contrôle d’empreinte et conserve les rattachements de la demande. Fermer la collecte révoque le lien et rend les dépôts éligibles à la purge. Les documents déjà importés dans la GED y restent. Le suivi présente le volume déclaré et les dépôts actifs confirmés. Le prix du Go/mois saisi sert uniquement à simuler un mois de stockage à volume constant, hors trafic, GED, frais fixes, antivirus et éléments à purger.
+
+Pour un envoi, le sélecteur de dossiers reprend jusqu’à douze niveaux, avec des noms distincts à l’intérieur de chaque répertoire. Les fichiers restent stockés sous des clés aléatoires. Le destinataire voit les chemins relatifs après validation du code. Les navigateurs proposant l’API de dossiers permettent un enregistrement groupé dans un nouveau dossier. Les autres proposent le téléchargement individuel. Les dossiers vides ne sont pas transmis. Chaque lien de téléchargement fait l’objet d’un contrôle d’accès individuel.
+
+La personnalisation est facultative. L’option révèle après le code la raison sociale, la couleur choisie et, si demandés, le logo de la société et une adresse de contact.
+
+Avant la mise en service, appliquer la migration additive `20261227020000_transfer_collection`, équivalente à `scripts/20261227_transfer_collection.sql`. Les envois existants restent des envois. Collectes et envois réutilisent les mêmes routes et contrôles d’accès par code, avec des opérations de dépôt et de téléchargement mutuellement exclusives. La machine de scan peut être mise à jour après la migration. En recette, vérifier notamment deux réservations concurrentes, la coupure avant confirmation, la révocation avant l’import, le plafond de la GED, les chemins homonymes et la survie de la copie GED après purge.

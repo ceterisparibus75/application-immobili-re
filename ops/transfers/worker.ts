@@ -79,6 +79,10 @@ async function run() {
   const mode = process.argv[2];
   if (mode && mode !== "--check-imports" && mode !== "--check-local") throw Error("mode");
   environment(!!mode);
+  const { recordHealth } = await import("../../src/lib/dataroom-health");
+  // Une panne de la télémétrie seule ne doit pas bloquer la file.
+  const health = (reason?: Parameters<typeof recordHealth>[1]) =>
+    recordHealth("scanner", reason).catch(() => console.error("transfer-worker health write failed"));
   const { scanNext } = await import("../../src/lib/transfer-scan");
   const { prisma } = await import("../../src/lib/prisma");
   try {
@@ -91,9 +95,13 @@ async function run() {
     process.once("SIGINT", stop);
     let refreshAt = 0,
       probeAt = 0,
-      heartbeatAt = 0;
+      heartbeatAt = 0,
+      retries = 0,
+      lastRetry = 0;
+    let mirrorFailed = false;
     while (!signal.signal.aborted) {
       let pause = 30_000;
+      let fault: "space" | "scanner" | "unavailable" = "unavailable";
       try {
         if (Date.now() >= refreshAt) {
           refreshAt = Date.now() + interval;
@@ -101,19 +109,25 @@ async function run() {
           // passent encore le contrôle de fraîcheur de clamscan.
           try {
             await execute("freshclam", ["--quiet", "--stdout"], { env: scannerEnv(), timeout: 600_000 });
+            mirrorFailed = false;
             report("definitions updated");
           } catch {
             console.error("transfer-worker definitions update failed");
+            mirrorFailed = true;
+            await health("mirror");
           }
         }
         if (Date.now() >= probeAt) {
+          fault = "scanner";
           await probe();
+          fault = "unavailable";
           probeAt = Date.now() + interval;
           report("scanner ok");
         }
         const stats = await statfs(tmpdir());
         if (stats.bavail * stats.bsize < 6_500_000_000) {
           console.error("transfer-worker insufficient temporary space");
+          fault = "space";
           throw Error("space");
         }
         if (signal.signal.aborted) break;
@@ -122,12 +136,20 @@ async function run() {
           report(outcome);
           pause = outcome === "busy" ? 1000 : 0;
         }
-        if (Date.now() >= heartbeatAt) {
+        if (Date.now() - lastRetry > 45 * 60_000) retries = 0;
+        if (outcome === "retry") {
+          retries++;
+          lastRetry = Date.now();
+        } else if (outcome === "clean" || outcome === "rejected") retries = 0;
+        if (Date.now() >= heartbeatAt || (outcome === "retry" && retries === 3)) {
+          await health(mirrorFailed ? "mirror" : retries >= 3 ? "retries" : undefined);
           heartbeatAt = Date.now() + 300_000;
           report("heartbeat");
         }
       } catch {
         console.error("transfer-worker unavailable");
+        await health(fault);
+        heartbeatAt = 0;
         pause = 120_000;
       }
       if (pause) await wait(pause, undefined, { signal: signal.signal }).catch(() => {});

@@ -4,13 +4,14 @@ import { PUBLIC_SITE_URL } from "@/lib/seo";
 import { SEO_LANDING_SLUGS } from "@/lib/seo-landings";
 
 /** Date de dernière révision du contenu des pages publiques (à mettre à jour avec le contenu). */
-const PAGES_REVISEES_LE = new Date("2026-12-15");
+const PAGES_REVISEES_LE = new Date("2026-12-26");
 
 type Entry = MetadataRoute.Sitemap[number];
 
 const PAGES: Array<Pick<Entry, "changeFrequency" | "priority"> & { path: string }> = [
   { path: "/", changeFrequency: "weekly", priority: 1.0 },
   { path: "/pricing", changeFrequency: "monthly", priority: 0.9 },
+  { path: "/pricing/solutions", changeFrequency: "monthly", priority: 0.8 },
   { path: "/securite", changeFrequency: "monthly", priority: 0.8 },
   { path: "/blog", changeFrequency: "weekly", priority: 0.8 },
   { path: "/contact", changeFrequency: "monthly", priority: 0.7 },

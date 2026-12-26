@@ -1,6 +1,8 @@
 "use client";
 
-import { startTransition, useActionState } from "react";
+import { useSearchParams } from "next/navigation";
+import { contactDefaults, solutions } from "@/components/landing/solution-quote";
+import { Suspense, startTransition, useActionState } from "react";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -15,6 +17,15 @@ import { SiteVitrine } from "@/components/landing/site-vitrine";
 const INITIAL_STATE: { success: boolean; error?: string } = { success: false };
 
 export default function ContactPage() {
+  return <Suspense fallback={<ContactForm />}><ContactFromSearch /></Suspense>;
+}
+
+function ContactFromSearch() {
+  const params = useSearchParams();
+  return <ContactForm key={params.toString()} defaults={contactDefaults(params)} />;
+}
+
+function ContactForm({ defaults }: { defaults?: ReturnType<typeof contactDefaults> }) {
   const [state, action, isPending] = useActionState(sendContactEmail, INITIAL_STATE);
 
   return (
@@ -66,6 +77,9 @@ export default function ContactPage() {
             startTransition(() => action(data));
           }}
         >
+          {defaults && <p className="rounded-xl border bg-white p-4 text-sm">
+            Votre demande est préremplie. Vérifiez le message et complétez vos coordonnées avant de l’envoyer.
+          </p>}
           {/* Champ piège anti-robots : invisible pour les visiteurs, laissé vide par un humain */}
           <div aria-hidden="true" style={{ position: "absolute", left: "-10000px", width: 1, height: 1, overflow: "hidden" }}>
             <label htmlFor="website">Ne pas remplir ce champ</label>
@@ -102,11 +116,12 @@ export default function ContactPage() {
               id="portfolioSize"
               name="portfolioSize"
               required
-              defaultValue=""
+              defaultValue={defaults?.portfolio ?? ""}
               disabled={isPending}
               className="flex h-11 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
               <option value="" disabled>Sélectionnez...</option>
+              <option value="none">Sans portefeuille immobilier</option>
               <option value="<10">Moins de 10 lots</option>
               <option value="10-50">10 à 50 lots</option>
               <option value="50-200">50 à 200 lots</option>
@@ -121,7 +136,7 @@ export default function ContactPage() {
               id="plan"
               name="plan"
               required
-              defaultValue=""
+              defaultValue={defaults?.plan ?? ""}
               disabled={isPending}
               className="flex h-11 w-full rounded-xl border border-input bg-background px-3 py-2 text-sm ring-offset-background focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 disabled:cursor-not-allowed disabled:opacity-50"
             >
@@ -129,6 +144,9 @@ export default function ContactPage() {
               <option value="starter">Starter — 19 € HT/mois</option>
               <option value="pro">Pro — 79 € HT/mois</option>
               <option value="enterprise">Enterprise — 199 € HT/mois</option>
+              <option value="dataroom">{solutions.dataroom}</option>
+              <option value="transfert">{solutions.transfert}</option>
+              <option value="marque">{solutions.marque}</option>
               <option value="unknown">Je ne sais pas encore</option>
             </select>
           </div>
@@ -139,6 +157,7 @@ export default function ContactPage() {
             <Textarea
               id="message"
               name="message"
+              defaultValue={defaults?.message ?? ""}
               required
               rows={5}
               placeholder="Décrivez votre besoin, posez vos questions ou demandez une démonstration..."

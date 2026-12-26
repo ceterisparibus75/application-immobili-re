@@ -153,7 +153,7 @@ export function isPdfFileError(error: unknown): boolean {
 export const PDF_TEXT_WORKER_PATH = path.join(/* turbopackIgnore: true */ process.cwd(), "src/lib/pdf-text-worker.mjs");
 
 type WorkerReply =
-  | { ok: true; text: string }
+  | { ok: true; text: string; pages?: string[] }
   | { ok: false; name: string; message: string; details?: string };
 
 /**
@@ -168,6 +168,20 @@ export async function readPdfText(
   buffer: Buffer,
   options: { timeoutMs?: number; maxHeapMb?: number; workerPath?: string } = {},
 ): Promise<string> {
+  return (await parsePdf(buffer, options, false)).text;
+}
+
+/** Garde l’index des pages blanches, indispensables pour les citations. */
+export async function readPdfPages(buffer: Buffer, timeoutMs = 5500): Promise<string[]> {
+  const result = await parsePdf(buffer, { timeoutMs }, true);
+  return result.pages ?? [];
+}
+
+async function parsePdf(
+  buffer: Buffer,
+  options: { timeoutMs?: number; maxHeapMb?: number; workerPath?: string },
+  includePages: boolean,
+) {
   const timeoutMs = options.timeoutMs ?? DOCUMENT_FULLTEXT_PARSE_TIMEOUT_MS;
   const data = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
   // Worker créé par Reflect.construct et non par « new Worker(chemin) » : Turbopack analyse
@@ -175,7 +189,7 @@ export async function readPdfText(
   // alors d'empaqueter tout le projet (tests et outils compris), ce qui fait échouer le build.
   // Le fichier du worker est ajouté au paquet par outputFileTracingIncludes (next.config.ts).
   const worker: Worker = Reflect.construct(Worker, [options.workerPath ?? PDF_TEXT_WORKER_PATH, {
-    workerData: { data, maxPages: DOCUMENT_FULLTEXT_MAX_PAGES, maxLength: DOCUMENT_FULLTEXT_MAX_LENGTH },
+    workerData: { data, includePages, maxPages: DOCUMENT_FULLTEXT_MAX_PAGES, maxLength: DOCUMENT_FULLTEXT_MAX_LENGTH },
     transferList: [data],
     resourceLimits: { maxOldGenerationSizeMb: options.maxHeapMb ?? DOCUMENT_FULLTEXT_PARSE_MAX_HEAP_MB },
     stdout: true,
@@ -186,7 +200,7 @@ export async function readPdfText(
   worker.stderr.resume();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await new Promise<string>((resolve, reject) => {
+    return await new Promise<{ text: string; pages?: string[] }>((resolve, reject) => {
       let settled = false;
       const finish = (fn: () => void) => {
         if (settled) return;
@@ -198,7 +212,7 @@ export async function readPdfText(
       }, timeoutMs);
       worker.once("message", (reply: WorkerReply) => {
         // IBAN masqués dès l'extraction (revue de sécurité du 20/12/2026) : jamais stockés en clair.
-        if (reply.ok) return finish(() => resolve(maskIbansInText(reply.text)));
+        if (reply.ok) return finish(() => resolve({ text: maskIbansInText(reply.text), pages: reply.pages?.map(value => maskIbansInText(value)) }));
         const error = new Error(reply.message) as Error & { details?: string };
         error.name = reply.name;
         if (reply.details !== undefined) error.details = reply.details;

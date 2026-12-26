@@ -1,6 +1,7 @@
 "use server";
 
 import { randomBytes, randomUUID } from "node:crypto";
+import { depositSchema, hasCollision, presentationSchema } from "@/lib/transfer-details";
 import { z } from "zod";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext } from "@/lib/action-society";
@@ -52,17 +53,9 @@ const schema = z
     dataroomId: key.optional(),
     invitationIds: z.array(key).max(20).optional(),
     documentIds: z.array(key).max(50),
-    files: z
-      .array(
-        z
-          .object({
-            name,
-            size: z.number().int().positive().safe(),
-            mime: z.string().trim().toLowerCase().max(128),
-          })
-          .strict(),
-      )
-      .max(50),
+    collection: z.boolean().optional(),
+    presentation: presentationSchema.optional(),
+    files: z.array(depositSchema).max(50),
   })
   .strict();
 
@@ -95,6 +88,8 @@ export async function createTransfer(societyId: string, input: z.input<typeof sc
   const { userId } = await manager(societyId);
   const {
     title,
+    collection = false,
+    presentation,
     message,
     days,
     emails,
@@ -107,7 +102,8 @@ export async function createTransfer(societyId: string, input: z.input<typeof sc
   } = schema.parse(input);
   const { maxBytes, maxDays } = await transferLimits(societyId);
   const count = files.length + documentIds.length;
-  if (!count || count > 50 || days > maxDays) throw Error("Nombre de fichiers ou durée invalide.");
+  if (collection ? count > 0 || !!dataroomId || emails.length !== 1 : !count || count > 50 || days > maxDays)
+    throw Error("Nombre de fichiers ou durée invalide.");
   if (
     dataroomId
       ? emails.length || files.length || !invitationIds.length
@@ -137,8 +133,7 @@ export async function createTransfer(societyId: string, input: z.input<typeof sc
   const items = [...uploads, ...sources.files];
   if (items.some((item) => item.size > BigInt(2_000_000_000))) throw Error("Limite de 2 Go par fichier.");
   if (total(items) > BigInt(maxBytes)) throw Error("Plafond cumulé dépassé.");
-  if (new Set(items.map((f) => f.name.normalize().toLowerCase())).size !== count)
-    throw Error("Noms de fichiers en double.");
+  if (hasCollision(items)) throw Error("Noms de fichiers en double.");
   if (
     items.some(
       (f) =>
@@ -150,7 +145,7 @@ export async function createTransfer(societyId: string, input: z.input<typeof sc
     throw Error("Format ou nom de fichier refusé.");
   const sender = await prisma.user.findUniqueOrThrow({ where: { id: userId }, select: { email: true } });
   const expiresAt = new Date(
-    Math.min(Date.now() + days * 86400000, sources.expiresAt?.getTime() ?? Infinity),
+    Math.min(Date.now() + (collection ? 2 : days) * 86400000, sources.expiresAt?.getTime() ?? Infinity),
   );
   if (expiresAt <= new Date()) throw Error("Source expirée.");
   await prisma.$transaction(
@@ -164,6 +159,8 @@ export async function createTransfer(societyId: string, input: z.input<typeof sc
           userId,
           senderEmail: sender.email,
           title,
+          collection,
+          presentation,
           message,
           buildingId,
           unitId,
@@ -194,12 +191,15 @@ export async function getTransfers(societyId: string) {
   const select = {
     id: true,
     title: true,
+    collection: true,
     status: true,
     expiresAt: true,
     files: {
       select: {
         id: true,
         name: true,
+        directory: true,
+        importedDocumentId: true,
         size: true,
         mime: true,
         status: true,
@@ -230,7 +230,8 @@ export async function getTransfers(societyId: string) {
     ...limits,
     rows: [...active, ...history.filter((h) => !active.some((a) => a.id === h.id))].map((r) => ({
       ...r,
-      files: r.files.map(({ storageRevision, ...f }) => ({
+      files: r.files.map(({ storageRevision, importedDocumentId, ...f }) => ({
+        imported: !!importedDocumentId,
         ...f,
         size: Number(f.size),
         uploaded: !!f.documentId || !!storageRevision,
@@ -248,6 +249,7 @@ async function uploadTarget(societyId: string, id: string, fileId: string) {
       purgedAt: null,
       status: "DRAFT",
       dataroomId: null,
+      collection: false,
     },
     include: { files: true },
   });
@@ -302,21 +304,28 @@ export async function sendTransfer(societyId: string, id: string, recipientId?: 
     },
   });
   if (!transfer.recipients.length) throw Error("Aucun destinataire à contacter.");
-  if (
-    !transfer.files.length ||
-    transfer.files.some((f) => f.status !== "CLEAN" || !f.digest || !f.storageRevision) ||
-    total(transfer.files) > BigInt((await transferLimits(societyId)).maxBytes)
-  )
-    throw Error("Analyse incomplète ou fichier refusé.");
-  for (const r of transfer.recipients) await validateTransferSources(transfer, r, transfer.files);
-  const ready = await prisma.transfer.updateMany({
-    where: {
-      ...active,
-      files: { every: { status: "CLEAN", digest: { not: null }, storageRevision: { not: null } } },
-    },
-    data: { status: "READY" },
-  });
-  if (!ready.count) throw Error("Transfert indisponible.");
+  if (transfer.collection) {
+    if (transfer.status !== "DRAFT" || transfer.dataroomId || transfer.recipients.length !== 1)
+      throw Error("Demande indisponible.");
+  } else {
+    if (
+      !transfer.files.length ||
+      transfer.files.some((f) => f.status !== "CLEAN" || !f.digest || !f.storageRevision) ||
+      total(transfer.files) > BigInt((await transferLimits(societyId)).maxBytes)
+    )
+      throw Error("Analyse incomplète ou fichier refusé.");
+    for (const r of transfer.recipients) await validateTransferSources(transfer, r, transfer.files);
+    const ready = await prisma.transfer.updateMany({
+      where: {
+        ...active,
+        collection: false,
+        files: { every: { status: "CLEAN", digest: { not: null }, storageRevision: { not: null } } },
+      },
+      data: { status: "READY" },
+    });
+    if (!ready.count) throw Error("Transfert indisponible.");
+  }
+  const sendStatus = transfer.collection ? "DRAFT" : "READY";
   let failed = 0;
   for (const r of transfer.recipients) {
     const raw = token(),
@@ -325,7 +334,7 @@ export async function sendTransfer(societyId: string, id: string, recipientId?: 
       id: r.id,
       transferId: id,
       revokedAt: null,
-      transfer: { societyId, status: "READY", purgedAt: null, expiresAt: { gt: new Date() } },
+      transfer: { societyId, status: sendStatus, purgedAt: null, expiresAt: { gt: new Date() } },
     };
     // Une relance remplace uniquement le lien de ce destinataire et annule son code.
     const claim = await prisma.transferRecipient.updateMany({
@@ -337,7 +346,7 @@ export async function sendTransfer(societyId: string, id: string, recipientId?: 
       continue;
     }
     try {
-      await sendTransferInvitation({ ...transfer, status: "READY" }, { ...r, tokenHash }, raw);
+      await sendTransferInvitation({ ...transfer, status: sendStatus }, { ...r, tokenHash }, raw);
       const result = await prisma.transferRecipient.updateMany({
         where: { ...target, tokenHash },
         data: { sentAt: new Date() },
@@ -465,4 +474,25 @@ export async function getTransferSources(societyId: string, dataroomId?: string,
     documents: Array.from(documents, ([id, info]) => ({ id, ...info })),
     invitations: invitations.map(({ id, email }) => ({ id, email })),
   };
+}
+
+export async function importCollectedFile(societyId: string, id: string, fileId: string, category: string) {
+  const { userId } = await manager(societyId);
+  const { archiveReceived } = await import("@/lib/transfer-received");
+  return archiveReceived(societyId, userId, key.parse(id), key.parse(fileId), key.parse(category));
+}
+
+export async function downloadCollectedFile(societyId: string, id: string, fileId: string) {
+  const { userId } = await manager(societyId);
+  const { receivedUrl } = await import("@/lib/transfer-received");
+  const url = await receivedUrl(societyId, key.parse(id), key.parse(fileId));
+  await createAuditLog({
+    societyId,
+    userId,
+    entity: "Transfer",
+    entityId: id,
+    action: "EXPORT",
+    details: { event: "COLLECTION_DOWNLOAD", fileId },
+  });
+  return url;
 }

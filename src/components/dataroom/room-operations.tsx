@@ -1,4 +1,5 @@
 "use client";
+import { CommercialDashboard } from "./dataroom-commercial";
 import { useState, useTransition } from "react";
 import { toast } from "sonner";
 import { Button } from "@/components/ui/button";
@@ -62,6 +63,7 @@ export function RoomOperations({ room, societyId, tier }: Props) {
         {report && (
           <>
             {report.truncated && <p>500 dernières invitations uniquement.</p>}
+            <CommercialDashboard rows={report.rows} rules={cfg.followUps} update={update} pending={pending} />
             <div className="flex gap-2">
               <Input
                 value={query}

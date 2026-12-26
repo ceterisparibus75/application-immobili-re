@@ -53,6 +53,7 @@ export function Footer() {
               <Link href="/pricing" className="block hover:text-foreground transition-colors">
                 Tarifs
               </Link>
+              <Link href="/pricing/solutions" className="block hover:text-foreground transition-colors">Démo et simulateur</Link>
               <Link href="/securite" className="block hover:text-foreground transition-colors">
                 Sécurité
               </Link>

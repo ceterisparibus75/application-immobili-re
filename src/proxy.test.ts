@@ -77,6 +77,12 @@ describe("proxy — limitation avant les routes publiques", () => {
     expect(mocks.used[0]).toBe("ai|proxy:ai:user:u-1");
   });
 
+  it("laisse un client connecté comparer les solutions depuis la vitrine", async () => {
+    const response = await (proxy as unknown as Handler)(req("/pricing/solutions", "GET", { user: { id: "client" } }));
+    expect(response.status).toBe(200);
+    expect(response.headers.has("location")).toBe(false);
+  });
+
   it("renvoie 429 quand la limite est atteinte, même sur une route publique", async () => {
     mocks.limit.mockResolvedValue({ success: false, reset: Date.now() + 5_000 });
     const res = await (proxy as unknown as Handler)(req("/api/auth/callback/credentials"));

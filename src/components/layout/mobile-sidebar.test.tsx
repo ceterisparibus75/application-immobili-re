@@ -108,8 +108,16 @@ describe("MobileSidebar", () => {
     expect(screen.getByRole("link", { name: "Facturation" })).toHaveAttribute("href", "/facturation");
   });
 
-  it("présente toutes les entrées une fois les rubriques ouvertes", () => {
+  it("masque les signatures en l’absence d’habilitation confirmée", () => {
+    currentPath = "/documents";
     render(<MobileSidebar open onClose={vi.fn()} />);
+    expect(screen.queryByRole("link", { name: "Signatures" })).not.toBeInTheDocument();
+  });
+
+  it("présente toutes les entrées une fois les rubriques ouvertes", () => {
+    render(<MobileSidebar open onClose={vi.fn()} navigationFeatures={{
+      showThirdPartyManagement: true, showSignatureCenter: true,
+    }} />);
 
     for (const group of RUBRIQUES_REPLIABLES) {
       const button = rubriqueButton(group.title);

@@ -11,7 +11,7 @@ import { createHmac, randomInt, timingSafeEqual } from "node:crypto";
  *     renvoie un « défi » signé (HMAC) qui lie la dataroom, l'empreinte du lien de
  *     partage, l'adresse, le code et une échéance de 10 minutes ;
  *  2. le visiteur renvoie défi + code ; s'ils concordent, le serveur délivre un
- *     jeton de visiteur signé (adresse, échéance 24 h) ;
+ *     jeton de visiteur signé (adresse, échéance 30 minutes pour une signature et 24 h sinon) ;
  *  3. la consultation (`GET /api/dataroom/[token]`) exige ce jeton et n'enregistre
  *     que l'adresse qu'il porte.
  *
@@ -41,6 +41,16 @@ function safeEqual(a: string, b: string): boolean {
 
 export function normalizeViewerEmail(email: string): string {
   return email.trim().toLowerCase();
+}
+
+// Les préfixes viennent des constructeurs de portée serveur, jamais du navigateur.
+function viewerTtl(scope: ViewerScope) {
+  return /:(ceremony|completed|signed):/.test(scope.shareTokenHash) ? 30 * 60_000 : VIEWER_TOKEN_TTL_MS;
+}
+
+// Les jetons antérieurs de 24 h ne doivent pas redevenir valables à la fin de leur durée.
+function viewerPurpose(scope: ViewerScope) {
+  return viewerTtl(scope) === VIEWER_TOKEN_TTL_MS ? "viewer" : "viewer-confidential";
 }
 
 export interface ViewerScope {
@@ -76,9 +86,9 @@ export function verifyViewerChallenge(
 /** Jeton du visiteur vérifié : `<adresse base64url>.<échéance ms>.<signature>`. */
 export function issueViewerToken(scope: ViewerScope, email: string, now = Date.now()): string {
   const normalized = normalizeViewerEmail(email);
-  const exp = String(now + VIEWER_TOKEN_TTL_MS);
+  const exp = String(now + viewerTtl(scope));
   const encoded = Buffer.from(normalized, "utf8").toString("base64url");
-  return `${encoded}.${exp}.${sign(["viewer", scope.dataroomId, scope.shareTokenHash, normalized, exp])}`;
+  return `${encoded}.${exp}.${sign([viewerPurpose(scope), scope.dataroomId, scope.shareTokenHash, normalized, exp])}`;
 }
 
 /** Adresse vérifiée portée par le jeton, ou `null` (absent, expiré, altéré, autre dataroom ou lien renouvelé). */
@@ -86,8 +96,8 @@ export function verifyViewerToken(scope: ViewerScope, token: string | null | und
   const match = /^([A-Za-z0-9_-]{1,400})\.(\d{1,16})\.([A-Za-z0-9_-]{43})$/.exec(token ?? "");
   if (!match) return null;
   const [, encoded, exp, signature] = match;
-  if (Number(exp) <= now) return null;
+  if (Number(exp) <= now || Number(exp) > now + viewerTtl(scope) + 60_000) return null;
   const email = Buffer.from(encoded, "base64url").toString("utf8");
   if (!email || email !== normalizeViewerEmail(email)) return null;
-  return safeEqual(signature, sign(["viewer", scope.dataroomId, scope.shareTokenHash, email, exp])) ? email : null;
+  return safeEqual(signature, sign([viewerPurpose(scope), scope.dataroomId, scope.shareTokenHash, email, exp])) ? email : null;
 }

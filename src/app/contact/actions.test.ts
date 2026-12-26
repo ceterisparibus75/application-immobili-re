@@ -83,3 +83,14 @@ describe("sendContactEmail", () => {
     expect(mockLimit).not.toHaveBeenCalled();
   });
 });
+
+it.each(["dataroom", "transfert", "marque"])("accepte une demande %s sans portefeuille immobilier", async plan => {
+  await expect(sendContactEmail({success:false},form({plan,portfolioSize:"none"}))).rejects.toThrow("NEXT_REDIRECT:/contact/merci");
+  expect(mockSend.mock.calls[0][0].html).toContain("Sans portefeuille immobilier");
+});
+
+it("refuse toute offre inconnue",async()=>{
+  const result=await sendContactEmail({success:false},form({plan:"offre non reconnue"}));
+  expect(result.success).toBe(false);
+  expect(mockSend).not.toHaveBeenCalled();
+});

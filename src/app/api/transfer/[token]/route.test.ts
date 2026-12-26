@@ -65,6 +65,8 @@ const tokenHash = createHash("sha256").update(token).digest("hex");
 function sample() {
   const transfer: Transfer = {
     id: "t",
+    collection: false,
+    presentation: null,
     societyId: "s",
     userId: "u",
     senderEmail: "a@example.com",
@@ -303,4 +305,21 @@ describe("Transfert nominatif", () => {
     expect(m.log).not.toHaveBeenCalled();
     expect(m.mail).toHaveBeenCalledTimes(1);
   });
+});
+
+it("autorise le code pour une demande vide mais refuse les téléchargements au déposant", async () => {
+  r.transfer.collection = true;
+  r.transfer.status = "DRAFT";
+  r.transfer.files = [];
+  const data = await (await call("verify", { code: await code() })).json();
+  expect(data).toMatchObject({ ok: true, collection: true, files: [] });
+  expect((await call("download", { session: data.session, fileId: "f" })).status).toBe(403);
+  expect((await call("confirm", { session: "invalide", fileId: "f" })).status).toBe(401);
+  expect(m.sign).not.toHaveBeenCalled();
+});
+it("refuse les dépôts avec une session de lecture même valide", async () => {
+  const session = await auth();
+  const file = { name: "bail.pdf", size: 5, mime: "application/pdf" };
+  expect((await call("reserve", { session, file })).status).toBe(403);
+  expect((await call("confirm", { session, fileId: "f" })).status).toBe(403);
 });

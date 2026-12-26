@@ -1,11 +1,18 @@
 import { PDFDocument, StandardFonts, rgb } from "pdf-lib";
 import { eur, date, totals, type Summary } from "./dataroom-invest";
 
-export async function investorPdf(summary: Summary) {
+export type Brochure = { name: string; heading?: string; color?: string };
+export async function investorPdf(summary: Summary, brochure?: Brochure) {
   const doc = await PDFDocument.create();
   const bold = await doc.embedFont(StandardFonts.HelveticaBold);
   const font = await doc.embedFont(StandardFonts.Helvetica);
-  const teal = rgb(0.03, 0.37, 0.38),
+  const hex =
+    typeof brochure?.color === "string" && /^#[0-9a-f]{6}$/i.test(brochure.color)
+      ? brochure.color
+      : "#095e61";
+  const channel = (offset: number) => parseInt(hex.slice(offset, offset + 2), 16) / 255;
+  const accent = rgb(channel(1), channel(3), channel(5));
+  const teal = rgb(channel(1) * 0.62, channel(3) * 0.62, channel(5) * 0.62),
     ink = rgb(0.08, 0.15, 0.25),
     paper = rgb(0.93, 0.97, 0.97);
   const label = summary.debt ? "Dossier de financement" : "Dossier investisseur";
@@ -50,6 +57,34 @@ export async function investorPdf(summary: Summary) {
     y -= 21;
   }
   const t = totals(summary);
+  if (brochure) {
+    const heading =
+      typeof brochure.heading === "string" && brochure.heading.trim()
+        ? brochure.heading.trim()
+        : brochure.name;
+    page.drawRectangle({ x: 0, y: 808, width: 595, height: 34, color: accent });
+    text("MYGESTIA     /     PRÉSENTATION CONFIDENTIELLE", 40, 760, 515, 11, true, true);
+    text(heading, 40, 663, 515, 26, true);
+    text(heading === brochure.name ? label : brochure.name, 40, 630, 515, 14);
+    text("Synthèse publiée   ·   Chiffres au " + date(summary.at), 40, 594, 515, 12);
+    const metrics = [
+      ["Actifs", summary.buildings.length + " immeuble(s)   /   " + t.lots + " lot(s)"],
+      ["Surface privative", t.area + " m²"],
+      ["Occupation", t.occupancy == null ? "Sans objet" : t.occupancy + " %"],
+      ["Loyers annuels HT", eur(t.rent)],
+    ];
+    metrics.forEach(([key, value], i) => {
+      const x = 40 + (i % 2) * 265,
+        top = 502 - Math.floor(i / 2) * 126;
+      page.drawRectangle({ x, y: top - 75, width: 250, height: 110, color: paper });
+      text(key, x + 14, top, 221, 11, true, true);
+      text(value, x + 14, top - 39, 227, 15, true);
+    });
+    text("Localisation", 40, 224, 515, 12, true, true);
+    text([...new Set(summary.buildings.map((b) => b.city))].join("   /   "), 40, 195, 515, 13);
+    text("Document indicatif. Toute transmission nécessite l’accord du gestionnaire.", 40, 59, 515, 10);
+    page = doc.addPage([595, 842]);
+  }
   header();
   title("Portefeuille");
   line(

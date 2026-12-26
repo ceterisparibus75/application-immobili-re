@@ -241,7 +241,7 @@ function readReportSettings(value: unknown): ReportSettings {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as ReportSettings) : {};
 }
 
-export function DataroomDetail({ societyId, dataroom,tier="PRO" }: {tier?:RoomTier; societyId: string; dataroom: DataroomFull }) {
+export function DataroomDetail({ societyId, dataroom,canReview=false,tier="PRO" }: {canReview?:boolean; tier?:RoomTier; societyId: string; dataroom: DataroomFull }) {
   const router = useRouter();
 
   const [pending, startTransition] = useTransition();
@@ -927,7 +927,7 @@ export function DataroomDetail({ societyId, dataroom,tier="PRO" }: {tier?:RoomTi
       {tab==="confidentialite"&&<DataroomSignatures societyId={societyId} dataroomId={dataroom.id}/>}
       {tier!=="PRO"&&tab==="droits"&&<DataroomVision societyId={societyId} dataroomId={dataroom.id}/>}
       {tier!=="PRO"&&tab==="pilotage"&&<RoomOperations societyId={societyId} room={dataroom} tier={tier}/>}
-      {tier==="ENTERPRISE"&&tab==="finance"&&<InvestmentDesk societyId={societyId} dataroomId={dataroom.id}/>}
+      {tier==="ENTERPRISE"&&tab==="finance"&&<InvestmentDesk societyId={societyId} dataroomId={dataroom.id} brochure={{name:dataroom.name,heading:initialBranding.welcomeTitle,color:initialBranding.accentColor}}/>}
       {tab==="cloture"&&<ClosingDesk room={dataroom} societyId={societyId}/>}
       {tab === "home" && (
         <>
@@ -1306,7 +1306,7 @@ export function DataroomDetail({ societyId, dataroom,tier="PRO" }: {tier?:RoomTi
         <>
           <PrepareRoom societyId={societyId} id={dataroom.id} />
           <FolderTree societyId={societyId} dataroomId={dataroom.id}/>
-          {tier==="ENTERPRISE"&&<SellerReview societyId={societyId} dataroomId={dataroom.id}/>}
+          {canReview&&tier==="ENTERPRISE"&&<SellerReview societyId={societyId} dataroomId={dataroom.id}/>}
           <Dialog
             open={!!aiDoc}
             onOpenChange={(v) => {

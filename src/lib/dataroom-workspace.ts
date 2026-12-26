@@ -34,9 +34,21 @@ const comment = z.object({
   owner: z.string(),
   done: z.boolean(),
 });
-const config = z.object({ presentation, comments: z.array(comment), revision: z.number().int() });
+export const followUp = z
+  .object({
+    id: z.string().uuid(),
+    days: z.number().int().min(2).max(30),
+    message: z.string().trim().min(1).max(500),
+  })
+  .strict();
+const config = z.object({
+  followUps: z.array(followUp).max(100).default([]),
+  presentation,
+  comments: z.array(comment),
+  revision: z.number().int(),
+});
 export function readWorkspace(raw: unknown) {
-  return raw == null ? { presentation: defaults, comments: [], revision: 0 } : config.parse(raw);
+  return config.parse(raw ?? { presentation: defaults, comments: [], revision: 0 });
 }
 export function participantProgress(total: number, reviewed: number) {
   return total > 0 ? Math.min(100, Math.round((100 * reviewed) / total)) : 0;

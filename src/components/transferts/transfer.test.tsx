@@ -29,7 +29,10 @@ afterEach(() => {
 });
 describe("Préparation du transfert", () => {
   it("déduplique les adresses et refuse les formats incohérents, les doublons et les dépassements", () => {
-    expect(addresses("A@example.com, a@example.com; b@example.com")).toEqual(["a@example.com", "b@example.com"]);
+    expect(addresses("A@example.com, a@example.com; b@example.com")).toEqual([
+      "a@example.com",
+      "b@example.com",
+    ]);
     const file = new File(["data"], "plan.pdf", { type: "application/pdf" });
     expect(selectionIssue([], [{ name: "plan.pdf", size: 2_000_000_001 }], 10e9)).toMatch(/2 Go/);
     expect(selectionIssue([file], [], 3)).toMatch(/plafond/);
@@ -64,7 +67,12 @@ describe("Préparation du transfert", () => {
     fireEvent.click(screen.getByLabelText("a@example.com"));
     fireEvent.click(screen.getByText("Préparer le transfert"));
     expect(prepare).toHaveBeenCalledWith(
-      expect.objectContaining({ dataroomId: "dr", emails: [], documentIds: ["plan"], invitationIds: ["inv"] }),
+      expect.objectContaining({
+        dataroomId: "dr",
+        emails: [],
+        documentIds: ["plan"],
+        invitationIds: ["inv"],
+      }),
       [],
     );
   });
@@ -76,12 +84,15 @@ const data: Awaited<ReturnType<typeof getTransfers>> = {
   rows: [
     {
       id: "draft",
+      collection: false,
       title: "Acte",
       status: "DRAFT",
       expiresAt: new Date("2099-12-01"),
       files: [
         {
           id: "file",
+          directory: null,
+          imported: false,
           name: "Plan.pdf",
           size: 500,
           status: "PENDING",
@@ -204,4 +215,17 @@ it("déclenche un téléchargement sans référent et ferme le transfert en cas 
   } finally {
     click.mockRestore();
   }
+});
+
+it("prépare la collecte sans remettre de fichier au déposant", () => {
+  render(<Compose {...form} initialIds={[]} />);
+  fireEvent.click(screen.getByText("Demander des fichiers"));
+  fireEvent.change(screen.getByLabelText("Titre"), { target: { value: "Diagnostics" } });
+  fireEvent.change(screen.getByLabelText("Adresse du déposant"), { target: { value: "a@example.com" } });
+  expect(screen.queryByLabelText("Fichiers à déposer")).toBeNull();
+  fireEvent.click(screen.getByText("Préparer la demande"));
+  expect(prepare).toHaveBeenCalledWith(
+    expect.objectContaining({ collection: true, emails: ["a@example.com"], documentIds: [], files: [] }),
+    [],
+  );
 });

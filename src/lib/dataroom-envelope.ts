@@ -33,6 +33,7 @@ export const proofSummary = {
   status: true,
   createdAt: true,
   completedAt: true,
+  integrityValid: true,
   originalHash: true,
   signedHash: true,
   certificateHash: true,

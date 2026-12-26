@@ -1,7 +1,7 @@
 "use client";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
-import { closingManifest } from "@/actions/dataroom-closing";
+import { closingManifest, registerClosingCopy, verifyClosingCopy } from "@/actions/dataroom-closing";
 import { downloadAgreement } from "@/actions/dataroom-signatures";
 import { receiptText } from "@/lib/dataroom-nda";
 import { exportIndex } from "@/lib/dataroom-preparation";
@@ -13,6 +13,27 @@ export function ClosingDesk({ societyId, room }: { societyId: string; room: Data
   const [invitationId, target] = useState("");
   const [pending, busy] = useState(false);
   const [message, setMessage] = useState("");
+  async function archiveDigest(file: Blob) {
+    if (!file.size || file.size > 85_000_000) throw Error();
+    const hash = await crypto.subtle.digest("SHA-256", await file.arrayBuffer());
+    return Array.from(new Uint8Array(hash), (v) => v.toString(16).padStart(2, "0")).join("");
+  }
+  async function verify(file: File) {
+    busy(true);
+    setMessage("Comparaison de l’empreinte de la copie…");
+    try {
+      const match = await verifyClosingCopy(societyId, room.id, await archiveDigest(file));
+      setMessage(
+        match
+          ? "Copie identique à celle enregistrée le " + new Date(match).toLocaleString("fr-FR") + "."
+          : "Empreinte absente du journal. Vérifiez le dossier, la date et la version de cette copie.",
+      );
+    } catch {
+      setMessage("Contrôle indisponible. Vérifiez vos droits et la taille du ZIP.");
+    } finally {
+      busy(false);
+    }
+  }
   async function build(form: FormData) {
     busy(true);
     setMessage("Contrôle des accès…");
@@ -74,7 +95,9 @@ export function ClosingDesk({ societyId, room }: { societyId: string; room: Data
       await add("Bordereau.pdf", await pdf.save());
       zip.file("Empreintes.csv", exportIndex(rows));
       const a = document.createElement("a");
-      a.href = URL.createObjectURL(await zip.generateAsync({ type: "blob" }));
+      const archive = await zip.generateAsync({ type: "blob" });
+      await registerClosingCopy(societyId, room.id, await archiveDigest(archive));
+      a.href = URL.createObjectURL(archive);
       a.download = "cloture-" + scope + "-" + issued.slice(0, 10) + ".zip";
       a.click();
       setTimeout(() => URL.revokeObjectURL(a.href), 30000);
@@ -159,6 +182,23 @@ export function ClosingDesk({ societyId, room }: { societyId: string; room: Data
         )}
         <Button disabled={pending}>Générer le ZIP · 80 Mo maximum</Button>
       </fieldset>
+      <label className="block space-y-2 border-t pt-4">
+        <span className="font-medium">Contrôler une copie ZIP locale</span>
+        <span className="block text-muted-foreground">
+          Seule son empreinte est comparée au journal de cette dataroom. Le fichier reste sur votre appareil.
+        </span>
+        <input
+          type="file"
+          className="block w-full text-sm"
+          accept=".zip"
+          disabled={pending}
+          onChange={(e) => {
+            const file = e.currentTarget.files?.[0];
+            e.currentTarget.value = "";
+            if (file) void verify(file);
+          }}
+        />
+      </label>
       <p role="status">{message}</p>
     </form>
   );

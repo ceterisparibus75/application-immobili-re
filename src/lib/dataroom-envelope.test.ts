@@ -81,6 +81,7 @@ const pending = {
   circuit: [{ ...person, routingOrder: 1 }],
   invitationId: invite.id,
   completedAt: null,
+  integrityValid: null,
   originalHash: "x",
   signedHash: null,
   certificateHash: null,

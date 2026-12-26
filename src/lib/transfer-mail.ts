@@ -22,7 +22,7 @@ export async function sendTransferCode(societyId: string, to: string, code: stri
     societyId,
     to,
     "Votre code d’accès au transfert",
-    `<p>Pour consulter vos fichiers, saisissez ce code dans la fenêtre ouverte sur MyGestia.</p>
+    `<p>Pour accéder à votre espace, saisissez ce code dans la fenêtre ouverte sur MyGestia.</p>
     <p style="font-size:28px;letter-spacing:5px;font-weight:bold">${escapeHtml(code)}</p>
     <p>Ce code est valable 10 minutes maximum et ne peut servir qu’une fois. Ne le communiquez à personne.</p>
     <p>Si vous n’avez pas demandé ce code, ignorez cet e-mail.</p>`,
@@ -39,7 +39,7 @@ export async function sendTransferInvitation(
     recipient.tokenHash !== createHash("sha256").update(rawToken).digest("hex") ||
     recipient.transferId !== transfer.id ||
     recipient.revokedAt ||
-    transfer.status !== "READY" ||
+    transfer.status !== (transfer.collection ? "DRAFT" : "READY") ||
     transfer.purgedAt ||
     transfer.expiresAt <= new Date() ||
     !env.AUTH_URL
@@ -56,9 +56,11 @@ export async function sendTransferInvitation(
   const sent = await deliver(
     transfer.societyId,
     recipient.email,
-    "Des fichiers vous attendent sur MyGestia",
-    `<p>${escapeHtml(transfer.senderEmail)} vous a envoyé des fichiers.</p>
-    <p><a href="${escapeHtml(url.href)}" style="display:inline-block;background:#126761;color:white;padding:12px 18px;border-radius:6px">Accéder à mes fichiers</a></p>
+    transfer.collection
+      ? "Des documents vous sont demandés sur MyGestia"
+      : "Des fichiers vous attendent sur MyGestia",
+    `<p>${escapeHtml(transfer.senderEmail)} ${transfer.collection ? "vous demande de déposer des fichiers." : "vous a envoyé des fichiers."}</p>
+    <p><a href="${escapeHtml(url.href)}" style="display:inline-block;background:#126761;color:white;padding:12px 18px;border-radius:6px">${transfer.collection ? "Déposer mes fichiers" : "Accéder à mes fichiers"}</a></p>
     <p>Ce lien est personnel. Un code sera envoyé à cette adresse pour confirmer votre accès.</p>
     <p>Accès jusqu’au ${escapeHtml(expiry)} (heure de Paris), sous réserve du maintien de vos droits. Ne transférez pas ce lien.</p>`,
   );
@@ -81,7 +83,8 @@ export async function notifyTransferDownload(transfer: Transfer, recipient: Tran
       select: { isActive: true, email: true, emailVerified: true },
     }),
   ]);
-  if (!access || !sender?.isActive || !sender.emailVerified || sender.email !== transfer.senderEmail) return false;
+  if (!access || !sender?.isActive || !sender.emailVerified || sender.email !== transfer.senderEmail)
+    return false;
   if (await consumeEmailQuota(transfer.societyId)) return false;
   return deliver(
     transfer.societyId,

@@ -188,7 +188,10 @@ function GuestDesk({ token, headers, en }: Access) {
       conditions: fd.get("conditions"),
       ...(bank
         ? { rate: Number(fd.get("rate")), months: Number(fd.get("months")), fees: Number(fd.get("fees")) }
-        : { financing: fd.get("financing") }),
+        : {
+            financing: fd.get("financing"),
+            ...(fd.get("closingDays") ? { closingDays: Number(fd.get("closingDays")) } : {}),
+          }),
     };
     const fingerprint = JSON.stringify(payload);
     if (pending.current?.fingerprint !== fingerprint)
@@ -284,8 +287,14 @@ function GuestDesk({ token, headers, en }: Access) {
                 </label>
               )}
             </div>
+            {!bank && (
+              <label className="block">
+                Délai envisagé avant signature définitive, en jours après acceptation (facultatif)
+                <Input name="closingDays" type="number" min="1" max="730" step="1" />
+              </label>
+            )}
             <label className="block">
-              Conditions et réserves
+              Conditions suspensives et réserves
               <textarea
                 className="mt-1 block w-full rounded border bg-background p-2"
                 name="conditions"
@@ -311,7 +320,7 @@ function GuestDesk({ token, headers, en }: Access) {
             <div key={b.id} className="border-b py-2">
               <strong>{eur(b.amount)}</strong> · {date(b.createdAt)} ·{" "}
               {b.kind === "ACQUISITION"
-                ? b.financing
+                ? b.financing + (b.closingDays ? " · " + b.closingDays + " jours" : "")
                 : b.months + " mois à " + b.rate + " %, frais " + eur(b.fees)}
               <p className="break-words">{b.conditions}</p>
               <small>Reçu {b.id}</small>

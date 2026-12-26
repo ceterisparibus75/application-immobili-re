@@ -145,3 +145,12 @@ describe("Dossier publié", () => {
     expect(doc.getTitle()).toBe("Dossier de financement");
   });
 });
+
+it("prépare la présentation publiée avec une couverture et sans charger d’image externe", async () => {
+  const ordinary = await PDFDocument.load(await investorPdf(sample));
+  const branded = await PDFDocument.load(
+    await investorPdf(sample, { name: "Les quais", heading: "Acquisition – Nantes", color: "#117761" }),
+  );
+  expect(branded.getPageCount()).toBe(ordinary.getPageCount() + 1);
+  expect(branded.getPage(0).getWidth()).toBe(595);
+});
