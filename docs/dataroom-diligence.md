@@ -55,3 +55,17 @@ Les tests simulent Prisma, les autorisations, le stockage et le fournisseur IA. 
 ```sh
 node_modules/.bin/vitest run dataroom-diligence dataroom-preparation dataroom-seller-review document-fulltext 'src/app/api/dataroom/[token]/workspace/route.test.ts'
 ```
+
+## Lots 45 à 49 · Simuler la valeur des loyers indexés
+
+Dans **Indexations locatives**, ouvrir **Simuler la valeur des loyers indexés**. Le volet est réservé aux personnes habilitées à consulter le contrôle interne. Il apparaît lorsqu’au moins un bail est chiffrable.
+
+1. **Périmètre**. Comparer les loyers HT annuels avant et après simulation. Le loyer de chaque bail chiffré est multiplié par le nombre d’échéances annuelles. Les baux hors calcul restent exclus des deux bases.
+2. **Hausses et baisses**. Le moteur sépare les hausses potentiellement récupérables, la part estimée perdue et les baisses théoriques. Les hausses perdues ne contribuent jamais à la valeur simulée.
+3. **Hypothèse de réalisation**. Fixer la part des hausses retenue entre 0 et 100 %. Les baisses sont retenues intégralement. Chaque variation est arrondie au centime par bail avant addition.
+4. **Sensibilité**. Diviser les loyers annuels par le taux brut choisi, puis comparer le résultat avec un taux inférieur et supérieur de 0,5 point lorsque ces taux restent entre 0,01 et 100 %. Les hypothèses initiales de 6 % et 100 % sont illustratives. La variation est la différence entre les deux valeurs arrondies affichées.
+5. **Contributions**. Déplier les baux dans l’ordre décroissant de l’impact absolu sur les loyers annuels. Contrôler en priorité les variations les plus fortes, positives ou négatives.
+
+Exemple fictif avec un bail trimestriel de 3 000 € HT et un écart annuel de 500 €, dont 100 € estimés perdus. Retenir 75 % des 400 € restants ajoute 300 € aux 12 000 € annuels. Au taux brut de 6 %, la valeur calculée passe de 200 000 à 205 000 €.
+
+Cette simulation ignore notamment la vacance, les charges et les frais. Elle ne constitue pas une expertise de valeur. Les hypothèses restent dans le navigateur et sont réinitialisées lors du renouvellement du rapport. Les exports du contrôle interne et les documents des invités ne reprennent pas la simulation.

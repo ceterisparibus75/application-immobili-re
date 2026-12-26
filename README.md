@@ -529,3 +529,7 @@ Dans les navigateurs compatibles, un destinataire peut [suspendre et reprendre l
 - [Contrôles avant vente et indexations locatives](docs/dataroom-diligence.md) et [assistant documentaire avec citations](docs/dataroom-assistant.md) pour les lots 20 à 24. Les calculs internes utilisent les données des baux et excluent du chiffrage les révisions en attente ou à effet futur. L’agent invité se limite aux PDF partagés admissibles.
 - [Transferts, collecte et recette de capacité](docs/dataroom-lot-13.md) pour les lots 25 à 30. Les essais locaux ne déclenchent aucune augmentation des plafonds.
 - [Démonstration, simulateur et devis professionnels](docs/dataroom-solutions.md) pour les lots 40 à 44.
+
+### Lots 45 à 54 · Décisions de vente
+
+Les lots 45 à 49 ajoutent une [simulation des loyers indexés](docs/dataroom-diligence.md) sur les seuls baux chiffrables. Les lots 50 à 54 enrichissent le [comparateur des offres](docs/dataroom-commercial.md) avec le prix cible, le tri, la sélection, les points à compléter et l’export CSV interne. Ces outils fonctionnent dans le navigateur sans modifier les baux ni les offres.

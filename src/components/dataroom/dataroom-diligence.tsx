@@ -1,4 +1,5 @@
 "use client";
+import { IndexationValuation } from "./indexation-valuation";
 import Link from "next/link";
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -233,6 +234,7 @@ export function Diligence({ societyId, dataroomId }: { societyId: string; dataro
                   {line}
                 </p>
               ))}
+              <IndexationValuation key={report.date} audit={report.indexation} />
               {report.indexation.rows.map((row, i) => (
                 <details key={i} className="rounded-lg border p-3">
                   <summary className="cursor-pointer font-medium">{indexationTitle(row)}</summary>

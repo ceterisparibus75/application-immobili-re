@@ -1986,3 +1986,7 @@ Page `/a-traiter` : file de travail unifiée de la société, en **vues calculé
 
 ### Mon Drive — retour après authentification
 La connexion enregistrée détermine l’état des copies. Une activation déjà réussie ne doit plus inviter à ressaisir le mot de passe. Conserver les erreurs de déconnexion et les blocages réels. Retirer les paramètres temporaires de vérification du mot de passe après affichage, sans perdre les filtres. Désactiver le bouton pendant la soumission. Tests dans `src/app/(app)/documents/drive/page.test.tsx`.
+
+## Lots 45 à 54 · Simulation et offres
+
+Dans dataroom-valuation, conserver le même échantillon avant et après, annualiser selon la fréquence du bail et appliquer la part retenue aux seules hausses récupérables. Les baisses restent intégrales. Garder les hypothèses dans le contrôle interne. Dans le comparateur, toujours repartir de la dernière offre comparable par adresse sur la version publiée et exclure les historiques tronqués. Export limité à la sélection courante sans coordonnées ni conditions libres. Tests indexation-valuation et offer-comparison.
