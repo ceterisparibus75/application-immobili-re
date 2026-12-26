@@ -1,3 +1,4 @@
+import { displayTime, groupVersions } from "@/lib/cloud-drive/progress";
 import {
   ActivationButton,
   ClearPasswordResult,
@@ -129,6 +130,7 @@ export default async function Drive({
           ? r.file.side === q.view
           : true,
   );
+  const grouped = groupVersions(filtered);
   const page = Math.min(
     Math.max(1, Math.floor(Number(q.page) || 1)),
     Math.max(1, Math.ceil(filtered.length / 25)),
@@ -296,6 +298,38 @@ export default async function Drive({
                 </span>
               )}
             </div>
+            {c.userId === ctx.userId && c.root && (
+              <div className="grid gap-3 text-sm sm:grid-cols-2">
+                <p className="sm:col-span-2 text-muted-foreground">
+                  Référence de supervision · {hash(sid).slice(0, 12)}
+                </p>
+                <p>
+                  Dernier passage automatique réussi
+                  <br />
+                  <strong>{displayTime(c.progress?.succeeded)}</strong>
+                </p>
+                <p>
+                  Dernier inventaire complet
+                  <br />
+                  <strong>{displayTime(c.progress?.completed)}</strong>
+                </p>
+                {c.progress?.summary && (
+                  <p className="sm:col-span-2">
+                    Bilan du dernier inventaire · {c.progress.summary.examined}{" "}
+                    fichiers examinés · {c.progress.summary.conflicts} conflits
+                    · {c.progress.summary.remaining} copies automatiques en
+                    attente à la clôture
+                  </p>
+                )}
+                {scan && !scan.ready && (
+                  <p role="status" className="sm:col-span-2">
+                    Inventaire en cours · {scan.items.length} fichiers recensés
+                    · {scan.queue.length} dossiers en attente. Le bilan des
+                    conflits sera disponible à la fin.
+                  </p>
+                )}
+              </div>
+            )}
             {c.issue && q.result !== "failed" && (
               <p role="alert" className="text-warning">
                 {(c.userId === ctx.userId && c.issueReason) ||
@@ -496,11 +530,13 @@ export default async function Drive({
               <div className="grid grid-cols-2 gap-3 md:grid-cols-5">
                 {[
                   ["PDF examinés", scan.read],
-                  ["Identiques", scan.matched ?? 0],
+                  ["Identiques", scan.ready ? (scan.matched ?? 0) : "En cours"],
                   ["Fichiers écartés", scan.skipped],
                   [
                     "Conflits",
-                    review.filter((r) => r.conflict && !r.historical).length,
+                    scan.ready
+                      ? review.filter((r) => r.conflict && !r.historical).length
+                      : "En cours",
                   ],
                   ["Copies réalisées", c.copies || 0],
                 ].map(([label, n]) => (
@@ -565,63 +601,71 @@ export default async function Drive({
                         </Link>
                       ))}
                     </nav>
-                    {filtered.slice((page - 1) * 25, page * 25).map((r) => (
-                      <article
-                        key={r.key}
-                        className="flex flex-wrap items-center justify-between gap-3 border-t py-3"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <strong className="break-all">{r.file.name}</strong>
-                          <p className="flex items-center gap-2 text-sm">
-                            {r.file.side}
-                            <ArrowRight size={14} />
-                            {r.file.side === "GED" ? "Drive" : "GED"} ·{" "}
-                            {Math.ceil(r.file.size / 1024)} Ko
-                          </p>
-                          <p className="break-all text-xs text-muted-foreground">
-                            {r.file.side === "Drive"
-                              ? r.file.path
-                              : r.file.sha.slice(0, 16)}
-                          </p>
-                          {r.historical ? (
-                            <p className="text-sm">
-                              Version historique · le PDF envoyé est déjà
-                              présent des deux côtés. Aucun transfert.
-                            </p>
-                          ) : (
-                            r.conflict && (
-                              <p className="break-all text-sm text-warning">
-                                Conflit ·{" "}
-                                {r.against?.split("/").pop() ||
-                                  "Copie précédemment rapprochée"}
+                    {grouped
+                      .slice((page - 1) * 25, page * 25)
+                      .map(({ row: r, index, total }) => (
+                        <article
+                          key={r.key}
+                          className="flex flex-wrap items-center justify-between gap-3 border-t py-3"
+                        >
+                          <div className="min-w-0 flex-1">
+                            {total > 1 && (
+                              <p className="text-sm font-medium text-primary">
+                                Versions possibles · {index} sur {total} · même
+                                nom ou référence, contenus distincts
                               </p>
-                            )
-                          )}
-                        </div>
-                        <div className="flex flex-wrap gap-2">
-                          {!r.historical &&
-                            (r.conflict ? (
-                              <form action={action("approveBoth", r.key)}>
-                                <label className="block text-sm">
-                                  <input
-                                    type="checkbox"
-                                    required
-                                    name="confirmConflict"
-                                  />{" "}
-                                  J’ai vérifié ces versions et je souhaite une
-                                  copie distincte.
-                                </label>
-                                <button className={secondary}>
-                                  Conserver les deux
-                                </button>
-                              </form>
+                            )}
+                            <strong className="break-all">{r.file.name}</strong>
+                            <p className="flex items-center gap-2 text-sm">
+                              {r.file.side}
+                              <ArrowRight size={14} />
+                              {r.file.side === "GED" ? "Drive" : "GED"} ·{" "}
+                              {Math.ceil(r.file.size / 1024)} Ko
+                            </p>
+                            <p className="break-all text-xs text-muted-foreground">
+                              {r.file.side === "Drive"
+                                ? r.file.path
+                                : r.file.sha.slice(0, 16)}
+                            </p>
+                            {r.historical ? (
+                              <p className="text-sm">
+                                Version historique · le PDF envoyé est déjà
+                                présent des deux côtés. Aucun transfert.
+                              </p>
                             ) : (
-                              button("copy", "Copier", r.key)
-                            ))}
-                          {button("ignore", "Ignorer", r.key)}
-                        </div>
-                      </article>
-                    ))}
+                              r.conflict && (
+                                <p className="break-all text-sm text-warning">
+                                  Conflit ·{" "}
+                                  {r.against?.split("/").pop() ||
+                                    "Copie précédemment rapprochée"}
+                                </p>
+                              )
+                            )}
+                          </div>
+                          <div className="flex flex-wrap gap-2">
+                            {!r.historical &&
+                              (r.conflict ? (
+                                <form action={action("approveBoth", r.key)}>
+                                  <label className="block text-sm">
+                                    <input
+                                      type="checkbox"
+                                      required
+                                      name="confirmConflict"
+                                    />{" "}
+                                    J’ai vérifié ces versions et je souhaite une
+                                    copie distincte.
+                                  </label>
+                                  <button className={secondary}>
+                                    Conserver les deux
+                                  </button>
+                                </form>
+                              ) : (
+                                button("copy", "Copier", r.key)
+                              ))}
+                            {button("ignore", "Ignorer", r.key)}
+                          </div>
+                        </article>
+                      ))}
                     <div className="flex gap-4">
                       {page > 1 && (
                         <Link href={"?view=" + view + "&page=" + (page - 1)}>

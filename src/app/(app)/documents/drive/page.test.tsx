@@ -169,3 +169,24 @@ it.each([
     ).toBe(!active);
   },
 );
+it("montre le bilan précédent pendant une nouvelle rotation sans annoncer zéro conflit", async () => {
+  st.row.mockResolvedValue({ value: "cipher" });
+  st.decode.mockReturnValue({
+    userId: "u",
+    provider: "google",
+    root: { name: "Test" },
+    active: true,
+    scan: { policy: 2, items: [{}, {}], queue: [{}], read: 0, skipped: 0 },
+    progress: {
+      succeeded: "2026-01-01T12:10:00Z",
+      completed: "2026-01-01T11:00:00Z",
+      summary: { examined: 99, conflicts: 3, remaining: 0 },
+    },
+  });
+  const ui = await page();
+  expect(ui.container.textContent).toContain(
+    "99 fichiers examinés · 3 conflits",
+  );
+  expect(ui.container.textContent).toContain("2 fichiers recensés");
+  expect(ui.container.textContent).toContain("ConflitsEn cours");
+});

@@ -22,6 +22,7 @@ const event = {
 const state = new Map<string,string>();
 beforeEach(() => {
   state.clear();
+  prismaMock.appSetting.findMany.mockResolvedValue([]);
   prismaMock.document.findMany.mockResolvedValue([]);
   mock.send.mockReset().mockResolvedValue({ success: true });
   mock.download.mockReset();

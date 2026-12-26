@@ -1242,6 +1242,7 @@ export async function sendBankDetailsChangeAlertEmail(params: BankDetailsChangeE
  * Toujours depuis l'adresse de la plateforme. `intro` est déjà échappé par l'appelant.
  */
 export async function sendSecurityAlertEmail(params: {
+  idempotencyKey?: string;
   to: string;
   title: string;
   introHtml: string;
@@ -1256,6 +1257,7 @@ export async function sendSecurityAlertEmail(params: {
     ${ctaButton(params.ctaLabel, params.manageUrl)}
     ${signature(APP_NAME)}
   `;
+  if (params.idempotencyKey) return sendMail(params.to, `[Sécurité] ${params.title}`, baseTemplate(params.title, content), undefined, undefined, undefined, undefined, undefined, {idempotencyKey:params.idempotencyKey});
   return sendMail(params.to, `[Sécurité] ${params.title}`, baseTemplate(params.title, content));
 }
 

@@ -1,3 +1,4 @@
+import { logical, signalKey, type Progress } from "./progress";
 import { prisma } from "@/lib/prisma";
 import { encrypt, decrypt } from "@/lib/encryption";
 import { requireSocietyAccess } from "@/lib/permissions";
@@ -64,6 +65,7 @@ export async function preset(sid: string) {
   return parseCategories(JSON.parse(row.value));
 }
 export type Connection = {
+  progress?: Progress;
   exports?: Category[];
   pilot?: {
     reused?: boolean;
@@ -170,6 +172,7 @@ export async function disconnect(societyId: string, userId: string) {
   await allowed(userId, societyId);
   await prisma.$transaction([
     prisma.appSetting.deleteMany({ where: { key: keyFor(societyId) } }),
+    prisma.appSetting.deleteMany({ where: { key: signalKey(societyId) } }),
     prisma.appSetting.deleteMany({
       where: { key: reservation + hash(societyId) },
     }),
@@ -218,18 +221,6 @@ export type Pair = {
   conflict: boolean;
   against?: string;
   historical?: boolean;
-};
-const clean = (s: string) => s.normalize("NFC").toLowerCase().trim();
-const logical = (s: string) => {
-  const label = clean(s).replace(/_[a-f0-9]{12}_[a-f0-9]{20}\.pdf$/, ".pdf");
-  const invoice = label.match(/^([a-z0-9]{2,16}-20\d\d-\d{4,})(?:\W|_|$)/);
-  return (
-    invoice?.[1] ??
-    label
-      .normalize("NFKD")
-      .replace(/[\u0300-\u036f]/g, "")
-      .replace(/[^a-z0-9]+/g, " ")
-  );
 };
 export function identity(x: FileRef) {
   return hash(JSON.stringify([x.side, x.id, x.rev, x.size, x.path]));
@@ -884,18 +875,29 @@ export async function operate(
           (op !== "inspect" || c.scan.policy === 2)))
     )
       return true;
+    const wasActive = !!c.active;
+    c.progress ??= wasActive ? { activated: c.checked ?? c.since } : {};
+    const previousProgress = { ...c.progress };
     let version = active.value;
     const save = async () => {
       const value = encrypt(JSON.stringify(c));
-      if (
-        !(
-          await prisma.appSetting.updateMany({
-            where: { key, value: version },
-            data: { value },
-          })
-        ).count
-      )
-        throw Error();
+      const signal = signalKey(sid);
+      const summary = JSON.stringify({
+        active: !!c.active,
+        progress: c.progress,
+      });
+      await prisma.$transaction(async (tx) => {
+        const changed = await tx.appSetting.updateMany({
+          where: { key, value: version },
+          data: { value },
+        });
+        if (changed.count !== 1) throw Error();
+        await tx.appSetting.upsert({
+          where: { key: signal },
+          create: { key: signal, value: summary },
+          update: { value: summary },
+        });
+      });
       version = value;
     };
     try {
@@ -1053,6 +1055,12 @@ export async function operate(
         !c.issue &&
         c.review
       ) {
+        if (!wasActive)
+          c.progress = {
+            summary: c.progress.summary,
+            completed: c.progress.completed,
+            activated: new Date().toISOString(),
+          };
         c.active = true;
         await prisma.auditLog.create({
           data: {
@@ -1082,9 +1090,25 @@ export async function operate(
       c.issueReason = undefined;
       c.issue = false;
       c.checked = new Date().toISOString();
+      if (op === "scan" || op === "inspect") {
+        if (c.scan?.ready) {
+          c.progress.completed = c.checked;
+          c.progress.summary = {
+            examined: c.scan.read,
+            conflicts:
+              c.review?.filter((x) => x.conflict && !x.historical).length ?? 0,
+            remaining: c.review?.filter((x) => automatic(c, x)).length ?? 0,
+          };
+        }
+        if (user === null && op === "scan" && c.active) {
+          c.progress.succeeded = c.checked;
+          c.progress.interrupted = undefined;
+        }
+      }
       await save();
       return true;
     } catch (error) {
+      c.progress = previousProgress;
       c.issueAttempt = attempt;
       c.issueReason =
         error instanceof Refusal
@@ -1093,6 +1117,8 @@ export async function operate(
             ? "Le partage, le propriétaire ou l’emplacement du dossier ne correspond plus au contrôle initial."
             : undefined;
       if (c.provider === "google") c.active = false;
+      if (wasActive && (!c.active || user === null))
+        c.progress.interrupted ??= new Date().toISOString();
       c.issue = true;
       c.checked = new Date().toISOString();
       await save();

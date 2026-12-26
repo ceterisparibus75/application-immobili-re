@@ -23,6 +23,8 @@ vi.mock("@/lib/env", () => ({
 }));
 vi.mock("@/lib/prisma", () => ({
   prisma: {
+    $transaction: (fn: (tx: unknown) => unknown) =>
+      fn({ appSetting: { updateMany: m.save, upsert: vi.fn() } }),
     invoice: { findFirst: m.invoice },
     document: { findMany: m.docs },
     emailDeliveryProof: { findMany: m.proof },
@@ -281,4 +283,27 @@ it("le contrôle authentifié utilise le corps sans dépendre des en-têtes reti
   } finally {
     check.mockRestore();
   }
+});
+
+it("distingue un passage partiel de la fin de comparaison, conserve les dates sur panne", async () => {
+  const active = decode(key, value);
+  active.active = true;
+  value = encrypt(JSON.stringify(active));
+  m.docs.mockResolvedValue([]);
+  m.list.mockResolvedValue({ items: [], next: "more" });
+  expect(await operate("demo", null, "scan")).toBe(true);
+  const partial = decode(key, value);
+  expect(partial.progress?.succeeded).toBeTruthy();
+  expect(partial.progress?.completed).toBeUndefined();
+  m.list.mockResolvedValue({ items: [] });
+  expect(await operate("demo", null, "scan")).toBe(true);
+  const complete = decode(key, value);
+  expect(complete.scan?.ready).toBe(true);
+  expect(complete.progress?.completed).toBe(complete.checked);
+  m.list.mockRejectedValue(new Error("offline"));
+  expect(await operate("demo", null, "scan")).toBe(false);
+  const paused = decode(key, value);
+  expect(paused.active).toBe(false);
+  expect(paused.progress?.completed).toBe(complete.checked);
+  expect(paused.progress?.interrupted).toBeTruthy();
 });
