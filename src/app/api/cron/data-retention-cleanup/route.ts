@@ -39,6 +39,9 @@ export async function GET(req: NextRequest) {
 
 async function runDataRetentionCleanup() {
   const now = new Date();
+  await prisma.verificationToken.deleteMany({
+    where: { expires: { lt: now }, OR: [{ token: { startsWith: "portal:" } }, { token: { startsWith: "delivery:" } }, { token: { startsWith: "powens:" } }] },
+  });
   const oneYearAgo = new Date(now.getTime() - 1 * YEAR_MS);
   const threeYearsAgo = new Date(now.getTime() - 3 * YEAR_MS);
 

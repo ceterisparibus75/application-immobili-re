@@ -774,7 +774,7 @@ describe("createUser", () => {
       expect.objectContaining({ where: expect.objectContaining({ id: USER_ID, lastLoginAt: null }), data: expect.objectContaining({ resetToken: hashResetToken("random-token", RESET_LINK_SCOPE) }) })
     );
     expect(vi.mocked(sendNewUserInviteEmail)).toHaveBeenCalledWith(
-      expect.objectContaining({ to: "alice@example.com", name: "Alice Marie", resetUrl: "https://app.test/reset-password?token=random-token" })
+      expect.objectContaining({ to: "alice@example.com", name: "Alice Marie", resetUrl: "https://app.test/reset-password#token=random-token" })
     );
   });
 
@@ -821,7 +821,7 @@ describe("createUser", () => {
       create: { userId: USER_ID, societyId: SOCIETY_ID, role: "GESTIONNAIRE" },
     });
     expect(sendNewUserInviteEmail).toHaveBeenCalledWith(
-      expect.objectContaining({ name: "Alice Marie", societyName: "SCI Soleil", resetUrl: "https://app.test/reset-password?token=random-token" })
+      expect.objectContaining({ name: "Alice Marie", societyName: "SCI Soleil", resetUrl: "https://app.test/reset-password#token=random-token" })
     );
   });
 

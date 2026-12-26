@@ -1,3 +1,4 @@
+import { leaseFileReference } from "@/lib/lease-file-reference";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 
@@ -46,6 +47,42 @@ describe("GET /api/storage/view", () => {
     mockAuth();
     prismaMock.society.findUnique.mockResolvedValue(null);
     prismaMock.userSociety.findUnique.mockResolvedValue(null);
+  });
+
+  it.each(["lease", "document"] as const)("ne substitue pas le nouveau PDF à une référence %s", async (kind) => {
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: USER_A, proprietaire: null } as never);
+    const open = (path: string) => {
+      if (kind === "lease") prismaMock.lease.findFirst.mockResolvedValueOnce({ leaseFileStoragePath: path } as never);
+      else prismaMock.document.findFirst.mockResolvedValueOnce({ storagePath: path } as never);
+    };
+    const link = (path: string) => "https://app.test" + leaseFileReference(kind, "d", "s", path);
+    const old = link("documents/s/v1.pdf");
+    const current = "documents/s/v2.pdf";
+    for (const url of [old, old + "&dl=1", link(current) + "&version=", link(current).split("version=")[0] + "version="]) {
+      open(current);
+      const response = await GET(new NextRequest(url));
+      expect(response.status).toBe(409);
+      expect(response.headers.get("cache-control")).toContain("no-store");
+    }
+    expect(downloadFn).not.toHaveBeenCalled();
+    open(current);
+    downloadFn.mockResolvedValueOnce({ data: new Blob(["%PDF-test"]), error: null });
+    expect((await GET(new NextRequest(link(current)))).status).toBe(200);
+    expect(downloadFn).toHaveBeenCalledWith(current);
+  });
+
+  it("relit la référence dans sa société et refuse un chemin incohérent", async () => {
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: USER_A, proprietaire: null } as never);
+    const request = () => GET(new NextRequest("https://app.test/api/storage/view?kind=document&id=d&societyId=s"));
+    prismaMock.document.findFirst.mockResolvedValueOnce({ storagePath: "documents/autre/a.pdf" } as never);
+    expect((await request()).status).toBe(404);
+    expect(downloadFn).not.toHaveBeenCalled();
+    expect(prismaMock.document.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "d", societyId: "s", deletedAt: null },
+    }));
+    prismaMock.document.findFirst.mockResolvedValueOnce({ storagePath: "documents/s/a.pdf" } as never);
+    downloadFn.mockResolvedValueOnce({ data: new Blob(["%PDF-test"]), error: null });
+    expect((await request()).status).toBe(200);
   });
 
   it("refuse path inconnu (rootFolder non whitelisté)", async () => {

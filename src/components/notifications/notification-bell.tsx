@@ -22,6 +22,7 @@ import { notificationUrgency, type NotificationUrgency } from "@/lib/notificatio
 import { formatDistanceToNow } from "date-fns";
 import { fr } from "date-fns/locale";
 import Link from "next/link";
+import { NotificationRow } from "@/components/notifications/notification-row";
 import type { NotificationType } from "@/generated/prisma/client";
 import { isSignatureActionLink } from "@/lib/signature-notification";
 
@@ -212,26 +213,22 @@ export function NotificationBell() {
               const styles = URGENCY_STYLES[urgency];
 
               return (
-                <div
+                <NotificationRow
                   key={notif.id}
+                  link={notif.link}
+                  onOpen={() => setOpen(false)}
                   className={cn(
-                    "flex gap-3 px-4 py-3 border-b last:border-b-0 hover:bg-accent/50 transition-colors cursor-pointer",
+                    "flex gap-3 px-4 py-3 border-b last:border-b-0 hover:bg-accent/50 transition-colors",
                     !notif.isRead && styles.bg,
                   )}
-                  onClick={() => { if (!notif.isRead) markRead(notif.id); }}
+                  onRead={notif.isRead ? undefined : () => markRead(notif.id)}
                 >
                   <div className={cn("mt-0.5 shrink-0 h-7 w-7 rounded-lg flex items-center justify-center", styles.badge)}>
                     <Icon className="h-3.5 w-3.5" />
                   </div>
                   <div className="flex-1 min-w-0">
                     <div className="flex items-center gap-2 mb-0.5">
-                      {notif.link ? (
-                        <Link href={notif.link} className="flex-1 min-w-0" onClick={() => setOpen(false)}>
-                          <p className={cn("text-sm font-medium truncate", !notif.isRead && "text-foreground")}>{notif.title}</p>
-                        </Link>
-                      ) : (
-                        <p className={cn("text-sm font-medium truncate flex-1", !notif.isRead && "text-foreground")}>{notif.title}</p>
-                      )}
+                      <p className={cn("text-sm font-medium truncate flex-1", !notif.isRead && "text-foreground")}>{notif.title}</p>
                       {urgency !== "info" && (
                         <span className={cn("text-xs font-semibold uppercase tracking-wider px-1.5 py-0.5 rounded-full shrink-0", styles.badge)}>
                           {styles.label}
@@ -244,7 +241,7 @@ export function NotificationBell() {
                     </p>
                   </div>
                   {!notif.isRead && <div className="mt-2 shrink-0 h-2 w-2 rounded-full bg-primary animate-pulse" />}
-                </div>
+                </NotificationRow>
               );
             })
           )}

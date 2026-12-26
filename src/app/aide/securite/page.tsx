@@ -228,7 +228,7 @@ export default function SecuritePage() {
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Comment fonctionne le timeout d'inactivité ?</p>
-            <p>Après 10 minutes sans activité (souris, clavier), un avertissement apparaît. Si aucune action n'est effectuée dans la minute suivante, la session est automatiquement fermée pour protéger vos données.</p>
+            <p>Après 9 minutes sans activité, un avertissement apparaît. Choisissez « Rester connecté » pour continuer. Au bout de 10 minutes d’inactivité, le serveur refuse la session et vous devez vous reconnecter.</p>
           </div>
           <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-1">Qui peut voir le journal d'activité ?</p>

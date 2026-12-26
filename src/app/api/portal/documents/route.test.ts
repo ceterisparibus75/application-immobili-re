@@ -26,11 +26,12 @@ describe("GET /api/portal/documents — cloisonnement", () => {
   it("ne lit que les baux et factures du locataire de la session, dans sa société", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
     prismaMock.lease.findMany.mockResolvedValue([] as never);
-    prismaMock.invoice.findMany.mockResolvedValue([] as never);
+    prismaMock.invoice.findMany.mockResolvedValue([{ id: "inv", fileUrl: "invoices/society-1/f.pdf" }] as never);
 
     const res = await GET();
 
     expect(res.status).toBe(200);
+    expect((await res.json()).invoices[0].fileUrl).toBe("/api/portal/invoices/inv/pdf");
     expect(prismaMock.tenant.findFirst).toHaveBeenCalledWith(
       expect.objectContaining({ where: expect.objectContaining({ id: "tenant-1", portalAccess: { is: { isActive: true } } }) })
     );

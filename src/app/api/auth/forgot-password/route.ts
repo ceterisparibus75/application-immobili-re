@@ -1,8 +1,9 @@
+import { getMailRequestRatelimit, getLoginRatelimit } from "@/lib/rate-limit";
+import { emailLimitKey } from "@/lib/email-limit-key";
 import { runAfterResponse } from "@/lib/after-response";
 import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getLoginRatelimit } from "@/lib/rate-limit";
 import { env } from "@/lib/env";
 import { randomBytes } from "crypto";
 import { hashResetToken, RESET_LINK_SCOPE } from "@/lib/reset-token";
@@ -28,6 +29,8 @@ export async function POST(request: NextRequest) {
     message: "Si un compte existe avec cet email, un lien de réinitialisation a été envoyé.",
   });
 
+  if (!(await getMailRequestRatelimit().limit("reset:" + emailLimitKey(email))).success) return genericResponse;
+
   runAfterResponse("forgot-password", async () => {
     const user = await prisma.user.findUnique({ where: { email } });
     if (!user || !user.isActive) {
@@ -50,7 +53,7 @@ export async function POST(request: NextRequest) {
     // Envoyer l'email
     const { sendPasswordResetEmail } = await import("@/lib/email");
     const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
-    const resetUrl = `${baseUrl}/reset-password?token=${token}`;
+    const resetUrl = `${baseUrl}/reset-password#token=${token}`;
 
     await sendPasswordResetEmail({
       to: user.email,

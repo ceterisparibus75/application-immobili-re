@@ -1,5 +1,5 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { render, cleanup } from "@testing-library/react";
+import { render, cleanup, fireEvent } from "@testing-library/react";
 import Drive from "./page";
 const st = vi.hoisted(() => ({
   host: vi.fn(),
@@ -63,6 +63,16 @@ it("annonce les fournisseurs disponibles et ceux en attente", async () => {
     "Ne saisissez pas votre mot de passe Google ici.",
   ])
     expect(ui.getByText(n)).toBeTruthy();
+  fireEvent.click(
+    ui.getByRole("button", { name: "Confirmer et continuer vers Google" }),
+  );
+  expect(ui.getByRole("alert").textContent).toContain(
+    "Saisissez votre mot de passe MyGestia",
+  );
+  fireEvent.input(ui.getByLabelText("Mot de passe MyGestia"), {
+    target: { value: "test" },
+  });
+  expect(ui.queryByRole("alert")).toBeNull();
   expect(ui.getAllByText(/En attente de configuration/)).toHaveLength(2);
 });
 it("montre les arbitrages sans divulguer le jeton", async () => {
@@ -111,10 +121,10 @@ it("oriente vers le domaine OAuth avant toute saisie", async () => {
   st.host.mockReturnValue("www.example.invalid");
   const ui = await page();
   expect(
-    ui.getByText("Continuer sur app.example.invalid").getAttribute("href"),
+    ui.getByText("Ouvrir la connexion à Google Drive").getAttribute("href"),
   ).toBe("https://app.example.invalid/documents/drive");
-  expect(ui.getByText(/connectez-vous directement/).getAttribute("href")).toBe(
-    "https://app.example.invalid/login?callbackUrl=%2Fdocuments%2Fdrive",
-  );
+  expect(
+    ui.container.querySelectorAll('a[href^="https://app.example.invalid"]'),
+  ).toHaveLength(1);
   expect(ui.queryByLabelText("Mot de passe MyGestia")).toBeNull();
 });

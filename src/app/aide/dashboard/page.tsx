@@ -140,6 +140,7 @@ export default function DashboardPage() {
           La cloche de l&apos;en-tête et la page <strong>Notifications</strong> affichent la même liste, mise à jour en temps réel. Les plus récentes sont toujours en tête.
         </p>
         <ul className="list-disc pl-5 space-y-2">
+          <li>Pour ouvrir le dossier associé, cliquez où vous voulez sur la notification, même si elle est déjà lue. Sur la page Notifications, la coche permet de la marquer comme lue sans ouvrir le dossier.</li>
           <li><strong>Filtre « Urgent »</strong> : les 20 alertes urgentes non lues les plus récentes (rejets de prélèvement SEPA, factures impayées), même si elles sont plus anciennes que les notifications affichées par la cloche. Une alerte marquée lue quitte le filtre ; la cloche reste rouge tant qu&apos;une alerte urgente n&apos;est pas lue.</li>
           <li><strong>Marquer comme lu</strong> : une notification ne passe en « lue » qu&apos;une fois l&apos;enregistrement confirmé. En cas d&apos;échec, elle reste non lue et un message propose de réessayer.</li>
           <li><strong>Préférences</strong> (roue dentée de la cloche) : pour chaque type de notification, cochez ou décochez l&apos;application et l&apos;email ; par défaut tout est activé. Choisissez aussi le résumé par email : quotidien (même réglage que le digest des Paramètres), hebdomadaire (chaque lundi, une seule fois par semaine) ou aucun. « Préférences enregistrées à … » ne s&apos;affiche qu&apos;après relecture de l&apos;enregistrement.</li>

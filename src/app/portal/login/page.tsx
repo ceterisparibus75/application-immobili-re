@@ -13,6 +13,7 @@ export default function PortalLoginPage() {
   const router = useRouter();
   const [step, setStep] = useState<"email" | "code">("email");
   const [email, setEmail] = useState("");
+  const [selection, setSelection] = useState<{ ticket: string; choices: string[] } | null>(null);
   const [code, setCode] = useState("");
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState("");
@@ -42,7 +43,7 @@ export default function PortalLoginPage() {
     }
   }
 
-  async function handleCodeSubmit(e: React.FormEvent) {
+  async function handleCodeSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     setError("");
     setIsLoading(true);
@@ -51,11 +52,16 @@ export default function PortalLoginPage() {
       const res = await fetch("/api/portal/login", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ email, code }),
+        body: JSON.stringify(selection
+          ? { email, ticket: selection.ticket, index: Number(new FormData(e.currentTarget).get("dossier")) }
+          : { email, code }),
       });
 
       const data = await res.json();
-      if (data.success) {
+      if (data.ticket && Array.isArray(data.choices)) {
+        setSelection(data);
+        setCode("");
+      } else if (data.success) {
         router.push("/portal/dashboard");
       } else {
         setError(data.error ?? "Code invalide");
@@ -75,7 +81,7 @@ export default function PortalLoginPage() {
         </div>
         <CardTitle>Espace locataire</CardTitle>
         <CardDescription>
-          {step === "email"
+          {selection ? "Choisissez votre dossier" : step === "email"
             ? "Entrez votre email pour recevoir un code de connexion"
             : "Un code à 6 chiffres a été envoyé à votre adresse email"}
         </CardDescription>
@@ -109,7 +115,19 @@ export default function PortalLoginPage() {
             </Button>
           </form>
         ) : (
-          <form onSubmit={handleCodeSubmit} className="space-y-4">
+          selection ? (
+            <form onSubmit={handleCodeSubmit} className="space-y-4">
+              <Label htmlFor="dossier">Dossier locataire</Label>
+              <select id="dossier" name="dossier" required defaultValue="" className="w-full rounded-md border p-2">
+                <option value="" disabled>Sélectionnez un dossier</option>
+                {selection.choices.map((name, index) => <option key={index} value={index}>{name}</option>)}
+              </select>
+              <Button type="submit" className="w-full" disabled={isLoading}>Ouvrir le dossier</Button>
+              <button type="button" onClick={() => { setSelection(null); setStep("email"); setError(""); }}>
+                Redemander un code
+              </button>
+            </form>
+          ) : <form onSubmit={handleCodeSubmit} className="space-y-4">
             <div className="space-y-2">
               <Label htmlFor="code">Code de connexion</Label>
               <div className="relative">

@@ -57,7 +57,7 @@ export default async function DocumentsPage({ searchParams }: DocumentsPageProps
         </div>
         <div className="flex flex-wrap gap-2">
           {process.env.NEXT_PUBLIC_TRANSFER_MENU === "on" && <Button asChild variant="outline"><Link href="/transferts">Gros fichiers</Link></Button>}
-          <Button asChild variant="outline"><Link href="/documents/drive">Mon Drive</Link></Button>
+          <Button asChild variant="outline"><a href="/documents/drive">Mon Drive</a></Button>
           <Button asChild variant="outline" className="rounded-lg border-border/60 gap-1.5">
             <Link href="/dataroom">
               <FolderLock className="h-4 w-4" />

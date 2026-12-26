@@ -24,7 +24,7 @@ const {
 }));
 
 vi.mock("next/cache", () => ({ revalidatePath }));
-vi.mock("crypto", () => ({ randomUUID: vi.fn(() => "client-user-1") }));
+vi.mock("crypto", async original => ({ ...await original<typeof import("crypto")>(), randomUUID: vi.fn(() => "client-user-1") }));
 vi.mock("@/lib/audit", () => ({ createAuditLog }));
 vi.mock("@/lib/plan-limits", () => ({ checkSignatureFeature }));
 vi.mock("@/lib/env", () => ({
@@ -56,6 +56,7 @@ vi.mock("@/lib/signature-archive", async (importOriginal) => ({
   reconcileUnattachedSignatureRequest,
 }));
 
+import { leaseFileReference } from "@/lib/lease-file-reference";
 import { downloadSocietyStorageFile } from "@/lib/society-storage";
 import {
   cancelSignatureRequest,
@@ -183,6 +184,43 @@ describe("signature actions", () => {
   });
 
   describe("createSignatureRequestFromUrl", () => {
+    it.each(["lease", "document"] as const)("relit la version affichée depuis la fiche du bail (%s)", async kind => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      const path = "documents/society-1/version.pdf";
+      const lease = { id: "lease-1", tenantId: "t", lotId: "l", leaseFileStoragePath: kind === "lease" ? path : null };
+      prismaMock.lease.findFirst.mockResolvedValue(lease as never);
+      prismaMock.document.findMany.mockResolvedValue([{ id: "doc", category: "bail", storagePath: path }] as never);
+      createEnvelope.mockResolvedValue("env-version");
+      prismaMock.signatureRequest.create.mockResolvedValue({ id: "sig-version" } as never);
+      const send = (file: string) => createSignatureRequestFromUrl("society-1", {
+        documentUrl: leaseFileReference(kind, kind === "lease" ? "lease-1" : "doc", "society-1", file),
+        documentName: "Bail", documentType: "BAIL", documentId: "lease-1", leaseId: "lease-1",
+        signerEmail: "bob@example.com", signerName: "Bob Dupont",
+      });
+      expect((await send("documents/society-1/ancien.pdf")).success).toBe(false);
+      expect(createEnvelope).not.toHaveBeenCalled();
+      expect((await send(path)).success).toBe(true);
+      expect(downloadSocietyStorageFile).toHaveBeenCalledWith(path, "society-1");
+      expect(createEnvelope).toHaveBeenCalledOnce();
+    });
+
+    it("abandonne si la pièce GED change entre lecture et réservation", async () => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      const path = "documents/society-1/bail.pdf";
+      prismaMock.lease.findFirst.mockResolvedValue({ id: "lease-1", tenantId: "t", lotId: "l", leaseFileStoragePath: null } as never);
+      const original = { id: "doc", category: "bail", storagePath: path };
+      const replacement = { ...original, id: "v2", versionOf: "doc", storagePath: "documents/society-1/autre.pdf" };
+      prismaMock.document.findMany.mockResolvedValueOnce([original] as never)
+        .mockResolvedValueOnce([replacement, original] as never);
+      const result = await createSignatureRequestFromUrl("society-1", {
+        documentUrl: leaseFileReference("document", "doc", "society-1", path),
+        documentName: "Bail", documentType: "BAIL", documentId: "lease-1", leaseId: "lease-1",
+        signerEmail: "bob@example.com", signerName: "Bob Dupont",
+      });
+      expect(result.success).toBe(false);
+      expect(createEnvelope).not.toHaveBeenCalled();
+    });
+
     it("crée une demande depuis un fichier du stockage de la société, sans fetch de l'URL", async () => {
       mockAuthSession(UserRole.GESTIONNAIRE);
       const fetchMock = vi.fn();

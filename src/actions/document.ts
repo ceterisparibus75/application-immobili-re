@@ -162,7 +162,7 @@ async function findSocietyDocuments(societyId: string, userId: string, filters?:
         // Lecture IA de chaque version (A547) : la fiche affiche celle de la version « Actuel ».
         select: {
           id: true, fileName: true, category: true, userTags: true, versionNumber: true, createdAt: true, fileUrl: true, storagePath: true, mimeType: true,
-          fileSize: true, aiSummary: true, aiTags: true, aiStatus: true, aiRetryCount: true,
+          fileSize: true, aiSummary: true, bankRestricted: true, aiTags: true, aiStatus: true, aiRetryCount: true,
         },
       },
     },

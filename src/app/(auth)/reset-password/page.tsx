@@ -1,6 +1,6 @@
 "use client";
 
-import { Suspense, useState } from "react";
+import { Suspense, useEffect, useState } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
@@ -11,7 +11,19 @@ import { Loader2, CheckCircle2 } from "lucide-react";
 function ResetPasswordForm() {
   const router = useRouter();
   const searchParams = useSearchParams();
-  const token = searchParams.get("token") ?? "";
+  const legacyToken = searchParams.get("token");
+  const [token, setToken] = useState<string | null>(null);
+  useEffect(() => {
+    // Attendre la fin de l’hydratation avant de consommer le fragment une seule fois.
+    let active = true;
+    queueMicrotask(() => {
+      if (!active) return;
+      const value = new URLSearchParams(window.location.hash.slice(1)).get("token") || legacyToken;
+      setToken(previous => value || previous || "");
+      if (value) window.history.replaceState(window.history.state, "", window.location.pathname);
+    });
+    return () => { active = false; };
+  }, [legacyToken]);
 
   const [password, setPassword] = useState("");
   const [confirmPassword, setConfirmPassword] = useState("");
@@ -61,6 +73,7 @@ function ResetPasswordForm() {
     }
   }
 
+  if (token === null) return null;
   if (!token) {
     return (
       <div className="text-center space-y-4">

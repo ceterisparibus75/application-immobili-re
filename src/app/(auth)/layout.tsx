@@ -5,6 +5,8 @@ import { NOINDEX_METADATA } from "@/lib/seo";
 import { LogoMyGestia } from "@/components/layout/logo-mygestia";
 
 /** Connexion, inscription, mot de passe oublié : pages techniques, jamais indexées. */
+export const dynamic = "force-dynamic";
+
 export const metadata: Metadata = {
   title: "Connexion",
   description: "Connectez-vous à votre espace MyGestia de gestion locative et de pilotage immobilier.",

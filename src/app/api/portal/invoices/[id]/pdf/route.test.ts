@@ -29,6 +29,12 @@ describe("GET /api/portal/invoices/[id]/pdf", () => {
     resolvePortalTenant.mockResolvedValue({ tenantId: "tenant-1", societyId: "soc-1", email: "tenant@test.fr" });
   });
 
+  it("refuse un chemin hors société avant le téléchargement", async () => {
+    prismaMock.invoice.findFirst.mockResolvedValue({ fileUrl: "invoices/soc-2/f.pdf" } as never);
+    expect((await call()).status).toBe(404);
+    expect(download).not.toHaveBeenCalled();
+  });
+
   it("401 sans session du portail, sans lire la base", async () => {
     requirePortalAuth.mockRejectedValue(new Error("Non authentifié"));
     const response = await call();

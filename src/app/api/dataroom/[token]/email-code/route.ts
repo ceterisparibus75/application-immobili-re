@@ -17,6 +17,7 @@ import { sendDataroomViewerCodeEmail } from "@/lib/email";
  * dataroom et adresse, quota quotidien de courriels de la société.
  */
 const bodySchema = z.object({
+  previewAgreement: z.boolean().optional(),
   signer: z.string().optional(),
   agreement: z.string().max(2000).optional(),
   consent: z.boolean().optional(),
@@ -33,6 +34,17 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
     return NextResponse.json({ error: parsed.error.errors[0]?.message ?? "Adresse email invalide" }, { status: 400 });
   }
   const email = normalizeViewerEmail(parsed.data.email);
+  if (room.invitedEmail && room.invitedEmail !== email)
+    return NextResponse.json({ error: "Adresse non autorisée pour cette invitation" }, { status: 403 });
+
+  if (parsed.data.previewAgreement) {
+    if (!room.ndaRequired)
+      return NextResponse.json({ error: "Les conditions ont changé. Rechargez la page." }, { status: 409 });
+    return NextResponse.json(
+      { agreement: agreementText(room.societyName, room.name) },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
+  }
   if (!room.ndaRequired && parsed.data.agreement !== undefined)
     return NextResponse.json({ error: "Les conditions ont changé. Rechargez la page." }, { status: 409 });
   let name = "";
@@ -51,9 +63,6 @@ export async function POST(req: NextRequest, { params }: { params: Promise<{ tok
       return NextResponse.json({ error: "Signature indisponible. Contactez le gestionnaire." }, { status: 403 });
     name = value.data;
   }
-  if (room.invitedEmail && room.invitedEmail !== email)
-    return NextResponse.json({ error: "Adresse non autorisée pour cette invitation" }, { status: 403 });
-
   const { success } = await getDataroomViewerCodeRatelimit().limit(`${room.id}:${emailLimitKey(email)}`);
   if (!success) {
     return NextResponse.json(

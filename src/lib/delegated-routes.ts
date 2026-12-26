@@ -16,6 +16,7 @@ export const delegatedRoutes = {
     "insurance-reminder",
     "invoice-reminder",
     "lease-alerts",
+    "mail-followup",
     "rent-revisions",
     "run-workflows",
     "security-monitor",

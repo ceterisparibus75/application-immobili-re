@@ -3,14 +3,14 @@
  *
  * - Espace authentifié, portail et partage de data room : nonce par requête + 'strict-dynamic' (pages dynamiques,
  *   Next.js lit le nonce dans l'en-tête et l'applique à ses scripts).
- * - Pages publiques (accueil, tarifs, pages légales, connexion, inscription) : beaucoup sont pré-rendues au build,
+ * - Pages publiques (accueil, tarifs, pages légales) : beaucoup sont pré-rendues au build,
  *   sans nonce possible ; une politique à nonce y bloquerait les scripts de
  *   Next.js. Politique sans nonce : scripts limités à l'origine et à Zendesk
  *   (scripts en ligne de Next.js autorisés), mêmes restrictions pour le reste
  *   (objets, cadres, formulaires, base, encadrement).
  */
 
-const ZENDESK_SCRIPT_SOURCES = "https://static.zdassets.com https://*.zendesk.com https://*.zopim.com";
+const ZENDESK_SCRIPT_SOURCES = "https://static.zdassets.com";
 
 const COMMON_DIRECTIVES = [
   // 'unsafe-inline' est ignoré dès qu'un nonce est présent (CSP3) ; Radix UI /

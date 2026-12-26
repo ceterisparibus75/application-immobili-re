@@ -1,5 +1,6 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+vi.mock("@/lib/rate-limit", () => ({ getMailRequestRatelimit: () => ({ limit: async () => ({ success: true }) }) }));
 vi.mock("bcryptjs", () => ({ hash: vi.fn().mockResolvedValue("hashed-password") }));
 vi.mock("@/lib/email", () => ({
   sendSignupCodeEmail: vi.fn().mockResolvedValue(undefined),
@@ -68,7 +69,7 @@ describe("registerUser", () => {
     expect(prismaMock.user.delete).not.toHaveBeenCalled();
     expect(prismaMock.user.create).not.toHaveBeenCalled();
     expect(prismaMock.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+      where: expect.objectContaining({ id: "user-1", isActive: false }),
       // Seule l'empreinte du code est stockée (revue de sécurité du 20/12/2026).
       data: { trialPlan: "STARTER", resetToken: expect.stringMatching(/^h1:[0-9a-f]{64}$/), resetTokenExpiresAt: expect.any(Date) },
     });

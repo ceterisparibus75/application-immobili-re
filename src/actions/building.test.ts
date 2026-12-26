@@ -378,15 +378,26 @@ describe("getBuildings", () => {
 })
 
 describe("getBuildingById", () => {
+  it("masque les analyses IA et les chemins au lecteur", async () => {
+    mockAuthSession(UserRole.LECTURE)
+    prismaMock.building.findFirst.mockResolvedValue(buildBuilding({
+      diagnostics: [{ id: "d", fileStoragePath: "diagnostics/society-1/a.pdf", aiAnalysis: "privé" }],
+    }) as never)
+    const result = await getBuildingById("society-1", VALID_CUID)
+    expect(result?.diagnostics[0].aiAnalysis).toBeNull()
+    expect(result?.diagnostics[0]).not.toHaveProperty("fileStoragePath")
+  })
+
   it("affiche les liens internes et exclut une pièce bancaire versionnée", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE)
     prismaMock.building.findFirst.mockResolvedValue(buildBuilding({
-      diagnostics: [{ fileStoragePath: "diagnostics/society-1/dpe.pdf" }],
+      diagnostics: [{ id: "dpe", fileStoragePath: "diagnostics/society-1/dpe.pdf" }],
       documents: [{ id: "bank", versions: [{ category: "rib" }] }, { id: "doc", fileUrl: "documents/society-1/a.pdf" }],
     }) as never)
     const result = await getBuildingById("society-1", VALID_CUID)
-    expect(result?.diagnostics[0].fileUrl).toBe("/api/storage/view?path=diagnostics%2Fsociety-1%2Fdpe.pdf")
-    expect(result?.documents).toMatchObject([{ id: "doc", fileUrl: "/api/storage/view?path=documents%2Fsociety-1%2Fa.pdf" }])
+    expect(result?.diagnostics[0]).not.toHaveProperty("fileStoragePath")
+    expect(result?.diagnostics[0].fileUrl).toBe("/api/storage/view?kind=diagnostic&id=dpe&societyId=society-1")
+    expect(result?.documents).toMatchObject([{ id: "doc", fileUrl: "/api/storage/view?kind=document&id=doc&societyId=society-1" }])
   })
 
   it("retourne null si non authentifié", async () => {

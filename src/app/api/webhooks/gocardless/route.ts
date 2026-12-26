@@ -1,3 +1,4 @@
+import { recentDelivery, processDelivery, PendingDelivery } from "@/lib/webhook-delivery";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import type { InvoiceStatus, SepaPaymentStatus } from "@/generated/prisma/client";
@@ -28,17 +29,35 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Webhook secret manquant" }, { status: 500 });
   }
 
-  const body = JSON.parse(rawBody.toString()) as { events: GcEvent[] };
+  let body: { events: GcEvent[] };
+  try {
+    body = JSON.parse(rawBody.toString());
+  } catch {
+    return NextResponse.json({ error: "JSON invalide" }, { status: 400 });
+  }
+  if (!Array.isArray(body?.events)) return new NextResponse(null, { status: 400 });
 
-  for (const event of body.events ?? []) {
+  let invalid = false;
+  let pending = false;
+  for (const event of body.events) {
+    if (typeof event?.id !== "string" || !event.id || !recentDelivery(event.created_at)) {
+      invalid = true;
+      continue;
+    }
     try {
-      await handleEvent(event);
-    } catch {
+      await processDelivery("gocardless", event.id, () => handleEvent(event));
+    } catch (error) {
+      if (error instanceof PendingDelivery) {
+        pending = true;
+        continue;
+      }
       console.error("Échec du traitement GoCardless", event.id);
       return NextResponse.json({ error: "Traitement du prélèvement à reprendre" }, { status: 500 });
     }
   }
 
+  if (pending) return new NextResponse(null, { status: 503, headers: { "Retry-After": "60" } });
+  if (invalid) return NextResponse.json({ error: "Événement invalide ou expiré" }, { status: 400 });
   return NextResponse.json({ ok: true });
 }
 
@@ -60,7 +79,7 @@ async function handleEvent(event: GcEvent) {
     const mandate = await prisma.sepaMandate.findFirst({
       where: { gocardlessId: links.mandate },
     });
-    if (!mandate) return;
+    if (!mandate) throw new PendingDelivery();
 
     const statusMap: Record<string, string> = {
       active: "ACTIVE",
@@ -132,7 +151,7 @@ async function applyPaymentEvent(event: GcEvent) {
     where: { OR: [{ sepaPaymentId: id }, { payments: { some: { reference, method: "SEPA" } } }] },
     select: { id: true, sepaPaymentId: true, societyId: true },
   });
-  if (!target) return;
+  if (!target) throw new PendingDelivery();
 
   // Aucun appel réseau pendant le verrouillage de la facture.
   const remote = success && target.sepaPaymentId === id ? await getPayment(id) : null;
@@ -171,7 +190,8 @@ async function applyPaymentEvent(event: GcEvent) {
     if (success && inv.sepaStatus && ["FAILED", "CANCELLED", "CUSTOMER_APPROVAL_DENIED", "CHARGED_BACK"].includes(inv.sepaStatus)) return;
     if (!success && !prior && inv.sepaStatus === next) return;
     if (success) {
-      if (!remote || !["confirmed", "paid_out"].includes(remote.status)) return;
+      if (!remote || ["pending_submission", "submitted"].includes(remote.status)) throw new PendingDelivery();
+      if (!["confirmed", "paid_out"].includes(remote.status)) return;
       const mandate = await tx.sepaMandate.findFirst({
         where: { societyId: inv.societyId, tenantId: inv.tenantId, gocardlessId: remote.links.mandate },
         select: { id: true },

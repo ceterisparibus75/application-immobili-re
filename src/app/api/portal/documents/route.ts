@@ -64,7 +64,9 @@ export async function GET() {
       leaseFileHref: leaseHasFile({ leaseFileUrl, leaseFileStoragePath }) ? portalLeaseFileHref(lease.id) : null,
     }));
 
-    return NextResponse.json({ leases: leasesWithFile, invoices });
+    return NextResponse.json({ leases: leasesWithFile, invoices: invoices.map(inv => ({
+      ...inv, fileUrl: inv.fileUrl ? `/api/portal/invoices/${inv.id}/pdf` : null,
+    })) });
   } catch (error) {
     console.error("[portal/documents]", error);
     return NextResponse.json({ error: "Accès non autorisé" }, { status: 401 });

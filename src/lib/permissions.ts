@@ -216,7 +216,7 @@ async function resolveSocietyAccess(
   if (!validId(userId) || !validId(societyId)) throw new ForbiddenError();
   const access = await loadSocietyAccess(userId, societyId);
   if (access.kind === "none") {
-    throw new ForbiddenError("Vous n'avez pas acces a cette societe");
+    throw new ForbiddenError("Permissions insuffisantes pour cette action");
   }
 
   // Le mémo ne conserve que le rattachement. Rejouer chaque décision métier.
@@ -256,7 +256,7 @@ export async function requireSuperAdmin(userId: string) {
 export async function getUserSocieties(userId: string) {
   const memberships = await prisma.userSociety.findMany({
     where: { userId },
-    include: { society: true },
+    select: { societyId: true, role: true, society: { select: { id: true, name: true } } },
     orderBy: { society: { name: "asc" } },
   });
 

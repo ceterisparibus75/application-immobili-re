@@ -64,6 +64,13 @@ describe("generateFec", () => {
     expect(result.lineCount).toBe(2); // 2 lignes de données
   });
 
+  it("neutralise les références de pièce après normalisation et garde les montants", async () => {
+    prismaMock.journalEntry.findMany.mockResolvedValue([makeEntry({ piece: "  \t=1+1" })] as never);
+    const { content } = await generateFec(SOCIETY_ID);
+    expect(content).toContain("\t'=1+1\t");
+    expect(content).toContain("\t1000,00\t");
+  });
+
   it("génère le bon nom de fichier à partir du SIRET", async () => {
     prismaMock.journalEntry.findMany.mockResolvedValue([makeEntry()] as never);
 

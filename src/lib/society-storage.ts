@@ -167,3 +167,11 @@ export function documentLink(societyId: string, path?: string | null, legacy?: s
   }
   return "";
 }
+
+/** URL stable sans chemin du bucket. Le serveur relit le fichier dans la société autorisée. */
+export function protectedFileLink(kind: "document" | "lease" | "diagnostic", id: string, societyId: string,
+  path?: string | null, legacy?: string | null): string {
+  const href = documentLink(societyId, path, legacy);
+  if (!href || href.startsWith("/demo/")) return href;
+  return "/api/storage/view?" + new URLSearchParams({ kind, id, societyId }).toString();
+}

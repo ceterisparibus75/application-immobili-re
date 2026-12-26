@@ -174,3 +174,9 @@ describe("generateCsv — injection de formule", () => {
     expect(csv.split("\r\n")[1]).toBe("A;-42;");
   });
 });
+
+it("protège les cellules du rapport d’import et préserve les montants signés", () => {
+  expect(quotedCsvText("=1+1")).toBe("\"'=1+1\"");
+  expect(quotedCsvText("-12,50")).toBe('"-12,50"');
+  expect(quotedCsvText('a"b')).toBe('"a""b"');
+});

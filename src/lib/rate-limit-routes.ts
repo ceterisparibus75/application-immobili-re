@@ -8,13 +8,14 @@ import { isAnalyzeApiRoute } from "@/lib/internal-route-auth";
  * Les actions serveur sont envoyées en POST sur le chemin de la page (en-tête
  * Next-Action) : pour les pages, seuls les POST sont comptés.
  */
-export type PreAuthRateLimitKind = "login" | "2fa" | "signup" | "portal" | "ai" | "auth-api";
+export type PreAuthRateLimitKind = "cron" | "login" | "2fa" | "signup" | "portal" | "ai" | "auth-api";
 
 export function selectPreAuthRateLimit(
   pathname: string,
   method: string,
   options: { internalCall?: boolean } = {}
 ): PreAuthRateLimitKind | null {
+  if (pathname.startsWith("/api/cron/")) return "cron";
   const isPost = method.toUpperCase() === "POST";
 
   // Appel interne authentifié par le secret des tâches planifiées (relance horaire
@@ -71,18 +72,18 @@ export function preAuthRateLimitKey(
  *   adresse ne sont plus comptés avec lui) ;
  * - `api` : sans session complète, 10 requêtes / 10 s par IP ;
  * - `ai` (`/api/ai/*`) : 5 requêtes / minute, par utilisateur s'il est connecté ;
- * - dépôts de fichiers (`/api/storage/*`, `/api/documents/register`) : non limités ici.
+ * - dépôts de fichiers (`/api/storage/*`) : quota API. Enregistrement GED : quota utilisateur distinct.
  */
-export type ApiRateLimitKind = "ai" | "api-user" | "api";
+export type ApiRateLimitKind = "register" | "ai" | "api-user" | "api";
 
 export function selectApiRateLimit(
   pathname: string,
   who: { userId: string | null; ip: string }
 ): { kind: ApiRateLimitKind; key: string } | null {
   if (!pathname.startsWith("/api/")) return null;
-  if (pathname.startsWith("/api/storage/") || pathname.startsWith("/api/documents/register")) return null;
   const userKey = who.userId ? `user:${who.userId}` : null;
   if (pathname.startsWith("/api/ai/")) return { kind: "ai", key: userKey ?? who.ip };
+  if (userKey && /^\/api\/documents\/register\/?$/.test(pathname)) return { kind: "register", key: userKey };
   if (userKey) return { kind: "api-user", key: userKey };
   return { kind: "api", key: who.ip };
 }

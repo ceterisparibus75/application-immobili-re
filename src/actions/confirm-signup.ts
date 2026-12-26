@@ -1,5 +1,7 @@
 "use server";
 
+import { getMailRequestRatelimit, getSignupConfirmAttemptRatelimit } from "@/lib/rate-limit";
+import { emailLimitKey } from "@/lib/email-limit-key";
 import { prisma } from "@/lib/prisma";
 import { hash } from "bcryptjs";
 import { randomInt } from "crypto";
@@ -7,10 +9,9 @@ import { hashResetToken, resetTokenMatches, signupCodeScope } from "@/lib/reset-
 import { z } from "zod";
 import type { ActionResult } from "@/actions/society";
 import { strongPasswordSchema } from "@/validations/auth";
-import { getSignupConfirmAttemptRatelimit } from "@/lib/rate-limit";
 
 const INVALID_CODE = "Code de confirmation invalide ou expiré. Demandez un nouveau code si besoin.";
-const TOO_MANY_ATTEMPTS = "Trop de tentatives. Demandez un nouveau code de confirmation.";
+const TOO_MANY_ATTEMPTS = "Trop de tentatives. Réessayez dans 15 minutes avec un nouveau code.";
 
 
 const confirmSignupSchema = z.object({
@@ -52,9 +53,9 @@ export async function confirmSignup(
     const normalizedEmail = email.toLowerCase().trim();
 
     // 5 essais par courriel ; au-delà, le code en cours est invalidé et il faut en
-    // demander un nouveau (le compteur repart à zéro au renvoi du code).
+    // demander un nouveau (le renvoi conserve le compteur pendant 15 minutes).
     const attempts = getSignupConfirmAttemptRatelimit();
-    const attemptKey = `email:${normalizedEmail}`;
+    const attemptKey = `email:${emailLimitKey(normalizedEmail)}`;
     const { success: allowed } = await attempts.limit(attemptKey);
 
     const user = await prisma.user.findUnique({
@@ -64,7 +65,7 @@ export async function confirmSignup(
     if (!allowed) {
       if (user && isPendingSignup(user) && user.resetToken) {
         await prisma.user.update({
-          where: { id: user.id },
+          where: { id: user.id, isActive: false, lastLoginAt: null, emailVerified: null, AND: [{ resetToken: user.resetToken }] },
           data: { resetToken: null, resetTokenExpiresAt: null },
         });
       }
@@ -88,7 +89,7 @@ export async function confirmSignup(
     // Usage unique : écriture conditionnée au code lu (deux confirmations simultanées,
     // une seule aboutit).
     const { count } = await prisma.user.updateMany({
-      where: { id: user.id, resetToken: user.resetToken },
+      where: { id: user.id, resetToken: user.resetToken, isActive: false, lastLoginAt: null, emailVerified: null, resetTokenExpiresAt: { gt: new Date() } },
       data: {
         passwordHash,
         isActive: true,
@@ -114,6 +115,9 @@ export async function resendConfirmationCode(
 ): Promise<ActionResult<{ email: string }>> {
   try {
     const normalizedEmail = email.toLowerCase().trim();
+    if (!(await getMailRequestRatelimit().limit("signup:" + emailLimitKey(normalizedEmail))).success) {
+      return { success: true, data: { email: normalizedEmail } };
+    }
     const user = await prisma.user.findUnique({
       where: { email: normalizedEmail },
     });
@@ -127,13 +131,13 @@ export async function resendConfirmationCode(
     const newCode = randomInt(100000, 1000000).toString();
 
     await prisma.user.update({
-      where: { id: user.id },
+      where: { id: user.id, isActive: false, lastLoginAt: null, emailVerified: null, AND: [{ resetToken: user.resetToken }] },
       data: {
         resetToken: hashResetToken(newCode, signupCodeScope(normalizedEmail)),
         resetTokenExpiresAt: new Date(Date.now() + 30 * 60 * 1000),
       },
     });
-    await getSignupConfirmAttemptRatelimit().resetUsedTokens?.(`email:${normalizedEmail}`);
+
 
     // Envoyer le nouveau code par email
     const { sendSignupCodeEmail } = await import("@/lib/email");

@@ -10,6 +10,7 @@ const rateLimit = vi.hoisted(() => ({
   resetUsedTokens: vi.fn(),
 }));
 vi.mock("@/lib/rate-limit", () => ({
+  getMailRequestRatelimit: () => rateLimit,
   getSignupConfirmAttemptRatelimit: () => rateLimit,
 }));
 
@@ -94,9 +95,9 @@ describe("confirmSignup", () => {
     const result = await confirmSignup(validInput);
     expect(result.success).toBe(false);
     expect(result.error).toMatch(/Trop de tentatives/);
-    expect(rateLimit.limit).toHaveBeenCalledWith("email:jean@example.com");
+    expect(rateLimit.limit).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
     expect(prismaMock.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+      where: expect.objectContaining({ id: "user-1", isActive: false }),
       data: { resetToken: null, resetTokenExpiresAt: null },
     });
     // Le bon code ne suffit plus : aucune activation
@@ -131,11 +132,11 @@ describe("confirmSignup", () => {
     expect(result.data?.email).toBe("jean@example.com");
     expect(prismaMock.user.updateMany).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "user-1", resetToken: makeUser().resetToken },
+        where: expect.objectContaining({ id: "user-1", resetToken: makeUser().resetToken, isActive: false }),
         data: expect.objectContaining({ isActive: true, resetToken: null }),
       })
     );
-    expect(rateLimit.resetUsedTokens).toHaveBeenCalledWith("email:jean@example.com");
+    expect(rateLimit.resetUsedTokens).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
   });
 
   it("normalise l'email en minuscules", async () => {
@@ -194,11 +195,18 @@ describe("resendConfirmationCode", () => {
     expect(sendSignupCodeEmail).not.toHaveBeenCalled();
   });
 
-  it("nouveau code : le compteur d'essais repart à zéro", async () => {
+  it("quota épuisé : réponse neutre sans écriture ni envoi", async () => {
+    rateLimit.limit.mockResolvedValueOnce({ success: false });
+    expect((await resendConfirmationCode("JEAN@example.com")).success).toBe(true);
+    expect(prismaMock.user.findUnique).not.toHaveBeenCalled();
+    expect(sendSignupCodeEmail).not.toHaveBeenCalled();
+  });
+
+  it("nouveau code : le compteur d'essais reste inchangé", async () => {
     prismaMock.user.findUnique.mockResolvedValue(makeUser() as never);
     prismaMock.user.update.mockResolvedValue(makeUser() as never);
     await resendConfirmationCode("jean@example.com");
-    expect(rateLimit.resetUsedTokens).toHaveBeenCalledWith("email:jean@example.com");
+    expect(rateLimit.resetUsedTokens).not.toHaveBeenCalled();
   });
 
   it("génère un nouveau code et met à jour l'utilisateur", async () => {

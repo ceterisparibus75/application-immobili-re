@@ -1,3 +1,4 @@
+import { isDangerousFileContent, isAllowedDocumentMimeType, verifyDocumentMagicBytes } from "./document-upload-security";
 import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -102,6 +103,11 @@ export async function servePortalFile(
     return NextResponse.json({ error: "Fichier introuvable" }, { status: 404 });
   }
   const served = resolveServedContent(file.fileName, options.download ?? false);
+  const bytes = new Uint8Array(downloaded.buffer);
+  if (isDangerousFileContent(bytes) || (isAllowedDocumentMimeType(served.contentType) &&
+      !verifyDocumentMagicBytes(bytes, served.contentType))) {
+    return new NextResponse(null, { status: 415 });
+  }
   const headers: Record<string, string> = {
     "Content-Type": served.contentType,
     "Cache-Control": "private, no-store",
@@ -110,5 +116,5 @@ export async function servePortalFile(
   };
   const disposition = served.attachment ? "attachment" : "inline";
   headers["Content-Disposition"] = `${disposition}; filename*=UTF-8''${encodeURIComponent(file.fileName)}`;
-  return new NextResponse(new Uint8Array(downloaded.buffer), { status: 200, headers });
+  return new NextResponse(bytes, { status: 200, headers });
 }

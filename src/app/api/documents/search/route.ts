@@ -108,13 +108,13 @@ export async function GET(req: NextRequest) {
       category: true,
       description: true,
       aiSummary: true,
-      aiTags: true,
+      bankRestricted: true, aiTags: true,
       userTags: true,
       aiStatus: true,
       createdAt: true,
       versions: {
         where: liveVersion,
-        select: { id: true, fileName: true, fileUrl: true, storagePath: true, versionNumber: true, category: true, userTags: true, aiSummary: true, aiTags: true, aiStatus: true },
+        select: { id: true, fileName: true, fileUrl: true, storagePath: true, versionNumber: true, category: true, userTags: true, aiSummary: true, bankRestricted: true, aiTags: true, aiStatus: true },
       },
     },
     // Marge : des candidats retenus par une lecture remplacée sont écartés ci-dessous.

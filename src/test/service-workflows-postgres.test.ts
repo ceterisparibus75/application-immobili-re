@@ -34,7 +34,8 @@ import { GET as magic } from "@/app/api/portal/magic/[token]/route";
 import { GET as accountStatement } from "@/app/api/tenants/[id]/statement-pdf/route";
 import { GET as valuation } from "@/app/api/valuations/[id]/pdf/route";
 
-const { holder, mail, defer } = vi.hoisted(() => ({
+const { holder, mail, defer, mailLimit } = vi.hoisted(() => ({
+  mailLimit: vi.fn().mockResolvedValue({ success: true }),
   holder: { prisma: null as unknown }, mail: vi.fn().mockResolvedValue({ success: true }), defer: vi.fn(),
 }));
 vi.mock("@/lib/prisma", () => ({ get prisma() { return holder.prisma; } }));
@@ -42,7 +43,7 @@ vi.mock("@/lib/auth", () => ({ auth: async () => ({ user: { id: "agent" } }) }))
 vi.mock("next/cache", () => ({ unstable_cache: (load: () => unknown) => load, revalidatePath: vi.fn() }));
 vi.mock("next/headers", () => ({ cookies: async () => ({ get: () => ({ value: "demo" }) }) }));
 vi.mock("next/navigation", () => ({ redirect: (url: string) => { throw new Error(url); } }));
-vi.mock("@/lib/env", () => ({ env: { AUTH_URL: "https://app.test", CRON_SECRET: "fixture" } }));
+vi.mock("@/lib/env", () => ({ env: { AUTH_URL: "https://app.test", CRON_SECRET: "fixture", TEST_EMAIL_TO: "tests@example.test" } }));
 vi.mock("@/lib/after-response", () => ({ runAfterResponse: defer }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn() }));
 vi.mock("@/lib/email", () => ({
@@ -52,7 +53,7 @@ vi.mock("@/lib/email", () => ({
   sendInvoiceReminderEmail: mail, sendPasswordResetEmail: mail, sendSecurityAlertEmail: mail,
 }));
 vi.mock("@/lib/stripe", () => ({ getStripe: () => ({ subscriptions: { list: async () => ({ data: [] }) } }) }));
-vi.mock("@/lib/rate-limit", () => ({ getLoginRatelimit: () => ({ limit: async () => ({ success: true }) }) }));
+vi.mock("@/lib/rate-limit", () => ({ getMailRequestRatelimit: () => ({ limit: mailLimit }), getLoginRatelimit: () => ({ limit: async () => ({ success: true }) }) }));
 vi.mock("@/lib/webhook-rate-limit", () => ({ enforceWebhookRateLimit: async () => null }));
 vi.mock("@/lib/portal-magic-link", () => ({ consumePortalMagicLink: async () => null }));
 vi.mock("@/lib/piste", () => ({ isPisteConfigured: () => false }));
@@ -103,13 +104,14 @@ it("POST test-emails agrège les résultats du transport fictif", async () => {
   expect(count).toBeGreaterThan(0);
   expect(mail).toHaveBeenCalledTimes(count);
   expect(body.message).toContain(`${count}/${count}`);
+  expect(body.message).toContain("tests@example.test");
 });
 it("GET diagnostic-einvoicing indique l’hôte de test", async () => {
   expect(await (await diagnostic()).json()).toMatchObject({ authApp: { AUTH_URL: "https://app.test" } });
 });
 it("POST fix-subscription ne synchronise rien pour un catalogue vide", async () => {
   const request = new NextRequest(base + "admin/fix-subscription", { method: "POST", headers: { authorization: "Bearer fixture" } });
-  expect(await (await subscriptions(request)).json()).toEqual({ stripe_subscriptions_found: 0, db_subscriptions: [] });
+  expect(await (await subscriptions(request)).json()).toEqual({ found: 0, synced: 0 });
 });
 it("POST generate-letter demande les champs obligatoires", async () => {
   expect((await letter(post("ai/generate-letter", {}))).status).toBe(400);
@@ -118,6 +120,14 @@ it("POST forgot-password programme une tâche différée simulée", async () => 
   const result = await forgot(post("auth/forgot-password", { email: "agent@example.test" }));
   expect((await result.json()).message).toContain("lien de réinitialisation");
   expect(defer).toHaveBeenCalledWith("forgot-password", expect.any(Function));
+});
+it("POST forgot-password conserve la réponse générique lorsque le quota est épuisé", async () => {
+  defer.mockClear();
+  mailLimit.mockResolvedValueOnce({ success: false });
+  const result = await forgot(post("auth/forgot-password", { email: " AGENT@example.test " }));
+  expect((await result.json()).message).toContain("lien de réinitialisation");
+  expect(mailLimit).toHaveBeenLastCalledWith(expect.stringMatching(/^reset:[a-f0-9]{64}$/));
+  expect(defer).not.toHaveBeenCalled();
 });
 it("POST bank/parse-pdf signale le service IA désactivé", async () => {
   expect((await bankPdf(post("bank/parse-pdf", {}))).status).toBe(503);

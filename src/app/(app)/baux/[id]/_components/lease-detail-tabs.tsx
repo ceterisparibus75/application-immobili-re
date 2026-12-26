@@ -1,6 +1,8 @@
 "use client";
 
 import React from "react";
+import { getCurrentLeasePdf } from "@/actions/lease-queries";
+import { useRouter } from "next/navigation";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
@@ -267,7 +269,11 @@ function DataRow({ label, value }: { label: string; value: React.ReactNode }) {
 
 // ─── Composant principal ───────────────────────────────────────────────────────
 
-export function LeaseDetailTabs({
+export function LeaseDetailTabs(props: LeaseDetailTabsProps) {
+  return <LeaseTabs key={JSON.stringify([props.societyId, props.leaseId])} {...props} />;
+}
+
+function LeaseTabs({
   initialTab = "contrat",
   leaseId,
   societyId,
@@ -287,6 +293,30 @@ export function LeaseDetailTabs({
   arrearsSlot,
   canManageSignatures = false,
 }: LeaseDetailTabsProps) {
+  const router = useRouter();
+  const incoming = documents.leaseFileUrl;
+  const [confirmed, setConfirmed] = React.useState<{ href: string | null } | null>(null);
+  const latest = React.useRef<{ href: string | null } | null>(null);
+  const [readFailed, setReadFailed] = React.useState(false);
+  const pdfHref = confirmed ? confirmed.href : incoming;
+
+  React.useEffect(() => {
+    // Après un dépôt, la réponse d'un ancien router.refresh peut arriver en dernier.
+    // Ne jamais afficher une référence contradictoire avant relecture en base.
+    const expected = latest.current;
+    if (!expected || expected.href === incoming) return;
+    let active = true;
+    getCurrentLeasePdf(societyId, leaseId).then(href => {
+      if (!active || latest.current !== expected) return;
+      latest.current = { href };
+      setConfirmed(latest.current);
+      setReadFailed(false);
+    }).catch(() => {
+      if (active && latest.current === expected) setReadFailed(true);
+    });
+    return () => { active = false; };
+  }, [incoming, leaseId, societyId]);
+
   return (
     <Tabs key={initialTab} defaultValue={initialTab} className="w-full">
       <TabsList className="w-full grid grid-cols-4 mb-4">
@@ -589,9 +619,20 @@ export function LeaseDetailTabs({
             </CardTitle>
           </CardHeader>
           <CardContent>
+            {readFailed && pdfHref !== incoming && (
+              <p role="alert" className="text-sm text-destructive">
+                Actualisation du PDF impossible. Rechargez la fiche avant de signer.
+              </p>
+            )}
             <LeasePdfUpload
               leaseId={leaseId}
-              currentFileUrl={documents.leaseFileUrl}
+              currentFileUrl={pdfHref}
+              onRegistered={(href) => {
+                latest.current = { href };
+                setConfirmed(latest.current);
+                setReadFailed(false);
+                router.refresh();
+              }}
             />
           </CardContent>
         </Card>
@@ -600,7 +641,8 @@ export function LeaseDetailTabs({
         <div>
           <LeaseSignaturePanel
             leaseId={leaseId}
-            leaseFileUrl={documents.leaseFileUrl}
+            key={pdfHref}
+            leaseFileUrl={pdfHref}
             signatureRequests={documents.signatureRequests}
             societyId={societyId}
             canManage={canManageSignatures}
@@ -672,10 +714,10 @@ export function LeaseDetailTabs({
                         )}
                       </div>
                     </div>
-                    {doc.storagePath && (
+                    {doc.fileUrl && (
                       <Button aria-label="Ouvrir le document dans un nouvel onglet" variant="ghost" size="sm" className="h-7 w-7 p-0" asChild>
                         <Link
-                        href={`/api/storage/view?path=${encodeURIComponent(doc.storagePath)}`}
+                        href={doc.fileUrl}
                         target="_blank"
                       >
                           <ExternalLink className="h-3.5 w-3.5" />

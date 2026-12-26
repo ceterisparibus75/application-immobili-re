@@ -29,7 +29,7 @@ describe("POST /api/auth/reset-password — jeton stocké en empreinte", () => {
   it("accepte le jeton reçu par courriel et le consomme sous condition", async () => {
     const stored = hashLink(LINK);
     prismaMock.user.findFirst.mockResolvedValue({
-      id: "u1",
+      id: "u1", isActive: true,
       resetToken: stored,
       resetTokenExpiresAt: new Date(Date.now() + 60_000),
     } as never);
@@ -37,10 +37,10 @@ describe("POST /api/auth/reset-password — jeton stocké en empreinte", () => {
     const res = await POST(request(LINK));
     expect(res.status).toBe(200);
     expect(prismaMock.user.findFirst).toHaveBeenCalledWith({
-      where: { resetToken: { in: [stored] } },
+      where: { isActive: true, resetToken: { in: [stored] } },
     });
     expect(prismaMock.user.updateMany).toHaveBeenCalledWith(
-      expect.objectContaining({ where: { id: "u1", resetToken: stored }, data: expect.objectContaining({ sessionVersion: { increment: 1 } }) }),
+      expect.objectContaining({ where: expect.objectContaining({ id: "u1", isActive: true, resetToken: stored, OR: expect.any(Array) }), data: expect.objectContaining({ sessionVersion: { increment: 1 } }) }),
     );
   });
 
@@ -52,7 +52,7 @@ describe("POST /api/auth/reset-password — jeton stocké en empreinte", () => {
 
   it("refuse un second usage simultané du même lien", async () => {
     prismaMock.user.findFirst.mockResolvedValue({
-      id: "u1",
+      id: "u1", isActive: true,
       resetToken: hashLink(LINK),
       resetTokenExpiresAt: new Date(Date.now() + 60_000),
     } as never);
@@ -61,9 +61,16 @@ describe("POST /api/auth/reset-password — jeton stocké en empreinte", () => {
     expect(res.status).toBe(400);
   });
 
+  it.each([{ isActive: false }, { isActive: true, lockedUntil: new Date(Date.now() + 60_000) }])("préserve les restrictions de compte %o", async flags => {
+    prismaMock.user.findFirst.mockResolvedValue({ ...flags, id: "u1", resetToken: hashLink(LINK),
+      resetTokenExpiresAt: new Date(Date.now() + 60_000) } as never);
+    expect((await POST(request(LINK))).status).toBe(400);
+    expect(prismaMock.user.updateMany).not.toHaveBeenCalled();
+  });
+
   it("refuse un lien expiré", async () => {
     prismaMock.user.findFirst.mockResolvedValue({
-      id: "u1",
+      id: "u1", isActive: true,
       resetToken: hashLink(LINK),
       resetTokenExpiresAt: new Date(Date.now() - 1),
     } as never);

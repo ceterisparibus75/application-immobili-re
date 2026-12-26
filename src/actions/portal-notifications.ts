@@ -1,5 +1,6 @@
 "use server";
 
+import { escapeHtml } from "@/lib/html-escape";
 import { prisma } from "@/lib/prisma";
 import { requireSocietyActionContext } from "@/lib/action-society";
 import { sendMail } from "@/lib/email";
@@ -17,10 +18,10 @@ function buildNotificationHtml(tenantName: string, period: string, portalUrl: st
 <html lang="fr"><head><meta charset="UTF-8" /></head>
 <body style="font-family:sans-serif;color:#334155;max-width:600px;margin:0 auto;padding:32px 16px;">
   <p style="font-size:18px;font-weight:700;color:#0C2340;">Votre quittance est disponible</p>
-  <p>Bonjour <strong>${tenantName}</strong>,</p>
-  <p>Votre quittance de loyer pour la période <strong>${period}</strong> est disponible dans votre espace locataire.</p>
+  <p>Bonjour <strong>${escapeHtml(tenantName)}</strong>,</p>
+  <p>Votre quittance de loyer pour la période <strong>${escapeHtml(period)}</strong> est disponible dans votre espace locataire.</p>
   <p style="margin:24px 0;">
-    <a href="${portalUrl}/portal/documents" style="background:#1B4F8A;color:#fff;padding:12px 28px;border-radius:6px;text-decoration:none;font-weight:700;display:inline-block;">
+    <a href="${escapeHtml(portalUrl)}/portal/documents" style="background:#1B4F8A;color:#fff;padding:12px 28px;border-radius:6px;text-decoration:none;font-weight:700;display:inline-block;">
       Accéder à mon espace
     </a>
   </p>

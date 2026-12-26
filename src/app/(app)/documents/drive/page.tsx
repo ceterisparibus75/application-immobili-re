@@ -1,3 +1,4 @@
+import { ConnectFields } from "./connect-fields";
 import Link from "next/link";
 import { cookies, headers } from "next/headers";
 import { Cloud, Folder, FolderSync, ArrowRight } from "lucide-react";
@@ -150,38 +151,10 @@ export default async function Drive({
           }
         >
           {messages[q.result]}{" "}
-          {q.result === "host" && config("google") && (
-            <a
-              className="underline"
-              href={config("google")!.origin + "/documents/drive"}
-            >
-              Ouvrir Mon Drive
-            </a>
-          )}
         </p>
       )}
       {!c ? (
         <>
-          <section className={box}>
-            <h2 className="text-lg font-semibold">
-              Connecter un Drive professionnel
-            </h2>
-            <ol className="grid gap-3 text-sm md:grid-cols-3">
-              <li>
-                <strong className="block">1. Confirmez votre identité</strong>
-                Utilisez votre mot de passe MyGestia.
-              </li>
-              <li>
-                <strong className="block">2. Autorisez l’accès</strong>
-                Choisissez votre compte sur le site du fournisseur.
-              </li>
-              <li>
-                <strong className="block">3. Choisissez un dossier</strong>
-                Vérifiez la comparaison avec la GED de {soc.name} avant toute
-                copie.
-              </li>
-            </ol>
-          </section>
           {(Object.keys(providers) as Provider[]).map((p) => {
             const cfg = config(p);
             if (!cfg) return null;
@@ -201,30 +174,16 @@ export default async function Drive({
                 {new URL(cfg.origin).host !== host ? (
                   <div className="space-y-3">
                     <p>
-                      Pour connecter {name}, ouvrez MyGestia sur{" "}
-                      {new URL(cfg.origin).host}. Vérifiez que {soc.name} est
-                      sélectionnée avant de confirmer votre identité.
+                      Ouvrez MyGestia sur {new URL(cfg.origin).host}. Si
+                      nécessaire, connectez-vous à MyGestia, puis vérifiez que
+                      la société sélectionnée est bien {soc.name}.
                     </p>
                     <a
                       className={primary + " inline-block"}
                       href={cfg.origin + "/documents/drive"}
                     >
-                      Continuer sur {new URL(cfg.origin).host}
+                      Ouvrir la connexion à {name}
                     </a>
-                    <p className="text-sm">
-                      Si la vue propriétaire s’ouvre,{" "}
-                      <a
-                        className="font-medium text-primary underline"
-                        href={
-                          cfg.origin + "/login?callbackUrl=%2Fdocuments%2Fdrive"
-                        }
-                      >
-                        connectez-vous directement sur{" "}
-                        {new URL(cfg.origin).host}
-                      </a>{" "}
-                      avec vos identifiants MyGestia, puis revenez dans Mon
-                      Drive.
-                    </p>
                   </div>
                 ) : (
                   <form
@@ -232,26 +191,26 @@ export default async function Drive({
                     className="grid items-start gap-5 md:grid-cols-2"
                   >
                     <div className="space-y-3">
+                      <h3 className="font-semibold">
+                        1. Confirmez votre identité MyGestia
+                      </h3>
                       <p className="text-sm">
-                        Vous êtes déjà connecté à MyGestia. Pour protéger vos
-                        documents, confirmez votre identité sans ressaisir votre
-                        adresse e-mail.
+                        Société sélectionnée · <strong>{soc.name}</strong>
                       </p>
-                      <Password />
-                      <p className="text-sm font-medium">
-                        Ne saisissez pas votre mot de passe {service} ici.
-                      </p>
-                      <button className={primary + " w-full"}>
-                        Confirmer et continuer vers {service}
-                      </button>
+                      <ConnectFields service={service} primary={primary} />
                     </div>
                     <div className="space-y-2 rounded-lg bg-muted p-4 text-sm">
-                      <h3 className="font-semibold">À l’étape suivante</h3>
+                      <h3 className="font-semibold">
+                        2. Autorisez l’accès sur le site de {service}
+                      </h3>
                       <p>
                         {p === "google"
                           ? "Sélectionnez le compte Google invité au test privé. Google demande un accès en lecture et en écriture à tout votre Drive."
                           : "Choisissez le compte professionnel à associer et vérifiez les autorisations demandées."}
                       </p>
+                      <h3 className="font-semibold">
+                        3. Choisissez le dossier de {soc.name} dans MyGestia
+                      </h3>
                       <p>
                         MyGestia limite les copies au dossier choisi. La
                         connexion seule ne lance aucune synchronisation
@@ -267,18 +226,25 @@ export default async function Drive({
             Catégories autorisées à l’export pour {soc.name} ·{" "}
             {selected.map((k) => categories[k]).join(", ") || "aucune"}
           </p>
-          <div className="flex flex-wrap gap-4">
-            {(Object.keys(providers) as Provider[])
-              .filter((p) => !config(p))
-              .map((p) => (
-                <section key={p} className="rounded-lg border p-3 text-sm">
-                  <h2 className="font-semibold">{providers[p].name}</h2>
-                  <p className="text-muted-foreground">
-                    En attente de configuration par MyGestia
-                  </p>
-                </section>
-              ))}
-          </div>
+          {(Object.keys(providers) as Provider[]).some((p) => !config(p)) && (
+            <details>
+              <summary className="cursor-pointer text-sm text-muted-foreground">
+                Services non configurés
+              </summary>
+              <div className="mt-2 flex flex-wrap gap-4">
+                {(Object.keys(providers) as Provider[])
+                  .filter((p) => !config(p))
+                  .map((p) => (
+                    <section key={p} className="rounded-lg border p-3 text-sm">
+                      <h2 className="font-semibold">{providers[p].name}</h2>
+                      <p className="text-muted-foreground">
+                        En attente de configuration par MyGestia
+                      </p>
+                    </section>
+                  ))}
+              </div>
+            </details>
+          )}
         </>
       ) : (
         <>

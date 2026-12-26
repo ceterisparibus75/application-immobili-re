@@ -42,9 +42,9 @@ describe("claimTotpStep (Redis)", () => {
     expect(evalFn).toHaveBeenCalledWith(expect.stringContaining("step <= last"), ["totp:last-step:user-1"], ["55", "180"]);
   });
 
-  it("n'empêche pas la connexion si Redis est en panne", async () => {
+  it("refuse le code si Redis est en panne", async () => {
     redisMock.current = { eval: vi.fn().mockRejectedValue(new Error("down")) };
     vi.spyOn(console, "error").mockImplementation(() => {});
-    expect(await claimTotpStep("user-1", 55)).toBe(true);
+    expect(await claimTotpStep("user-1", 55)).toBe(false);
   });
 });

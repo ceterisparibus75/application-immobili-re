@@ -41,8 +41,10 @@ import type { ImportEntityType } from "@/validations/import";
 import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 
+import { quotedCsvText } from "@/lib/export-csv";
+
 function csvCell(value: string | number): string {
-  return `"${String(value).replaceAll('"', '""')}"`;
+  return quotedCsvText(String(value));
 }
 
 function normalizeImportHeader(header: string): string {

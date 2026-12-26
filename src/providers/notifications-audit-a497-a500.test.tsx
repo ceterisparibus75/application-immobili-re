@@ -100,7 +100,9 @@ vi.mock("@/components/ui/dropdown-menu", () => {
   const Box = ({ children }: { children: React.ReactNode }) => <>{children}</>;
   return { DropdownMenu: Box, DropdownMenuContent: Box, DropdownMenuTrigger: Box };
 });
-vi.mock("next/link", () => ({ default: ({ children }: { children: React.ReactNode }) => <>{children}</> }));
+vi.mock("next/link", () => ({
+  default: (props: React.ComponentProps<"a">) => <a {...props} />,
+}));
 
 import { NotificationsProvider, mergeStreamNotifications } from "@/providers/notifications-provider";
 import { NotificationBell } from "@/components/notifications/notification-bell";
@@ -264,6 +266,33 @@ describe("A497 — lecture des préférences impossible", () => {
     await screen.findByText(/Impossible de lire vos préférences enregistrées/);
     expect(screen.queryByRole("radio", { name: "Aucun résumé" })).toBeNull();
     expect((screen.getByText("Enregistrer les préférences").closest("button") as HTMLButtonElement).disabled).toBe(true);
+  });
+});
+
+describe("Ouverture des notifications", () => {
+  const link = "/charges/suivi-annuel?year=2025&buildingId=b1&rappel=2026-09-30";
+
+  it.each([NotificationBell, NotificationsPage])("rend le message cliquable même après lecture dans %s", async (View) => {
+    rows = [{ ...item(1), link }];
+    patchStatus = 200;
+    render(<NotificationsProvider><View /></NotificationsProvider>);
+    const message = await screen.findByText("Message");
+    const anchor = message.closest("a");
+    expect(anchor?.getAttribute("href")).toBe(link);
+    anchor?.addEventListener("click", e => e.preventDefault());
+    await act(async () => fireEvent.click(message));
+    expect(rows[0]?.isRead).toBe(true);
+    expect(screen.getByText("Message").closest("a")?.getAttribute("href")).toBe(link);
+  });
+
+  it("permet de marquer comme lu sans suivre le lien", async () => {
+    rows = [{ ...item(1), link }];
+    patchStatus = 200;
+    render(<NotificationsProvider><NotificationsPage /></NotificationsProvider>);
+    const button = await screen.findByTitle("Marquer comme lu");
+    expect(button.closest("a")).toBeNull();
+    await act(async () => fireEvent.click(button));
+    expect(rows[0]?.isRead).toBe(true);
   });
 });
 

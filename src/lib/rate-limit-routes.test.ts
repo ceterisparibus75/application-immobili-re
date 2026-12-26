@@ -104,7 +104,15 @@ describe("selectApiRateLimit", () => {
     expect(selectApiRateLimit("/api/ai/chat", anon)).toEqual({ kind: "ai", key: "203.0.113.9" });
   });
 
-  it.each(["/api/storage/signed-upload", "/api/documents/register", "/proprietaire", "/facturation"])(
+  it.each(["/api/storage/signed-upload", "/api/storage/view"])("%s partage le plafond utilisateur", path => {
+    expect(selectApiRateLimit(path, user)).toEqual({ kind: "api-user", key: "user:" + user.userId });
+  });
+
+  it("réserve un quota personnel à l’enregistrement GED", () => {
+    expect(selectApiRateLimit("/api/documents/register", user)).toEqual({ kind: "register", key: "user:u-1" });
+  });
+
+  it.each(["/proprietaire", "/facturation"])(
     "%s : non limité ici",
     (path) => {
       expect(selectApiRateLimit(path, user)).toBeNull();

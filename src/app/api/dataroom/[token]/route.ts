@@ -1,3 +1,4 @@
+import { readWorkspace } from "@/lib/dataroom-workspace";
 import { isSocietyStoragePath } from "@/lib/society-storage";
 import { trustedIp } from "@/lib/trusted-ip";
 /**
@@ -321,8 +322,13 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ toke
     {
       id: dataroom.id,
       name: dataroom.name,
+      purpose: dataroom.purpose,
+      branding: dataroom.branding,
+      ...(dataroom.workspace && await hasDataroomTier(dataroom.societyId, "ENTERPRISE")
+        ? { presentation: readWorkspace(dataroom.workspace).presentation } : {}),
+      society: dataroom.society,
       description: dataroom.description,
-      expiresAt: dataroom.expiresAt,
+      expiresAt: invite && invite.expiresAt < dataroom.expiresAt ? invite.expiresAt : dataroom.expiresAt,
       allowDownload: dataroom.allowDownload,
       watermarkEnabled: dataroom.watermarkEnabled,
       canContribute: group?.permission === "CONTRIBUTE",

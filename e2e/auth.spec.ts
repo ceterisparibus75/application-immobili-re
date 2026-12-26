@@ -44,3 +44,11 @@ test.describe("Public Pages", () => {
     await expect(page.locator("body")).toContainText(/contact/i)
   })
 })
+
+for (const separator of ["#", "?"]) {
+  test("réinitialisation avec " + separator + " et retrait du jeton après lecture", async ({ page }) => {
+    await page.goto("/reset-password" + separator + "token=jeton-fictif")
+    await expect(page.locator('input[type="password"]').first()).toBeVisible()
+    await expect(page).toHaveURL(/\/reset-password$/)
+  })
+}

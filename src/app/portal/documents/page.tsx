@@ -147,7 +147,7 @@ export default async function PortalDocumentsPage({
       totalTTC: inv.totalTTC,
       issueDate: inv.issueDate.toISOString(),
       dueDate: inv.dueDate?.toISOString() ?? null,
-      fileUrl: inv.fileUrl,
+      fileUrl: inv.fileUrl ? `/api/portal/invoices/${inv.id}/pdf` : null,
       paidAt: inv.dueDate?.toISOString() ?? null,
     }));
 

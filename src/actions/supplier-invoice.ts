@@ -100,7 +100,7 @@ async function resolveSupplierInvoiceChargeAccount(
   category?: ChargeAccountingCategory | null
 ) {
   if (accountingAccountId) {
-    return accountingAccount.findUnique({ where: { id: accountingAccountId } });
+    return accountingAccount.findUnique({ where: { id: accountingAccountId, societyId, isActive: true } });
   }
 
   for (const prefix of getChargeAccountCodePrefixes(category)) {

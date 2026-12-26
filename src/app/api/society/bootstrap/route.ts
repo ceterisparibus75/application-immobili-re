@@ -1,3 +1,4 @@
+import { safeCallbackUrl } from "@/app/(auth)/login/safe-callback-url";
 import { NextRequest, NextResponse } from "next/server";
 import { getFullSession } from "@/lib/auth-session";
 import { prisma } from "@/lib/prisma";
@@ -25,10 +26,7 @@ export async function GET(request: NextRequest) {
   // Destination finale : accepte uniquement un chemin interne commençant par "/"
   // (pas d'URL absolue — évite une open redirect).
   const requestedRedirect = request.nextUrl.searchParams.get("redirect");
-  const safeRedirect =
-    requestedRedirect && requestedRedirect.startsWith("/") && !requestedRedirect.startsWith("//")
-      ? requestedRedirect
-      : "/dashboard";
+  const safeRedirect = safeCallbackUrl(requestedRedirect, "/dashboard");
 
   // Préférer une société réelle dont l'utilisateur est owner (jamais la société
   // de démonstration, A264), sinon la 1re membership par date de création.

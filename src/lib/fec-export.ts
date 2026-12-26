@@ -1,3 +1,4 @@
+import { neutralizeCsvFormula } from "./export-csv";
 /**
  * Generateur FEC -- Fichier des Ecritures Comptables
  * Format DGFiP (article A.47 A-1 du Livre des Procedures Fiscales)
@@ -58,7 +59,7 @@ function fmtAmount(n: number): string {
 }
 
 function sanitize(s: string): string {
-  return s.replace(/[\t\r\n]/g, " ").trim();
+  return neutralizeCsvFormula(s.replace(/[\t\r\n]/g, " ").trim());
 }
 
 /**

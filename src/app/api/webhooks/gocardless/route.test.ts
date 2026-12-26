@@ -21,7 +21,7 @@ function sign(rawBody: string) {
 }
 
 function webhookRequest(payload: unknown, signature?: string) {
-  const rawBody = JSON.stringify(payload);
+  const rawBody = JSON.stringify(payload, (key, value) => key === "events" ? value.map((event: object) => ({ id: "EV", created_at: new Date().toISOString(), ...event })) : value);
   return new Request("http://localhost/api/webhooks/gocardless", {
     method: "POST",
     body: rawBody,
@@ -45,6 +45,7 @@ function deliver(action: string) {
 describe("POST /api/webhooks/gocardless", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.verificationToken.createMany.mockResolvedValue({ count: 1 });
     process.env.GOCARDLESS_PAYMENTS_WEBHOOK_SECRET = WEBHOOK_SECRET;
     prismaMock.sepaMandate.findFirst.mockResolvedValue(null);
     prismaMock.sepaMandate.update.mockResolvedValue({} as never);
@@ -102,6 +103,15 @@ describe("POST /api/webhooks/gocardless", () => {
       where: { id: "mandate-1" },
       data: { status: "ACTIVE" },
     });
+  });
+
+  it("reprend le même paiement si la facture est rattachée après la livraison", async () => {
+    prismaMock.invoice.findFirst.mockResolvedValueOnce(null);
+    expect((await deliver("confirmed")).status).toBe(503);
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledOnce();
+    expect(prismaMock.verificationToken.update).not.toHaveBeenCalled();
+    expect((await deliver("confirmed")).status).toBe(200);
+    expect(prismaMock.payment.create).toHaveBeenCalledOnce();
   });
 
   it("confirme un paiement SEPA, marque la facture payee et notifie le gestionnaire", async () => {

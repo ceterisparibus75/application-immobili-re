@@ -37,11 +37,12 @@ export async function POST(request: NextRequest) {
     // d'inscription à 6 chiffres ne peut pas servir de lien de réinitialisation.
     const lookupValues = isResetLinkTokenFormat(token) ? resetTokenLookupValues(token, RESET_LINK_SCOPE) : [];
     const user = lookupValues.length
-      ? await prisma.user.findFirst({ where: { resetToken: { in: lookupValues } } })
+      ? await prisma.user.findFirst({ where: { isActive: true, resetToken: { in: lookupValues } } })
       : null;
 
     if (
-      !user ||
+      !user?.isActive ||
+      (user.lockedUntil && user.lockedUntil > new Date()) ||
       !resetTokenMatches(user.resetToken, token, RESET_LINK_SCOPE) ||
       !user.resetTokenExpiresAt ||
       user.resetTokenExpiresAt < new Date()
@@ -54,7 +55,10 @@ export async function POST(request: NextRequest) {
     // Usage unique : écriture conditionnée à la valeur lue (deux envois simultanés du
     // même lien ne réinitialisent qu'une fois).
     const { count } = await prisma.user.updateMany({
-      where: { id: user.id, resetToken: user.resetToken },
+      where: {
+        id: user.id, resetToken: user.resetToken, isActive: true, resetTokenExpiresAt: { gt: new Date() },
+        OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }],
+      },
       data: {
         passwordHash,
         sessionVersion: { increment: 1 },

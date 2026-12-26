@@ -16,6 +16,8 @@ vi.mock("@/lib/pa-oauth", () => ({
   storeSocietyTokens: vi.fn().mockResolvedValue(undefined),
 }));
 
+vi.mock("@/lib/permissions", () => ({ requireSocietyAccess: vi.fn() }));
+import { requireSocietyAccess } from "@/lib/permissions";
 import { auth } from "@/lib/auth";
 import { GET } from "./route";
 
@@ -93,6 +95,17 @@ describe("GET /api/einvoicing/oauth/callback", () => {
     mockOAuthState(USER_A);
     const r = await callCallback(STATE);
     expect(r.headers.get("location")).toContain("pa_error=user_mismatch");
+  });
+
+  it("refuse si les droits ont changé depuis le départ chez le prestataire", async () => {
+    mockSession(USER_A);
+    mockOAuthState(USER_A);
+    vi.mocked(requireSocietyAccess).mockRejectedValueOnce(new Error("refus"));
+    const response = await callCallback(STATE);
+    expect(response.headers.get("location")).toContain("pa_error=user_mismatch");
+    expect(requireSocietyAccess).toHaveBeenCalledWith(USER_A, SOCIETY_ID, {
+      minRole: "ADMIN_SOCIETE", module: "facturation", permission: "read",
+    });
   });
 
   it("accepte si session = utilisateur du state (échange OAuth lancé)", async () => {

@@ -232,6 +232,23 @@ export function getPortalLoginAttemptRatelimit(): RateLimiterLike {
   return accountLimiter("rl:acct:portal-login", inMemoryPortalLoginAttemptLimiter);
 }
 
+const mailRequests = new InMemoryRateLimiter(3, 60 * 60_000);
+export function getMailRequestRatelimit(): RateLimiterLike {
+  return hourlyLimiter("rl:acct:mail", 3, mailRequests);
+}
+
+const registerRequests = new InMemoryRateLimiter(60, 60_000);
+export function getDocumentRegisterRatelimit(): RateLimiterLike {
+  const redis = getRedis();
+  return redis ? new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(60, "1 m"), prefix: "rl:register" }) : registerRequests;
+}
+
+const cronRequests = new InMemoryRateLimiter(120, 60_000);
+export function getCronRatelimit(): RateLimiterLike {
+  const redis = getRedis();
+  return redis ? new Ratelimit({ redis, limiter: Ratelimit.slidingWindow(120, "1 m"), prefix: "rl:cron" }) : cronRequests;
+}
+
 const inMemoryPortalCodeRequestLimiter = new InMemoryRateLimiter(3, 60 * 60_000);
 const inMemoryDataroomViewerRoomLimiter = new InMemoryRateLimiter(30, 60 * 60_000);
 
