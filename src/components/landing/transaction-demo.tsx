@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useSyncExternalStore } from "react";
+import { useState } from "react";
+import { useInteractive } from "./use-interactive";
 import { ArrowRight, Check, FileText, RotateCcw } from "lucide-react";
 
 const files = [
@@ -30,14 +31,8 @@ const offers = [
   },
 ];
 
-// Évite un premier clic sans effet sur une connexion lente pendant l’hydratation.
-const subscribe = () => () => {};
 export function TransactionDemo() {
-  const ready = useSyncExternalStore(
-    subscribe,
-    () => true,
-    () => false,
-  );
+  const ready = useInteractive();
   const [step, setStep] = useState(0);
   const [role, setRole] = useState<Role>("Acquéreur");
   const [agreement, setAgreement] = useState(false);

@@ -19,3 +19,5 @@ Le paramètre offre de la page contact accepte gestion, dataroom, transfert et m
 ## Vérification locale
 
 Exécuter les suites Vitest solutions, dataroom-offer, site-vitrine, parcours-public, sitemap et contact/actions. Les essais de contact simulent le prestataire. Vérifier également sur mobile les trois profils, les deux offres, la remise à zéro, les tarifs simulés et les champs préremplis avant toute publication.
+
+Le formulaire du simulateur et les boutons de copie et de réinitialisation attendent le chargement des scripts. Le lien vers le devis reste disponible pendant ce délai.

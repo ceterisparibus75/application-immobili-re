@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { useInteractive } from "./use-interactive";
 import Link from "next/link";
 import { ArrowRight } from "lucide-react";
 import { plans } from "./data";
@@ -36,6 +37,7 @@ const euro = new Intl.NumberFormat("fr-FR", {
 const initial = { companies: "1", lots: "12", storage: "10", signatures: "0" };
 
 export function SolutionSimulator() {
+  const ready = useInteractive();
   const [solution, choose] = useState<Solution>("gestion");
   const [inputs, update] = useState(initial);
   const [storageRate, storagePrice] = useState("");
@@ -105,7 +107,7 @@ export function SolutionSimulator() {
         commerciales à confirmer par devis.
       </p>
       <div className="mt-8 grid items-start gap-8 lg:grid-cols-[1.25fr_1fr]">
-        <div className="space-y-5">
+        <fieldset disabled={!ready} className="min-w-0 space-y-5" aria-label="Paramètres du simulateur">
           <label className="block text-sm font-medium">
             Votre besoin
             <select className={field} value={solution} onChange={(e) => choose(e.target.value as Solution)}>
@@ -173,7 +175,7 @@ export function SolutionSimulator() {
               </div>
             </details>
           )}
-        </div>
+        </fieldset>
         <div className="min-w-0 rounded-2xl bg-[var(--vitrine-nuit)] p-6 text-white sm:p-8">
           <div aria-live="polite">
             {valid ? (
@@ -228,15 +230,17 @@ export function SolutionSimulator() {
               </p>
             )}
           </div>
+          {!ready && <p role="status" className="mb-4 text-sm">Chargement du simulateur…</p>}
           <div className="mb-4 flex flex-wrap gap-4 text-sm">
             {valid && (
-              <button type="button" className="underline" onClick={copyEstimate}>
+              <button type="button" disabled={!ready} className="underline disabled:opacity-60" onClick={copyEstimate}>
                 Copier l’estimation
               </button>
             )}
             <button
               type="button"
-              className="underline"
+              disabled={!ready}
+              className="underline disabled:opacity-60"
               onClick={() => {
                 choose("gestion");
                 update(initial);

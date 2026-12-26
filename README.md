@@ -510,3 +510,5 @@ Seul le PDF original de facturation, unique, non annulé, sans version de rempla
 La copie est relue depuis Google et comparée par SHA-256. En cas d’interruption, contrôler le dossier puis relancer avec la même référence et la même destination. Un fichier identique y est réutilisé sans accroître le compteur. Une erreur de relecture ne prouve pas l’absence du fichier. Ne jamais retirer bankRestricted pour permettre un export.
 
 Le [suivi des transferts](docs/dataroom-lot-13.md#recherche-échéances-et-accès) permet de retrouver un dépôt par dossier, titre ou destinataire et de surveiller les échéances sous 48 heures.
+
+La [démonstration et le simulateur](docs/dataroom-solutions.md) indiquent quand les commandes sont prêtes à recevoir le premier clic.

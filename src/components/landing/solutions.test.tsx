@@ -109,3 +109,15 @@ it("attend le chargement du navigateur avant de proposer la première action", a
   render(<TransactionDemo />);
   expect((screen.getByText("Simuler l’invitation") as HTMLButtonElement).disabled).toBe(false);
 });
+
+it("désactive la saisie et les commandes du simulateur tant que les scripts ne sont pas chargés", async () => {
+  const { renderToStaticMarkup } = await import("react-dom/server");
+  const section = document.createElement("section");
+  section.innerHTML = renderToStaticMarkup(<SolutionSimulator />);
+  expect(section.querySelector("fieldset")?.disabled).toBe(true);
+  expect(section.querySelectorAll("button:disabled")).toHaveLength(2);
+  expect(section.querySelector("a[href*='offre=']")).toBeTruthy();
+  render(<SolutionSimulator />);
+  expect(screen.queryByText(/Chargement du simulateur/)).toBeNull();
+  expect((screen.getByText("Réinitialiser") as HTMLButtonElement).disabled).toBe(false);
+});

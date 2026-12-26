@@ -1948,3 +1948,5 @@ Seul le PDF original de facturation, unique, non annulé, sans version de rempla
 La copie est relue depuis Google et comparée par SHA-256. En cas d’interruption, contrôler le dossier puis relancer avec la même référence et la même destination. Un fichier identique y est réutilisé sans accroître le compteur. Une erreur de relecture ne prouve pas l’absence du fichier. Ne jamais retirer bankRestricted pour permettre un export.
 
 Transferts — garder validForMs borné par la session et les échéances du transfert et de son invitation. Les filtres du suivi restent locaux. Conserver les tests de fermeture, de non-renvoi automatique et de recherche dans transfer.test.tsx et les tests de la route nominative.
+
+Site commercial — conserver useInteractive pour la démo et le simulateur. Vérifier le HTML avant activation et le premier clic après chargement, en maintenant le lien de devis accessible.
