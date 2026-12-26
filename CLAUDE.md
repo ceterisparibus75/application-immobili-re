@@ -2010,3 +2010,5 @@ Dans dataroom-valuation, conserver le même échantillon avant et après, annual
 Conserver la version et le périmètre des offres lors de toute comparaison. Une liste tronquée ne permet pas de déduire une absence d’offre. Pour une reprise de transfert, préférer la confirmation d’un dépôt déjà effectué et revérifier les autorisations avant toute écriture. Ne jamais présenter la correspondance des métadonnées comme une vérification du contenu. Relire les pages autorisées pour chaque citation, y compris les citations du tour précédent. La présélection ne doit pas consommer de quota IA.
 
 Utiliser la même assiette de baux pour le prix et les revenus nets. Conserver les baisses intégrales dans le calcul du seuil. Filtrer les preuves par société côté serveur avant pagination. Ne jamais assimiler un contrôle absent à une anomalie ou à un contrôle réussi. Les hypothèses tarifaires des enveloppes restent locales. Les tests de simulation, de reprise et de preuves ne doivent déclencher aucun appel facturable.
+
+Le comparateur regroupe les offres avec une Map et une boucle pour rester compatible avec Node 20 en CI.

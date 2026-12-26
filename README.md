@@ -548,3 +548,5 @@ Les lots 45 à 49 ajoutent une [simulation des loyers indexés](docs/dataroom-di
 - [64 à 66 · Revenu net, prix d’acquisition et seuil de réalisation](docs/dataroom-diligence.md)
 - [67 et 68 · Recherche et intégrité des preuves](docs/dataroom-signature.md)
 - [69 · Simulation du coût des enveloppes sur deux ans](docs/dataroom-solutions.md)
+
+Le suivi des négociations conserve la compatibilité avec Node 20 pour les tests du comparateur.

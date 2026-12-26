@@ -18,7 +18,13 @@ export function compareOffers(bids: OfferList, revision: number, criteria: Offer
   const invalidDays = !!criteria.days && (!/^\d+$/.test(criteria.days) || days < 1 || days > 730);
   const invalid = invalidPrice || invalidDays;
   const target = invalid ? {} : { floor, days, financing: criteria.financing };
-  const history = Map.groupBy(acquisitionHistory(bids, revision), b => b.email.toLowerCase());
+  const history = new Map<string, ReturnType<typeof acquisitionHistory>>();
+  for (const bid of acquisitionHistory(bids, revision)) {
+    const email = bid.email.toLowerCase();
+    const previous = history.get(email);
+    if (previous) previous.push(bid);
+    else history.set(email, [bid]);
+  }
   const rows = evaluateAcquisitions(bids, revision, target).map((bid, i) => {
     const missing: string[] = [];
     if (!bid.financing) missing.push("Financement");
