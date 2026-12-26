@@ -28,6 +28,7 @@ const expectedBusinessCrons = new Map([
   ["/api/cron/sync-subscriptions", "30 6 * * *"],
   ["/api/cron/supplier-inbound-retry", "*/15 * * * *"],
   ["/api/cron/webhook-deliveries", "*/5 * * * *"],
+  ["/api/cron/transfers-purge", "17 * * * *"],
   ["/api/cron/weekly-digest", "30 7 * * 1"],
 ]);
 

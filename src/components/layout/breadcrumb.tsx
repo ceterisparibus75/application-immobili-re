@@ -11,6 +11,7 @@ export const BREADCRUMB_LABELS: Record<string, string> = {
   "suivi-annuel": "Suivi annuel",
   charges: "Charges", comptabilite: "Comptabilité", cashflow: "Cash-flow",
   banque: "Banque", emprunts: "Emprunts", relances: "Relances", contacts: "Contacts",
+  demo: "Démonstration", transferts: "Transferts",
   documents: "Documents", drive: "Mon Drive", rgpd: "RGPD", parametres: "Paramètres",
   administration: "Administration", utilisateurs: "Utilisateurs", fusions: "Fusions",
   audit: "Audit", societes: "Sociétés", notifications: "Notifications",

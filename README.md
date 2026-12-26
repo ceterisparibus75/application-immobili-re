@@ -441,3 +441,5 @@ Voir [Prévisionnel et rapprochement des flux](docs/tresorerie-groupe.md) pour l
 Le [guide du stockage et de l’antivirus](docs/dataroom-lot-13.md) décrit le provisionnement avant activation.
 
 Voir [la préparation du service antivirus](ops/transfers/README.md). Les dépôts directs utilisent le point d’entrée signé de Supabase. L’activation des transferts nécessite une nouvelle compilation des menus.
+
+Le fil d’Ariane couvre les pages Démonstration et Transferts. La purge horaire des transferts s’exécute à la minute 17.

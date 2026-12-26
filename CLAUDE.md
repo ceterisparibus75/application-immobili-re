@@ -1882,3 +1882,5 @@ Lire [le guide de mise en service](docs/dataroom-lot-13.md). Avant déploiement,
 Le script scripts/transfers-storage.ts prépare le stockage privé. Garder les transferts désactivés si la capacité du projet est insuffisante. Voir le guide du lot 13.
 
 Ne pas activer les transferts avant la vérification du service permanent décrit dans ops/transfers/README.md. Recompiler le site et les menus à chaque changement de TRANSFERS_ENABLED. La recette de dépôt doit exercer /storage/v1/upload/resumable/sign et vérifier la suppression du témoin.
+
+Conserver /api/cron/transfers-purge à la minute 17 dans vercel.json et cron-config.test.ts. Les segments demo et transferts figurent dans les libellés de navigation.
