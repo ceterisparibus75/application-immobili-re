@@ -190,6 +190,7 @@ export async function upload(
   file: string,
   bytes: Buffer,
   expected?: AccessStamp,
+  onExisting?: () => void,
 ) {
   if (
     ![...folders, file].every((s) =>
@@ -273,6 +274,7 @@ export async function upload(
         }
         if (result.sha256Checksum !== hash(bytes)) throw Error();
         await googleAccess(access, id(result.id), expected, parent, false);
+        if (existing) onExisting?.();
         return id(result.id);
       }
     }

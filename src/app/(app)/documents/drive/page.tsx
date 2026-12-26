@@ -58,7 +58,12 @@ function Password() {
 export default async function Drive({
   searchParams,
 }: {
-  searchParams: Promise<{ result?: string; page?: string; view?: string }>;
+  searchParams: Promise<{
+    result?: string;
+    attempt?: string;
+    page?: string;
+    view?: string;
+  }>;
 }) {
   const sid = await requirePageSocietyAccess(
     (await cookies()).get("active-society-id")?.value,
@@ -140,17 +145,28 @@ export default async function Drive({
       {q.result && Object.hasOwn(messages, q.result) && (
         <p
           role={
-            q.result === "password" || q.result === "locked"
+            q.result === "failed" ||
+            q.result === "password" ||
+            q.result === "locked"
               ? "alert"
               : "status"
           }
           className={
-            q.result === "password" || q.result === "locked"
+            q.result === "failed" ||
+            q.result === "password" ||
+            q.result === "locked"
               ? "rounded-lg border border-destructive bg-destructive/5 p-3 text-destructive"
               : "rounded-lg bg-muted p-3"
           }
         >
-          {messages[q.result]}{" "}
+          {q.result === "failed" &&
+          c?.issue &&
+          q.attempt &&
+          q.attempt === c.issueAttempt &&
+          c.userId === ctx.userId &&
+          c.issueReason
+            ? c.issueReason
+            : messages[q.result]}
         </p>
       )}
       {!c ? (
@@ -267,10 +283,10 @@ export default async function Drive({
                 </span>
               )}
             </div>
-            {c.issue && (
+            {c.issue && q.result !== "failed" && (
               <p role="alert" className="text-warning">
-                Contrôle incomplet. Vérifiez les droits sur le dossier et les
-                fichiers avant de reprendre.
+                {(c.userId === ctx.userId && c.issueReason) ||
+                  "Contrôle incomplet. Vérifiez les droits sur le dossier et les fichiers avant de reprendre."}
               </p>
             )}
             {c.userId !== ctx.userId ? (
@@ -399,9 +415,12 @@ export default async function Drive({
                   Tester un transfert depuis le serveur
                 </h2>
                 <p className="text-sm">
-                  Un seul original envoyé est copié dans MyGestia/{sid}/Pilote.
-                  Son empreinte doit correspondre à la preuve d’envoi et à la
-                  relecture depuis Google. Aucun envoi au locataire.
+                  Une facture avec coordonnées de règlement reste protégée dans
+                  la GED. Seul son original envoyé peut être copié ici sur
+                  confirmation individuelle. Les RIB, relevés bancaires et
+                  fichiers SEPA restent exclus. Son empreinte doit correspondre
+                  à la preuve d’envoi et à la relecture depuis Google. Aucun
+                  envoi au locataire.
                 </p>
                 <form action={action("pilot")} className="space-y-3">
                   <input
@@ -417,7 +436,27 @@ export default async function Drive({
                     J’autorise cette copie dans le dossier sélectionné avec ses
                     droits actuels.
                   </label>
-                  <button className={secondary}>Tester une copie unique</button>
+                  <div className="flex flex-wrap gap-3">
+                    <button
+                      className={secondary}
+                      name="destination"
+                      value="Pilote"
+                    >
+                      Tester une copie unique
+                    </button>
+                    <button
+                      className={secondary}
+                      name="destination"
+                      value="GED"
+                    >
+                      Exporter l’original vers le dossier GED
+                    </button>
+                  </div>
+                  <p className="text-sm">
+                    Dans MyGestia/{sid}, le test utilise le dossier Pilote et
+                    l’export le dossier GED. Les destinataires du partage
+                    pourront lire les coordonnées de règlement.
+                  </p>
                 </form>
                 {c.pilot && (
                   <p className="break-all text-sm">
@@ -428,7 +467,10 @@ export default async function Drive({
                         encodeURIComponent(c.pilot.remote)
                       }
                     >
-                      Dernière copie vérifiée · {c.pilot.reference}
+                      {c.pilot.reused
+                        ? "Copie existante vérifiée"
+                        : "Dernière copie vérifiée"}{" "}
+                      · {c.pilot.destination ?? "Pilote"} · {c.pilot.reference}
                     </a>{" "}
                     · {new Date(c.pilot.checked).toLocaleString("fr-FR")} ·
                     SHA-256 {c.pilot.sha}
