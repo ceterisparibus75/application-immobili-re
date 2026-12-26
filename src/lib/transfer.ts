@@ -34,7 +34,7 @@ export async function uploadGrant(path: string) {
     .storage.from(TRANSFER_BUCKET)
     .createSignedUploadUrl(path, { upsert: false });
   if (error || !data?.token) throw Error("Dépôt impossible");
-  const endpoint = new URL("/storage/v1/upload/resumable", env.NEXT_PUBLIC_SUPABASE_URL);
+  const endpoint = new URL("/storage/v1/upload/resumable/sign", env.NEXT_PUBLIC_SUPABASE_URL);
   endpoint.hostname = endpoint.hostname.replace(/^([\w-]+)\.supabase\.co$/, "$1.storage.supabase.co");
   return { endpoint: endpoint.href, bucket: TRANSFER_BUCKET, path, token: data.token };
 }

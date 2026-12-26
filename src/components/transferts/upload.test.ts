@@ -20,7 +20,7 @@ vi.mock("tus-js-client", () => ({
   },
 }));
 const grant = {
-  endpoint: "https://storage.example/upload/resumable",
+  endpoint: "https://storage.example/upload/resumable/sign",
   bucket: "private",
   path: "s/t/f",
   token: "signature",

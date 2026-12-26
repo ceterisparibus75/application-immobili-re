@@ -34,7 +34,7 @@ describe("Transferts", () => {
     vi.stubEnv("TRANSFERS_ENABLED", "true");
     m.grant.mockResolvedValue({ data: { token: "signed" } });
     expect(await uploadGrant("a")).toMatchObject({
-      endpoint: "https://demo.storage.supabase.co/storage/v1/upload/resumable",
+      endpoint: "https://demo.storage.supabase.co/storage/v1/upload/resumable/sign",
       token: "signed",
     });
     expect(m.grant).toHaveBeenCalledWith("a", { upsert: false });

@@ -736,9 +736,9 @@ export function DataroomDetail({ societyId, dataroom,tier="PRO" }: {tier?:RoomTi
           {dataroom.description && <p className="text-sm text-muted-foreground mt-1">{dataroom.description}</p>}
         </div>
         <div className="flex flex-wrap gap-2">
-          <Button asChild size="sm" variant="outline">
+          {process.env.NEXT_PUBLIC_TRANSFER_MENU === "on" && <Button asChild size="sm" variant="outline">
             <Link href={"/transferts?room=" + encodeURIComponent(dataroom.id)}>Envoyer des pièces</Link>
-          </Button>
+          </Button>}
           <Button size="sm" onClick={() => setTab("partage")}>
             <Users className="size-4" />
             Inviter

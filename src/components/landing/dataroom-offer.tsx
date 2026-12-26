@@ -109,8 +109,7 @@ export function DataroomPricing() {
         </p>
       )}
       <p className="text-sm leading-relaxed text-muted-foreground">
-        La signature simple vérifie l’adresse e-mail par code. L’option DocuSign pour les accords de confidentialité
-        nécessite une configuration distincte.{" "}
+        La signature simple vérifie l’adresse e-mail par code. La signature DocuSign nécessite une configuration distincte et reste en cours de validation.{" "}
         <Link className="font-medium text-primary underline" href="/contact">
           Demander les conditions d’activation
         </Link>

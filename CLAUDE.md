@@ -1880,3 +1880,5 @@ Voir [le guide](docs/dataroom-plus.md). Conserver le contrôle commun des invita
 Lire [le guide de mise en service](docs/dataroom-lot-13.md). Avant déploiement, appliquer scripts/20261226_dataroom_plus.sql puis scripts/20261226_transfers.sql. Le worker ClamAV indépendant de Vercel valide les dépôts et les références GED. Laisser TRANSFERS_ENABLED désactivé sans scanner opérationnel. La purge horaire protégée par CRON_SECRET ne doit supprimer que les objets du bucket privé mygestia-transfers. Conserver les tests de version, de consentement, de révocation et de confirmation des dépôts. Ne jamais annoncer sur la vitrine un plafond supérieur à TRANSFERS_CAP_GB.
 
 Le script scripts/transfers-storage.ts prépare le stockage privé. Garder les transferts désactivés si la capacité du projet est insuffisante. Voir le guide du lot 13.
+
+Ne pas activer les transferts avant la vérification du service permanent décrit dans ops/transfers/README.md. Recompiler le site et les menus à chaque changement de TRANSFERS_ENABLED. La recette de dépôt doit exercer /storage/v1/upload/resumable/sign et vérifier la suppression du témoin.

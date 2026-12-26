@@ -34,6 +34,7 @@ const NOINDEX_PATHS = [
 ];
 
 const nextConfig: NextConfig = {
+  env: { NEXT_PUBLIC_TRANSFER_MENU: process.env.TRANSFERS_ENABLED === "true" ? "on" : "off" },
   typescript: {
     // TypeScript is checked in CI separately
     ignoreBuildErrors: false,

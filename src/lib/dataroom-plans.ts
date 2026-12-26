@@ -13,7 +13,7 @@ export const roomPlans = {
     subscription: "Pro",
     features: [
       "Tout Dataroom Pro",
-      "Signature simple et option DocuSign",
+      "Signature de confidentialité par code e-mail",
       "Lecture protégée, droits avancés et suivi d’activité",
     ],
   },

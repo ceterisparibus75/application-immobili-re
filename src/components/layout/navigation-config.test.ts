@@ -63,8 +63,12 @@ describe("navigation-config — 6 rubriques", () => {
     );
     expect(hrefsOf("comptabilite")).toEqual(expect.arrayContaining(["/comptabilite", "/rapports"]));
     expect(hrefsOf("documents-reglages")).toEqual(
-      expect.arrayContaining(["/documents", "/transferts", "/courriers", "/parametres", "/compte", "/administration"]),
+      expect.arrayContaining(["/documents", "/courriers", "/parametres", "/compte", "/administration"]),
     );
+  });
+
+  it("ne propose les transferts que lorsque le service est activé", () => {
+    expect(hrefsOf("documents-reglages").includes("/transferts")).toBe(process.env.NEXT_PUBLIC_TRANSFER_MENU === "on");
   });
 
   it("ne propose plus l'ancienne page des indices, fusionnée dans Révisions", () => {

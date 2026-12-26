@@ -1217,9 +1217,9 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
         <Button asChild size="sm" variant="outline" className="gap-1.5 h-7 text-xs">
           <a href={documentFileHref(currentDocumentFile(doc), { download: true })} download={currentDocumentFile(doc).fileName} target="_blank" rel="noopener noreferrer" className="flex-shrink-0"><Download className="h-3 w-3" />Télécharger</a>
         </Button>
-        <Button asChild size="sm" variant="outline" className="h-7 text-xs">
+        {process.env.NEXT_PUBLIC_TRANSFER_MENU === "on" && <Button asChild size="sm" variant="outline" className="h-7 text-xs">
           <Link prefetch={false} href={"/transferts?ged=" + encodeURIComponent(doc.id)}>Envoyer par lien</Link>
-        </Button>
+        </Button>}
         {datarooms.length > 0 && (
           <Button size="sm" variant="outline" className="gap-1.5 h-7 text-xs" onClick={() => setDataroomOpen(true)}>
             <Database className="h-3 w-3" />Dataroom
@@ -1545,9 +1545,9 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
             <span className="font-medium text-info">{visibleSelection.length} sélectionné{visibleSelection.length > 1 ? "s" : ""}</span>
             <Button size="sm" variant="outline" onClick={() => setBulkRecatOpen(true)} className="h-7 text-xs gap-1"><Tag className="h-3 w-3" />Catégoriser</Button>
             <Button size="sm" variant="outline" onClick={handleBulkDownload} className="h-7 text-xs gap-1"><Download className="h-3 w-3" />Télécharger</Button>
-            <Button asChild size="sm" variant="outline" className="h-7 text-xs">
+            {process.env.NEXT_PUBLIC_TRANSFER_MENU === "on" && <Button asChild size="sm" variant="outline" className="h-7 text-xs">
               <Link prefetch={false} href={"/transferts?ged=" + visibleSelection.map(encodeURIComponent).join(",")}>Envoyer par lien</Link>
-            </Button>
+            </Button>}
             {datarooms.length > 0 && (
               <Button size="sm" variant="outline" onClick={() => setBulkDataroomOpen(true)} className="h-7 text-xs gap-1"><Database className="h-3 w-3" />Dataroom</Button>
             )}

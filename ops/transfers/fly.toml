@@ -1,0 +1,25 @@
+# Toujours fournir le nom de l'application dédiée via --app.
+primary_region = "fra"
+kill_signal = "SIGTERM"
+kill_timeout = 120
+
+[build]
+  dockerfile = "Dockerfile"
+
+[env]
+  NODE_ENV = "production"
+  TMPDIR = "/tmp/mg-private"
+
+[[vm]]
+  size = "shared-cpu-2x"
+  memory = "4gb"
+  persist_rootfs = "never"
+
+[[restart]]
+  policy = "always"
+
+[[mounts]]
+  source = "clamav_db"
+  destination = "/var/lib/clamav"
+  initial_size = "1gb"
+  scheduled_snapshots = false

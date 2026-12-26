@@ -75,3 +75,6 @@ src/app/api/debug/
 # Documents locaux confidentiels
 /api anthropic.docx
 /api ionos.docx
+
+# État local de la CLI Supabase
+/supabase/.temp/

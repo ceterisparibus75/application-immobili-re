@@ -439,3 +439,5 @@ Voir [Prévisionnel et rapprochement des flux](docs/tresorerie-groupe.md) pour l
 [Offres, parcours, limites et migration](docs/dataroom-plus.md) · [Recette](docs/dataroom-recette.md) · [Transferts volumineux et exploitation](docs/dataroom-lot-13.md)
 
 Le [guide du stockage et de l’antivirus](docs/dataroom-lot-13.md) décrit le provisionnement avant activation.
+
+Voir [la préparation du service antivirus](ops/transfers/README.md). Les dépôts directs utilisent le point d’entrée signé de Supabase. L’activation des transferts nécessite une nouvelle compilation des menus.

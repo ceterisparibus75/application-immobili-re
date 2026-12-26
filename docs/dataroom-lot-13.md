@@ -32,3 +32,5 @@ Tester sur mobile une coupure puis une reprise sans doublon. Contrôler le refus
 ## Provisionnement du stockage
 
 Avec les variables Supabase du projet cible déjà chargées côté serveur, exécuter `node --import tsx scripts/transfers-storage.ts REFERENCE_PROJET`. Le script vérifie la destination, crée le bucket privé absent puis vérifie ses paramètres. Si le plafond global est inférieur à 2 Go, l’option explicite `--inherit-project-limit` permet de préparer le bucket avec ce plafond plus bas. Garder les transferts désactivés jusqu’à validation de la capacité réelle. Pour les installations de ClamAV dont les certificats CVD sont hors du chemin par défaut, définir CVD_CERTS_DIR dans le service et CVDCertsDirectory dans freshclam.conf.
+
+Le dépôt TUS signé utilise /storage/v1/upload/resumable/sign. Le menu et les boutons de dépôt suivent TRANSFERS_ENABLED lors de la compilation. Voir [le service antivirus dédié](../ops/transfers/README.md).

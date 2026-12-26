@@ -167,7 +167,7 @@ export const NAV_RUBRIQUES: NavGroup[] = [
     icon: FolderOpen,
     items: [
       { name: "Documents", href: "/documents", icon: FolderOpen, section: "Documents" },
-      { name: "Transferts", href: "/transferts", icon: Send, section: "Documents" },
+      ...(process.env.NEXT_PUBLIC_TRANSFER_MENU === "on" ? [{ name: "Transferts", href: "/transferts", icon: Send, section: "Documents" } as const] : []),
       { name: "Dataroom", href: "/dataroom", icon: FolderLock, section: "Documents" },
       { name: "Courriers", href: "/courriers", icon: Mail, section: "Documents" },
       { name: "Preuves d'envoi", href: "/documents/preuves-envoi", icon: MailCheck, section: "Documents" },
