@@ -15,7 +15,7 @@ export async function GET(req: Request) {
 export async function POST(req: Request) {
   if (!verifyCronSecret(req.headers.get("authorization")))
     return new Response(null, { status: 401 });
-  const sid = req.headers.get("x-society-id");
+  const sid = await req.text();
   if (!sid || !/^c[a-z0-9]{20,35}$/.test(sid))
     return new Response(null, { status: 400 });
   try {

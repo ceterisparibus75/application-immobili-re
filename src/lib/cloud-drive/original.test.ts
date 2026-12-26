@@ -256,3 +256,29 @@ it("termine un passage suspendu sans copier, même avec un PDF dans le dossier d
   expect(await operate("demo", null, "inspect")).toBe(true);
   expect(m.list).toHaveBeenCalledTimes(2);
 });
+
+it("le contrôle authentifié utilise le corps sans dépendre des en-têtes retirés par le proxy", async () => {
+  const auth = await import("@/lib/cron-auth");
+  const check = vi.spyOn(auth, "verifyCronSecret").mockReturnValue(true);
+  try {
+    const { POST } = await import("@/app/api/cron/cloud-drive/route");
+    const sid = "c" + "a".repeat(24);
+    const route = (body: string) =>
+      POST(
+        new Request("https://example.invalid/api/cron/cloud-drive", {
+          method: "POST",
+          body,
+        }),
+      );
+    expect((await route("")).status).toBe(400);
+    expect(m.lock).not.toHaveBeenCalled();
+    value = encrypt(JSON.stringify({ ...decode(key, value), societyId: sid }));
+    m.docs.mockResolvedValue([]);
+    m.list.mockResolvedValue({ items: [] });
+    expect((await route(sid)).status).toBe(204);
+    expect(decode(keyFor(sid), value).scan?.ready).toBe(true);
+    expect(m.upload).not.toHaveBeenCalled();
+  } finally {
+    check.mockRestore();
+  }
+});
