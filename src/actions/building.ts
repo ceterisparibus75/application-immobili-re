@@ -1,7 +1,7 @@
 "use server";
 
 import { bankSelection, isBankDocument } from "@/lib/bank-document";
-import { documentLink } from "@/lib/society-storage";
+import { protectedFileLink } from "@/lib/society-storage";
 
 import { prisma } from "@/lib/prisma";
 import { rentInForce, rentRevisionsInForceSelect } from "@/lib/rent-in-force";
@@ -423,6 +423,10 @@ export async function getBuildingById(societyId: string, buildingId: string) {
   const context = await getOptionalSocietyActionContext(societyId, { module: "patrimoine", permission: "read" });
   if (!context) return null;
 
+  const analyst = await getOptionalSocietyActionContext(societyId, {
+    module: "patrimoine", permission: "read", minRole: "COMPTABLE",
+  });
+  const canReadAnalysis = analyst?.userId === context.userId;
   const building = await prisma.building.findFirst({
     where: { id: buildingId, societyId },
     include: {
@@ -447,7 +451,10 @@ export async function getBuildingById(societyId: string, buildingId: string) {
           },
         },
       },
-      diagnostics: { orderBy: { expiresAt: "asc" } },
+      diagnostics: {
+        select: { id: true, type: true, performedAt: true, expiresAt: true, result: true, fileStoragePath: true,
+          fileUrl: true, aiAnalyzedAt: true, aiAnalysis: canReadAnalysis },
+        orderBy: { expiresAt: "asc" } },
       maintenances: { orderBy: { scheduledAt: "desc" }, take: 10 },
       documents: {
         where: { societyId, deletedAt: null },
@@ -492,14 +499,16 @@ export async function getBuildingById(societyId: string, buildingId: string) {
   return {
     ...building,
     diagnostics: building.diagnostics?.map(diag => {
-      const href = documentLink(societyId, diag.fileStoragePath, diag.fileUrl);
+      const href = protectedFileLink("diagnostic", diag.id, societyId, diag.fileStoragePath, diag.fileUrl);
       const external = !diag.fileStoragePath && diag.fileUrl?.startsWith("https://") &&
         !diag.fileUrl.includes("/storage/v1/object/") ? diag.fileUrl : null;
-      return { ...diag, fileUrl: href || external };
+      return { id: diag.id, type: diag.type, performedAt: diag.performedAt, expiresAt: diag.expiresAt,
+        result: diag.result, aiAnalyzedAt: diag.aiAnalyzedAt, aiAnalysis: canReadAnalysis ? diag.aiAnalysis : null,
+        fileUrl: href || external };
     }),
     documents: building.documents?.filter(doc => admin?.userId === context.userId || !isBankDocument(doc))
       .map(({ id, fileName, fileUrl, storagePath, category, description, createdAt, expiresAt }) => ({
-        id, fileName, category, description, createdAt, expiresAt, fileUrl: documentLink(societyId, storagePath, fileUrl),
+        id, fileName, category, description, createdAt, expiresAt, fileUrl: protectedFileLink("document", id, societyId, storagePath, fileUrl),
       })),
   };
 }

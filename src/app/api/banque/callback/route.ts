@@ -1,3 +1,4 @@
+import { consumePowensState } from "@/lib/powens-state";
 import { redirect } from "next/navigation";
 import type { NextRequest } from "next/server";
 import { prisma } from "@/lib/prisma";
@@ -7,7 +8,7 @@ import { requireSocietyAccess } from "@/lib/permissions";
 /**
  * Callback Powens Open Banking (PSD2).
  * Powens redirige ici apres que l'utilisateur a autorise l'acces a sa banque.
- * URL : ?connection_id=XXX&state=BankConnection.id
+ * URL : ?connection_id=XXX&state=identifiant.nonce
  *
  * Sécurisé : l'utilisateur authentifié doit être au moins GESTIONNAIRE de la
  * société propriétaire de la connexion.
@@ -30,8 +31,10 @@ export async function GET(request: NextRequest) {
   // Vérifier que la connexion appartient à une société où l'utilisateur est au
   // moins gestionnaire (les redirections sont faites hors du try : redirect()
   // lève une exception interne qui ne doit pas être interceptée).
+  const connectionId = await consumePowensState(context.userId, state);
+  if (!connectionId) redirect("/banque?error=invalid_state");
   const bankConnection = await prisma.bankConnection.findUnique({
-    where: { id: state },
+    where: { id: connectionId },
     select: { societyId: true },
   });
   if (!bankConnection) {
@@ -51,7 +54,7 @@ export async function GET(request: NextRequest) {
   let updated = true;
   try {
     await prisma.bankConnection.update({
-      where: { id: state },
+      where: { id: connectionId },
       data: {
         status: "active",
         powensConnectionId: powensConnectionId ?? null,
@@ -70,5 +73,5 @@ export async function GET(request: NextRequest) {
     redirect("/banque?error=callback_failed");
   }
 
-  redirect("/banque/connexion?ref=" + state);
+  redirect("/banque/connexion?ref=" + connectionId);
 }

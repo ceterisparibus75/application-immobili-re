@@ -30,6 +30,17 @@ function tooManyRequests(reset: number): Response {
 
 export default auth(async (req) => {
   const { pathname } = req.nextUrl;
+  const cleanHeaders = new Headers(req.headers);
+  for (const header of ["x-society-id", "x-nonce", "x-pathname", "content-security-policy"]) cleanHeaders.delete(header);
+  function noncePage() {
+    const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
+    const policy = buildNonceCsp(nonce);
+    cleanHeaders.set("Content-Security-Policy", policy);
+    cleanHeaders.set("x-nonce", nonce);
+    const response = NextResponse.next({ request: { headers: cleanHeaders } });
+    response.headers.set("Content-Security-Policy", policy);
+    return response;
+  }
 
   // Doublons app/www : les pages vitrine demandées sur app.mygestia.immo
   // partent en 308 vers www, l'hôte canonique (voir public-routes.ts).
@@ -48,6 +59,18 @@ export default auth(async (req) => {
   // Qui compte : l'utilisateur de la session déjà décodée (aucune requête en base), sinon l'IP.
   const ip = trustedIp(req.headers);
   const rateLimitWho = { userId: rateLimitUserId(req.auth), ip: ip ?? "local" };
+  // Budget commun à tous les POST de pages avant authentification, y compris les formulaires sans Next-Action.
+  if (!rateLimitWho.userId && req.method === "POST" && !pathname.startsWith("/api/")) {
+    if (!ip && process.env.NODE_ENV === "production") return new Response(null, { status: 503 });
+    const { getSignupRatelimit } = await import("@/lib/rate-limit");
+    const result = await getSignupRatelimit().limit(`page-action:${rateLimitWho.ip}`);
+    if (!result.success) return tooManyRequests(result.reset);
+  }
+  if (rateLimitWho.userId && req.method === "POST" && req.headers.has("next-action")) {
+    const { getUserApiRatelimit } = await import("@/lib/rate-limit");
+    const quota = await getUserApiRatelimit().limit(`actions:${rateLimitWho.userId}`);
+    if (!quota.success) return tooManyRequests(quota.reset);
+  }
   let internalCall = false;
   if (isAnalyzeApiRoute(pathname)) {
     const { verifyCronSecret } = await import("@/lib/cron-auth");
@@ -60,6 +83,7 @@ export default auth(async (req) => {
   if (preAuthKind) {
     const rl = await import("@/lib/rate-limit");
     const limiters: Record<typeof preAuthKind, () => Limiter> = {
+      cron: rl.getCronRatelimit,
       login: rl.getLoginRatelimit,
       "2fa": rl.get2FARatelimit,
       signup: rl.getSignupRatelimit,
@@ -90,33 +114,26 @@ export default auth(async (req) => {
     // Si 2FA requis et non vérifié, laisser passer vers login/two-factor
     if (authData.requires2FA && !authData.twoFactorVerified) {
       if (pathname === "/login" || pathname.startsWith("/login/two-factor")) {
-        return applyPublicCsp(NextResponse.next(), pathname);
+        return noncePage();
       }
     }
     return NextResponse.redirect(new URL("/proprietaire", req.url));
   }
 
   if (pathname === "/portal" || pathname.startsWith("/portal/") || pathname.startsWith("/dataroom/share/") || /^\/transfer\/[a-f0-9]{64}\/?$/.test(pathname)) {
-    const nonce = Buffer.from(crypto.randomUUID()).toString("base64");
-    const headers = new Headers(req.headers);
-    const policy = buildNonceCsp(nonce);
-    headers.set("Content-Security-Policy", policy);
-    headers.set("x-nonce", nonce);
-    const response = NextResponse.next({ request: { headers } });
-    response.headers.set("Content-Security-Policy", policy);
-    return response;
+    return noncePage();
   }
 
   // Routes publiques - pas de verification (liste précise : voir src/lib/public-routes.ts)
   if (
     isPublicRoute(pathname, { allowDebugRoutes: allowDebugRoute })
   ) {
-    // Centre d'aide : pages statiques hors du gabarit (app) (src/app/aide), plus besoin de x-pathname.
-    return applyPublicCsp(NextResponse.next(), pathname);
+    if (isAuthPage) return noncePage();
+    return applyPublicCsp(NextResponse.next({ request: { headers: cleanHeaders } }), pathname);
   }
 
   if ((req.auth as { enrollmentRequired?: boolean } | null)?.enrollmentRequired) {
-    if (pathname === "/login/enroll") return NextResponse.next();
+    if (pathname === "/login/enroll") return noncePage();
     if (pathname.startsWith("/api/")) return NextResponse.json({ error: "2FA requise" }, { status: 401 });
     return NextResponse.redirect(new URL("/login/enroll", req.url));
   }
@@ -129,7 +146,7 @@ export default auth(async (req) => {
     if (!(req.auth as { requires2FA?: boolean }).requires2FA) {
       return NextResponse.redirect(new URL("/proprietaire", req.url));
     }
-    return applyPublicCsp(NextResponse.next(), pathname);
+    return noncePage();
   }
 
   // Rate limiting des autres routes API (les routes d'authentification, du portail
@@ -141,6 +158,7 @@ export default auth(async (req) => {
     const rl = await import("@/lib/rate-limit");
     const limiters: Record<typeof apiLimit.kind, () => Limiter> = {
       ai: rl.getAIRatelimit,
+      register: rl.getDocumentRegisterRatelimit,
       "api-user": rl.getUserApiRatelimit,
       api: rl.getApiRatelimit,
     };
@@ -177,7 +195,7 @@ export default auth(async (req) => {
     pathname.match(/\/api\/invoices\/[^/]+\/pdf/) ||
     pathname === "/api/invoices/preview-pdf";
   if (isBinaryRoute) {
-    const requestHeaders = new Headers(req.headers);
+    const requestHeaders = cleanHeaders;
     requestHeaders.set("x-pathname", pathname);
     if (activeSocietyId) {
       requestHeaders.set("x-society-id", activeSocietyId);
@@ -190,7 +208,7 @@ export default auth(async (req) => {
   const cspValue = buildNonceCsp(nonce, process.env.TRANSFERS_ENABLED === "true" ? process.env.NEXT_PUBLIC_SUPABASE_URL : undefined);
 
   // Injecter les headers dans la requete (accessibles via headers() dans les Server Components)
-  const requestHeaders = new Headers(req.headers);
+  const requestHeaders = cleanHeaders;
   requestHeaders.set("x-pathname", pathname);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", cspValue);
@@ -205,14 +223,9 @@ export default auth(async (req) => {
   return response;
 });
 
+// Les extensions des paramètres dynamiques ne changent jamais la politique d'accès.
 export const config = {
   matcher: [
-    /*
-     * Match toutes les routes sauf :
-     * - _next/static, _next/image
-     * - favicon.ico, sitemap.xml, robots.txt
-     * - fichiers statiques (images, etc.)
-     */
-    "/((?!_next/static|_next/image|favicon.ico|sitemap.xml|robots.txt|.*\.(?:svg|png|jpg|jpeg|gif|webp|ico)$).*)",
+    "/((?!_next/static/|_next/image$|favicon[.]ico$|sitemap[.]xml$|robots[.]txt$|icons/[^/]+[.]png$|aide/screenshots/[^/]+[.]png$|(?:file|globe|next|vercel|window|logo-mygestia-sombre)[.]svg$|logo-mygestia[.](?:svg|png)$|og-image[.]png$).*)",
   ],
 };

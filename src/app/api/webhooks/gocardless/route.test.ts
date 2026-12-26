@@ -21,7 +21,7 @@ function sign(rawBody: string) {
 }
 
 function webhookRequest(payload: unknown, signature?: string) {
-  const rawBody = JSON.stringify(payload);
+  const rawBody = JSON.stringify(payload, (key, value) => key === "events" ? value.map((event: object) => ({ id: "EV", created_at: new Date().toISOString(), ...event })) : value);
   return new Request("http://localhost/api/webhooks/gocardless", {
     method: "POST",
     body: rawBody,
@@ -45,6 +45,7 @@ function deliver(action: string) {
 describe("POST /api/webhooks/gocardless", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.verificationToken.createMany.mockResolvedValue({ count: 1 });
     process.env.GOCARDLESS_PAYMENTS_WEBHOOK_SECRET = WEBHOOK_SECRET;
     prismaMock.sepaMandate.findFirst.mockResolvedValue(null);
     prismaMock.sepaMandate.update.mockResolvedValue({} as never);

@@ -1,3 +1,4 @@
+import { extractSocietyStoragePath } from "@/lib/society-storage";
 import { isDangerousFileContent, verifyDocumentMagicBytes, isAllowedDocumentMimeType } from "@/lib/document-upload-security";
 import { isBankDocument, bankSelection } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
@@ -62,11 +63,40 @@ async function hasAccessToStoragePath(userId: string, cleanPath: string): Promis
   return false;
 }
 
+async function resolveReference(userId: string, params: URLSearchParams) {
+  const id = params.get("id");
+  const societyId = params.get("societyId");
+  const kind = params.get("kind");
+  if (!id || !societyId || !kind || !["lease", "diagnostic", "document"].includes(kind)) return null;
+  try {
+    await requireSocietyAccess(userId, societyId, {
+      minRole: "GESTIONNAIRE", module: kind === "lease" ? "baux" : "documents", permission: "read",
+    });
+  } catch { return null; }
+  let raw: string | null | undefined;
+  if (kind === "lease") {
+    const row = await prisma.lease.findFirst({ where: { id, societyId, deletedAt: null },
+      select: { leaseFileUrl: true, leaseFileStoragePath: true } });
+    raw = row?.leaseFileStoragePath || row?.leaseFileUrl;
+  } else if (kind === "diagnostic") {
+    const row = await prisma.diagnostic.findFirst({ where: { id, building: { societyId } },
+      select: { fileStoragePath: true, fileUrl: true } });
+    raw = row?.fileStoragePath || row?.fileUrl;
+  } else {
+    const row = await prisma.document.findFirst({ where: { id, societyId, deletedAt: null },
+      select: { storagePath: true, fileUrl: true } });
+    raw = row?.storagePath || row?.fileUrl;
+  }
+  return raw ? extractSocietyStoragePath(raw, societyId) : null;
+}
+
 export async function GET(req: NextRequest) {
   const context = await requireAuthenticatedRouteContext();
   if (context instanceof NextResponse) return context;
 
-  const path = req.nextUrl.searchParams.get("path");
+  const params = req.nextUrl.searchParams;
+  const path = params.has("kind") ? await resolveReference(context.userId, params) : params.get("path");
+  if (params.has("kind") && !path) return new NextResponse(null, { status: 404 });
   if (!path || path.trim() === "") return new NextResponse(null, { status: 400 });
   const forceDownload = req.nextUrl.searchParams.get("dl") === "1";
 

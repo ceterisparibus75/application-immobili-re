@@ -43,7 +43,7 @@ export async function POST(req: NextRequest) {
     if (category != null && !isDocumentCategory(category)) {
       return NextResponse.json({ error: "Catégorie inconnue" }, { status: 400 });
     }
-    if (isBankDocument({ category })) {
+    if (isBankDocument({ category, fileName, storagePath })) {
       const admin = await requireActiveSocietyRouteContext({ access: { module: "documents", permission: "write" }, societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
       if (admin instanceof NextResponse) return admin;
     }

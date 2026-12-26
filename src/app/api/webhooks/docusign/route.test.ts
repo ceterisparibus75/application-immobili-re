@@ -18,7 +18,7 @@ function sign(rawBody: string) {
 }
 
 function webhookRequest(payload: unknown, signature?: string) {
-  const rawBody = JSON.stringify(payload);
+  const rawBody = JSON.stringify({ generatedDateTime: new Date(Date.now()).toISOString(), ...payload as object });
   return rawRequest(rawBody, signature ?? sign(rawBody));
 }
 
@@ -32,7 +32,9 @@ function rawRequest(rawBody: string, signature: string) {
 
 describe("POST /api/webhooks/docusign", () => {
   beforeEach(() => {
+    vi.spyOn(Date, "now").mockReturnValue(Date.parse("2026-12-15T11:00:00Z"));
     vi.clearAllMocks();
+    prismaMock.verificationToken.createMany.mockResolvedValue({ count: 1 });
     process.env.DOCUSIGN_WEBHOOK_SECRET = WEBHOOK_SECRET;
     prismaMock.signatureRequest.findUnique.mockResolvedValue(null);
     prismaMock.signatureRequest.update.mockResolvedValue({} as never);
@@ -102,7 +104,8 @@ describe("POST /api/webhooks/docusign", () => {
 
     expect(response.status).toBe(200);
     expect(prismaMock.signatureRequest.updateMany).toHaveBeenCalledWith({
-      where: { id: "signature-1", status: { in: ["CREATING", "FAILED", "SENT", "DELIVERED"] } },
+      where: { id: "signature-1", status: { in: ["CREATING", "FAILED", "SENT", "DELIVERED"] },
+        OR: [{ statusEventAt: null }, { statusEventAt: { lte: new Date(Date.now()) } }] },
       data: expect.objectContaining({
         status: "COMPLETED",
         signedAt: new Date("2026-04-26T10:00:00.000Z"),

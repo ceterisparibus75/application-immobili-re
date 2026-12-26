@@ -108,6 +108,7 @@ describe("createDataroom", () => {
         data: expect.objectContaining({
           societyId: SOCIETY_ID,
           name: validInput.name,
+          status: "BROUILLON",
           password: null,
         }),
       })
@@ -168,6 +169,15 @@ describe("updateDataroom", () => {
     expect(r.success).toBe(false);
     expect(r.error).toBe("Dataroom introuvable");
   });
+
+  it.each([{ password: null, expiresAt: new Date("2099-01-01") }, { password: "hash", expiresAt: null }])(
+    "refuse l’activation d’un brouillon incomplet %o", async protection => {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      prismaMock.dataroom.findFirst.mockResolvedValue(buildDataroom(protection) as never);
+      expect((await updateDataroom(SOCIETY_ID, DATAROOM_ID, { status: "ACTIF" })).success).toBe(false);
+      expect(prismaMock.dataroom.update).not.toHaveBeenCalled();
+    },
+  );
 
   it("met à jour le nom avec succès", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
@@ -608,7 +618,7 @@ describe("getDataroomMeta", () => {
     } as never);
     const r = await getDataroomMeta(SHARE_TOKEN);
     expect(r).not.toBeNull();
-    expect(r?.name).toBe("Dossier Vente");
+    expect(Object.keys(r!).sort()).toEqual(["accessMode", "hasPassword", "ndaRequired"]);
     expect(r?.hasPassword).toBe(true);
   });
 

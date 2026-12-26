@@ -1,5 +1,10 @@
 # MyGestia — Application SaaS de gestion locative
 
+Intégration sur `9e98e272` — Les partages conservent les invitations, les deux modes de signature et le choix de langue. La présentation de l’espace et le logo sont chargés après validation de l’accès. Conserver le nonce sur les liens de transfert et la purge horaire. Les références aux bases antérieures décrivent les recettes précédentes.
+
+
+La [revue de sécurité du 26 décembre](docs/securite-vague2.md) relie les constats aux contrôles et aux tests. Avant toute livraison, vérifier les quotas, le routage IP et la migration de classement bancaire. La RLS reste un chantier indépendant.
+
 Les accès hors session de gestion suivent le [référentiel de sécurité](docs/referentiel-securite-api-actions.md). La mise à jour du portail impose une reconnexion aux locataires dont la session ne contient pas la société.
 
 Application multi-tenant de gestion locative immobilière (baux, factures, locataires, comptabilité, open banking, signatures électroniques).
@@ -445,3 +450,5 @@ Voir [la préparation du service antivirus](ops/transfers/README.md). Les dépô
 Le fil d’Ariane couvre les pages Démonstration et Transferts. La purge horaire des transferts s’exécute à la minute 17.
 
 Lors d’une fusion, les transferts de la société suivent l’immeuble ou le lot cible. Les noms de sections sont recherchés littéralement dans la revue vendeur.
+
+Intégration sur `48ed14d7` — En data room, le visiteur saisit le mot de passe et son adresse avant de lire l’accord. Le serveur contrôle aussi l’invitation nominative éventuelle. La lecture ne consomme aucun quota de courriels. Le texte accepté est vérifié lors de la demande du code et de la signature (test `email-code/route.test.ts`).

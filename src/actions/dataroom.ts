@@ -83,7 +83,7 @@ export async function getDataroom(societyId: string, dataroomId: string) {
             select: {
               id: true, societyId:true,
               fileName: true,
-              aiSummary: true, aiTags: true, userTags: true,
+              aiSummary: true, bankRestricted: true, aiTags: true, userTags: true,
               ...bankRelations,
               fileSize: true,
               mimeType: true,
@@ -221,6 +221,7 @@ export async function createDataroom(
     const share = generateDataroomShareToken();
     const dataroom = await prisma.dataroom.create({
       data: {
+        status: "BROUILLON",
         societyId,
         createdBy: context.userId,
         shareToken: share.hash,
@@ -1043,43 +1044,24 @@ export async function getDataroomMeta(token: string) {
   const dataroom = await prisma.dataroom.findUnique({
     where: share.where,
     select: {
-      groups:true,templateKey:true,invitationsOnly:true, name: true,
-      description: true,
-      purpose: true,
-      expiresAt: true,
-      status: true,
-      password: true,
-      accessMode: true,
-      allowDownload: true,
-      watermarkEnabled: true,
-      ndaRequired: true,
-      ndaDocuSign: true,
-      qnaEnabled: true,
-      branding: true,workspace:true,societyId:true,
-      society: { select: { name: true, logoUrl: true } },
+      groups: true, templateKey: true, invitationsOnly: true, expiresAt: true,
+      status: true, password: true, accessMode: true, ndaRequired: true,
+      ndaDocuSign: true, workspace: true, societyId: true,
     },
   });
-
-  if ((!share.invite && dataroom?.invitationsOnly) || !dataroom?.password || !dataroom.expiresAt || dataroom.status !== "ACTIF") return null;
-  if(share.invite&&!externalGroups(dataroom).some(g=>g.id===share.invite?.groupId))return null;
-  if (dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date()) return null;
+  if (!dataroom?.password || !dataroom.expiresAt || dataroom.status !== "ACTIF") return null;
+  if (new Date(dataroom.expiresAt) <= new Date()) return null;
+  if (!share.invite && dataroom.invitationsOnly) return null;
+  if (share.invite && !externalGroups(dataroom).some(g => g.id === share.invite?.groupId)) return null;
 
   const config = signaturePolicy(dataroom.ndaDocuSign,share.invite?.groupId);
   if(config==="blocked")return null;
   return {
-    name: dataroom.name,
-    description: dataroom.description,
-    purpose: dataroom.purpose,
-    expiresAt: share.invite && share.invite.expiresAt<dataroom.expiresAt?share.invite.expiresAt:dataroom.expiresAt,
-    society: dataroom.society,
-    hasPassword: !!dataroom.password,
-    accessMode: dataroom.ndaRequired||share.invite?"EMAIL_REQUIRED":dataroom.accessMode,
-    allowDownload: dataroom.allowDownload,
-    watermarkEnabled: dataroom.watermarkEnabled,
+    hasPassword: true,
+    accessMode: dataroom.ndaRequired || share.invite ? "EMAIL_REQUIRED" : dataroom.accessMode,
     ndaRequired: !config && dataroom.ndaRequired,
-    ...(config ? {docuSign:true} : {}),
-    qnaEnabled: dataroom.qnaEnabled,
-    branding: dataroom.branding,
-    ...(dataroom.workspace && await hasDataroomTier(dataroom.societyId,"ENTERPRISE")?{presentation:readWorkspace(dataroom.workspace).presentation}:{}),
+    ...(config ? { docuSign: true } : {}),
+    ...(dataroom.workspace && readWorkspace(dataroom.workspace).presentation.language === "en" &&
+      await hasDataroomTier(dataroom.societyId, "ENTERPRISE") ? { english: true } : {}),
   };
 }

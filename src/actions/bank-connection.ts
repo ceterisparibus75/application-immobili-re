@@ -1,5 +1,7 @@
 "use server";
 
+import { issuePowensState } from "@/lib/powens-state";
+
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -79,7 +81,7 @@ export async function initiateOpenBanking(
 
     const webviewUrl = buildPowensWebviewUrl({
       code,
-      state: connection.id,
+      state: await issuePowensState(context.userId, connection.id),
       redirectUri: redirectUrl,
       connectorId: parseInt(connectorId, 10) || undefined,
     });
@@ -275,7 +277,7 @@ export async function renewOpenBankingConsent(
     }
     const webviewUrl = buildPowensWebviewUrl({
       code,
-      state: connection.id,
+      state: await issuePowensState(context.userId, connection.id),
       redirectUri: redirectUrl,
       powensConnectionId: powensConnectionIdForUrl,
       connectorId: connection.connectorId

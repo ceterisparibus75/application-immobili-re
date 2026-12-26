@@ -1,6 +1,6 @@
 "use server";
 
-import { documentLink } from "@/lib/society-storage";
+import { protectedFileLink } from "@/lib/society-storage";
 
 import { bankSelection, isBankDocument } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
@@ -25,8 +25,8 @@ import { monthlyEquivalent } from "@/lib/lease-periodicity";
 import { SIGNATURE_STATUS_CHECK_MAX_FAILURES } from "@/lib/signature-transitions";
 
 
-function withLeaseLink<T extends { leaseFileUrl: string | null; leaseFileStoragePath: string | null }>(lease: T, societyId: string) {
-  return { ...lease, leaseFileUrl: documentLink(societyId, lease.leaseFileStoragePath, lease.leaseFileUrl) || null };
+function withLeaseLink<T extends { id: string; leaseFileUrl: string | null; leaseFileStoragePath: string | null }>(lease: T, societyId: string) {
+  return { ...lease, leaseFileStoragePath: null, leaseFileUrl: protectedFileLink("lease", lease.id, societyId, lease.leaseFileStoragePath, lease.leaseFileUrl) || null };
 }
 
 export async function getLeases(societyId: string) {
@@ -341,7 +341,7 @@ export async function getLeaseById(societyId: string, leaseId: string) {
   const admin = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "read" });
   const project = (doc: (typeof lease.amendments)[number]["document"]) =>
     doc && (admin?.userId === context.userId || !isBankDocument(doc))
-      ? { id: doc.id, fileName: doc.fileName, storagePath: doc.storagePath, fileUrl: documentLink(societyId, doc.storagePath, doc.fileUrl) }
+      ? { id: doc.id, fileName: doc.fileName, storagePath: null, fileUrl: protectedFileLink("document", doc.id, societyId, doc.storagePath, doc.fileUrl) }
       : null;
   // Action serveur appelable depuis le navigateur : l'identifiant d'enveloppe
   // DocuSign n'est jamais renvoyé (relecture R13), seulement sa présence
@@ -470,7 +470,7 @@ export async function getLeaseDocuments(societyId: string, leaseId: string) {
   const admin = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "baux", permission: "read" });
   return docs.filter(doc => admin?.userId === context.userId || !isBankDocument(doc))
     .map(({ id, fileName, storagePath, description, category, createdAt, fileSize, fileUrl }) => ({
-      id, fileName, storagePath, description, category, createdAt, fileSize, fileUrl: documentLink(societyId, storagePath, fileUrl),
+      id, fileName, storagePath: null, description, category, createdAt, fileSize, fileUrl: protectedFileLink("document", id, societyId, storagePath, fileUrl),
     }));
 }
 

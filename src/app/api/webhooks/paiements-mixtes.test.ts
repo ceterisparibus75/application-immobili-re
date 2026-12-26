@@ -146,7 +146,7 @@ async function gocardless(action: "confirmed" | "failed", amountCents = 100000) 
     charge_date: "2026-12-10", links: { mandate: "MD1" },
   } as never);
   const rawBody = JSON.stringify({
-    events: [{ id: `EV-${action}`, created_at: "2026-12-12T10:00:00Z", resource_type: "payments", action, links: { payment: "PM1" } }],
+    events: [{ id: `EV-${action}`, created_at: new Date().toISOString(), resource_type: "payments", action, links: { payment: "PM1" } }],
   });
   const signature = createHmac("sha256", GC_SECRET).update(Buffer.from(rawBody)).digest("hex");
   const res = await gocardlessPOST(new Request("http://localhost/api/webhooks/gocardless", {
@@ -192,6 +192,7 @@ describe("Encaissements mixtes SEPA + Stripe — A299", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     seed();
     installFakePrisma();
+    prismaMock.verificationToken.createMany.mockResolvedValue({ count: 1 });
   });
 
   it("rejeu d'une ancienne session Stripe après le rejet du SEPA : aucun crédit fictif (solde 0)", async () => {
@@ -337,6 +338,7 @@ describe("Revue A299 — crédit carte après rejet du SEPA", () => {
     vi.spyOn(console, "error").mockImplementation(() => undefined);
     seed();
     installFakePrisma();
+    prismaMock.verificationToken.createMany.mockResolvedValue({ count: 1 });
   });
 
   const creditNotices = () => db.notifications.filter((n) => n.title === "Crédit carte à imputer");

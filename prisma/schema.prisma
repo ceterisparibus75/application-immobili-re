@@ -3233,6 +3233,7 @@ model Document {
   aiStatus     String? // pending | done | error
   aiRetryCount Int       @default(0) // lectures IA échouées d'affilée (relance automatique arrêtée à 3, remis à 0 au succès)
   aiLastErrorAt DateTime? // date du dernier échec de lecture IA
+  bankRestricted Boolean @default(false) // Classification persistante, même après renommage
   fullText     String?   @db.Text // texte extrait du PDF (recherche plein texte)
 
   // Versioning

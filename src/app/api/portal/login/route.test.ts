@@ -41,10 +41,20 @@ const activeTenant = {
 describe("POST /api/portal/login — étape 2 (code)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([]);
     mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.accountLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.compare.mockResolvedValue(false);
     prismaMock.tenant.findMany.mockResolvedValue([activeTenant] as never);
+  });
+
+  it("ne choisit pas arbitrairement une société en présence de deux dossiers actifs", async () => {
+    prismaMock.tenant.findMany.mockResolvedValue([activeTenant,
+      { ...activeTenant, id: "tenant-2", societyId: "soc-2" }] as never);
+    mocks.compare.mockResolvedValue(true);
+    const res = await POST(request({ email: "jean@example.com", code: "123456" }));
+    expect(res.ok).toBe(false);
+    expect(mocks.createPortalSession).not.toHaveBeenCalled();
   });
 
   it("compte les essais par courriel (indépendamment de l'IP)", async () => {
@@ -109,6 +119,7 @@ describe("POST /api/portal/login — étape 2 (code)", () => {
 describe("POST /api/portal/login — jokers d'ILIKE (revue adverse du 16/12/2026)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([]);
     mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.accountLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.requestLimit.mockResolvedValue({ success: true });
@@ -132,6 +143,7 @@ describe("POST /api/portal/login — jokers d'ILIKE (revue adverse du 16/12/2026
 describe("POST /api/portal/login — blocage par un tiers (revue de sécurité du 20/12/2026)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([]);
     mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.hash.mockResolvedValue("nouveau-hash");
     mocks.requestLimit.mockResolvedValue({ success: true });
@@ -142,7 +154,7 @@ describe("POST /api/portal/login — blocage par un tiers (revue de sécurité d
   it("un nouveau code remet le compteur d'essais à zéro : le locataire peut toujours se reconnecter", async () => {
     const res = await POST(request({ email: "Jean@Example.com" }));
     expect(res.status).toBe(200);
-    expect(mocks.resetUsedTokens).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
+    await vi.waitFor(() => expect(mocks.resetUsedTokens).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/)));
   });
 
   it("aucune remise à zéro pour une adresse sans portail (pas d'oracle)", async () => {

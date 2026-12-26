@@ -1,5 +1,7 @@
 "use server";
 
+import { getMailRequestRatelimit } from "@/lib/rate-limit";
+import { emailLimitKey } from "@/lib/email-limit-key";
 import { hashResetToken, signupCodeScope } from "@/lib/reset-token";
 import { prisma } from "@/lib/prisma";
 import { hash } from "bcryptjs";
@@ -50,6 +52,9 @@ export async function registerUser(
 
     const { email, name, firstName, plan } = parsed.data;
     const normalizedEmail = email.toLowerCase().trim();
+    if (!(await getMailRequestRatelimit().limit("signup:" + emailLimitKey(normalizedEmail))).success) {
+      return { success: true, data: { email: normalizedEmail } };
+    }
     const fullName = `${firstName.trim()} ${name.trim()}`;
 
     // Ne jamais supprimer ni révéler un compte existant : la réponse est la même
@@ -63,7 +68,7 @@ export async function registerUser(
         // (un tiers ne peut ni supprimer ni modifier l'inscription d'autrui).
         const refreshedCode = generateConfirmationCode();
         await prisma.user.update({
-          where: { id: existing.id },
+          where: { id: existing.id, isActive: false, lastLoginAt: null, emailVerified: null, AND: [{ resetToken: existing.resetToken }] },
           data: {
             // Plan choisi honoré à la première société (17/12/2026) :
             // l'inscription en attente rafraîchie met aussi le plan à jour.

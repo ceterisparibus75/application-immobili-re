@@ -48,6 +48,20 @@ describe("GET /api/storage/view", () => {
     prismaMock.userSociety.findUnique.mockResolvedValue(null);
   });
 
+  it("relit la référence dans sa société et refuse un chemin incohérent", async () => {
+    prismaMock.society.findUnique.mockResolvedValue({ ownerId: USER_A, proprietaire: null } as never);
+    const request = () => GET(new NextRequest("https://app.test/api/storage/view?kind=document&id=d&societyId=s"));
+    prismaMock.document.findFirst.mockResolvedValueOnce({ storagePath: "documents/autre/a.pdf" } as never);
+    expect((await request()).status).toBe(404);
+    expect(downloadFn).not.toHaveBeenCalled();
+    expect(prismaMock.document.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: "d", societyId: "s", deletedAt: null },
+    }));
+    prismaMock.document.findFirst.mockResolvedValueOnce({ storagePath: "documents/s/a.pdf" } as never);
+    downloadFn.mockResolvedValueOnce({ data: new Blob(["%PDF-test"]), error: null });
+    expect((await request()).status).toBe(200);
+  });
+
   it("refuse path inconnu (rootFolder non whitelisté)", async () => {
     const r = await callGet("secret/malicious.txt");
     expect(r.status).toBe(403);

@@ -1,3 +1,4 @@
+import { recentDelivery, processDelivery } from "@/lib/webhook-delivery";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import { validateWebhookSignature } from "@/lib/docusign";
@@ -46,6 +47,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ error: "Invalid JSON" }, { status: 400 });
   }
 
+  if (!event || typeof event !== "object") return new NextResponse(null, { status: 400 });
   const summary = event.data?.envelopeSummary;
   const envelopeId = summary?.envelopeId ?? event.data?.envelopeId;
   const status = summary?.status;
@@ -61,6 +63,17 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     return NextResponse.json({ ok: true }); // evenement ignorable
   }
 
+  const generated = event.generatedDateTime ?? summary?.statusChangedDateTime;
+  if (!recentDelivery(generated)) {
+    return NextResponse.json({ error: "Événement invalide ou expiré" }, { status: 400 });
+  }
+  await processDelivery("docusign", JSON.stringify([envelopeId, status, generated]), () =>
+    handleEnvelope(event, envelopeId, status));
+  return NextResponse.json({ ok: true });
+}
+
+async function handleEnvelope(event: DocuSignConnectEvent, envelopeId: string, status: string) {
+  const summary = event.data?.envelopeSummary;
   // 4. Trouver la demande en base, ou la rattacher par l'identifiant de
   //    corrélation (enveloppe envoyée dont l'identifiant n'a pas été enregistré).
   let signatureRequest = await prisma.signatureRequest.findUnique({
@@ -83,19 +96,13 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
   }
 
   if (!signatureRequest) {
-    // Route indépendante des signatures de bail. Le statut reçu ne fait pas foi :
-    // contrôle du compte, des signataires et archivage relus côté serveur.
     if (/^[0-9a-f-]{36}$/i.test(envelopeId)) {
-      const {DATAROOM_FIELD,syncEnvelopeEvent}=await import("@/lib/dataroom-envelope");
-      const correlation=summary?.customFields?.textCustomFields?.find(f=>f?.name===DATAROOM_FIELD)?.value;
-      try {
-        await syncEnvelopeEvent(envelopeId,correlation);
-      } catch {
-        // Connect pourra réessayer après une indisponibilité de l'API.
-        return NextResponse.json({error:"Confirmation différée"},{status:503});
-      }
+      const { DATAROOM_FIELD, syncEnvelopeEvent } = await import("@/lib/dataroom-envelope");
+      const correlation = summary?.customFields?.textCustomFields?.find(f => f?.name === DATAROOM_FIELD)?.value;
+      if (await syncEnvelopeEvent(envelopeId, correlation)) return;
     }
-    return NextResponse.json({ ok: true });
+    // Enveloppe inconnue (peut etre creee hors app), on ignore
+    return;
   }
 
   // 5. Statut inconnu : rien ne change, l'événement est journalisé.
@@ -110,7 +117,7 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
       entityId: signatureRequest.id,
       details: { envelopeId, status, ignored: "statut DocuSign inconnu" },
     });
-    return NextResponse.json({ ok: true });
+    return;
   }
 
   // 6. Transition monotone et conditionnelle (une notification tardive ou plus
@@ -148,7 +155,6 @@ export async function POST(req: NextRequest): Promise<NextResponse> {
     runAfterResponse("docusign-archive", () => archiveSignedDocument(id));
   }
 
-  return NextResponse.json({ ok: true });
 }
 
 // ── Types pour le payload DocuSign Connect ────────────────────────

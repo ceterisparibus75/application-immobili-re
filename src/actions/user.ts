@@ -63,7 +63,7 @@ async function deliverInvitation(
       to: user.email,
       name: user.label,
       email: user.email,
-      resetUrl: `${baseUrl}/reset-password?token=${resetToken}`,
+      resetUrl: `${baseUrl}/reset-password#token=${resetToken}`,
       appUrl: baseUrl,
       ...(societyName ? { societyName } : {}),
     }),

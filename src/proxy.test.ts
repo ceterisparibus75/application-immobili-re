@@ -12,6 +12,8 @@ vi.mock("@/lib/rate-limit", () => {
     },
   });
   return {
+    getDocumentRegisterRatelimit: make("register"),
+    getCronRatelimit: make("cron"),
     getLoginRatelimit: make("login"),
     get2FARatelimit: make("2fa"),
     getSignupRatelimit: make("signup"),
@@ -23,7 +25,8 @@ vi.mock("@/lib/rate-limit", () => {
 });
 vi.mock("@/lib/cron-auth", () => ({ verifyCronSecret: () => mocks.cronOk }));
 
-import proxy from "./proxy";
+import proxy, { config } from "./proxy";
+import { unstable_doesMiddlewareMatch } from "next/experimental/testing/server";
 
 type Handler = (req: unknown) => Promise<Response>;
 
@@ -47,6 +50,7 @@ describe("proxy — limitation avant les routes publiques", () => {
   });
 
   it.each([
+    ["/api/cron/generate-drafts", "cron"],
     ["/login", "login"],
     ["/api/auth/callback/credentials", "login"],
     ["/login/two-factor", "2fa"],
@@ -57,7 +61,57 @@ describe("proxy — limitation avant les routes publiques", () => {
     ["/api/documents/doc-1/analyze", "ai"],
   ])("%s : le limiteur %s est appliqué", async (path, kind) => {
     await (proxy as unknown as Handler)(req(path));
-    expect(mocks.used[0]).toBe(`${kind}|proxy:${kind}:203.0.113.9`);
+    expect(mocks.used).toContain(`${kind}|proxy:${kind}:203.0.113.9`);
+  });
+
+  it("applique le proxy aux paramètres dynamiques, y compris les suffixes image", () => {
+    for (const url of ["/api/storage/view/test.png", "/dataroom/share/test.svg", "/baux/test.jpg"]) {
+      expect(unstable_doesMiddlewareMatch({ config, url })).toBe(true);
+    }
+    expect(unstable_doesMiddlewareMatch({ config, url: "/_next/static/test.js" })).toBe(false);
+  });
+
+  it("isole les quotas d’enregistrement et d’action par utilisateur", async () => {
+    const session = { user: { id: "u" }, requires2FA: false };
+    await (proxy as unknown as Handler)(req("/api/documents/register", "POST", session));
+    const action = req("/dashboard", "POST", session);
+    action.headers.set("next-action", "test");
+    await (proxy as unknown as Handler)(action);
+    expect(mocks.used).toContain("register|user:u");
+    expect(mocks.used).toContain("api-user|actions:u");
+  });
+
+  it("remplace les en-têtes internes de la page de connexion", async () => {
+    const page = req("/login", "GET");
+    for (const key of ["x-society-id", "x-nonce", "x-pathname"]) page.headers.set(key, "client");
+    const result = await (proxy as unknown as Handler)(page);
+    for (const key of ["x-society-id", "x-nonce", "x-pathname"]) {
+      expect(result.headers.get("x-middleware-request-" + key)).not.toBe("client");
+    }
+    expect(result.headers.get("content-security-policy")).toContain("'nonce-");
+  });
+
+  it.each([
+    ["0", "", 503], ["0", "x-forwarded-for", 200], ["1", "x-forwarded-for", 503],
+  ] as const)("production Vercel=%s, en-tête hors Vercel=%s, statut %s", async (vercel, header, status) => {
+    vi.stubEnv("NODE_ENV", "production");
+    vi.stubEnv("VERCEL", vercel);
+    vi.stubEnv("TRUSTED_IP_HEADER", header);
+    try {
+      const request = req("/api/cron/generate-drafts", "GET");
+      expect((await (proxy as unknown as Handler)(request)).status).toBe(status);
+      if (vercel === "1") {
+        request.headers.set("x-vercel-forwarded-for", "203.0.113.10");
+        expect((await (proxy as unknown as Handler)(request)).status).toBe(200);
+        expect(mocks.used).toContain("cron|proxy:cron:203.0.113.10");
+      }
+    } finally { vi.unstubAllEnvs(); }
+  });
+
+  it("partage le quota des actions publiques entre pages", async () => {
+    await (proxy as unknown as Handler)(req("/pricing"));
+    await (proxy as unknown as Handler)(req("/signup"));
+    expect(mocks.used.filter(key => key === "signup|page-action:203.0.113.9")).toHaveLength(2);
   });
 
   it("analyse appelée par une tâche interne (secret valide) : non limitée", async () => {
@@ -125,7 +179,7 @@ describe("proxy — limite des routes API", () => {
     }
   );
 
-  it.each(["/api/webhooks/stripe", "/api/cron/generate-drafts", "/api/public/siret"])(
+  it.each(["/api/webhooks/stripe", "/api/public/siret"])(
     "%s : route publique, aucune limite du proxy",
     async (path) => {
       await (proxy as unknown as Handler)(req(path, "POST"));
@@ -205,7 +259,7 @@ describe("proxy — Content-Security-Policy", () => {
     mocks.limit.mockResolvedValue({ success: true, reset: Date.now() + 10_000 });
   });
 
-  it.each(["/", "/login", "/pricing", "/cgu", "/signup"])(
+  it.each(["/", "/pricing", "/cgu"])(
     "%s : politique publique sans nonce (compatible pages pré-rendues)",
     async (path) => {
       const res = await (proxy as unknown as Handler)(req(path, "GET"));
@@ -223,7 +277,7 @@ describe("proxy — Content-Security-Policy", () => {
     expect(res.headers.get("content-security-policy")).toBeNull();
   });
 
-  it.each(["/portal", "/portal/factures", "/dataroom/share/jeton-public"])("nonce pour %s", async path => {
+  it.each(["/login", "/signup", "/forgot-password", "/reset-password", "/portal", "/portal/factures", "/dataroom/share/jeton-public", "/transfer/" + "a".repeat(64)])("nonce pour %s", async path => {
     const res = await (proxy as unknown as Handler)(req(path, "GET"));
     expect(res.headers.get("content-security-policy")).toMatch(/script-src 'self' 'nonce-[^']+'/);
   });

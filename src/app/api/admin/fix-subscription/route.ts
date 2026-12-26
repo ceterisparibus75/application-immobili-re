@@ -1,7 +1,9 @@
+import { getFullSession } from "@/lib/auth-session";
+import { requireSuperAdmin } from "@/lib/permissions";
 import { stripeSubscriptionState } from "@/lib/stripe-subscription-state";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
-import { getStripe, planIdFromPriceId } from "@/lib/stripe";
+import { getStripe } from "@/lib/stripe";
 import { verifyCronSecret } from "@/lib/cron-auth";
 import { invalidateApiAccessCache } from "@/lib/public-api/access-cache";
 
@@ -11,17 +13,23 @@ export async function POST(request: NextRequest) {
     return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
   }
 
-  const results: Record<string, unknown> = {};
+  const session = await getFullSession();
+  if (!session?.user?.id) return new NextResponse(null, { status: 401 });
+  try {
+    await requireSuperAdmin(session.user.id);
+  } catch {
+    return new NextResponse(null, { status: 403 });
+  }
+  const results = { found: 0, synced: 0 };
 
   try {
     // 1. Lister les souscriptions Stripe récentes (dernières 100)
     const stripeSubscriptions = await getStripe().subscriptions.list({
       limit: 100,
       status: "all",
-      expand: ["data.customer"],
     });
 
-    results["stripe_subscriptions_found"] = stripeSubscriptions.data.length;
+    results.found = stripeSubscriptions.data.length;
 
     for (const stripeSub of stripeSubscriptions.data) {
       const societyId = stripeSub.metadata?.societyId;
@@ -35,11 +43,6 @@ export async function POST(request: NextRequest) {
         const sid = session?.metadata?.societyId;
 
         if (!sid) {
-          results[`stripe_${stripeSub.id}`] = {
-            action: "skip",
-            reason: "no societyId in metadata",
-            customerEmail: typeof stripeSub.customer === "object" ? (stripeSub.customer as { email?: string }).email : null,
-          };
           continue;
         }
 
@@ -51,47 +54,28 @@ export async function POST(request: NextRequest) {
       await syncSubscription(societyId, stripeSub, results);
     }
 
-    // 2. Afficher l'état final des subscriptions en BDD
-    const dbSubs = await prisma.subscription.findMany({
-      select: {
-        societyId: true,
-        planId: true,
-        status: true,
-        stripeCustomerId: true,
-        stripeSubscriptionId: true,
-      },
-    });
-    results["db_subscriptions"] = dbSubs;
-
-  } catch (err) {
-    results["error"] = String(err);
+  } catch {
+    return NextResponse.json({ error: "Synchronisation interrompue" }, { status: 502 });
   }
-
   return NextResponse.json(results);
 }
 
 async function syncSubscription(
   societyId: string,
   stripeSub: { id: string; status: string; customer: string | { id: string }; items: { data: Array<{ price?: { id: string }; current_period_end?: number }> }; metadata: Record<string, string>; trial_start: number | null; trial_end: number | null; cancel_at: number | null; cancel_at_period_end?: boolean | null; canceled_at: number | null },
-  results: Record<string, unknown>
+  results: { synced: number }
 ) {
   const customerId = typeof stripeSub.customer === "string" ? stripeSub.customer : stripeSub.customer.id;
-  const priceId = stripeSub.items.data[0]?.price?.id ?? null;
-  const resolvedPlanId = (priceId ? planIdFromPriceId(priceId) : null)
-    ?? (stripeSub.metadata?.planId as string | undefined)
-    ?? null;
-
   // Vérifier qu'une subscription existe en BDD pour cette société
   const existing = await prisma.subscription.findUnique({ where: { societyId } });
   if (!existing) {
-    results[`society_${societyId}`] = { action: "skip", reason: "no subscription record in DB" };
     return;
   }
 
   // Traduction commune de l'état Stripe (relecture R15, M2) : statut, formule (prix, puis
   // métadonnée, puis fiche), période, essai et résiliation programmée.
   const state = stripeSubscriptionState(stripeSub as Parameters<typeof stripeSubscriptionState>[0], existing.planId);
-  const mappedStatus = state.status;
+
 
   await prisma.subscription.update({
     where: { societyId },
@@ -111,17 +95,5 @@ async function syncSubscription(
   });
   await invalidateApiAccessCache(); // contrôle d'offre de l'API publique
 
-  results[`society_${societyId}`] = {
-    action: "synced",
-    stripeSubId: stripeSub.id,
-    customerId,
-    priceId,
-    resolvedPlanId,
-    planIdFromPriceResult: priceId ? planIdFromPriceId(priceId) : "no_price",
-    metadataPlanId: stripeSub.metadata?.planId ?? "none",
-    stripeStatus: stripeSub.status,
-    mappedStatus,
-    oldPlanId: existing.planId,
-    newPlanId: resolvedPlanId ?? existing.planId,
-  };
+  results.synced++;
 }

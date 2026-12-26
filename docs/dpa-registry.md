@@ -115,3 +115,9 @@ Textes publics corrigés le 20/12/2026 (`/politique-confidentialite` §7, `/dpa`
 Les invitations et événements rattachés au dossier conservent l’adresse, le groupe, les échéances, les dates de consultation, de révocation et d’acceptation, ainsi que les demandes par pièce. Les questions peuvent inclure des notes internes. Les dépôts restent dans la GED après retrait de la salle. L’assistant documentaire utilise le fournisseur IA de la GED pour une pièce ou pour un inventaire comprenant les résumés et tags internes. Voir [le périmètre des traitements](dataroom.md).
 
 Quand la signature est exigée, MyGestia conserve également le nom déclaré, l’adresse vérifiée, le texte exact, les références du dossier et de l’invitation, la date UTC et le sceau serveur. Le code de signature ne figure pas dans la preuve. La suppression de la société entraîne celle des preuves.
+
+## Journal et recherche locale · 26 décembre 2026
+
+Le journal d’audit sert à retracer les opérations de gestion. Le champ `details` et les exports CSV peuvent contenir en clair des identifiants, noms et adresses de courriel. Réserver la consultation du journal de la société et son export aux administrateurs habilités. La conservation applicative prévue est d’un an. Les copies exportées échappent à la purge automatique. Restreindre leur accès et les supprimer à la fin du besoin.
+
+La recherche globale garde sur le poste un historique qui peut identifier les locataires. La déconnexion explicite efface cette trace locale. Sur un poste partagé, se déconnecter avant de fermer le navigateur et, si nécessaire, effacer les données du site.

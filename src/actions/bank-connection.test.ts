@@ -138,7 +138,7 @@ describe("bank connection actions", () => {
     });
     expect(buildPowensWebviewUrl).toHaveBeenCalledWith({
       code: "webview-code",
-      state: "connection-1",
+      state: expect.stringMatching(/^connection-1\.[a-f0-9]{64}$/),
       redirectUri: "https://app.test/api/banque/callback",
       connectorId: 12,
     });

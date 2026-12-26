@@ -41,7 +41,7 @@ export async function GET(req: NextRequest) {
     where,
     include: {
       lines: { select: { accountId: true, debit: true, credit: true } },
-      document: { select: { id: true, fileName: true, storagePath: true, fileUrl: true } },
+      document: { select: { id: true, fileName: true } },
     },
     orderBy: { entryDate: "desc" },
   });

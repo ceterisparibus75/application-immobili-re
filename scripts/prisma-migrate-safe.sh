@@ -24,6 +24,7 @@ FAILED_CANDIDATES=(
   "20261226100000_treasury_forecast"
   "20261225140000_treasury_advance"
   "20261225120000_treasury_arbitrage"
+  "20261226100000_document_bank_restriction"
   "20261224120000_treasury_plan"
   "20261222180000_charge_bank"
   "20261222160000_charge_merges"

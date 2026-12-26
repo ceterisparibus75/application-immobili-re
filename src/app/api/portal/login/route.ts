@@ -1,3 +1,4 @@
+import { runAfterResponse } from "@/lib/after-response";
 import { consumePortalCode } from "@/lib/portal-code";
 import { emailLimitKey } from "@/lib/email-limit-key";
 import { trustedIp } from "@/lib/trusted-ip";
@@ -19,9 +20,7 @@ import { escapeLikeWildcards } from "@/lib/prisma-like";
  *  2. Tenant.billingEmail     (email de facturation dédié)
  *  3. TenantMandataire.email  (comptable, gérant… avec canAccessPortal=true)
  *
- * Retourne le premier match trouvé. Si l'email est mandataire de plusieurs
- * locataires, on prend le premier avec un portail actif (rare — un mandataire
- * gère typiquement un tenant à la fois côté MyGestia).
+ * Accepte uniquement une identité active non ambiguë.
  */
 async function resolvePortalIdentity(rawEmail: string) {
   const email = rawEmail.toLowerCase().trim();
@@ -36,12 +35,10 @@ async function resolvePortalIdentity(rawEmail: string) {
         { billingEmail: { equals: escapeLikeWildcards(email), mode: "insensitive" } },
       ],
     },
+    orderBy: [{ societyId: "asc" }, { id: "asc" }],
     include: { portalAccess: true },
   });
   const tenant = tenants.find((t) => t.portalAccess?.isActive) ?? tenants[0];
-  if (tenant?.portalAccess?.isActive) {
-    return { kind: "tenant" as const, tenant, mandataire: null };
-  }
 
   // 3. Mandataire (comptable, gérant…)
   const mandataires = await prisma.tenantMandataire.findMany({
@@ -54,6 +51,15 @@ async function resolvePortalIdentity(rawEmail: string) {
       tenant: { include: { portalAccess: true } },
     },
   });
+  // L’adresse seule ne permet pas de choisir entre deux dossiers actifs.
+  const active = new Set([
+    ...tenants.filter(t => t.portalAccess?.isActive).map(t => JSON.stringify([t.societyId, t.id])),
+    ...mandataires.filter(m => m.tenant.portalAccess?.isActive).map(m => JSON.stringify([m.tenant.societyId, m.tenant.id])),
+  ]);
+  if (active.size !== 1) return null;
+  if (tenant?.portalAccess?.isActive) {
+    return { kind: "tenant" as const, tenant, mandataire: null };
+  }
   const mandataire =
     mandataires.find((m) => m.tenant.portalAccess?.isActive) ?? mandataires[0];
   if (mandataire?.tenant.portalAccess?.isActive) {
@@ -109,22 +115,16 @@ export async function POST(req: NextRequest) {
         );
       }
 
+      const dummyHash = "$2b$10$gwLqbQ6b6wyH.9hD5RFLJeL42SumANJ6XjVsANgUr1bvgsz3.Xyve";
       if (!identity?.tenant.portalAccess?.isActive) {
+        await compare(code, dummyHash);
         return NextResponse.json({ error: "Code invalide" }, { status: 400 });
       }
 
       const portal = identity.tenant.portalAccess;
-
-      if (portal.activationCodeExpiresAt && new Date() > portal.activationCodeExpiresAt) {
-        const dummyHash = "$2b$10$dummyhashvaluefortimingattttttttttttttttttttttt";
-        await compare(code, dummyHash);
-        return NextResponse.json({ error: "Code expiré. Redemandez un code." }, { status: 400 });
-      }
-
-      const dummyHash = "$2b$10$dummyhashvaluefortimingattttttttttttttttttttttt";
       const hashToCompare = portal.activationCode ?? dummyHash;
       const isValid = await compare(code, hashToCompare);
-      if (!portal.activationCode || !isValid) {
+      if (!portal.activationCode || !isValid || (portal.activationCodeExpiresAt && new Date() > portal.activationCodeExpiresAt)) {
         return NextResponse.json({ error: "Code invalide" }, { status: 400 });
       }
 
@@ -167,46 +167,47 @@ export async function POST(req: NextRequest) {
         { status: 429 },
       );
     }
-    const identity = await resolvePortalIdentity(email);
+    runAfterResponse("portal-login", async () => {
+      const identity = await resolvePortalIdentity(email);
 
-    if (!identity?.tenant.portalAccess?.isActive) {
-      // Ne pas révéler si le compte existe ou non
-      return NextResponse.json({ codeSent: true });
-    }
+      if (!identity?.tenant.portalAccess?.isActive) {
+        // Ne pas révéler si le compte existe ou non
+        return;
+      }
 
-    // Générer un code de connexion (15 min)
-    const loginCode = String(randomInt(100000, 999999));
-    const hashedCode = await hash(loginCode, 10);
+      // Générer un code de connexion (15 min)
+      const loginCode = String(randomInt(100000, 999999));
+      const hashedCode = await hash(loginCode, 10);
 
-    await prisma.tenantPortalAccess.update({
-      where: { id: identity.tenant.portalAccess.id },
-      data: {
-        activationCode: hashedCode,
-        activationCodeExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
-      },
+      await prisma.tenantPortalAccess.update({
+        where: { id: identity.tenant.portalAccess.id },
+        data: {
+          activationCode: hashedCode,
+          activationCodeExpiresAt: new Date(Date.now() + 15 * 60 * 1000),
+        },
+      });
+
+      const tenant = identity.tenant;
+      const tenantName =
+        tenant.entityType === "PERSONNE_MORALE"
+          ? (tenant.companyName ?? "")
+          : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
+
+      // ⚠️ Envoyer le code à l'email qui a fait la demande (pas forcément
+      // le tenant principal) : sinon un mandataire ne recevrait jamais le
+      // code alors qu'il en a besoin pour se connecter.
+      // Nouveau code = nouveau compteur d'essais : un tiers qui épuise les essais sur
+      // l'adresse d'un locataire (code invalidé) ne l'empêche pas de se reconnecter en
+      // redemandant un code (revue de sécurité du 20/12/2026). Chaque code reste limité
+      // à 5 essais, et les demandes de code à 3 par heure et par adresse.
+      await getPortalLoginAttemptRatelimit().resetUsedTokens?.(`email:${emailLimitKey(email)}`);
+
+      await sendPortalLoginCodeEmail({
+        to: email,
+        tenantName,
+        code: loginCode,
+      });
     });
-
-    const tenant = identity.tenant;
-    const tenantName =
-      tenant.entityType === "PERSONNE_MORALE"
-        ? (tenant.companyName ?? "")
-        : `${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim();
-
-    // ⚠️ Envoyer le code à l'email qui a fait la demande (pas forcément
-    // le tenant principal) : sinon un mandataire ne recevrait jamais le
-    // code alors qu'il en a besoin pour se connecter.
-    // Nouveau code = nouveau compteur d'essais : un tiers qui épuise les essais sur
-    // l'adresse d'un locataire (code invalidé) ne l'empêche pas de se reconnecter en
-    // redemandant un code (revue de sécurité du 20/12/2026). Chaque code reste limité
-    // à 5 essais, et les demandes de code à 3 par heure et par adresse.
-    await getPortalLoginAttemptRatelimit().resetUsedTokens?.(`email:${emailLimitKey(email)}`);
-
-    await sendPortalLoginCodeEmail({
-      to: email,
-      tenantName,
-      code: loginCode,
-    });
-
     return NextResponse.json({ codeSent: true });
   } catch (error) {
     console.error("[portal/login]", error);

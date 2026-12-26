@@ -24,6 +24,19 @@ export type AuthorizeResult =
 export async function authorizeCredentials(
   credentials: Partial<Record<"email" | "password", unknown>> | undefined,
 ): Promise<AuthorizeResult> {
+  const start = Date.now();
+  const result = await verifyCredentials(credentials);
+  // Absorbe les écarts usuels de journalisation sans retarder les succès.
+  if (!result && process.env.NODE_ENV === "production") {
+    const delay = Math.max(0, 500 - (Date.now() - start));
+    if (delay) await new Promise(resolve => setTimeout(resolve, delay));
+  }
+  return result;
+}
+
+async function verifyCredentials(
+  credentials: Partial<Record<"email" | "password", unknown>> | undefined,
+): Promise<AuthorizeResult> {
   if (!credentials?.email || !credentials?.password) {
     return null;
   }
@@ -56,16 +69,37 @@ export async function authorizeCredentials(
   const isPasswordValid = compareSync(password, user.passwordHash);
   if (!isPasswordValid) {
     try {
-      const newAttempts = (user.failedLoginAttempts ?? 0) + 1;
-      await prisma.user.update({
-        where: { id: user.id },
-        data: {
-          failedLoginAttempts: newAttempts,
-          ...(newAttempts >= ACCOUNT_LOCK_THRESHOLD
-            ? { lockedUntil: new Date(Date.now() + ACCOUNT_LOCK_DURATION_MS) }
-            : {}),
-        },
-      });
+      // Comparaison et écriture indivisibles. En cas de conflit, relire le compteur
+      // sans refaire bcrypt. Un changement de mot de passe annule la tentative.
+      let snapshot = user;
+      let newAttempts = 0;
+      for (let retry = 0; ; retry++) {
+        if (snapshot.lockedUntil && snapshot.lockedUntil > new Date()) return null;
+        newAttempts = snapshot.lockedUntil ? 1 : snapshot.failedLoginAttempts + 1;
+        try {
+          await prisma.user.update({
+            where: {
+              id: user.id, isActive: true, passwordHash: user.passwordHash,
+              failedLoginAttempts: snapshot.failedLoginAttempts, lockedUntil: snapshot.lockedUntil,
+            },
+            data: {
+              failedLoginAttempts: newAttempts,
+              ...(newAttempts >= ACCOUNT_LOCK_THRESHOLD
+                ? { lockedUntil: new Date(Date.now() + ACCOUNT_LOCK_DURATION_MS) }
+                : snapshot.lockedUntil ? { lockedUntil: null } : {}),
+            },
+          });
+          break;
+        } catch (error) {
+          if ((error as { code?: string })?.code !== "P2025" || retry >= ACCOUNT_LOCK_THRESHOLD) throw error;
+          const current = await prisma.user.findUnique({
+            where: { id: user.id, isActive: true, passwordHash: user.passwordHash },
+            select: { failedLoginAttempts: true, lockedUntil: true },
+          });
+          if (!current) return null;
+          snapshot = { ...snapshot, ...current };
+        }
+      }
       if (newAttempts >= ACCOUNT_LOCK_THRESHOLD) {
         console.error("[SECURITY] ACCOUNT_LOCKED");
       }
@@ -89,13 +123,17 @@ export async function authorizeCredentials(
 
   try {
     await prisma.user.update({
-      where: { id: user.id },
+      where: { id: user.id, isActive: true, passwordHash: user.passwordHash, OR: [{ lockedUntil: null }, { lockedUntil: { lte: new Date() } }] },
       data: {
         lastLoginAt: new Date(),
         failedLoginAttempts: 0,
         lockedUntil: null,
       },
     });
+  } catch {
+    return null;
+  }
+  try {
     if (!user.twoFactorEnabled) {
       const owned = await prisma.society.findMany({
         where: { OR: [{ ownerId: user.id }, { proprietaire: { userId: user.id } }] }, select: { id: true },
@@ -114,7 +152,7 @@ export async function authorizeCredentials(
       });
     }
   } catch (err) {
-    console.error("[auth] update lastLoginAt error:", err);
+    console.error("[auth] login audit error:", err);
   }
 
   if (user.twoFactorEnabled) {

@@ -1,5 +1,10 @@
 # CLAUDE.md
 
+Intégration sur `9e98e272` — Les partages conservent les invitations, les deux modes de signature et le choix de langue. La présentation de l’espace et le logo sont chargés après validation de l’accès. Conserver le nonce sur les liens de transfert et la purge horaire. Les références aux bases antérieures décrivent les recettes précédentes.
+
+
+La [revue de sécurité du 26 décembre](docs/securite-vague2.md) relie les constats aux contrôles et aux tests. Avant toute livraison, vérifier les quotas, le routage IP et la migration de classement bancaire. La RLS reste un chantier indépendant.
+
 Pour ajouter une route dans les familles cron, webhooks, public, portal, v1 ou dataroom, déclarer son chemin dans `src/lib/delegated-routes.ts` et tester son autorisation métier séparément. Consulter [le référentiel](docs/referentiel-securite-api-actions.md). Toute session locataire doit porter la société issue du dossier serveur.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
@@ -1886,3 +1891,5 @@ Ne pas activer les transferts avant la vérification du service permanent décri
 Conserver /api/cron/transfers-purge à la minute 17 dans vercel.json et cron-config.test.ts. Les segments demo et transferts figurent dans les libellés de navigation.
 
 Fusions et dataroom. Transfer.unitId désigne le lot, Transfer.buildingId désigne l’immeuble. Maintenir les deux rattachements dans la transaction de fusion par société. Les recherches par section doivent protéger les caractères de motif et le lecteur doit employer les couleurs sémantiques.
+
+Intégration sur `48ed14d7` — En data room, le visiteur saisit le mot de passe et son adresse avant de lire l’accord. Le serveur contrôle aussi l’invitation nominative éventuelle. La lecture ne consomme aucun quota de courriels. Le texte accepté est vérifié lors de la demande du code et de la signature (test `email-code/route.test.ts`).

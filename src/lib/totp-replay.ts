@@ -32,10 +32,9 @@ export async function claimTotpStep(userId: string, step: number): Promise<boole
     try {
       const claimed = await redis.eval(CLAIM_SCRIPT, [key], [String(step), String(TTL_SECONDS)]);
       return Number(claimed) === 1;
-    } catch (error) {
-      // Panne Redis : la connexion n'est pas bloquée (le code reste vérifié et limité en essais).
-      console.error("[totp-replay] Redis indisponible", error);
-      return true;
+    } catch {
+      console.error("[totp-replay] Redis indisponible");
+      return false;
     }
   }
   const now = Date.now();

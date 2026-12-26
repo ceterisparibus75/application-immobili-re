@@ -1,3 +1,4 @@
+import { recentDelivery, processDelivery } from "@/lib/webhook-delivery";
 import { NextRequest, NextResponse } from "next/server";
 import { prisma } from "@/lib/prisma";
 import type { InvoiceStatus, SepaPaymentStatus } from "@/generated/prisma/client";
@@ -28,17 +29,29 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ error: "Webhook secret manquant" }, { status: 500 });
   }
 
-  const body = JSON.parse(rawBody.toString()) as { events: GcEvent[] };
+  let body: { events: GcEvent[] };
+  try {
+    body = JSON.parse(rawBody.toString());
+  } catch {
+    return NextResponse.json({ error: "JSON invalide" }, { status: 400 });
+  }
+  if (!Array.isArray(body?.events)) return new NextResponse(null, { status: 400 });
 
-  for (const event of body.events ?? []) {
+  let invalid = false;
+  for (const event of body.events) {
+    if (typeof event?.id !== "string" || !event.id || !recentDelivery(event.created_at)) {
+      invalid = true;
+      continue;
+    }
     try {
-      await handleEvent(event);
+      await processDelivery("gocardless", event.id, () => handleEvent(event));
     } catch {
       console.error("Échec du traitement GoCardless", event.id);
       return NextResponse.json({ error: "Traitement du prélèvement à reprendre" }, { status: 500 });
     }
   }
 
+  if (invalid) return NextResponse.json({ error: "Événement invalide ou expiré" }, { status: 400 });
   return NextResponse.json({ ok: true });
 }
 

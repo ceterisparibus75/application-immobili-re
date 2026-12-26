@@ -461,7 +461,7 @@ describe("getLeases", () => {
       id: LEASE_ID, leaseFileUrl: "https://example.test/a?token=test", leaseFileStoragePath: "leases/society-1/bail.pdf",
     }] as never);
     const result = await getLeases(SOCIETY_ID);
-    expect(result[0].leaseFileUrl).toBe("/api/storage/view?path=leases%2Fsociety-1%2Fbail.pdf");
+    expect(result[0].leaseFileUrl).toBe(`/api/storage/view?kind=lease&id=${LEASE_ID}&societyId=society-1`);
   });
 });
 
@@ -571,7 +571,7 @@ describe("getLeaseDocuments", () => {
       { id: "public", fileName: "bail.pdf", storagePath: `documents/${SOCIETY_ID}/bail.pdf`, fileUrl },
     ] as never);
     const docs = await getLeaseDocuments(SOCIETY_ID, LEASE_ID);
-    expect(docs).toMatchObject([{ id: "public", fileUrl: `/api/storage/view?path=documents%2F${SOCIETY_ID}%2Fbail.pdf` }]);
+    expect(docs).toMatchObject([{ id: "public", fileUrl: `/api/storage/view?kind=document&id=public&societyId=${SOCIETY_ID}` }]);
     expect(JSON.stringify(docs)).not.toContain("token=");
     expect(prismaMock.document.findMany.mock.calls[0][0]?.select).toMatchObject({
       category: true, versions: { select: { category: true } }, parentDocument: { select: { category: true } },

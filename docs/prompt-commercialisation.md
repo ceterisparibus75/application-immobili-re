@@ -31,7 +31,7 @@ Créer `src/app/(auth)/signup/page.tsx` avec :
 ### 2. Page `/contact` — Formulaire de demande
 Créer `src/app/(public)/contact/page.tsx` avec :
 - Formulaire : Prénom, Nom, Email, Société, Taille du portefeuille (select : < 10 lots / 10–50 lots / 50–200 lots / 200+ lots), Message, Plan d'intérêt (select : Essentiel / Professionnel / Institutionnel / Je ne sais pas)
-- Envoi via Resend (EMAIL_FROM configuré) vers maxime.langet@gmail.com
+- Envoi via Resend (EMAIL_FROM configuré) vers contact@example.invalid
 - Message de confirmation visible après envoi
 - SEO : title "Contactez MyGestia — Démonstration et questions"
 - Page `/contact/merci` de confirmation post-envoi

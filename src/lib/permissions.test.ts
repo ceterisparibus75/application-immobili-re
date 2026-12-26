@@ -206,6 +206,9 @@ describe("getUserSocieties", () => {
     ] as never)
     const r = await getUserSocieties("user-1")
     expect(r).toHaveLength(1)
+    expect(prismaMock.userSociety.findMany.mock.calls.at(-1)?.[0]?.select).toEqual({
+      societyId: true, role: true, society: { select: { id: true, name: true } },
+    })
   })
 })
 

@@ -4,7 +4,7 @@ import {PageReader} from "@/components/dataroom/page-reader";
 import {InvestorSpace} from "@/components/dataroom/investor-space";
 import {GuestWorkspace} from "@/components/dataroom/guest-workspace";
 import type {Presentation} from "@/lib/dataroom-workspace";
-import { agreementText, downloadReceipt, type Receipt } from "@/lib/dataroom-nda";
+import { downloadReceipt, type Receipt } from "@/lib/dataroom-nda";
 import { roomCategory, roomIndex, matchesIndex } from "@/lib/dataroom-index";
 import { useState } from "react";
 import Image from "next/image";
@@ -37,6 +37,7 @@ type Meta = {
   watermarkEnabled: boolean;
   ndaRequired: boolean;
   docuSign?: boolean;
+  english?: boolean;
   qnaEnabled: boolean;
   branding: unknown;
   society: { name: string; logoUrl: string | null };
@@ -69,7 +70,15 @@ function readBranding(value: unknown): Branding {
   return value && typeof value === "object" && !Array.isArray(value) ? (value as Branding) : {};
 }
 
-export function DataroomShareClient({ token, meta }: { token: string; meta: Meta }) {
+export function DataroomShareClient({ token, meta: initial }: {
+  token: string;
+  meta: Pick<Meta, "hasPassword" | "accessMode" | "ndaRequired" | "docuSign" | "english">;
+}) {
+  const [meta, setMeta] = useState<Meta>({
+    ...initial, name: "Espace documentaire sécurisé", description: null, purpose: null,
+    expiresAt: null, society: { name: "", logoUrl: null }, branding: null,
+    allowDownload: false, watermarkEnabled: true, qnaEnabled: false,
+  });
   const [phase, setPhase] = useState<"form" | "loading" | "documents" | "error">("form");
   const [password, setPassword] = useState("");
   const [viewerName, setViewerName] = useState("");
@@ -77,7 +86,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
   const [ndaAccepted, setNdaAccepted] = useState(false);
   // Mode « E-mail requis » : adresse confirmée par un code (revue de sécurité du 20/12/2026).
   const [receipt, setReceipt] = useState<Receipt | null>(null);
-  const agreement = agreementText(meta.society.name, meta.name);
+  const [agreement, setAgreement] = useState("");
   const signing = meta.ndaRequired ? { signer: viewerName.trim(), agreement, consent: ndaAccepted } : {};
   const emailRequired = meta.ndaRequired || meta.accessMode === "EMAIL_REQUIRED";
   const [challenge, setChallenge] = useState<string | null>(null);
@@ -185,11 +194,16 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
       const res = await fetch(`/api/dataroom/${token}/email-code`, {
         method: "POST",
         headers: passwordHeaders(),
-        body: JSON.stringify({ ...signing, email: viewerEmail.trim() }),
+        body: JSON.stringify({ ...signing, previewAgreement: meta.ndaRequired && !agreement, email: viewerEmail.trim() }),
       });
       const data = await res.json();
       if (!res.ok) {
         setErrorMsg(data.error ?? "Le code n'a pas pu être envoyé");
+        return;
+      }
+      if (data.agreement) {
+        setAgreement(data.agreement);
+        setNdaAccepted(false);
         return;
       }
       setChallenge(data.challenge);
@@ -296,6 +310,13 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
       setQuestions(data.questions ?? []);
       setCanContribute(data.canContribute === true);
       setCanAsk(data.canAsk === true);
+
+      setMeta({
+        ...initial, name: data.name, description: data.description, purpose: data.purpose,
+        expiresAt: data.expiresAt ? new Date(data.expiresAt) : null, society: data.society,
+        presentation: data.presentation, branding: data.branding, allowDownload: data.allowDownload,
+        watermarkEnabled: data.watermarkEnabled, qnaEnabled: false,
+      });
       setDocuments(data.documents ?? []);
       setAllowDownload(data.allowDownload ?? meta.allowDownload);
       setWatermarkEnabled(data.watermarkEnabled ?? meta.watermarkEnabled);
@@ -306,7 +327,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
     }
   }
 
-  const [en,language]=useState(meta.presentation?.language==="en");
+  const [en,language]=useState(!!initial.english);
   const tr=(fr:string,english:string)=>en?english:fr;
   const auth=passwordHeaders();
   delete auth["Content-Type"];
@@ -385,7 +406,15 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                     id="dr-password"
                     type="password"
                     value={password}
-                    onChange={(e) => setPassword(e.target.value)}
+                    onChange={(e) => {
+                      setPassword(e.target.value);
+                      setAgreement("");
+                      setNdaAccepted(false);
+                      setChallenge(null);
+                      setCode("");
+                      setReceipt(null);
+                      setViewerToken(null);
+                    }}
                     placeholder={tr("Saisir le mot de passe","Enter password")}
                     onKeyDown={(e) => e.key === "Enter" && !emailRequired && handleAccess()}
                     autoFocus
@@ -433,6 +462,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                       value={viewerEmail}
                       onChange={(e) => {
                         setViewerEmail(e.target.value);
+                        setAgreement("");
                         setReceipt(null);
                         setNdaAccepted(false);
                         setCode("");
@@ -477,7 +507,7 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                 </div>
               )}
               {meta.docuSign && <p className="text-sm rounded-lg border p-3">{tr("Signature DocuSign obligatoire. Le code confirme uniquement votre adresse e-mail. La signature aura lieu dans un nouvel onglet.","DocuSign is required. The code only verifies your email. Signing will open in a new tab.")}</p>}
-              {meta.ndaRequired && (
+              {meta.ndaRequired && agreement && (
                 <section className="space-y-3 rounded-xl border bg-muted/40 p-4 text-sm">
                   <h2 className="font-semibold">{tr("Signature électronique simple","Simple electronic signature")}</h2>
                   <p className="whitespace-pre-line break-words">{agreement}</p>
@@ -510,10 +540,10 @@ export function DataroomShareClient({ token, meta }: { token: string; meta: Meta
                     sendingCode ||
                     (meta.hasPassword && !password) ||
                     !viewerEmail.trim() ||
-                    (!!meta.docuSign && !viewerName.trim()) || (meta.ndaRequired && (!ndaAccepted || !viewerName.trim()))
+                    (!!meta.docuSign && !viewerName.trim()) || (meta.ndaRequired && !!agreement && (!ndaAccepted || !viewerName.trim()))
                   }
                 >
-                  {meta.ndaRequired ? tr("Recevoir mon code de signature","Send signing code") : tr("Recevoir un code par email","Send email code")}
+                  {meta.ndaRequired ? (agreement ? tr("Recevoir mon code de signature","Send signing code") : tr("Lire l’accord de confidentialité","Read confidentiality agreement")) : tr("Recevoir un code par email","Send email code")}
                 </Button>
               ) : (
                 <Button

@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { NextResponse } from "next/server";
+import { NextRequest, NextResponse } from "next/server";
 
 const { requireActiveSocietyRouteContext, createAuditLog } = vi.hoisted(() => ({
   requireActiveSocietyRouteContext: vi.fn(),
@@ -15,7 +15,7 @@ vi.mock("@/lib/audit", () => ({
 }));
 
 import { prismaMock } from "@/test/mocks/prisma";
-import { POST } from "./route";
+import { GET, POST } from "./route";
 
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const USER_ID = "clh3x2z4k0001qh8g7z1y2v3u";
@@ -43,6 +43,16 @@ const validBody = {
     { accountId: ACCOUNT_ID_2, debit: 0, credit: 1200, label: "Loyer" },
   ],
 };
+
+it("limite la pièce jointe des écritures à son identifiant et son nom", async () => {
+  requireActiveSocietyRouteContext.mockResolvedValue({ societyId: SOCIETY_ID, userId: USER_ID });
+  prismaMock.journalEntry.findMany.mockResolvedValue([]);
+  expect((await GET(new NextRequest("https://app.test/api/comptabilite/entries"))).status).toBe(200);
+  expect(prismaMock.journalEntry.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { societyId: SOCIETY_ID },
+    include: expect.objectContaining({ document: { select: { id: true, fileName: true } } }),
+  }));
+});
 
 describe("POST /api/comptabilite/entries", () => {
   beforeEach(() => {

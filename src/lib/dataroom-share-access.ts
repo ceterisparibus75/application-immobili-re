@@ -149,7 +149,7 @@ export async function getDataroomViewer(req: Request, token: string) {
               },
             },
           },
-          society: { select: { name: true } },
+          society: { select: { name: true, logoUrl: true } },
           creator: { select: { email: true } },
         },
       })

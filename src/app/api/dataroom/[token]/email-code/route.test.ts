@@ -76,6 +76,17 @@ describe("vérification d'adresse d'une dataroom (revue du 20/12/2026, constat 6
       prismaMock.dataroom.findUnique.mockResolvedValue(signedRoom as never);
       prismaMock.dataroom.findFirst.mockResolvedValue(signedRoom as never);
     });
+    it("présente uniquement le texte après validation du mot de passe, sans envoi", async () => {
+      const preview = { email: identity.email, previewAgreement: true };
+      mocks.compare.mockResolvedValueOnce(false);
+      expect((await requestCode(post("email-code", preview), params)).status).toBe(401);
+      const res = await requestCode(post("email-code", preview), params);
+      expect(res.headers.get("cache-control")).toContain("no-store");
+      expect(await res.json()).toEqual({ agreement: identity.agreement });
+      expect(mocks.send).not.toHaveBeenCalled();
+      expect(mocks.quota).not.toHaveBeenCalled();
+      expect(mocks.codeLimit).not.toHaveBeenCalled();
+    });
     async function prepare() {
       const res = await requestCode(post("email-code", identity), params);
       expect(res.status).toBe(200);

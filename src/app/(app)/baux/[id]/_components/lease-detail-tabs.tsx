@@ -672,10 +672,10 @@ export function LeaseDetailTabs({
                         )}
                       </div>
                     </div>
-                    {doc.storagePath && (
+                    {doc.fileUrl && (
                       <Button aria-label="Ouvrir le document dans un nouvel onglet" variant="ghost" size="sm" className="h-7 w-7 p-0" asChild>
                         <Link
-                        href={`/api/storage/view?path=${encodeURIComponent(doc.storagePath)}`}
+                        href={doc.fileUrl}
                         target="_blank"
                       >
                           <ExternalLink className="h-3.5 w-3.5" />

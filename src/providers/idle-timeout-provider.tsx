@@ -1,10 +1,10 @@
 "use client";
 
 import { useEffect, useRef, useState, useCallback } from "react";
-import { signOut } from "next-auth/react";
+import { signOut, useSession } from "next-auth/react";
 import { clearAllSearchHistory } from "@/lib/search-history";
 
-const IDLE_TIMEOUT_MS = 10 * 60 * 1000; // 10 minutes
+import { IDLE_TIMEOUT_MS } from "@/lib/session-idle";
 const WARNING_BEFORE_MS = 60 * 1000; // Avertissement 1 minute avant
 
 const ACTIVITY_EVENTS = [
@@ -17,6 +17,15 @@ const ACTIVITY_EVENTS = [
 ] as const;
 
 export function IdleTimeoutProvider({ children }: { children: React.ReactNode }) {
+  const { update } = useSession();
+  const updateSession = useRef(update);
+  useEffect(() => { updateSession.current = update; }, [update]);
+  const nextPing = useRef(0);
+  const ping = useCallback((force = false) => {
+    if (!force && Date.now() < nextPing.current) return;
+    nextPing.current = Date.now() + 30_000;
+    void updateSession.current({ activity: true }).catch(() => { nextPing.current = 0; });
+  }, []);
   const timerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const warningTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const [showWarning, setShowWarning] = useState(false);
@@ -43,9 +52,10 @@ export function IdleTimeoutProvider({ children }: { children: React.ReactNode })
 
   const handleActivity = useCallback(() => {
     if (!showWarning) {
+      ping();
       scheduleTimers();
     }
-  }, [scheduleTimers, showWarning]);
+  }, [scheduleTimers, showWarning, ping]);
 
   useEffect(() => {
     scheduleTimers();
@@ -63,6 +73,7 @@ export function IdleTimeoutProvider({ children }: { children: React.ReactNode })
   }, [clearTimers, handleActivity, scheduleTimers]);
 
   function handleStayConnected() {
+    ping(true);
     setShowWarning(false);
     scheduleTimers();
   }

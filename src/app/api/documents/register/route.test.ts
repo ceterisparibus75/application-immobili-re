@@ -2,6 +2,7 @@
 // comme dans upload-version, et non par une promesse sans attente que Vercel peut
 // geler après la réponse.
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { NextResponse } from "next/server";
 import { prismaMock } from "@/test/mocks/prisma";
 
 const { requireActiveSocietyRouteContext, createAuditLog, createClient, extractAndStoreFullText, runAfterResponse } = vi.hoisted(() => ({
@@ -43,6 +44,15 @@ describe("POST /api/documents/register — extraction du texte au dépôt", () =
     prismaMock.document.create.mockResolvedValue({ id: "doc-1" } as never);
     // Déclenchement de l'analyse IA (fetch interne) : simulé, aucun appel réseau.
     vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(null, { status: 202 })));
+  });
+
+  it("contrôle le nom bancaire même sans catégorie déclarée", async () => {
+    requireActiveSocietyRouteContext.mockResolvedValueOnce({ societyId: "society-1", userId: "u" })
+      .mockResolvedValueOnce(new NextResponse(null, { status: 403 }));
+    const response = await call({ fileName: "RIB.pdf", storagePath: "documents/society-1/general/a.pdf" });
+    expect(response.status).toBe(403);
+    expect(requireActiveSocietyRouteContext).toHaveBeenLastCalledWith(expect.objectContaining({ minRole: "ADMIN_SOCIETE" }));
+    expect(prismaMock.document.create).not.toHaveBeenCalled();
   });
 
   it("PDF : extraction planifiée par runAfterResponse, exécutée par la tâche différée", async () => {

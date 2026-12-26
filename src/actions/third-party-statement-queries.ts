@@ -190,7 +190,7 @@ export async function getStatementById(
           },
         },
         contact: { select: { id: true, name: true, company: true, phone: true, email: true } },
-        document: { select: { id: true, fileName: true, fileUrl: true } },
+        document: { select: { id: true, fileName: true } },
         charges: {
           select: { id: true, description: true, amount: true, isPaid: true },
         },
@@ -204,7 +204,11 @@ export async function getStatementById(
 
     if (!statement) return { success: false, error: "Relevé introuvable" };
 
-    return { success: true, data: { statement } };
+    const document = statement.document;
+    return { success: true, data: { statement: { ...statement, document: document ? {
+      id: document.id, fileName: document.fileName,
+      fileUrl: "/api/storage/view?" + new URLSearchParams({ kind: "document", id: document.id, societyId }).toString(),
+    } : null } } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

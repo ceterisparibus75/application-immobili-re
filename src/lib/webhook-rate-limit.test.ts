@@ -56,11 +56,19 @@ describe("enforceWebhookRateLimit", () => {
     expect(mockLimit).toHaveBeenCalledWith("webhook:docusign:9.8.7.6");
   });
 
-  it("utilise 127.0.0.1 si aucun header IP n'est présent", async () => {
+  it("utilise un quota local en test si aucun header IP n'est présent", async () => {
     mockLimit.mockResolvedValue({ success: true, reset: Date.now() + 10_000 });
     const req = makeRequest();
     await enforceWebhookRateLimit(req, "resend");
-    expect(mockLimit).toHaveBeenCalledWith("webhook:resend:127.0.0.1");
+    expect(mockLimit).toHaveBeenCalledWith("webhook:resend:local");
+  });
+
+  it("refuse une IP indéterminée en production", async () => {
+    vi.stubEnv("NODE_ENV", "production");
+    try {
+      expect((await enforceWebhookRateLimit(makeRequest(), "resend"))?.status).toBe(503);
+      expect(mockLimit).not.toHaveBeenCalled();
+    } finally { vi.unstubAllEnvs(); }
   });
 
   it("inclut le nom du provider dans la clé de rate limiting", async () => {

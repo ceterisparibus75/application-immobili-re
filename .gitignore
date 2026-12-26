@@ -76,5 +76,5 @@ src/app/api/debug/
 /api anthropic.docx
 /api ionos.docx
 
-# État local de la CLI Supabase
-/supabase/.temp/
+# Liaison locale de la CLI Supabase
+supabase/.temp/
