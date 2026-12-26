@@ -1964,7 +1964,7 @@ Téléchargement de dossier — garder le répertoire et le nombre de fichiers t
 
 ## Dataroom et Transfert — lots 14 à 30, 40 à 44
 
-Conserver la séparation entre [pilotage](docs/dataroom-commercial.md), [rapport interne](docs/dataroom-diligence.md) et [conversation invitée](docs/dataroom-assistant.md). Vérifier les droits Baux avant tout rapprochement. Le calcul des écarts annualisés repose sur le moteur de révision et les indices importés. Ne jamais comptabiliser deux fois un bail, transformer un écart en créance ou transmettre ce rapport à l’agent invité. Relire les droits et versions avant chaque analyse ou export. Pour le classement, garder la confirmation et la vérification du brouillon.
+Conserver la séparation entre [pilotage](docs/dataroom-commercial.md), [rapport interne](docs/dataroom-diligence.md) et [conversation invitée](docs/dataroom-assistant.md). Vérifier les droits Baux avant tout rapprochement. Le calcul des écarts annualisés repose sur le moteur de révision et les indices importés. Suspendre le chiffrage des révisions en attente ou à effet futur. Ne jamais comptabiliser deux fois un bail, transformer un écart en créance ou transmettre ce rapport à l’agent invité. Relire les droits et versions avant chaque analyse ou export. Pour le classement, garder la confirmation et la vérification du brouillon.
 
 Les [outils de capacité](docs/dataroom-lot-13.md) utilisent des données synthétiques ou des mesures fournies. Préserver les plafonds de réservation et le contrôle antivirus par fichier. Les [parcours de devis](docs/dataroom-solutions.md) ne créent aucun abonnement. Tester les trois offres sans envoyer le formulaire.
 

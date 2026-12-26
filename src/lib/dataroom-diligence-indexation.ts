@@ -129,8 +129,11 @@ async function auditLease(db: DB, lease: Lease, now: Date, property: boolean, in
   if (code === "INDEX_NOT_PUBLISHED" && proposal.isDue)
     errors.add("Indice attendu pour l’échéance indisponible.");
   const blocked = code === "DPE_FREEZE" || code === "VARIATION_TOO_HIGH" || code === "LEASE_INACTIVE";
-  const complete = !errors.size && !blocked && gap.computable && Number.isFinite(gap.gapAnnualHT);
   const pending = proposal.pendingRevision;
+  // Le moteur s’arrête avant les contrôles DPE si une proposition existe déjà.
+  // Une hausse déjà validée pour plus tard ne constitue pas un potentiel supplémentaire.
+  const complete =
+    !errors.size && !blocked && !pending && !future && gap.computable && Number.isFinite(gap.gapAnnualHT);
   const state = errors.size
     ? "À compléter"
     : blocked
@@ -145,6 +148,8 @@ async function auditLease(db: DB, lease: Lease, now: Date, property: boolean, in
               ? "Écart à examiner"
               : "Suivi à jour";
   const notes = [...errors];
+  if (pending) notes.push("Chiffrage suspendu jusqu’au traitement de la proposition en attente.");
+  if (future) notes.push("Révision déjà validée, hors chiffrage jusqu’à sa prise d’effet.");
   if (blocked)
     notes.push(
       code === "DPE_FREEZE"
@@ -174,6 +179,8 @@ async function auditLease(db: DB, lease: Lease, now: Date, property: boolean, in
     pendingRent: pending?.newRentHT ?? null,
     expected: complete ? gap.theoreticalRentHT : null,
     annualHT: complete ? gap.gapAnnualHT : null,
+    recoverableAnnualHT: complete ? gap.recoverableAnnualHT : null,
+    lostAnnualHT: complete ? gap.lostAnnualHT : null,
     reference: complete ? gap.referenceLabel : null,
     incomplete: errors.size > 0,
     notes,
@@ -232,8 +239,12 @@ export async function auditIndexations(
         0,
       ),
     );
+  const positivePart = (field: "recoverableAnnualHT" | "lostAnnualHT") =>
+    measured.length ? roundCents(measured.reduce((total, row) => total + (row[field] ?? 0), 0)) : null;
   return {
     rows,
+    recoverableAnnualHT: positivePart("recoverableAnnualHT"),
+    lostAnnualHT: positivePart("lostAnnualHT"),
     active,
     unindexed,
     measured: measured.length,

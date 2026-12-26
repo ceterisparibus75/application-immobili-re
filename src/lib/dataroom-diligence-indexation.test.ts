@@ -124,7 +124,43 @@ it("distingue la révision validée future de la dernière hausse appliquée", a
     actual: 1020,
     future: "2027-01-01",
     futureRent: 1080,
+    annualHT: null,
+    recoverableAnnualHT: null,
+    lostAnnualHT: null,
   });
+  expect(r).toMatchObject({ measured: 0, annualHT: null, recoverableAnnualHT: null, lostAnnualHT: null });
+});
+it("suspend le chiffrage d’une proposition en attente même si le moteur ne vérifie pas encore le DPE", async () => {
+  const pending = {
+    id: "p",
+    status: "PROPOSEE",
+    scheduledDate: new Date("2026-07-01"),
+    effectiveDate: new Date("2026-12-01"),
+    previousRentHT: 1000,
+    newRentHT: 1028.57,
+  };
+  const r = await run([{
+    ...base,
+    leaseType: "HABITATION",
+    indexType: "IRL",
+    lot: { ...base.lot, dpeClass: "F" },
+    rentRevisions: [pending],
+  }]);
+  expect(r.rows[0]).toMatchObject({
+    state: "Validation en attente",
+    actual: 1000,
+    pendingRent: 1028.57,
+    annualHT: null,
+    recoverableAnnualHT: null,
+    lostAnnualHT: null,
+  });
+  expect(r).toMatchObject({ measured: 0, annualHT: null, recoverableAnnualHT: null, lostAnnualHT: null });
+});
+it("isole la part non récupérable du différentiel théorique en habitation", async () => {
+  const r = await run([{ ...base, leaseType: "HABITATION", indexType: "IRL" }]);
+  const figures = { annualHT: 320, recoverableAnnualHT: 114.28, lostAnnualHT: 205.72 };
+  expect(r.rows[0]).toMatchObject(figures);
+  expect(r).toMatchObject(figures);
 });
 it("sépare les écarts négatifs et positifs sans additionner les échéances successives", async () => {
   const r = await run(
