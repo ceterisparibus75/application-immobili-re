@@ -1,4 +1,5 @@
 import { incompatibleCategory } from "@/lib/document-classification";
+import { leaseFileReference } from "@/lib/lease-file-reference";
 import { isDocumentCategory } from "@/lib/document-categories";
 import { isBankDocument } from "@/lib/bank-document";
 import { importFingerprint } from "@/lib/import-fingerprint";
@@ -43,7 +44,7 @@ export async function POST(req: NextRequest) {
     if (category != null && !isDocumentCategory(category)) {
       return NextResponse.json({ error: "Catégorie inconnue" }, { status: 400 });
     }
-    if (isBankDocument({ category })) {
+    if (isBankDocument({ category, fileName, storagePath })) {
       const admin = await requireActiveSocietyRouteContext({ access: { module: "documents", permission: "write" }, societyId: context.societyId, minRole: "ADMIN_SOCIETE" });
       if (admin instanceof NextResponse) return admin;
     }
@@ -152,7 +153,15 @@ export async function POST(req: NextRequest) {
       runAfterResponse("documents/register.fulltext", () => extractAndStoreFullText(doc.id, storagePath));
     }
 
-    return NextResponse.json({ success: true, duplicateDetected: fingerprint.duplicateDetected, document: { id: doc.id, fileUrl } });
+    const leaseFileUrl = syncLeasePdf === true && association.shouldSyncLeasePdf && association.leaseId
+      ? leaseFileReference("lease", association.leaseId, context.societyId, storagePath)
+      : undefined;
+    return NextResponse.json({
+      success: true,
+      duplicateDetected: fingerprint.duplicateDetected,
+      document: { id: doc.id, fileUrl: leaseFileUrl || fileUrl },
+      leaseFileUrl,
+    });
   } catch (error) {
     if (error instanceof ForbiddenError)
       return NextResponse.json({ error: error.message }, { status: 403 });

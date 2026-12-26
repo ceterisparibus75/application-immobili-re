@@ -69,7 +69,7 @@ function guideAccueil(page: Page): Locator {
  */
 async function fermerGuideAccueil(page: Page) {
   const guide = guideAccueil(page)
-  await page.goto("/dashboard")
+  if (new URL(page.url()).pathname !== "/dashboard") await page.goto("/dashboard")
   // Le guide dépend du stockage local : il n'apparaît qu'après l'hydratation.
   const visible = await guide.waitFor({ state: "visible", timeout: 5_000 }).then(
     () => true,
@@ -115,6 +115,8 @@ async function signIn(page: Page, baseURL: string) {
     new URL(page.url()).origin,
     "L'application a redirigé vers une autre origine que l'adresse testée (vérifier AUTH_URL)"
   ).toBe(new URL(baseURL).origin)
+  await page.waitForURL(url => url.pathname === "/dashboard" || url.pathname === "/proprietaire", { waitUntil: "load" })
+  await expect(page.locator("#main-content h1").first()).toBeVisible()
   await fermerGuideAccueil(page)
 }
 
@@ -132,9 +134,13 @@ async function ensureOpenFiscalYear(page: Page) {
   )
   await page.goto("/comptabilite/cloture")
   await expect(page.getByRole("heading", { name: "Exercices et Clôture" })).toBeVisible()
-  await loaded
+  await (await loaded).finished()
 
   const yearRow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: year, exact: true }) })
+  // Le premier POST peut précéder la réponse qui remplit le tableau.
+  if (process.env.E2E_EXPECT_OPEN_YEAR === "1") {
+    await expect(yearRow).toHaveCount(1)
+  }
   if ((await yearRow.count()) === 0) {
     await page.getByRole("button", { name: "Nouvel exercice" }).click()
     await expect(page.locator("#fiscal-year")).toHaveValue(year)
@@ -152,6 +158,7 @@ async function createBuilding(page: Page, suffix: string) {
 
   await page.goto("/patrimoine/immeubles/nouveau")
   await expect(page.getByRole("heading", { name: "Nouvel immeuble" })).toBeVisible()
+  await expect(page.locator("#name")).toHaveCount(1)
   await page.locator("#name").fill(buildingName)
   await page.locator("#buildingType").selectOption("BUREAU")
   await page.locator("#addressLine1").fill("1 rue des Tests")
@@ -174,6 +181,7 @@ async function createLot(page: Page, buildingId: string, suffix: string) {
 
   await page.goto(`/patrimoine/immeubles/${buildingId}/lots/nouveau`)
   await expect(page.getByRole("heading", { name: "Nouveau lot" })).toBeVisible()
+  await expect(page.locator("#number")).toHaveCount(1)
   await page.locator("#number").fill(lotNumber)
   await page.locator("#lotType").selectOption("BUREAUX")
   await page.locator("#floor").fill("RDC")
@@ -235,6 +243,7 @@ async function generateRentCall(page: Page, lotNumber: string) {
 
   await page.goto("/facturation/generer")
   await expect(page.getByRole("heading", { name: "Générer les appels de loyers" })).toBeVisible()
+  await expect(page.locator("#periodMonth")).toHaveCount(1)
   await page.locator("#periodMonth").fill(periodMonth)
 
   const leaseRow = page.locator("label").filter({ hasText: `Lot ${lotNumber}` })

@@ -1,5 +1,12 @@
 # CLAUDE.md
 
+Intégration sur `9e98e272` — Les partages conservent les invitations, les deux modes de signature et le choix de langue. La présentation de l’espace et le logo sont chargés après validation de l’accès. Conserver le nonce sur les liens de transfert et la purge horaire. Les références aux bases antérieures décrivent les recettes précédentes.
+
+
+La [revue de sécurité du 26 décembre](docs/securite-vague2.md) relie les constats aux contrôles et aux tests. Avant toute livraison, vérifier les quotas, le routage IP et la migration de classement bancaire. La RLS reste un chantier indépendant.
+
+Le [suivi de la revue indépendante](docs/securite-vague2.md#suite-de-la-revue-indépendante) précise les contrôles de version avant signature, la reprise des imports et des notifications, le choix du dossier locataire et la seconde migration de classement bancaire.
+
 Pour ajouter une route dans les familles cron, webhooks, public, portal, v1 ou dataroom, déclarer son chemin dans `src/lib/delegated-routes.ts` et tester son autorisation métier séparément. Consulter [le référentiel](docs/referentiel-securite-api-actions.md). Toute session locataire doit porter la société issue du dossier serveur.
 
 This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
@@ -148,6 +155,8 @@ npm run test:e2e:ui        # Mode UI Playwright
 # Business E2E : exige E2E_RUN_BUSINESS_FLOWS=1 + E2E_EMAIL + E2E_PASSWORD, et soit E2E_BASE_URL (préproduction),
 # soit DATABASE_URL vers une base PostgreSQL LOCALE ensemencée (le test refuse tout hôte autre que localhost).
 # Le workflow GitHub "Business E2E" le lance chaque lundi 04:00 UTC sur staging et échoue si les secrets manquent.
+# Si la base est préparée avec un exercice ouvert, E2E_EXPECT_OPEN_YEAR=1 attend sa ligne avant toute création.
+# Après une reprise Powens sans société active, le callback initialise le cookie après autorisation et mise à jour réussie.
 # Parcours métier en local (A285, 16/12/2026) — jamais contre Supabase, clés tierces fictives :
 #   1. PostgreSQL jetable (ex. `npx embedded-postgres` ou Docker), base vide sur localhost
 #   2. DATABASE_URL=postgresql://…@localhost:<port>/<base> npx prisma db push      # base locale UNIQUEMENT
@@ -1893,3 +1902,23 @@ Fusions et dataroom. Transfer.unitId désigne le lot, Transfer.buildingId désig
 
 ### Relance ponctuelle d’un courrier
 Voir docs/mail-followup.md. Le serveur lit uniquement les enveloppes et références IMAP de Gandi. Contrôle sans envoi avant activation, arrêt de toute relance locale concurrente, puis activation dans Vault. Ne jamais effacer une réservation après une erreur de livraison. Vérifier la preuve avant toute intervention manuelle.
+
+Intégration sur `48ed14d7` — En data room, le visiteur saisit le mot de passe et son adresse avant de lire l’accord. Le serveur contrôle aussi l’invitation nominative éventuelle. La lecture ne consomme aucun quota de courriels. Le texte accepté est vérifié lors de la demande du code et de la signature (test `email-code/route.test.ts`).
+
+## Reprise de la signature et lecture du bail
+
+Sur la base de production `3b73d8e3`, la data room suspend la modification des champs et du consentement pendant la demande et le renvoi du code. Les champs redeviennent disponibles après la réponse, y compris en cas d’échec. Le test `dataroom-share-client.test.tsx` couvre la réponse différée et la reprise.
+
+La lecture d’un PDF de bail et la signature utilisent la même empreinte du chemin de stockage. En cas de remplacement à un autre chemin, un lien versionné obsolète renvoie HTTP 409. Rechargez la fiche et vérifiez le nouveau PDF. Les anciens liens sans version continuent de viser le fichier courant. Voir `src/app/api/storage/view/route.test.ts`. Cette empreinte ne distingue pas deux contenus écrits au même chemin.
+
+## Mise à jour du PDF et délai de confirmation
+
+Après un dépôt explicite sur la fiche du bail, le serveur renvoie la référence versionnée du fichier enregistré. La consultation et la signature partagent cette référence dès confirmation, avant même le rafraîchissement de la fiche. En cas d’échec, vérifiez le document courant avant de relancer le dépôt. Voir `lease-detail-tabs.test.tsx` et `upload-security-routes.test.ts`.
+
+En data room, après 30 secondes sans confirmation de la consultation de l’accord, de l’envoi ou du renvoi du code, les champs sont de nouveau disponibles. Une réponse tardive est ignorée. La demande peut avoir atteint le serveur, donc seul le visiteur déclenche une nouvelle tentative. Voir `dataroom-share-client.test.tsx`.
+
+## PDF du bail après plusieurs dépôts
+
+Après un dépôt confirmé, la fiche garde la même référence pour « Voir » et la signature. Si un rafraîchissement annonce un autre PDF, `getCurrentLeasePdf` relit le bail non supprimé de la société avec le droit de lecture des baux. En l’absence de fichier direct, la même sélection GED que sur la fiche s’applique. Seule la référence interne ou une absence de fichier est retournée.
+
+Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture échoue, la fiche signale l’erreur et conserve la dernière référence confirmée. Rechargez la fiche avant de signer. Voir `lease-detail-tabs.test.tsx` et `src/actions/lease.test.ts`.

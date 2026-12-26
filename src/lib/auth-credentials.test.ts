@@ -1,6 +1,9 @@
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
+const deferred = vi.hoisted(() => vi.fn());
+vi.mock("./after-response", () => ({ runAfterResponse: deferred }));
+
 vi.mock("bcryptjs", () => ({
   compareSync: vi.fn(),
 }));
@@ -126,6 +129,20 @@ describe("authorizeCredentials — rejets silencieux", () => {
 });
 
 describe("authorizeCredentials — verrouillage compte", () => {
+  it("sérialise cinq échecs partis du même compteur", async () => {
+    const row = buildFakeUser();
+    prismaMock.user.findUnique.mockImplementation(() => Promise.resolve({ ...row }) as never);
+    prismaMock.user.update.mockImplementation(({ where, data }) => {
+      if (where.failedLoginAttempts !== row.failedLoginAttempts) throw { code: "P2025" };
+      Object.assign(row, data);
+      return Promise.resolve(row) as never;
+    });
+    compareSyncMock.mockReturnValue(false);
+    await Promise.all(Array.from({ length: 5 }, () => authorizeCredentials({ email: row.email, password: "wrong" })));
+    expect(row.failedLoginAttempts).toBe(5);
+    expect(row.lockedUntil?.getTime()).toBeGreaterThan(Date.now());
+  });
+
   it("incrémente failedLoginAttempts si mot de passe invalide", async () => {
     prismaMock.user.findUnique.mockResolvedValue(
       buildFakeUser({ failedLoginAttempts: 1 }) as never,
@@ -140,7 +157,7 @@ describe("authorizeCredentials — verrouillage compte", () => {
 
     expect(result).toBeNull();
     expect(prismaMock.user.update).toHaveBeenCalledWith({
-      where: { id: "user-1" },
+      where: expect.objectContaining({ id: "user-1", failedLoginAttempts: 1, lockedUntil: null }),
       data: { failedLoginAttempts: 2 },
     });
   });
@@ -299,7 +316,7 @@ describe("authorizeCredentials — login réussi", () => {
     expect(result2?.name).toBe("alice@example.com");
   });
 
-  it("ne plante pas si la mise à jour lastLoginAt échoue mais retourne l'identité", async () => {
+  it("refuse la connexion si le contrôle final échoue", async () => {
     prismaMock.user.findUnique.mockResolvedValue(buildFakeUser() as never);
     compareSyncMock.mockReturnValue(true);
     prismaMock.user.update.mockRejectedValue(new Error("db hiccup"));
@@ -308,6 +325,40 @@ describe("authorizeCredentials — login réussi", () => {
       email: "alice@example.com",
       password: "good",
     });
-    expect(result?.id).toBe("user-1");
+    expect(result).toBeNull();
   });
+});
+
+it("applique le délai minimal aux refus en production", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    const done = vi.fn();
+    const result = authorizeCredentials(undefined).then(done);
+    await vi.advanceTimersByTimeAsync(499);
+    expect(done).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    await result;
+    expect(done).toHaveBeenCalledWith(null);
+  } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
+});
+
+it("écrit l’échec avant la réponse mais reporte le journal de production", async () => {
+  vi.useFakeTimers();
+  vi.stubEnv("NODE_ENV", "production");
+  try {
+    prismaMock.user.findUnique.mockResolvedValue(buildFakeUser() as never);
+    compareSyncMock.mockReturnValue(false);
+    prismaMock.user.update.mockResolvedValue({} as never);
+    const response = authorizeCredentials({ email: "alice@example.com", password: "incorrect" });
+    await vi.advanceTimersByTimeAsync(500);
+    expect(await response).toBeNull();
+    expect(prismaMock.user.update).toHaveBeenCalledOnce();
+    expect(auditMock).not.toHaveBeenCalled();
+    expect(deferred).toHaveBeenCalledWith("login-denied", expect.any(Function));
+    await deferred.mock.calls.at(-1)![1]();
+    expect(auditMock).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.objectContaining({ event: "LOGIN_FAILED", failedLoginAttempts: 1 }),
+    }));
+  } finally { vi.useRealTimers(); vi.unstubAllEnvs(); }
 });

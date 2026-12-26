@@ -31,6 +31,10 @@ function LoginForm() {
       if (result?.error) {
         setError("Email ou mot de passe incorrect");
       } else {
+        if (callbackUrl === "/banque/reprise") {
+          window.location.assign(callbackUrl);
+          return;
+        }
         router.push(callbackUrl);
         router.refresh();
       }

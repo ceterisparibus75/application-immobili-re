@@ -1,3 +1,4 @@
+import { isSocietyStoragePath } from "@/lib/society-storage";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
@@ -87,8 +88,12 @@ export async function GET(req: NextRequest) {
       const batch = selected.slice(start, start + DOWNLOAD_CONCURRENCY);
       await Promise.all(
         batch.map(async (q, i) => {
+          if (!q.fileUrl || !isSocietyStoragePath(q.fileUrl, tenant.societyId)) {
+            missing.push(q);
+            return;
+          }
           try {
-            const { data, error } = await supabase.storage.from(bucket).download(q.fileUrl!);
+            const { data, error } = await supabase.storage.from(bucket).download(q.fileUrl);
             if (error || !data) {
               missing.push(q);
               return;

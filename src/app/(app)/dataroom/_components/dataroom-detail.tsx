@@ -307,11 +307,8 @@ export function DataroomDetail({ societyId, dataroom,tier="PRO" }: {tier?:RoomTi
   const lastReportSentAt = initialReportSettings.lastSentAt ? new Date(initialReportSettings.lastSentAt) : null;
 
   const expired = dataroom.expiresAt && new Date(dataroom.expiresAt) <= new Date();
-  const shareable = !expired && dataroom.status === "ACTIF";
-  const shareUrl =
-    shareable && newShareToken
-      ? (typeof window !== "undefined" ? window.location.origin : "") + "/dataroom/share/" + newShareToken
-      : null;
+  const shareable = dataroom.hasPassword && !!dataroom.expiresAt && !expired && dataroom.status === "ACTIF";
+  const shareUrl = shareable && newShareToken ? (typeof window !== "undefined" ? window.location.origin : "") + "/dataroom/share/" + newShareToken : null;
 
   async function renewShareLink() {
     const ok = await confirm({

@@ -26,7 +26,7 @@ describe("GET /api/portal/leases/[id]/file (A221)", () => {
     process.env.SUPABASE_SERVICE_ROLE_KEY = "service-role";
     requirePortalAuth.mockResolvedValue({ tenantId: "tenant-1", email: "tenant@test.fr" });
     resolvePortalTenant.mockResolvedValue({ tenantId: "tenant-1", societyId: "soc-1", email: "tenant@test.fr" });
-    storage.download.mockResolvedValue({ data: new Blob([new Uint8Array([1, 2])]), error: null });
+    storage.download.mockResolvedValue({ data: new Blob(["%PDF-1.7"]), error: null });
   });
 
   it("anti-IDOR : bail du locataire de la session, dans sa société, non supprimé", async () => {
@@ -36,6 +36,14 @@ describe("GET /api/portal/leases/[id]/file (A221)", () => {
     expect(prismaMock.lease.findFirst.mock.calls[0][0]?.where).toEqual({
       id: "lease-autre", tenantId: "tenant-1", societyId: "soc-1", deletedAt: null,
     });
+  });
+
+  it("écarte un fichier sans signature PDF", async () => {
+    storage.download.mockResolvedValue({ data: new Blob(["texte"]), error: null });
+    prismaMock.lease.findFirst.mockResolvedValue({
+      leaseFileStoragePath: "documents/soc-1/leases/lease-1/1_bail.pdf",
+    } as never);
+    expect((await call("lease-1")).status).toBe(415);
   });
 
   it("contrat relu dans le stockage (chemin brut), sans cache partagé", async () => {

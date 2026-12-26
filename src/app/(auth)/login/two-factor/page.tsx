@@ -31,6 +31,10 @@ export default function TwoFactorPage() {
     try {
       const result = await completeTwoFactorLogin(code);
       if (result.success) {
+        if (new URLSearchParams(window.location.search).get("resume") === "powens") {
+          window.location.assign("/banque/reprise");
+          return;
+        }
         router.push(result.data?.redirectTo ?? "/dashboard");
         router.refresh();
       } else {

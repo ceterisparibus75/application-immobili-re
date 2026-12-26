@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+export const cronSecretSchema = z.string().trim().min(32);
+
 const envSchema = z.object({
   DATABASE_URL: z.string().url(),
   DIRECT_URL: z.string().url(),
@@ -12,7 +14,8 @@ const envSchema = z.object({
   // celui des événements de distribution ; à défaut, RESEND_WEBHOOK_SECRET.
   RESEND_INBOUND_WEBHOOK_SECRET: z.string().optional(),
   EMAIL_FROM: z.string().email(),
-  CRON_SECRET: z.string().min(1).optional(),
+  CRON_SECRET: cronSecretSchema.optional(),
+  TEST_EMAIL_TO: z.string().email().optional(),
   ANTHROPIC_API_KEY: z.string().optional(),
   LOAN_PARSE_PDF_DEBUG: z.enum(["0", "1"]).optional(),
   POWENS_DOMAIN: z.string().trim().optional(),

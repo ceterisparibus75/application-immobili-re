@@ -1,3 +1,4 @@
+import { leaseFileReference } from "@/lib/lease-file-reference";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { prismaMock } from "@/test/mocks/prisma";
 
@@ -207,6 +208,9 @@ describe("document upload route security", () => {
     );
 
     expect(response.status).toBe(200);
+    const reference = leaseFileReference("lease", "lease-1", "society-1",
+      "documents/society-1/leases/lease-1/2_bail-remplacement.pdf");
+    expect(await response.json()).toMatchObject({ leaseFileUrl: reference, document: { fileUrl: reference } });
     expect(prismaMock.document.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({

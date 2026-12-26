@@ -1,3 +1,4 @@
+import { requireSocietyAccess } from "@/lib/permissions";
 /**
  * GET /api/einvoicing/oauth/callback?code=xxx&state=xxx
  *
@@ -52,14 +53,16 @@ export async function GET(req: NextRequest) {
   // l'OAuth sur une société qu'il ne possède pas (CSRF / fixation).
   const session = await getFullSession();
   if (!session?.user?.id || session.user.id !== oauthState.userId) {
-    console.warn(
-      `[oauth/callback] User mismatch ou pas de session — state=${state} expectedUserId=${oauthState.userId} sessionUserId=${session?.user?.id ?? "none"}`
-    );
     // Ne pas supprimer le state — laisser expirer naturellement.
     return NextResponse.redirect(`${env.AUTH_URL}${SETTINGS_URL}?pa_error=user_mismatch`);
   }
 
   const societyId = oauthState.societyId;
+  try {
+    await requireSocietyAccess(session.user.id, societyId, { minRole: "ADMIN_SOCIETE", module: "facturation", permission: "read" });
+  } catch {
+    return NextResponse.redirect(`${env.AUTH_URL}${SETTINGS_URL}?pa_error=user_mismatch`);
+  }
 
   // Supprimer l'état immédiatement (single-use)
   await prisma.pAOAuthState.delete({ where: { id: oauthState.id } });

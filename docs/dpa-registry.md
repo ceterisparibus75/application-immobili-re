@@ -118,3 +118,9 @@ Quand la signature est exigée, MyGestia conserve également le nom déclaré, l
 
 ### Suivi ponctuel de courrier
 La boîte Gandi existante est consultée par IMAP TLS en lecture seule. Les adresses, objets, dates, références et indicateurs automatiques des messages récents sont comparés en mémoire sur le serveur sans importer les corps ou pièces jointes. Le plan et le mot de passe dédié sont dans Vault. Le journal conserve la décision et la preuve de livraison suit le circuit Resend habituel. Vérifier la clôture du plan et la révocation de cet accès dédié.
+
+## Journal et recherche locale · 26 décembre 2026
+
+Le journal d’audit sert à retracer les opérations de gestion. Le champ `details` et les exports CSV peuvent contenir en clair des identifiants, noms et adresses de courriel. Réserver la consultation du journal de la société et son export aux administrateurs habilités. La conservation applicative prévue est d’un an. Les copies exportées échappent à la purge automatique. Restreindre leur accès et les supprimer à la fin du besoin.
+
+La recherche globale garde sur le poste un historique qui peut identifier les locataires. La déconnexion explicite efface cette trace locale. Sur un poste partagé, se déconnecter avant de fermer le navigateur et, si nécessaire, effacer les données du site.

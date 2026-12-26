@@ -33,6 +33,9 @@ const NOINDEX_PATHS = [
   "/dataroom/share/:path*",
 ];
 
+const storageOrigin = process.env.NEXT_PUBLIC_SUPABASE_URL;
+const storageHost = storageOrigin && URL.canParse(storageOrigin) ? new URL(storageOrigin).hostname : null;
+
 const nextConfig: NextConfig = {
   env: { NEXT_PUBLIC_TRANSFER_MENU: process.env.TRANSFERS_ENABLED === "true" ? "on" : "off" },
   typescript: {
@@ -69,13 +72,13 @@ const nextConfig: NextConfig = {
   )},
   images: {
     formats: ["image/avif", "image/webp"],
-    remotePatterns: [
+    remotePatterns: storageHost ? [
       {
         protocol: "https",
-        hostname: "*.supabase.co",
+        hostname: storageHost, port: "",
         pathname: "/storage/v1/object/**",
       },
-    ],
+    ] : [],
   },
   async redirects() {
     return [
@@ -95,7 +98,7 @@ const nextConfig: NextConfig = {
   async headers() {
     return [
       { source: "/:path*", headers: [
-        { key: "Cross-Origin-Opener-Policy", value: "same-origin-allow-popups" },
+        { key: "Cross-Origin-Opener-Policy", value: "same-origin" },
         { key: "Cross-Origin-Resource-Policy", value: "same-origin" },
       ] },
       {
@@ -110,8 +113,8 @@ const nextConfig: NextConfig = {
         headers: [{ key: "X-Robots-Tag", value: "noindex, nofollow" }],
       })),
       {
-        // Routes de fichiers binaires (PDF, images) : pas de X-Frame-Options
-        // pour permettre la prévisualisation dans les iframes internes
+        // Le bloc global ajoute SAMEORIGIN à ces réponses binaires.
+        // Les aperçus internes restent autorisés.
         source: "/api/storage/view",
         headers: [
           { key: "X-Content-Type-Options", value: "nosniff" },
@@ -136,7 +139,7 @@ const nextConfig: NextConfig = {
         ],
       },
       {
-        // Toutes les autres routes : protection clickjacking SAMEORIGIN
+        // Toutes les routes, fichiers compris, reçoivent SAMEORIGIN
         // (permet l'encadrement par le même domaine, bloque les sites tiers)
         source: "/(.*)",
         headers: [

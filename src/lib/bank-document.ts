@@ -1,8 +1,9 @@
-type Metadata = { fileName?: string | null; category?: string | null; storagePath?: string | null; aiSummary?: string | null; aiTags?: string[]; userTags?: string[] };
-export const bankMetadata = { fileName: true, category: true, storagePath: true, aiSummary: true, aiTags: true, userTags: true } as const;
+type Metadata = { bankRestricted?: boolean; fileName?: string | null; category?: string | null; storagePath?: string | null; aiSummary?: string | null; aiTags?: string[]; userTags?: string[] };
+export const bankMetadata = { bankRestricted: true, fileName: true, category: true, storagePath: true, aiSummary: true, aiTags: true, userTags: true } as const;
 
 function sensitive(meta?: Metadata | null) {
   if (!meta) return false;
+  if (meta.bankRestricted) return true;
   if ([meta.fileName, meta.storagePath].some(value => /\.xml$/i.test(value ?? ""))) return true;
   const text = [meta.fileName, meta.category, meta.storagePath, ...(meta.aiTags ?? []), ...(meta.userTags ?? [])]
     .join(" ").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toLowerCase().replace(/[^a-z0-9]+/g, " ");

@@ -216,3 +216,24 @@ Les routes envelope, invest et workspace sous /api/dataroom/[token] sont délég
 ### Transferts
 
 La page /transfer/[token] et POST /api/transfer/[token] utilisent une invitation personnelle et la vérification par code e-mail. La gestion via /transferts requiert documents en écriture et un gestionnaire de la société active. Aucun accès public au stockage. La tâche /api/cron/transfers-purge vérifie le secret de tâche avant toute écriture. Voir [le guide](dataroom-lot-13.md) pour le service d’analyse séparé et les limites de révocation.
+
+## Mesures du 26 décembre 2026
+
+- Une session gestionnaire expire côté serveur après dix minutes sans activité signalée. La date de référence est signée dans le JWT. Le navigateur envoie une mise à jour lors des interactions, espacée de 30 secondes au minimum, et à la demande explicite de maintien. Une simple lecture ne prolonge rien. L’expiration ne protège pas contre l’utilisation active d’une session déjà compromise.
+- L’écriture conditionnelle du compteur de connexion vérifie l’état, l’empreinte du mot de passe et le verrou courant. Cinq échecs verrouillent le compte quinze minutes. Un conflit déclenche une relecture. Le portail effectue les deux recherches d’identité et une comparaison bcrypt, puis traite les demandes de courriel après la réponse.
+- Les POST de pages sans session complète partagent dix demandes par minute par IP, en plus des quotas spécialisés. Les inscriptions et renvois partagent trois demandes par heure par adresse. La réinitialisation de mot de passe dispose d’un quota distinct de trois demandes par heure. Le renvoi ne rétablit pas les cinq essais de confirmation par quart d’heure.
+- Les appels cron partagent un quota de 120 demandes par minute par IP. Les téléchargements et dépôts participent au quota API de 60 requêtes par dix secondes par utilisateur connecté. L’enregistrement de documents a un quota dédié de 60 par minute et par utilisateur. Vérifier les pointes des imports groupés avant mise en service. Les compteurs en mémoire restent locaux à une instance sans Upstash. Hors Vercel, configurer uniquement un en-tête IP réécrit par le proxy de confiance.
+- Un secret cron défini de moins de 32 caractères empêche la validation de la configuration en production. La réparation des abonnements exige aussi le rôle super administrateur et répond avec les seuls compteurs. Le test de courriels est désactivé en production et sans destinataire configuré.
+- Powens utilise un état aléatoire valable trente minutes, lié à l’auteur et à la connexion, consommé une fois. Les retours ouverts avant la mise à jour doivent être relancés. Les contrôles de société et de rôle restent nécessaires.
+- Après contrôle de signature, DocuSign et GoCardless acceptent les événements datés de sept jours au plus, avec cinq minutes de tolérance dans le futur. La table VerificationToken réserve chaque événement pendant cinq minutes, puis conserve son empreinte pendant la fenêtre de rejeu. Une erreur libère la réservation. Une livraison tardive rejetée nécessite une vérification métier. La purge RGPD supprime les marques expirées et les états Powens inutilisés.
+- Les chemins sont vérifiés avant signature ou téléchargement. Le portail utilise des liens applicatifs. Le classement bancaire enregistré en base survit aux changements de métadonnées et se propage aux contrôles des versions. La détection repose sur les indices disponibles. Une image sans texte, sans métadonnées bancaires et sans lecture exploitable ne peut pas être classée automatiquement avec certitude.
+
+Voir les [contrôles complémentaires et risques résiduels](securite-vague2.md).
+
+La [suite de la revue indépendante](securite-vague2.md#suite-de-la-revue-indépendante) complète les conditions de reprise des notifications, les délais de sélection d’un dossier, le contrôle du PDF à signer et le traitement des quotas pendant une interruption Redis.
+
+## PDF du bail après plusieurs dépôts
+
+Après un dépôt confirmé, la fiche garde la même référence pour « Voir » et la signature. Si un rafraîchissement annonce un autre PDF, `getCurrentLeasePdf` relit le bail non supprimé de la société avec le droit de lecture des baux. En l’absence de fichier direct, la même sélection GED que sur la fiche s’applique. Seule la référence interne ou une absence de fichier est retournée.
+
+Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture échoue, la fiche signale l’erreur et conserve la dernière référence confirmée. Rechargez la fiche avant de signer. Voir `lease-detail-tabs.test.tsx` et `src/actions/lease.test.ts`.

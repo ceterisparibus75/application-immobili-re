@@ -1,3 +1,4 @@
+import { isSocietyStoragePath } from "@/lib/society-storage";
 import { NextRequest, NextResponse } from "next/server";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant, type PortalTenantContext } from "@/lib/portal-tenant";
@@ -34,7 +35,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       where: { id, ...portalVisibleInvoiceWhere(portal.societyId, [portal.tenantId]) },
       select: { fileUrl: true, invoiceNumber: true },
     });
-    if (!invoice?.fileUrl) return NextResponse.json({ error: "Document introuvable" }, { status: 404 });
+    if (!invoice?.fileUrl || !isSocietyStoragePath(invoice.fileUrl, portal.societyId)) return NextResponse.json({ error: "Document introuvable" }, { status: 404 });
 
     const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
     const supabaseKey = env.SUPABASE_SERVICE_ROLE_KEY;

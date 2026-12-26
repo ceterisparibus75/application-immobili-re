@@ -2,19 +2,16 @@ import { trustedIp } from "@/lib/trusted-ip";
 import { NextRequest, NextResponse } from "next/server";
 import { getApiRatelimit } from "@/lib/rate-limit";
 
-function getClientIp(request: NextRequest): string {
-  return (
-    trustedIp(request.headers) ||
-    "127.0.0.1"
-  );
-}
-
 export async function enforceWebhookRateLimit(
   request: NextRequest,
   provider: string
 ): Promise<NextResponse | null> {
+  const ip = trustedIp(request.headers);
+  if (!ip && process.env.NODE_ENV === "production") {
+    return NextResponse.json({ error: "Adresse réseau indisponible" }, { status: 503 });
+  }
   const limiter = getApiRatelimit();
-  const result = await limiter.limit(`webhook:${provider}:${getClientIp(request)}`);
+  const result = await limiter.limit(`webhook:${provider}:${ip ?? "local"}`);
 
   if (result.success) {
     return null;

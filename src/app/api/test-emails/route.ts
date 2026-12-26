@@ -19,13 +19,14 @@ import { env } from "@/lib/env";
 const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
 export async function POST(request: NextRequest) {
+  if (process.env.NODE_ENV === "production" || !env.TEST_EMAIL_TO) return new NextResponse(null, { status: 404 });
   const { verifyCronSecret } = await import("@/lib/cron-auth");
   const { secret } = await request.json();
   if (!verifyCronSecret(secret)) {
     return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
   }
 
-  const TO = "maxime.langet@gmail.com";
+  const TO = env.TEST_EMAIL_TO;
   const baseUrl = env.AUTH_URL ?? "https://app.mygestia.immo";
   const results: Record<string, { success: boolean; error?: string }> = {};
 
@@ -38,7 +39,7 @@ export async function POST(request: NextRequest) {
     invoiceRef: "FACT-2026-0042",
     reminderLevel: 1,
     societyName: "SCI AJ HOLD",
-    contactEmail: "contact@ajhold.fr",
+    contactEmail: "contact@example.com",
   });
 
   await delay(300);
@@ -51,7 +52,7 @@ export async function POST(request: NextRequest) {
     invoiceRef: "FACT-2026-0042",
     reminderLevel: 2,
     societyName: "SCI AJ HOLD",
-    contactEmail: "contact@ajhold.fr",
+    contactEmail: "contact@example.com",
   });
 
   await delay(300);
@@ -64,7 +65,7 @@ export async function POST(request: NextRequest) {
     invoiceRef: "FACT-2026-0042",
     reminderLevel: 3,
     societyName: "SCI AJ HOLD",
-    contactEmail: "contact@ajhold.fr",
+    contactEmail: "contact@example.com",
   });
 
   await delay(300);
@@ -109,7 +110,7 @@ export async function POST(request: NextRequest) {
   results["7_nouvel_utilisateur"] = await sendNewUserEmail({
     to: TO,
     name: "Maxime Langet",
-    email: "maxime.langet@gmail.com",
+    email: env.TEST_EMAIL_TO,
     password: "Temp0r@ire2026!",
     appUrl: baseUrl,
     societyName: "SCI AJ HOLD",
@@ -124,7 +125,7 @@ export async function POST(request: NextRequest) {
     leaseStart: "01/04/2026",
     monthlyRent: 850,
     societyName: "SCI AJ HOLD",
-    contactEmail: "contact@ajhold.fr",
+    contactEmail: "contact@example.com",
   });
 
   await delay(300);
@@ -192,7 +193,7 @@ export async function POST(request: NextRequest) {
   results["15_reset_password"] = await sendPasswordResetEmail({
     to: TO,
     name: "Maxime Langet",
-    resetUrl: `${baseUrl}/reset-password?token=example-token-abc123`,
+    resetUrl: `${baseUrl}/reset-password#token=example-token-abc123`,
   });
 
   const successCount = Object.values(results).filter((r) => r.success).length;

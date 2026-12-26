@@ -23,7 +23,7 @@
 
 | Rôle | Contact | Délai de réponse |
 |------|---------|-----------------|
-| Responsable technique | maxime.langet@bl-aj.fr | < 1h |
+| Responsable technique | contact@example.invalid | < 1h |
 | Support Supabase | https://supabase.com/dashboard/support | SLA selon plan |
 | Support Vercel | https://vercel.com/help | SLA selon plan |
 | Support Stripe | https://support.stripe.com | 24h-48h |

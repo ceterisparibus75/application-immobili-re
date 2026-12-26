@@ -22,7 +22,7 @@ function monthlyQuittances(n: number) {
   return Array.from({ length: n }, (_, i) => {
     const issueDate = new Date(Date.UTC(2026, 11 - i, 1));
     const num = `QUI-${String(n - i).padStart(3, "0")}`;
-    return { invoiceNumber: num, fileUrl: `quittances/${num}.pdf`, issueDate };
+    return { invoiceNumber: num, fileUrl: `quittances/society-1/${num}.pdf`, issueDate };
   });
 }
 
@@ -69,11 +69,20 @@ describe("GET /api/portal/quittances/archive", () => {
     expect(response.headers.get("Content-Disposition")).toContain(".zip");
   });
 
+  it("ne télécharge pas les quittances hors société", async () => {
+    prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
+    prismaMock.invoice.findMany.mockResolvedValue([
+      { invoiceNumber: "QUI", fileUrl: "invoices/society-2/x.pdf", issueDate: new Date() },
+    ] as never);
+    expect((await GET(getRequest())).status).toBe(502);
+    expect(mockDownload).not.toHaveBeenCalled();
+  });
+
   it("retourne un zip avec les PDFs des quittances ayant un fileUrl", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
     prismaMock.invoice.findMany.mockResolvedValue([
-      { id: "inv-1", invoiceNumber: "QUI-2024-001", fileUrl: "invoices/2024/QUI-001.pdf", issueDate: new Date("2024-01-01") },
-      { id: "inv-2", invoiceNumber: "QUI-2024-002", fileUrl: "invoices/2024/QUI-002.pdf", issueDate: new Date("2024-02-01") },
+      { id: "inv-1", invoiceNumber: "QUI-2024-001", fileUrl: "invoices/society-1/2024/QUI-001.pdf", issueDate: new Date("2024-01-01") },
+      { id: "inv-2", invoiceNumber: "QUI-2024-002", fileUrl: "invoices/society-1/2024/QUI-002.pdf", issueDate: new Date("2024-02-01") },
     ] as never);
     const pdfBytes = new Uint8Array([0x25, 0x50, 0x44, 0x46]);
     mockDownload
@@ -91,7 +100,7 @@ describe("GET /api/portal/quittances/archive", () => {
   it("répond par une erreur explicite si aucune quittance ne peut être récupérée", async () => {
     prismaMock.tenant.findFirst.mockResolvedValue({ id: "tenant-1", societyId: "society-1", email: "tenant@test.fr", billingEmail: null, mandataires: [] } as never);
     prismaMock.invoice.findMany.mockResolvedValue([
-      { id: "inv-1", invoiceNumber: "QUI-2024-001", fileUrl: "invoices/2024/QUI-001.pdf", issueDate: new Date("2024-01-01") },
+      { id: "inv-1", invoiceNumber: "QUI-2024-001", fileUrl: "invoices/society-1/2024/QUI-001.pdf", issueDate: new Date("2024-01-01") },
     ] as never);
     mockDownload.mockResolvedValue({ data: null, error: new Error("not found") });
 

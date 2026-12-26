@@ -1,5 +1,6 @@
 "use client";
 
+import { uploadStep } from "@/lib/upload-retry";
 import { useState, useRef } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -97,7 +98,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
     }
 
     // Étape 1 : créer une session TUS sur Supabase (via serveur → pas de CORS)
-    const initRes = await fetch("/api/storage/tus-create", {
+    const initRes = await uploadStep("/api/storage/tus-create", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ filename: f.name, mimeType: f.type, fileSize: f.size, societyId, entityFolder }),
@@ -117,7 +118,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
     let offset = 0;
     while (offset < f.size) {
       const slice = f.slice(offset, Math.min(offset + CHUNK, f.size));
-      const chunkRes = await fetch("/api/storage/tus-patch", {
+      const chunkRes = await uploadStep("/api/storage/tus-patch", {
         method: "POST",
         headers: {
           "Content-Type": "application/octet-stream",
@@ -135,7 +136,7 @@ export function UploadDocumentForm({ societyId, buildings, lots, leases, tenants
     }
 
     // Étape 3 : enregistrer en base
-    const regRes = await fetch("/api/documents/register", {
+    const regRes = await uploadStep("/api/documents/register", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({

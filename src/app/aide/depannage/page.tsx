@@ -55,6 +55,19 @@ export default function DepannagePage() {
           </div>
 
           <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Je ne reçois plus de code d’inscription ou de lien de réinitialisation</p>
+            <p className="text-sm">Vérifiez vos courriers indésirables. Chaque adresse dispose de trois demandes par heure pour l’inscription, premier envoi compris, et de trois demandes distinctes pour le mot de passe oublié. Utilisez le dernier code reçu. Après cinq essais infructueux, attendez 15 minutes avant de demander un autre code.</p>
+          </div>
+
+          <div className="rounded-lg border p-4">
+            <p className="font-semibold text-foreground mb-2">Mon lien ou mon code ne fonctionne plus</p>
+            <p className="text-sm">Ouvrez le dernier lien complet reçu dans votre courriel. Une réinitialisation ne lève pas un verrouillage en cours. Si plusieurs dossiers du portail locataire utilisent la même adresse, saisissez votre code puis choisissez le dossier voulu dans les deux minutes. Si vos droits changent ou si le délai est dépassé, redemandez un code.</p>
+            <p className="text-sm mt-2">Si le PDF du bail a changé avant la mise en signature, rechargez la fiche et vérifiez le nouveau document. Lors d’un import volumineux, laissez la page ouverte pendant les pauses automatiques. Si une erreur subsiste, vérifiez les pièces déjà enregistrées avant de relancer les fichiers concernés.</p>
+            <p className="text-sm mt-2">Au retour de la banque, reconnectez-vous si nécessaire dans le même navigateur et terminez la double authentification. Si la demande a expiré, relancez la connexion depuis Banque. En cas d’échec du renouvellement de session, vérifiez votre réseau avant de réessayer.</p>
+            <p className="text-sm mt-2">Pour partager une data room, définissez un mot de passe et une date d’expiration future, puis activez-la. Si vous avez quitté la fiche sans copier le lien, régénérez-le et transmettez le nouveau lien aux destinataires. L’ancien lien cessera de fonctionner.</p>
+          </div>
+
+          <div className="rounded-lg border p-4">
             <p className="font-semibold text-foreground mb-2">Mon code de double authentification (2FA) ne fonctionne pas</p>
             <ul className="text-sm list-disc pl-5 space-y-1">
               <li>Vérifiez que l&apos;heure de votre téléphone est correcte (la 2FA est sensible à l&apos;heure exacte).</li>

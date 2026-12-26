@@ -1,3 +1,4 @@
+import { getCurrentLeasePdf } from "@/actions/lease-queries";
 import { describe, it, expect, vi, beforeEach } from "vitest"
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers"
 import {
@@ -461,7 +462,7 @@ describe("getLeases", () => {
       id: LEASE_ID, leaseFileUrl: "https://example.test/a?token=test", leaseFileStoragePath: "leases/society-1/bail.pdf",
     }] as never);
     const result = await getLeases(SOCIETY_ID);
-    expect(result[0].leaseFileUrl).toBe("/api/storage/view?path=leases%2Fsociety-1%2Fbail.pdf");
+    expect(result[0].leaseFileUrl).toContain(`/api/storage/view?kind=lease&id=${LEASE_ID}&societyId=society-1&version=`);
   });
 });
 
@@ -561,6 +562,39 @@ describe("getLeaseFinancialSummary", () => {
 
 // ── getLeaseDocuments ─────────────────────────────────────────────
 
+describe("getCurrentLeasePdf", () => {
+  it("renvoie uniquement la référence courante du bail demandé", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValueOnce({
+      id: LEASE_ID, leaseFileStoragePath: `documents/${SOCIETY_ID}/actuel.pdf`, leaseFileUrl: null,
+    } as never);
+    expect(await getCurrentLeasePdf(SOCIETY_ID, LEASE_ID)).toContain(
+      `/api/storage/view?kind=lease&id=${LEASE_ID}&societyId=${SOCIETY_ID}&version=`
+    );
+    expect(prismaMock.lease.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: { id: LEASE_ID, societyId: SOCIETY_ID, deletedAt: null },
+    }));
+  });
+
+  it("reprend la pièce GED visible si le bail n'a plus de fichier direct", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValue({ id: LEASE_ID, leaseFileUrl: null, leaseFileStoragePath: null } as never);
+    prismaMock.document.findMany.mockResolvedValueOnce([
+      { id: "annexe", category: "avenant" },
+      { id: "secours", category: "bail", storagePath: `documents/${SOCIETY_ID}/secours.pdf` },
+    ] as never);
+    expect(await getCurrentLeasePdf(SOCIETY_ID, LEASE_ID)).toContain("kind=document&id=secours");
+  });
+
+  it("ne renvoie pas de référence si le bail est absent ou la session terminée", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValueOnce(null);
+    expect(await getCurrentLeasePdf(SOCIETY_ID, LEASE_ID)).toBeNull();
+    mockUnauthenticated();
+    expect(await getCurrentLeasePdf(SOCIETY_ID, LEASE_ID)).toBeNull();
+  });
+});
+
 describe("getLeaseDocuments", () => {
   it("retire les pièces bancaires et retourne uniquement un lien interne pour la pièce autorisée", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
@@ -571,7 +605,7 @@ describe("getLeaseDocuments", () => {
       { id: "public", fileName: "bail.pdf", storagePath: `documents/${SOCIETY_ID}/bail.pdf`, fileUrl },
     ] as never);
     const docs = await getLeaseDocuments(SOCIETY_ID, LEASE_ID);
-    expect(docs).toMatchObject([{ id: "public", fileUrl: `/api/storage/view?path=documents%2F${SOCIETY_ID}%2Fbail.pdf` }]);
+    expect(docs).toMatchObject([{ id: "public", fileUrl: expect.stringContaining(`/api/storage/view?kind=document&id=public&societyId=${SOCIETY_ID}&version=`) }]);
     expect(JSON.stringify(docs)).not.toContain("token=");
     expect(prismaMock.document.findMany.mock.calls[0][0]?.select).toMatchObject({
       category: true, versions: { select: { category: true } }, parentDocument: { select: { category: true } },

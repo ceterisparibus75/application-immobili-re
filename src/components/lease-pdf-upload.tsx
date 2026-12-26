@@ -1,5 +1,6 @@
 "use client";
 
+import { registerLeasePdf, uploadStep } from "@/lib/upload-retry";
 import { useState, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { FileText, Loader2, Upload, ExternalLink } from "lucide-react";
@@ -7,6 +8,7 @@ import { FileText, Loader2, Upload, ExternalLink } from "lucide-react";
 interface LeasePdfUploadProps {
   leaseId: string;
   currentFileUrl: string | null;
+  onRegistered: (href: string) => void;
 }
 
 function extractErrorMessage(body: unknown): string {
@@ -22,8 +24,7 @@ function extractErrorMessage(body: unknown): string {
   return JSON.stringify(body);
 }
 
-export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps) {
-  const [fileUrl, setFileUrl] = useState(currentFileUrl);
+export function LeasePdfUpload({ leaseId, currentFileUrl: fileUrl, onRegistered }: LeasePdfUploadProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState("");
@@ -35,7 +36,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
     setUploadProgress(0);
 
     try {
-      const initResponse = await fetch("/api/storage/tus-create", {
+      const initResponse = await uploadStep("/api/storage/tus-create", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -61,7 +62,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
       let offset = 0;
       while (offset < file.size) {
         const slice = file.slice(offset, Math.min(offset + chunkSize, file.size));
-        const chunkResponse = await fetch("/api/storage/tus-patch", {
+        const chunkResponse = await uploadStep("/api/storage/tus-patch", {
           method: "POST",
           headers: {
             "Content-Type": "application/octet-stream",
@@ -81,7 +82,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
         setUploadProgress(Math.round((offset / file.size) * 100));
       }
 
-      const registerResponse = await fetch("/api/documents/register", {
+      const registration = await registerLeasePdf({
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
@@ -96,15 +97,14 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
         }),
       });
 
-      if (!registerResponse.ok) {
-        const body = await registerResponse.json().catch(() => ({}));
-        throw new Error("Enregistrement : " + extractErrorMessage(body));
+      if (!registration.ok) {
+        throw new Error("Enregistrement : " + extractErrorMessage(registration.body));
       }
-
-      const result = await registerResponse.json() as {
-        document?: { fileUrl?: string };
-      };
-      setFileUrl(result.document?.fileUrl ?? `/api/storage/view?path=${encodeURIComponent(storagePath)}`);
+      const href = registration.body.leaseFileUrl;
+      if (typeof href !== "string" || !href.startsWith("/api/storage/view?kind=lease&")) {
+        throw new Error("Dépôt enregistré sans référence de bail. Rechargez la fiche avant de signer.");
+      }
+      onRegistered(href);
       setUploadProgress(100);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Erreur lors de l'upload du fichier");
@@ -178,6 +178,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl }: LeasePdfUploadProps)
       <input
         ref={fileInputRef}
         type="file"
+        disabled={isUploading}
         accept="application/pdf"
         onChange={handleFileChange}
         className="hidden"

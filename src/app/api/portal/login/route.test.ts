@@ -41,10 +41,49 @@ const activeTenant = {
 describe("POST /api/portal/login — étape 2 (code)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([]);
     mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.accountLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.compare.mockResolvedValue(false);
     prismaMock.tenant.findMany.mockResolvedValue([activeTenant] as never);
+  });
+
+  it("ne choisit pas arbitrairement une société en présence de deux dossiers actifs", async () => {
+    prismaMock.tenant.findMany.mockResolvedValue([activeTenant,
+      { ...activeTenant, id: "tenant-2", societyId: "soc-2" }] as never);
+    mocks.compare.mockResolvedValue(true);
+    const res = await POST(request({ email: "jean@example.com", code: "123456" }));
+    expect(res.ok).toBe(false);
+    expect(mocks.createPortalSession).not.toHaveBeenCalled();
+  });
+
+  it("réserve le choix au détenteur du code et ne le consomme qu’une fois", async () => {
+    const email = "jean@example.com";
+    prismaMock.tenant.findMany.mockResolvedValue([{ ...activeTenant, society: { name: "SCI A" } }] as never);
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([{ id: "m", tenant: {
+      ...activeTenant, id: "tenant-2", societyId: "soc-2", society: { name: "SCI B" },
+    } }] as never);
+    mocks.requestLimit.mockResolvedValue({ success: true });
+    mocks.hash.mockResolvedValue("digest");
+    const start = await POST(request({ email }));
+    expect(await start.json()).toEqual({ codeSent: true });
+    await vi.waitFor(() => expect(prismaMock.verificationToken.upsert).toHaveBeenCalledOnce());
+    prismaMock.verificationToken.findUnique.mockResolvedValue({ identifier: "otp:digest" } as never);
+    prismaMock.verificationToken.updateMany.mockResolvedValue({ count: 1 });
+    mocks.compare.mockResolvedValue(true);
+    const response = await POST(request({ email, code: "123456" }));
+    const { ticket, choices } = await response.json();
+    expect(choices).toEqual(["SCI A", "SCI B"]);
+    expect(mocks.createPortalSession).not.toHaveBeenCalled();
+    const update = prismaMock.verificationToken.updateMany.mock.calls[0][0].data;
+    prismaMock.verificationToken.deleteMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValue({ count: 0 });
+    const choose = () => POST(request({ email, ticket, index: 1 }));
+    expect((await choose()).status).toBe(200);
+    expect(prismaMock.verificationToken.deleteMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ identifier: update.identifier, expires: { gt: expect.any(Date) } }),
+    }));
+    expect((await choose()).status).toBe(400);
+    expect(mocks.createPortalSession).toHaveBeenCalledExactlyOnceWith("tenant-2", email, "soc-2");
   });
 
   it("compte les essais par courriel (indépendamment de l'IP)", async () => {
@@ -109,6 +148,7 @@ describe("POST /api/portal/login — étape 2 (code)", () => {
 describe("POST /api/portal/login — jokers d'ILIKE (revue adverse du 16/12/2026)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([]);
     mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.accountLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.requestLimit.mockResolvedValue({ success: true });
@@ -132,6 +172,7 @@ describe("POST /api/portal/login — jokers d'ILIKE (revue adverse du 16/12/2026
 describe("POST /api/portal/login — blocage par un tiers (revue de sécurité du 20/12/2026)", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.tenantMandataire.findMany.mockResolvedValue([]);
     mocks.ipLimit.mockResolvedValue({ success: true, reset: 0 });
     mocks.hash.mockResolvedValue("nouveau-hash");
     mocks.requestLimit.mockResolvedValue({ success: true });
@@ -142,7 +183,7 @@ describe("POST /api/portal/login — blocage par un tiers (revue de sécurité d
   it("un nouveau code remet le compteur d'essais à zéro : le locataire peut toujours se reconnecter", async () => {
     const res = await POST(request({ email: "Jean@Example.com" }));
     expect(res.status).toBe(200);
-    expect(mocks.resetUsedTokens).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/));
+    await vi.waitFor(() => expect(mocks.resetUsedTokens).toHaveBeenCalledWith(expect.stringMatching(/^email:[a-f0-9]{64}$/)));
   });
 
   it("aucune remise à zéro pour une adresse sans portail (pas d'oracle)", async () => {

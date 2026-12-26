@@ -1,5 +1,12 @@
 # MyGestia — Application SaaS de gestion locative
 
+Intégration sur `9e98e272` — Les partages conservent les invitations, les deux modes de signature et le choix de langue. La présentation de l’espace et le logo sont chargés après validation de l’accès. Conserver le nonce sur les liens de transfert et la purge horaire. Les références aux bases antérieures décrivent les recettes précédentes.
+
+
+La [revue de sécurité du 26 décembre](docs/securite-vague2.md) relie les constats aux contrôles et aux tests. Avant toute livraison, vérifier les quotas, le routage IP et la migration de classement bancaire. La RLS reste un chantier indépendant.
+
+Le [suivi de la revue indépendante](docs/securite-vague2.md#suite-de-la-revue-indépendante) précise les contrôles de version avant signature, la reprise des imports et des notifications, le choix du dossier locataire et la seconde migration de classement bancaire.
+
 Les accès hors session de gestion suivent le [référentiel de sécurité](docs/referentiel-securite-api-actions.md). La mise à jour du portail impose une reconnexion aux locataires dont la session ne contient pas la société.
 
 Application multi-tenant de gestion locative immobilière (baux, factures, locataires, comptabilité, open banking, signatures électroniques).
@@ -451,3 +458,29 @@ Le fil d’Ariane couvre les pages Démonstration et Transferts. La purge horair
 Lors d’une fusion, les transferts de la société suivent l’immeuble ou le lot cible. Les noms de sections sont recherchés littéralement dans la revue vendeur.
 
 La [relance conditionnelle d’un courrier](docs/mail-followup.md) fonctionne sur le serveur de production avec une boîte Gandi dédiée au contrôle.
+
+Intégration sur `48ed14d7` — En data room, le visiteur saisit le mot de passe et son adresse avant de lire l’accord. Le serveur contrôle aussi l’invitation nominative éventuelle. La lecture ne consomme aucun quota de courriels. Le texte accepté est vérifié lors de la demande du code et de la signature (test `email-code/route.test.ts`).
+
+## Retour bancaire après reconnexion
+
+Si le navigateur a perdu la société active, le retour bancaire rétablit la société de la connexion autorisée après enregistrement réussi. La référence de synchronisation reste disponible. Un choix de société déjà présent est conservé.
+
+Pour une recette locale dont l’exercice courant est déjà ouvert, définir `E2E_EXPECT_OPEN_YEAR=1`. Les autres jeux d’essai conservent la création d’exercice si nécessaire.
+
+## Reprise de la signature et lecture du bail
+
+Sur la base de production `3b73d8e3`, la data room suspend la modification des champs et du consentement pendant la demande et le renvoi du code. Les champs redeviennent disponibles après la réponse, y compris en cas d’échec. Le test `dataroom-share-client.test.tsx` couvre la réponse différée et la reprise.
+
+La lecture d’un PDF de bail et la signature utilisent la même empreinte du chemin de stockage. En cas de remplacement à un autre chemin, un lien versionné obsolète renvoie HTTP 409. Rechargez la fiche et vérifiez le nouveau PDF. Les anciens liens sans version continuent de viser le fichier courant. Voir `src/app/api/storage/view/route.test.ts`. Cette empreinte ne distingue pas deux contenus écrits au même chemin.
+
+## Mise à jour du PDF et délai de confirmation
+
+Après un dépôt explicite sur la fiche du bail, le serveur renvoie la référence versionnée du fichier enregistré. La consultation et la signature partagent cette référence dès confirmation, avant même le rafraîchissement de la fiche. En cas d’échec, vérifiez le document courant avant de relancer le dépôt. Voir `lease-detail-tabs.test.tsx` et `upload-security-routes.test.ts`.
+
+En data room, après 30 secondes sans confirmation de la consultation de l’accord, de l’envoi ou du renvoi du code, les champs sont de nouveau disponibles. Une réponse tardive est ignorée. La demande peut avoir atteint le serveur, donc seul le visiteur déclenche une nouvelle tentative. Voir `dataroom-share-client.test.tsx`.
+
+## PDF du bail après plusieurs dépôts
+
+Après un dépôt confirmé, la fiche garde la même référence pour « Voir » et la signature. Si un rafraîchissement annonce un autre PDF, `getCurrentLeasePdf` relit le bail non supprimé de la société avec le droit de lecture des baux. En l’absence de fichier direct, la même sélection GED que sur la fiche s’applique. Seule la référence interne ou une absence de fichier est retournée.
+
+Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture échoue, la fiche signale l’erreur et conserve la dernière référence confirmée. Rechargez la fiche avant de signer. Voir `lease-detail-tabs.test.tsx` et `src/actions/lease.test.ts`.

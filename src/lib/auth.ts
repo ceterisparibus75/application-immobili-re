@@ -1,3 +1,4 @@
+import { checkActivity } from "./session-idle";
 import NextAuth from "next-auth";
 import Credentials from "next-auth/providers/credentials";
 import { authorizeCredentials } from "./auth-credentials";
@@ -27,6 +28,7 @@ export const { handlers, auth, signIn, signOut, unstable_update: update } = Next
     // Le client ne peut jamais modifier requires2FA / twoFactorVerified (voir auth-jwt.ts).
     jwt: async (params) => {
       const token = jwtCallback(params);
+      if (!checkActivity(token, !!params.user, params.trigger === "update")) return null;
       if (!token.id) return null;
       if (params.user) token.sessionVersion = (params.user as { sessionVersion?: number }).sessionVersion ?? 0;
       const { sessionCurrent } = await import("./session-version");
