@@ -2,12 +2,14 @@ import { afterEach, expect, it, vi } from "vitest";
 import { render, cleanup } from "@testing-library/react";
 import Drive from "./page";
 const st = vi.hoisted(() => ({
+  host: vi.fn(),
   row: vi.fn(),
   allowed: vi.fn(),
   ctx: vi.fn(),
   decode: vi.fn(),
 }));
 vi.mock("next/headers", () => ({
+  headers: async () => ({ get: () => st.host() ?? "example.invalid" }),
   cookies: async () => ({ get: () => ({ value: "demo" }) }),
 }));
 vi.mock("@/lib/active-society", () => ({
@@ -56,7 +58,9 @@ it("annonce les fournisseurs disponibles et ceux en attente", async () => {
     "Google Drive",
     "OneDrive",
     "Dropbox",
-    "Connecter mon Drive",
+    "Confirmer et continuer vers Google",
+    "Mot de passe MyGestia",
+    "Ne saisissez pas votre mot de passe Google ici.",
   ])
     expect(ui.getByText(n)).toBeTruthy();
   expect(ui.getAllByText(/En attente de configuration/)).toHaveLength(2);
@@ -98,4 +102,19 @@ it("ne présente pas le dossier privé aux autres administrateurs", async () => 
   });
   const ui = await page();
   expect(ui.container.textContent).not.toContain("Dossier privé");
+});
+
+it("oriente vers le domaine OAuth avant toute saisie", async () => {
+  vi.stubEnv("CLOUD_GOOGLE_ID", "test");
+  vi.stubEnv("CLOUD_GOOGLE_SECRET", "test");
+  vi.stubEnv("CLOUD_DRIVE_ORIGIN", "https://app.example.invalid");
+  st.host.mockReturnValue("www.example.invalid");
+  const ui = await page();
+  expect(
+    ui.getByText("Continuer sur app.example.invalid").getAttribute("href"),
+  ).toBe("https://app.example.invalid/documents/drive");
+  expect(ui.getByText(/connectez-vous directement/).getAttribute("href")).toBe(
+    "https://app.example.invalid/login?callbackUrl=%2Fdocuments%2Fdrive",
+  );
+  expect(ui.queryByLabelText("Mot de passe MyGestia")).toBeNull();
 });

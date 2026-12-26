@@ -1026,6 +1026,8 @@ Rappels automatiques : tâche `/api/cron/insurance-reminder` (voir « Tâches pl
 
 ### Mon Drive
 
+Avant la saisie, orienter vers le domaine OAuth configuré. Garder le libellé MyGestia visible même après remplissage. Le fournisseur reçoit la demande d’autorisation après confirmation locale. Distinguer une erreur de mot de passe du délai après plusieurs tentatives.
+
 Limiter les exports GED aux catégories cochées par société (facture, quittance, bail, avenant). En l’absence de sélection, aucun export. La préférence initiale drive-exports:v1 est lue à la connexion. Modifier la sélection en pause relance la comparaison. Contrôler à nouveau la catégorie de la version courante avant chaque copie. Ce filtre ne limite pas les imports.
 
 Pour une copie de contrôle Google, garder les automatismes en pause, sélectionner le dossier, saisir la référence d’une facture envoyée et confirmer « Tester une copie unique ». Le serveur exige une pièce GED unique et une preuve SENT ou DELIVERED concordante, compare le SHA-256 avant la copie puis relit le PDF sur Drive. Vérifier les droits et le résultat. Le sous-dossier MyGestia/<identifiant société>/Pilote est exclu des nouveaux inventaires. En cas d’échec de relecture, vérifier la présence du fichier avant de réessayer. Ne jamais activer automatiquement à la suite du test.

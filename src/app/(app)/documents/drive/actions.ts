@@ -9,7 +9,7 @@ import {
   nonce,
   supported,
 } from "@/lib/cloud-drive/providers";
-import { verifyUserPassword } from "@/lib/bank-change";
+import { verifyUserPassword, REAUTH_LOCKED_MESSAGE } from "@/lib/bank-change";
 import { encrypt } from "@/lib/encryption";
 export async function driveAction(
   sid: string,
@@ -29,11 +29,12 @@ export async function driveAction(
   const dest = "/documents/drive?result=";
   if (["connect", "activate", "disconnect"].includes(op)) {
     const password = data.get("currentPassword");
-    if (
-      typeof password !== "string" ||
-      (await verifyUserPassword(user, password))
-    )
-      redirect(dest + "password");
+    if (typeof password !== "string" || !password) redirect(dest + "password");
+    const error = await verifyUserPassword(user, password);
+    if (error)
+      redirect(
+        dest + (error === REAUTH_LOCKED_MESSAGE ? "locked" : "password"),
+      );
   }
   if (op === "connect" && supported(arg)) {
     const c = config(arg);

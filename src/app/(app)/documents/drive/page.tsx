@@ -1,5 +1,5 @@
 import Link from "next/link";
-import { cookies } from "next/headers";
+import { cookies, headers } from "next/headers";
 import { Cloud, Folder, FolderSync, ArrowRight } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { requirePageSocietyAccess } from "@/lib/active-society";
@@ -30,7 +30,9 @@ const secondary =
 const messages: Record<string, string> = {
   failed:
     "Action interrompue. Vérifiez le compte et les autorisations, puis réessayez.",
-  password: "Confirmation du mot de passe refusée.",
+  password:
+    "Mot de passe MyGestia incorrect. Vérifiez le mot de passe utilisé pour vous connecter à MyGestia.",
+  locked: "Trop de tentatives. Attendez 15 minutes avant de réessayer.",
   host: "Ouvrez MyGestia sur son domaine de connexion configuré.",
   connected: "Compte connecté. Choisissez le dossier de cette société.",
   disconnected:
@@ -39,15 +41,17 @@ const messages: Record<string, string> = {
 };
 function Password() {
   return (
-    <input
-      className="w-full rounded-lg border p-2 text-sm"
-      required
-      name="currentPassword"
-      autoComplete="current-password"
-      type="password"
-      aria-label="Mot de passe MyGestia"
-      placeholder="Mot de passe MyGestia"
-    />
+    <label className="block space-y-2 text-sm font-semibold">
+      <span>Mot de passe MyGestia</span>
+      <input
+        className="block w-full rounded-lg border border-input bg-background px-3 py-3 text-base font-normal focus-visible:ring-2 focus-visible:ring-primary"
+        required
+        name="currentPassword"
+        autoComplete="current-password"
+        type="password"
+        placeholder="Saisissez votre mot de passe"
+      />
+    </label>
   );
 }
 export default async function Drive({
@@ -90,6 +94,7 @@ export default async function Drive({
     searchParams,
   ]);
   const c = row ? decode(key, row.value) : null;
+  const host = (await headers()).get("host");
   const selected = c ? (c.exports ?? []) : await preset(sid);
   const action = (op: string, arg = "") => driveAction.bind(null, sid, op, arg);
   const button = (op: string, title: string, arg = "") => (
@@ -132,7 +137,18 @@ export default async function Drive({
         </Link>
       </header>
       {q.result && Object.hasOwn(messages, q.result) && (
-        <p role="status" className="rounded-lg bg-muted p-3">
+        <p
+          role={
+            q.result === "password" || q.result === "locked"
+              ? "alert"
+              : "status"
+          }
+          className={
+            q.result === "password" || q.result === "locked"
+              ? "rounded-lg border border-destructive bg-destructive/5 p-3 text-destructive"
+              : "rounded-lg bg-muted p-3"
+          }
+        >
           {messages[q.result]}{" "}
           {q.result === "host" && config("google") && (
             <a
@@ -147,45 +163,121 @@ export default async function Drive({
       {!c ? (
         <>
           <section className={box}>
-            <h2 className="font-semibold">Connecter un Drive professionnel</h2>
-            <p>
-              Exports autorisés après connexion ·{" "}
-              {selected.map((k) => categories[k]).join(", ") || "aucun"}.
-              Choisissez le compte professionnel puis un dossier réservé à{" "}
-              {soc.name}. MyGestia compare les PDF avant la première copie. Les
-              autres sociétés restent indépendantes.
-            </p>
-            <p className="text-sm text-muted-foreground">
-              Le fournisseur peut demander un accès en lecture et écriture à
-              tout le Drive pour parcourir les dossiers existants. MyGestia
-              limite la synchronisation au dossier choisi. Aucun fichier ne sera
-              supprimé.
-            </p>
+            <h2 className="text-lg font-semibold">
+              Connecter un Drive professionnel
+            </h2>
+            <ol className="grid gap-3 text-sm md:grid-cols-3">
+              <li>
+                <strong className="block">1. Confirmez votre identité</strong>
+                Utilisez votre mot de passe MyGestia.
+              </li>
+              <li>
+                <strong className="block">2. Autorisez l’accès</strong>
+                Choisissez votre compte sur le site du fournisseur.
+              </li>
+              <li>
+                <strong className="block">3. Choisissez un dossier</strong>
+                Vérifiez la comparaison avec la GED de {soc.name} avant toute
+                copie.
+              </li>
+            </ol>
           </section>
-          <div className="grid gap-4 md:grid-cols-3">
-            {(Object.keys(providers) as Provider[]).map((p) => (
-              <section key={p} className={box}>
-                <Cloud className="text-primary" />
-                <h2 className="text-lg font-semibold">{providers[p].name}</h2>
-                {config(p) ? (
-                  <form action={action("connect", p)} className="space-y-3">
-                    {p === "google" && (
-                      <p className="text-sm">
-                        Test privé réservé au compte Google invité. Google
-                        demande un accès à tout le Drive. Choisissez un dossier
-                        exclusif à cette société, sans documents personnels.
-                      </p>
-                    )}
-                    <Password />
-                    <button className={primary}>Connecter mon Drive</button>
-                  </form>
+          {(Object.keys(providers) as Provider[]).map((p) => {
+            const cfg = config(p);
+            if (!cfg) return null;
+            const name = providers[p].name;
+            const service =
+              p === "google"
+                ? "Google"
+                : p === "microsoft"
+                  ? "Microsoft"
+                  : "Dropbox";
+            return (
+              <section key={p} className={box + " border-primary/40"}>
+                <h2 className="flex items-center gap-2 text-lg font-semibold">
+                  <Cloud aria-hidden className="text-primary" />
+                  {name}
+                </h2>
+                {new URL(cfg.origin).host !== host ? (
+                  <div className="space-y-3">
+                    <p>
+                      Pour connecter {name}, ouvrez MyGestia sur{" "}
+                      {new URL(cfg.origin).host}. Vérifiez que {soc.name} est
+                      sélectionnée avant de confirmer votre identité.
+                    </p>
+                    <a
+                      className={primary + " inline-block"}
+                      href={cfg.origin + "/documents/drive"}
+                    >
+                      Continuer sur {new URL(cfg.origin).host}
+                    </a>
+                    <p className="text-sm">
+                      Si la vue propriétaire s’ouvre,{" "}
+                      <a
+                        className="font-medium text-primary underline"
+                        href={
+                          cfg.origin + "/login?callbackUrl=%2Fdocuments%2Fdrive"
+                        }
+                      >
+                        connectez-vous directement sur{" "}
+                        {new URL(cfg.origin).host}
+                      </a>{" "}
+                      avec vos identifiants MyGestia, puis revenez dans Mon
+                      Drive.
+                    </p>
+                  </div>
                 ) : (
-                  <p className="text-sm text-muted-foreground">
-                    En attente de configuration par MyGestia
-                  </p>
+                  <form
+                    action={action("connect", p)}
+                    className="grid items-start gap-5 md:grid-cols-2"
+                  >
+                    <div className="space-y-3">
+                      <p className="text-sm">
+                        Vous êtes déjà connecté à MyGestia. Pour protéger vos
+                        documents, confirmez votre identité sans ressaisir votre
+                        adresse e-mail.
+                      </p>
+                      <Password />
+                      <p className="text-sm font-medium">
+                        Ne saisissez pas votre mot de passe {service} ici.
+                      </p>
+                      <button className={primary + " w-full"}>
+                        Confirmer et continuer vers {service}
+                      </button>
+                    </div>
+                    <div className="space-y-2 rounded-lg bg-muted p-4 text-sm">
+                      <h3 className="font-semibold">À l’étape suivante</h3>
+                      <p>
+                        {p === "google"
+                          ? "Sélectionnez le compte Google invité au test privé. Google demande un accès en lecture et en écriture à tout votre Drive."
+                          : "Choisissez le compte professionnel à associer et vérifiez les autorisations demandées."}
+                      </p>
+                      <p>
+                        MyGestia limite les copies au dossier choisi. La
+                        connexion seule ne lance aucune synchronisation
+                        automatique.
+                      </p>
+                    </div>
+                  </form>
                 )}
               </section>
-            ))}
+            );
+          })}
+          <p className="text-sm">
+            Catégories autorisées à l’export pour {soc.name} ·{" "}
+            {selected.map((k) => categories[k]).join(", ") || "aucune"}
+          </p>
+          <div className="flex flex-wrap gap-4">
+            {(Object.keys(providers) as Provider[])
+              .filter((p) => !config(p))
+              .map((p) => (
+                <section key={p} className="rounded-lg border p-3 text-sm">
+                  <h2 className="font-semibold">{providers[p].name}</h2>
+                  <p className="text-muted-foreground">
+                    En attente de configuration par MyGestia
+                  </p>
+                </section>
+              ))}
           </div>
         </>
       ) : (
