@@ -65,7 +65,14 @@ export async function preset(sid: string) {
 }
 export type Connection = {
   exports?: Category[];
-  pilot?: { reference: string; sha: string; remote: string; checked: string };
+  pilot?: {
+    reused?: boolean;
+    destination?: "Pilote" | "GED";
+    reference: string;
+    sha: string;
+    remote: string;
+    checked: string;
+  };
   societyId: string;
   userId: string;
   provider: Provider;
@@ -74,6 +81,8 @@ export type Connection = {
   run: string;
   checked?: string;
   issue?: boolean;
+  issueReason?: string;
+  issueAttempt?: string;
   root?: Folder;
   accessStamp?: AccessStamp;
   browser?: Browser;
@@ -362,13 +371,16 @@ async function bytes(c: Connection, access: string, x: FileRef) {
     throw Error();
   return b;
 }
+class Refusal extends Error {}
 export async function verifiedInvoice(
   sid: string,
   ref: string,
   selected?: Category[],
-) {
+): Promise<FileRef> {
   if (!canExport(selected, "facture") || !/^[A-Z0-9-]{3,48}$/.test(ref))
-    throw Error();
+    throw new Refusal(
+      "Vérifiez la référence et l’autorisation d’exporter les factures.",
+    );
   const invoice = await prisma.invoice.findFirst({
     where: {
       societyId: sid,
@@ -380,45 +392,126 @@ export async function verifiedInvoice(
     },
     select: { id: true, fileUrl: true },
   });
-  if (!invoice?.fileUrl) throw Error();
-  const docs = (await ged(sid)).filter(
-    (d) =>
-      d.path === invoice.fileUrl && d.category === "facture" && eligible(d),
-  );
-  if (docs.length !== 1) throw Error();
+  const path = invoice?.fileUrl;
+  if (
+    !invoice ||
+    !path ||
+    !isSocietyStoragePath(path, sid) ||
+    !path.startsWith("invoices/" + sid + "/") ||
+    protectedPath(path) ||
+    path.includes("/reprise-interne-")
+  )
+    throw new Refusal(
+      "Facture envoyée introuvable ou chemin d’original non autorisé.",
+    );
+  const docs = await prisma.document.findMany({
+    where: { societyId: sid, storagePath: path, deletedAt: null },
+    take: 2,
+    select: {
+      ...bankSelection,
+      id: true,
+      createdAt: true,
+      versionOf: true,
+      versionNumber: true,
+      fileSize: true,
+      fullText: true,
+    },
+  });
+  const d = docs[0];
+  if (
+    docs.length !== 1 ||
+    !d ||
+    d.versionOf ||
+    d.versionNumber !== 1 ||
+    d.versions.length ||
+    d.category !== "facture" ||
+    !d.fileName.startsWith(ref + "_") ||
+    !path.endsWith("/" + d.fileName)
+  )
+    throw new Refusal(
+      "L’original GED est absent, ambigu ou remplacé par une autre version.",
+    );
+  // Exception strictement locale au PDF émis, jamais au document GED ni aux scans.
+  const text = (d.fullText ?? "")
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase();
+  if (
+    isBankDocument({ ...d, bankRestricted: false }) ||
+    /\b(rib|sepa|pain[.]001|releve (?:de compte|d.identite bancaire)|bank (?:account )?statement|solde (?:initial|final)|ancien solde|nouveau solde)\b/.test(
+      text,
+    ) ||
+    (d.bankRestricted &&
+      (!text.includes(ref.toLowerCase()) ||
+        !/\b(facture|appel de loyer)\b/.test(text) ||
+        !/coordonnees bancaires/.test(text)))
+  )
+    throw new Refusal(
+      "Document bancaire protégé ou contenu commercial non identifiable. Aucune dérogation autorisée.",
+    );
   const records = await prisma.emailDeliveryProof.findMany({
     where: {
       societyId: sid,
       invoiceId: invoice.id,
       status: { in: ["SENT", "DELIVERED"] },
-      attachmentSha256: { not: null },
     },
-    select: { attachmentSha256: true, attachmentStoragePath: true },
+    select: {
+      entityType: true,
+      entityId: true,
+      providerMessageId: true,
+      attachmentSha256: true,
+      attachmentStoragePath: true,
+      attachmentMimeType: true,
+      attachmentFileName: true,
+      attachmentSizeBytes: true,
+    },
   });
   const sha = records[0]?.attachmentSha256;
   if (
     !sha ||
     !/^[a-f0-9]{64}$/.test(sha) ||
     records.some(
-      (p) =>
-        p.attachmentSha256 !== sha ||
-        p.attachmentStoragePath !== invoice.fileUrl,
+      (r) =>
+        r.entityType !== "INVOICE" ||
+        r.entityId !== invoice.id ||
+        !r.providerMessageId ||
+        r.attachmentSha256 !== sha ||
+        r.attachmentStoragePath !== path ||
+        r.attachmentMimeType !== "application/pdf" ||
+        r.attachmentFileName !== d.fileName ||
+        r.attachmentSizeBytes !== d.fileSize,
     )
   )
-    throw Error();
-  return { ...docs[0], sha };
+    throw new Refusal(
+      "Preuve d’envoi absente, incomplète ou différente du PDF de la GED.",
+    );
+  const file: FileRef = {
+    category: "facture",
+    side: "GED",
+    id: d.id,
+    name: d.fileName,
+    dir: false,
+    size: Number(d.fileSize),
+    rev: d.createdAt.toISOString(),
+    path,
+    sha,
+  };
+  if (!eligible(file))
+    throw new Refusal("Le PDF est protégé, invalide ou dépasse 15 Mo.");
+  return file;
 }
 async function transfer(
   c: Connection,
   access: string,
   pair: Pair,
-  pilot?: string,
+  explicit?: { ref: string; destination: "Pilote" | "GED" },
 ) {
   const { societyId, userId, provider } = c,
     x = pair.file;
   if (!c.root || x.comparisonOnly || !eligible(x) || protectedPath(x.path))
     throw Error();
   if (
+    !explicit &&
     x.side === "GED" &&
     (!canExport(c.exports, x.category) ||
       !(await ged(societyId)).some(
@@ -429,12 +522,24 @@ async function transfer(
       ))
   )
     throw Error();
-  const b = await bytes(c, access, x);
-  if (hash(b) !== x.sha) throw Error();
+  const b = await bytes(c, access, x).catch(() => {
+    throw new Refusal("PDF source inaccessible, incomplet ou invalide.");
+  });
+  if (hash(b) !== x.sha)
+    throw new Refusal("Empreinte du PDF différente de l’original attendu.");
+  if (explicit) {
+    if (c.active || provider !== "google" || !c.accessStamp || x.side !== "GED")
+      throw new AccessChanged();
+    await allowed(userId, societyId);
+    const fresh = await verifiedInvoice(societyId, explicit.ref, c.exports);
+    if (identity(fresh) !== identity(x) || fresh.sha !== x.sha)
+      throw new Refusal("La facture a changé pendant le contrôle.");
+  }
   const latest = await prisma.appSetting.findUnique({
     where: { key: keyFor(societyId) },
   });
   if (!latest || decode(latest.key, latest.value).run !== c.run) throw Error();
+  let reused = false;
   if (x.side === "GED") {
     const stem =
       x.name
@@ -449,16 +554,36 @@ async function transfer(
       provider,
       access,
       c.root.id,
-      ["MyGestia", societyId, pilot ? "Pilote" : "GED"],
-      pilot ? pilot + "_original_" + x.sha.slice(0, 20) : filename,
+      ["MyGestia", societyId, explicit?.destination ?? "GED"],
+      explicit ? explicit.ref + "_original_" + x.sha.slice(0, 20) : filename,
       b,
       c.accessStamp,
-    );
-    if (pilot) {
-      const readback = await download(provider, access, { ...x, id: remote });
-      if (hash(readback) !== x.sha) throw Error();
+      () => {
+        reused = true;
+      },
+    ).catch((error: unknown) => {
+      if (!explicit || error instanceof AccessChanged) throw error;
+      throw new Refusal(
+        "Écriture Google non confirmée. Une copie peut déjà exister. Vérifiez le dossier avant de réessayer.",
+      );
+    });
+    if (explicit) {
+      const readback = await download(provider, access, {
+        ...x,
+        id: remote,
+      }).catch(() => {
+        throw new Refusal(
+          "Relecture Google impossible. La copie peut déjà être présente. Relancez le contrôle avec la même référence.",
+        );
+      });
+      if (hash(readback) !== x.sha)
+        throw new Refusal(
+          "Copie à vérifier dans Drive. Empreinte de relecture différente.",
+        );
       c.pilot = {
-        reference: pilot,
+        reused,
+        destination: explicit.destination,
+        reference: explicit.ref,
         remote,
         sha: x.sha,
         checked: new Date().toISOString(),
@@ -475,7 +600,9 @@ async function transfer(
           provider,
           sha256: x.sha,
           remote: hash(remote),
-          pilot: !!pilot,
+          pilot: explicit?.destination === "Pilote",
+          originalVerified: !!explicit,
+          reused,
           conflict: pair.conflict,
         },
       },
@@ -533,8 +660,8 @@ async function transfer(
       });
     });
   }
-  if (pilot) return;
-  c.copies = (c.copies || 0) + 1;
+  if (explicit?.destination === "Pilote") return;
+  if (!reused) c.copies = (c.copies || 0) + 1;
   c.known = [...new Set([...(c.known || []), x.sha])];
 }
 function start(c: Connection) {
@@ -616,6 +743,7 @@ export async function operate(
   user: string | null,
   op: string,
   arg = "",
+  attempt?: string,
 ) {
   const key = keyFor(sid),
     lock = "cloud-lock:" + sid,
@@ -683,7 +811,7 @@ export async function operate(
         c.root &&
         provider === "google" &&
         user !== null &&
-        op === "pilot" &&
+        (op === "pilot" || op === "original") &&
         !c.active
       ) {
         const file = await verifiedInvoice(sid, arg, c.exports);
@@ -691,7 +819,7 @@ export async function operate(
           c,
           token.access,
           { file, conflict: false, key: identity(file) },
-          arg,
+          { ref: arg, destination: op === "pilot" ? "Pilote" : "GED" },
         );
       } else if (!c.root && ["browse", "next", "select"].includes(op)) {
         const b = c.browser;
@@ -823,11 +951,20 @@ export async function operate(
         else c.ignored = [...(c.ignored ?? []), arg];
         c.review = c.review.filter((x) => x.key !== arg);
       } else throw Error();
+      c.issueAttempt = undefined;
+      c.issueReason = undefined;
       c.issue = false;
       c.checked = new Date().toISOString();
       await save();
       return true;
-    } catch {
+    } catch (error) {
+      c.issueAttempt = attempt;
+      c.issueReason =
+        error instanceof Refusal
+          ? error.message
+          : error instanceof AccessChanged
+            ? "Le partage, le propriétaire ou l’emplacement du dossier ne correspond plus au contrôle initial."
+            : undefined;
       if (c.provider === "google") c.active = false;
       c.issue = true;
       c.checked = new Date().toISOString();

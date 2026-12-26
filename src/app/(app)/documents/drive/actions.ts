@@ -65,15 +65,18 @@ export async function driveAction(
   if (op === "activate" && data.get("approve") !== "on")
     redirect(dest + "failed");
   if (op === "scope") arg = JSON.stringify(data.getAll("category"));
-  if (op === "pilot") {
+  if (op === "pilot" || op === "original") {
     if (data.get("confirmPilot") !== "on") redirect(dest + "failed");
+    if (data.get("destination") === "GED") op = "original";
+    else if (op !== "pilot") redirect(dest + "failed");
     arg = String(data.get("reference") ?? "")
       .trim()
       .toUpperCase();
   }
+  const attempt = nonce();
   let ok = false;
   try {
-    ok = await operate(sid, user, op, arg);
+    ok = await operate(sid, user, op, arg, attempt);
   } catch {}
-  redirect(dest + (ok ? "ok" : "failed"));
+  redirect(dest + (ok ? "ok" : "failed&attempt=" + attempt));
 }
