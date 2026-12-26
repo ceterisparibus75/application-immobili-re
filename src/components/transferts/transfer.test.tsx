@@ -314,3 +314,25 @@ it("libère l’interface après 30 secondes sans répéter la demande de code",
   expect(screen.getByText("Recevoir un code par e-mail")).toBeTruthy();
   expect(fetch).toHaveBeenCalledTimes(1);
 });
+
+it.each([401, 403])("ferme la collecte si l’accès change pendant un dépôt (%i)", async (status) => {
+  const fetch = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(
+      Response.json({ ok: true, session: "test", title: "Collecte temporaire", files: [], collection: true }),
+    )
+    .mockResolvedValueOnce(Response.json({ error: "Indisponible" }, { status }));
+  vi.stubGlobal("fetch", fetch);
+  render(<TransferAccess token="test" />);
+  fireEvent.click(screen.getByText("Recevoir un code par e-mail"));
+  fireEvent.change(await screen.findByLabelText("Code à 6 chiffres"), { target: { value: "123456" } });
+  fireEvent.click(screen.getByText("Accéder aux fichiers"));
+  fireEvent.change(await screen.findByLabelText("Sélectionner mes fichiers"), {
+    target: { files: [new File(["x"], "Plan.pdf", { type: "application/pdf" })] },
+  });
+  fireEvent.click(screen.getByText("Déposer les fichiers"));
+  await screen.findByText(status === 401 ? /session a expiré/ : /collecte n’est plus disponible/);
+  expect(screen.queryByText("Collecte temporaire")).toBeNull();
+  expect(fetch).toHaveBeenCalledTimes(3);
+});

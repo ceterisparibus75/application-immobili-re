@@ -60,3 +60,11 @@ La recherche ignore les accents et les majuscules. Elle compare le titre, les ad
 L’écran actualise les échéances à l’entrée dans la fenêtre de 48 heures, à l’expiration et au retour sur l’onglet. Deux actualisations automatiques ne se chevauchent pas. Ces contrôles d’affichage complètent les contrôles du serveur sur chaque action.
 
 Le bouton de renvoi indique les 30 secondes d’attente après confirmation d’envoi. Une demande de code, de vérification ou de lien de téléchargement sans réponse est interrompue au bout de 30 secondes, sans renvoi automatique. Ce délai ne limite pas la durée d’un transfert de fichier. La vérification renvoie la durée de session restante en millisecondes. L’interface tient compte du temps de requête et de la limite du lien et avertit à deux minutes de la fermeture. Une révocation peut mettre fin à l’accès plus tôt.
+
+## Dépôt de dossiers par un invité
+
+Dans un navigateur compatible, « Ajouter un dossier et ses sous-dossiers » conserve les chemins relatifs. On peut compléter la sélection avec des fichiers isolés. Deux fichiers de même nom peuvent coexister dans des dossiers différents. Si un ajout porte la sélection au-delà de 50 fichiers, il est refusé en entier et la sélection précédente reste disponible.
+
+Avant de déposer, vérifier la liste et la capacité restante. Les réservations comptent dans la limite de 50 fichiers et 2 Go par collecte. « Vider la sélection » laisse les dépôts et les réservations en place.
+
+La progression indique le fichier en cours et les octets transmis pour la sélection. Après une interruption, les fichiers confirmés restent déposés. Vérifier le fichier interrompu avant de relancer le dépôt. En cas de nouvelle sélection, conserver le même chemin relatif. La confirmation précède l’analyse antivirus. Une réponse 401 ou 403 lors de la réservation ou de la confirmation ferme la vue de collecte.

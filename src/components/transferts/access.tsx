@@ -253,7 +253,19 @@ export function TransferAccess({ token }: { token: string }) {
               )}
               {access.message && <p className="whitespace-pre-wrap break-words text-sm">{access.message}</p>}
               {access.collection ? (
-                <Collection token={token} session={access.session} files={access.files} />
+                <Collection
+                  token={token}
+                  session={access.session}
+                  files={access.files}
+                  onAccessLost={(expired) => {
+                    reset();
+                    setError(
+                      expired
+                        ? "Votre session a expiré. Demandez un nouveau code si le lien est encore valide."
+                        : "Cette collecte n’est plus disponible. Contactez le gestionnaire.",
+                    );
+                  }}
+                />
               ) : (
                 <>
                   {access.files.some((f) => f.directory) && "showDirectoryPicker" in window && (

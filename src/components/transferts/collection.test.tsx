@@ -1,7 +1,16 @@
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, expect, it, vi } from "vitest";
 import { Collection, collectionPlan } from "./collection";
-afterEach(cleanup);
+import { uploadFile } from "./upload";
+vi.mock("./upload", async (original) => ({
+  ...(await original<typeof import("./upload")>()),
+  uploadFile: vi.fn(),
+}));
+afterEach(() => {
+  cleanup();
+  vi.unstubAllGlobals();
+  vi.resetAllMocks();
+});
 const file = new File(["test"], "Plan.pdf", { type: "application/pdf" });
 const pending = { id: "p", name: "plan.pdf", size: 4, uploaded: false };
 
@@ -29,4 +38,59 @@ it("permet de retirer le doublon sans perdre le reste de la sélection", () => {
   fireEvent.click(screen.getByRole("button", { name: "Retirer Plan.pdf" }));
   expect(button.disabled).toBe(false);
   expect(screen.getByText(/Après dépôt · 2/)).toBeTruthy();
+});
+
+function choose(files: File[], folder = false) {
+  fireEvent.change(
+    screen.getByLabelText(folder ? "Ajouter un dossier et ses sous-dossiers" : "Sélectionner mes fichiers"),
+    { target: { files } },
+  );
+}
+function nested() {
+  const item = new File(["abcdef"], "Plan.pdf", { type: "application/pdf" });
+  Object.defineProperty(item, "webkitRelativePath", { value: "Vente/Annexes/Plan.pdf" });
+  return item;
+}
+it("cumule une sélection et un dossier, refuse un lot trop grand sans perdre les choix", () => {
+  const network = vi.fn();
+  vi.stubGlobal("fetch", network);
+  render(<Collection token="test" session="s" files={[]} />);
+  choose([file]);
+  choose([nested()], true);
+  expect(screen.getByText(/Après dépôt · 2/)).toBeTruthy();
+  choose(Array(49).fill(file), true);
+  expect(screen.getByText(/Cet ajout dépasserait 50/)).toBeTruthy();
+  expect(screen.getByText(/Après dépôt · 2/)).toBeTruthy();
+  fireEvent.click(screen.getByLabelText("Retirer Vente/Annexes/Plan.pdf"));
+  expect(screen.getByLabelText("Retirer Plan.pdf")).toBeTruthy();
+  fireEvent.click(screen.getByText("Vider la sélection"));
+  expect(screen.queryByText(/Après dépôt/)).toBeNull();
+  expect(network).not.toHaveBeenCalled();
+});
+it("transmet le chemin relatif, additionne les octets et conserve les dépôts confirmés après interruption", async () => {
+  const network = vi
+    .fn()
+    .mockResolvedValueOnce(Response.json({ ok: true, fileId: "1", grant: {} }))
+    .mockResolvedValueOnce(Response.json({ ok: true }))
+    .mockResolvedValueOnce(Response.json({ ok: true, fileId: "2", grant: {} }));
+  vi.stubGlobal("fetch", network);
+  vi.mocked(uploadFile)
+    .mockResolvedValueOnce(undefined)
+    .mockImplementationOnce(async (_file, _grant, signal, progress) => {
+      progress(2);
+      await new Promise<void>((_, reject) => signal.addEventListener("abort", () => reject(Error("pause"))));
+    });
+  render(<Collection token="test" session="s" files={[]} />);
+  choose([file]);
+  choose([nested()], true);
+  fireEvent.click(screen.getByText("Déposer les fichiers"));
+  await screen.findByText(/Fichier 2 sur 2/);
+  const bar = screen.getByLabelText("Progression du dépôt") as HTMLProgressElement;
+  expect([bar.value, bar.max]).toEqual([6, 10]);
+  expect(JSON.parse(network.mock.calls[2][1].body).file.directory).toBe("Vente/Annexes");
+  fireEvent.click(screen.getByText("Suspendre"));
+  await screen.findByText(/Dépôt suspendu/);
+  expect(screen.getByLabelText("Retirer Vente/Annexes/Plan.pdf")).toBeTruthy();
+  expect(screen.queryByLabelText("Retirer Plan.pdf")).toBeNull();
+  expect(network).toHaveBeenCalledTimes(3);
 });

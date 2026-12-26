@@ -97,6 +97,8 @@ export default function DocumentsPage() {
         <p>Attendez la validation antivirus puis déclenchez l’envoi. Chaque destinataire reçoit un lien personnel et demande un code par e-mail. Le suivi indique les téléchargements autorisés. Révoquer un accès bloque les nouvelles demandes. Une adresse de téléchargement déjà délivrée reste valide au maximum une minute. Les copies déjà téléchargées restent chez le destinataire.</p>
       </HelpSection>
       <HelpSection id="dataroom" title="Dataroom partagée">
+        <p>Pour déposer un dossier avec ses sous-dossiers, choisissez « Ajouter un dossier et ses sous-dossiers » dans un navigateur compatible. Vous pouvez ajouter des fichiers séparément. Vérifiez la liste avant de cliquer sur « Déposer les fichiers ». Vider la sélection conserve les fichiers déjà déposés.</p>
+        <p>La progression indique le volume envoyé pour toute la sélection. Après une interruption, vérifiez le dépôt en cours avant de reprendre. Les fichiers déjà confirmés restent déposés.</p>
         <p>Lors d’une collecte, le volume disponible tient compte des fichiers déposés et des places réservées. Retirez les doublons avant de lancer le dépôt. Pour reprendre un fichier interrompu, sélectionnez à nouveau le fichier d’origine.</p>
         <p>Dans le suivi commercial, recherchez un groupe ou une adresse puis filtrez par activité. Le contrôle de complétude permet de copier uniquement les pièces manquantes ou à renouveler. Relisez cette liste avant de la transmettre.</p>
         <p>Le centre de signatures permet de combiner le mois, le circuit et l’état. Le circuit et l’état filtrent le journal. Les compteurs restent ceux du mois et des dossiers accessibles.</p>

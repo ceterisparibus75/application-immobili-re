@@ -1950,3 +1950,5 @@ La copie est relue depuis Google et comparée par SHA-256. En cas d’interrupti
 Transferts — garder validForMs borné par la session et les échéances du transfert et de son invitation. Les filtres du suivi restent locaux. Conserver les tests de fermeture, de non-renvoi automatique et de recherche dans transfer.test.tsx et les tests de la route nominative.
 
 Site commercial — conserver useInteractive pour la démo et le simulateur. Vérifier le HTML avant activation et le premier clic après chargement, en maintenant le lien de devis accessible.
+
+Collecte invitée — conserver les chemins relatifs et comparer les réservations via fileKey. Ne retirer de la sélection que les fichiers confirmés. Tester la reprise, les homonymes dans des dossiers distincts, le plafond de 50 fichiers et la fermeture sur 401 ou 403.

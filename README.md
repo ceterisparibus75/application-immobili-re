@@ -512,3 +512,5 @@ La copie est relue depuis Google et comparée par SHA-256. En cas d’interrupti
 Le [suivi des transferts](docs/dataroom-lot-13.md#recherche-échéances-et-accès) permet de retrouver un dépôt par dossier, titre ou destinataire et de surveiller les échéances sous 48 heures.
 
 La [démonstration et le simulateur](docs/dataroom-solutions.md) indiquent quand les commandes sont prêtes à recevoir le premier clic.
+
+Les invités peuvent [déposer des dossiers](docs/dataroom-lot-13.md#dépôt-de-dossiers-par-un-invité) avec leurs sous-dossiers, compléter la sélection et suivre la progression de l’ensemble.

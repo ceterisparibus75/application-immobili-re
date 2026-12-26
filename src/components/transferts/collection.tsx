@@ -1,5 +1,5 @@
 "use client";
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef, useState, type ChangeEvent } from "react";
 import { Button } from "@/components/ui/button";
 import { accept, fileInput, selectionIssue, uploadFile } from "./upload";
 import { fileKey, relativeName } from "@/lib/transfer-details";
@@ -38,17 +38,19 @@ export function Collection({
   files,
   token,
   session,
+  onAccessLost,
 }: {
   files: SharedFile[];
   token: string;
   session: string;
+  onAccessLost?: (expired: boolean) => void;
 }) {
   const [entries, setEntries] = useState(files);
   const [selected, setSelected] = useState<File[]>([]);
   const [notice, setNotice] = useState("");
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [progress, setProgress] = useState(0);
+  const [progress, setProgress] = useState<{ sent: number; total: number }>();
   const control = useRef<AbortController | null>(null);
   useEffect(
     () => () => {
@@ -57,6 +59,20 @@ export function Collection({
     [],
   );
   const { issue, used, projected, count } = collectionPlan(entries, selected);
+  function addFiles(event: ChangeEvent<HTMLInputElement>) {
+    const list = event.target.files;
+    if (busy || !list?.length) return;
+    setNotice("");
+    if (selected.length + list.length > 50) {
+      setError("Cet ajout dépasserait 50 fichiers. Aucun fichier de cet ajout n’a été sélectionné.");
+    } else {
+      const incoming = Array.from(list);
+      setSelected((items) => [...items, ...incoming]);
+      setError("");
+    }
+    event.target.value = "";
+  }
+
   async function post(data: object, signal: AbortSignal) {
     const res = await fetch("/api/transfer/" + encodeURIComponent(token), {
       method: "POST",
@@ -66,6 +82,10 @@ export function Collection({
       body: JSON.stringify({ ...data, session }),
       signal,
     });
+    if (res.status === 401 || res.status === 403) {
+      onAccessLost?.(res.status === 401);
+      throw Error("Accès interrompu.");
+    }
     const result = await res.json();
     if (!res.ok || !result.ok) throw Error(result.error || "Demande indisponible.");
     return result;
@@ -81,19 +101,34 @@ export function Collection({
     setBusy(true);
     setError("");
     setNotice("");
+    const total = selected.reduce((sum, item) => sum + item.size, 0);
+    let completed = 0;
+    setProgress({ sent: 0, total });
     try {
-      for (const file of selected) {
+      for (const [index, file] of selected.entries()) {
+        signal.throwIfAborted();
         const meta = fileInput(file);
+        setNotice("Fichier " + (index + 1) + " sur " + selected.length + " · " + relativeName(meta));
         const { fileId, grant } = await post({ action: "reserve", file: meta }, signal);
+        const offset = completed;
         mark({ ...meta, id: fileId });
-        setProgress(0);
-        setNotice("Dépôt de " + file.name);
-        await uploadFile(file, grant, signal, (sent) => setProgress(sent / file.size));
+        await uploadFile(file, grant, signal, (sent) =>
+          setProgress({ sent: offset + Math.min(file.size, sent), total }),
+        );
+        signal.throwIfAborted();
         await post({ action: "confirm", fileId }, signal);
+        completed += file.size;
+        setProgress({ sent: completed, total });
         mark({ ...meta, id: fileId, uploaded: true });
         setSelected((items) => items.filter((item) => item !== file));
       }
-      setNotice("Dépôt confirmé. Les fichiers seront analysés avant leur remise au gestionnaire.");
+      setNotice(
+        "Dépôt confirmé · " +
+          selected.length +
+          " fichier(s) · " +
+          formatFileSize(completed) +
+          ". Les fichiers seront analysés avant leur remise au gestionnaire.",
+      );
     } catch {
       setNotice("");
       setError(
@@ -103,6 +138,7 @@ export function Collection({
       );
     } finally {
       setBusy(false);
+      setProgress(undefined);
       control.current = null;
     }
   }
@@ -116,7 +152,7 @@ export function Collection({
     try {
       await post({ action: "confirm", fileId: file.id }, controller.signal);
       mark({ ...file, uploaded: true });
-      setSelected((items) => items.filter((item) => relativeName(fileInput(item)) !== relativeName(file)));
+      setSelected((items) => items.filter((item) => fileKey(fileInput(item)) !== fileKey(file)));
       setNotice("Dépôt confirmé.");
     } catch {
       setError(
@@ -172,21 +208,30 @@ export function Collection({
           accept={accept}
           disabled={busy}
           className="block w-full pt-2"
-          onChange={(event) => {
-            setSelected(Array.from(event.target.files || []));
-            setError("");
-            setNotice("");
-            event.target.value = "";
-          }}
+          onChange={addFiles}
         />
       </label>
+      <label className="block cursor-pointer font-medium text-primary underline focus-within:ring-2">
+        Ajouter un dossier et ses sous-dossiers
+        <input
+          type="file"
+          className="sr-only"
+          multiple
+          {...{ webkitdirectory: "" }}
+          disabled={busy}
+          onChange={addFiles}
+        />
+      </label>
+      <p className="text-muted-foreground">
+        Les sélections s’ajoutent à la liste. Vérifiez les noms des dossiers et les pièces avant de déposer.
+      </p>
       {!!selected.length && (
         <p>
           {selected.length} fichier(s) · {formatFileSize(selected.reduce((n, f) => n + f.size, 0))}
         </p>
       )}
       {!busy && selected.length > 0 && (
-        <ul className="divide-y">
+        <ul className="max-h-72 divide-y overflow-auto">
           {selected.map((item, index) => (
             <li key={index} className="flex items-center justify-between gap-2 py-1">
               <span className="break-all">
@@ -196,7 +241,7 @@ export function Collection({
                 type="button"
                 size="sm"
                 variant="outline"
-                aria-label={"Retirer " + item.name}
+                aria-label={"Retirer " + relativeName(fileInput(item))}
                 onClick={() => {
                   setSelected((items) => items.filter((_, i) => i !== index));
                   setError("");
@@ -208,9 +253,34 @@ export function Collection({
           ))}
         </ul>
       )}
+      {!busy && selected.length > 0 && (
+        <Button
+          type="button"
+          variant="ghost"
+          onClick={() => {
+            setSelected([]);
+            setNotice("");
+            setError("");
+          }}
+        >
+          Vider la sélection
+        </Button>
+      )}
       {busy ? (
         <>
-          <progress className="w-full" value={progress} max={1} aria-label="Progression du dépôt" />
+          {progress && (
+            <div>
+              <progress
+                className="w-full"
+                value={progress.sent}
+                max={progress.total}
+                aria-label="Progression du dépôt"
+              />
+              <p className="tabular-nums">
+                {formatFileSize(progress.sent)} sur {formatFileSize(progress.total)}
+              </p>
+            </div>
+          )}
           <Button variant="outline" onClick={() => control.current?.abort()}>
             Suspendre
           </Button>
@@ -220,7 +290,11 @@ export function Collection({
           Déposer les fichiers
         </Button>
       )}
-      {notice && <p role="status">{notice}</p>}
+      {notice && (
+        <p className="break-all" role="status">
+          {notice}
+        </p>
+      )}
       {(issue || error) && (
         <p role="alert" className="text-destructive">
           {issue || error}
