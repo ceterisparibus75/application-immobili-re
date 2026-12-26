@@ -171,7 +171,13 @@ export async function participantReport(societyId: string, id: string) {
     _count: { _all: true },
     _max: { createdAt: true },
   });
-  const byInvite = Map.groupBy(events, (e) => e.invitationId);
+  // La CI utilise Node 20, qui ne fournit pas Map.groupBy.
+  const byInvite = new Map<(typeof events)[number]["invitationId"], typeof events>();
+  for (const event of events) {
+    const history = byInvite.get(event.invitationId);
+    if (history) history.push(event);
+    else byInvite.set(event.invitationId, [event]);
+  }
   return {
     offers: offers?.map(({ amount, ...bid }) => ({ ...bid, amount: Number(amount) })) ?? null,
     truncated: room.invitations.length > 500,
