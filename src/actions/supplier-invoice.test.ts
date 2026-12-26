@@ -867,6 +867,7 @@ describe("markSupplierInvoicePaid", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        $queryRaw:vi.fn(),bankTransaction:{findMany:vi.fn().mockResolvedValue([])},
         fiscalYear: prismaMock.fiscalYear,
         accountingAccount: {
           findFirst: vi.fn()
@@ -875,7 +876,7 @@ describe("markSupplierInvoicePaid", () => {
         },
         journalEntry: { create: vi.fn().mockResolvedValue({ id: "bque-1" }) },
         charge: { update: vi.fn().mockResolvedValue({}) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+        supplierInvoice: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -1132,9 +1133,10 @@ describe("markSupplierInvoicePaid — branches transaction restantes", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        $queryRaw:vi.fn(),bankTransaction:{findMany:vi.fn().mockResolvedValue([])},
         fiscalYear: prismaMock.fiscalYear,
         accountingAccount: { findFirst: vi.fn().mockResolvedValue(null) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+        supplierInvoice: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -1151,6 +1153,7 @@ describe("markSupplierInvoicePaid — branches transaction restantes", () => {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     prismaMock.$transaction.mockImplementation(async (fn: any) => {
       const tx = {
+        $queryRaw:vi.fn(),bankTransaction:{findMany:vi.fn().mockResolvedValue([])},
         fiscalYear: prismaMock.fiscalYear,
         accountingAccount: {
           findFirst: vi.fn()
@@ -1158,7 +1161,7 @@ describe("markSupplierInvoicePaid — branches transaction restantes", () => {
             .mockResolvedValueOnce({ id: "acc-512" }),
         },
         journalEntry: { create: vi.fn().mockResolvedValue({ id: "bque-x" }) },
-        supplierInvoice: { update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
+        supplierInvoice: { findMany: vi.fn().mockResolvedValue([]), update: vi.fn().mockResolvedValue({}), updateMany: vi.fn().mockResolvedValue({ count: 1 }) },
       };
       return fn(tx);
     });
@@ -1248,3 +1251,5 @@ describe("updateSupplierInvoiceData — cloisonnement des rattachements (anti-ID
     expect(prismaMock.accountingAccount.count).toHaveBeenCalledWith({ where: { id: FOREIGN_ID, societyId: SOCIETY_ID } });
   });
 });
+
+beforeEach(()=>{prismaMock.supplierInvoice.findMany.mockResolvedValue([]);prismaMock.bankTransaction.findMany.mockResolvedValue([]);});

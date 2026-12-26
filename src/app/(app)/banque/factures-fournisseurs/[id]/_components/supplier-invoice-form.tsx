@@ -114,6 +114,7 @@ interface InvoiceData {
   chargeId: string | null;
   chargePaid?: boolean;
   paymentMethod: string | null;
+  risk?:{kind:"duplicate"|"reference"|"partial"|"possible";token?:string}|null;
   paymentStatus: string | null;
   paymentScheduledAt: string | null;
   paymentExecutedAt: string | null;
@@ -150,6 +151,8 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   const [paying, startPay] = useTransition();
   const [qontoPaying, startQontoPay] = useTransition();
   const [sepaGenerating, startSepaGenerate] = useTransition();
+  const [review,setReview]=useState<string>();
+  const needsReview=invoice.risk?.kind==="possible" && (!review || review!==invoice.risk.token);
   const [analyzing, startAnalyze] = useTransition();
 
   const isReadonly = invoice.status === "PAID" || invoice.status === "ARCHIVED";
@@ -295,7 +298,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
         paidAt,
         bankAccountId: payBankAccountId,
         reference: payReference || null,
-      });
+      },review);
       if (result.success) {
         toast.success("Facture marquée comme payée");
         setPayOpen(false);
@@ -310,7 +313,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   // soumis), puis téléchargement du fichier reçu.
   function handleSepaDownload() {
     startSepaGenerate(async () => {
-      const response = await fetch(`/api/supplier-invoices/${invoice.id}/sepa-xml`, { method: "POST" });
+      const response = await fetch(`/api/supplier-invoices/${invoice.id}/sepa-xml`, { method: "POST",headers:review?{"x-payment-review":review}:{} });
       if (!response.ok) {
         const body = (await response.json().catch(() => null)) as { error?: string } | null;
         toast.error(body?.error ?? "Erreur lors de la génération du virement SEPA");
@@ -333,7 +336,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
 
   function handleQontoPay(bankAccountId: string) {
     startQontoPay(async () => {
-      const result = await initiateQontoPayment(societyId, invoice.id, bankAccountId);
+      const result = await initiateQontoPayment(societyId, invoice.id, bankAccountId, review);
       if (result.success) {
         toast.success("Virement Qonto initié avec succès");
         router.refresh();
@@ -786,9 +789,10 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
               Paiement
             </p>
 
-            {invoice.chargePaid ? <p className="rounded bg-warning-soft p-3 text-sm">
-              La charge liée est déjà réglée. Vérifiez le rapprochement bancaire avant d’enregistrer un règlement manuel. Les virements sont désactivés.
-            </p> : <>
+            {invoice.risk?.kind==="possible" && <label className="block rounded bg-warning-soft p-3 text-sm">Débits du même fournisseur depuis la facture. Vérifiez les acomptes et le solde dans la banque.<br/>
+              <input type="checkbox" checked={!needsReview} onChange={e=>setReview(e.target.checked?invoice.risk?.token:undefined)} /> J’ai vérifié que ces débits ne règlent pas cette facture.</label>}
+            {invoice.risk?.kind==="partial" ? <p role="alert">Acompte possible. Rapprochez le débit et vérifiez le solde. Le règlement intégral est suspendu.</p> :
+              invoice.risk?.kind==="duplicate" || invoice.risk?.kind==="reference" || invoice.chargePaid || ["PENDING","SUBMITTED","CONFIRMED"].includes(invoice.paymentStatus??"") ? <p role="alert" className="rounded bg-warning-soft p-3 text-sm">Règlement déjà lancé ou référence fournisseur déjà utilisée. Vérifiez le rapprochement bancaire.</p> : needsReview ? null : <>
             {/* SEPA XML */}
             <Button
               variant="outline"
@@ -835,7 +839,6 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
               </div>
             )}
 
-            </>}
             {/* Paiement manuel */}
             <Button
               variant="outline"
@@ -846,7 +849,9 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
               <CheckCircle2 className="h-4 w-4" />
               Marquer comme payé manuellement
             </Button>
+            </>}
 
+            <Link className="text-sm underline" href="/banque">Vérifier les mouvements bancaires</Link>
             {invoice.validatedAt && (
               <p className="text-xs text-muted-foreground text-center">
                 Validée le{" "}

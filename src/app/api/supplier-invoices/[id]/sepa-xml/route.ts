@@ -1,3 +1,4 @@
+import { guardPayment, PaymentConflict } from "@/lib/supplier-payment-check";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { prisma } from "@/lib/prisma";
@@ -45,6 +46,7 @@ export async function POST(
         supplierIbanEncrypted: true,
         supplierBic: true,
         supplierName: true,
+        supplierSiret:true, invoiceDate:true, currency:true,
         amountTTC: true,
         dueDate: true,
         invoiceNumber: true,
@@ -178,12 +180,16 @@ export async function POST(
   const xmlString = buildPain001Xml(sepaInput);
 
   // Réserver avant de remettre un ordre, même si la copie de stockage échoue.
-  const reserved = await prisma.supplierInvoice.updateMany({
+  const reserved = await prisma.$transaction(async tx=>{
+    await guardPayment(tx, context.societyId, invoice,request.headers.get("x-payment-review"));
+    return tx.supplierInvoice.updateMany({
     where: { id: invoice.id, societyId: context.societyId, updatedAt: invoice.updatedAt, status: "VALIDATED",
       OR: [{ paymentStatus: null }, { paymentStatus: { in: ["FAILED", "CANCELLED"] } }],
       NOT: { charge: { isPaid: true } } },
     data: { paymentMethod: "SEPA_XML", paymentStatus: "SUBMITTED" },
   });
+  }).catch((e:unknown)=>{ if(e instanceof PaymentConflict)return e; throw e; });
+  if(reserved instanceof PaymentConflict)return NextResponse.json({error:reserved.message},{status:409});
   if (reserved.count !== 1) return NextResponse.json({ error: "Facture modifiée ou paiement en cours. Actualisez la page." }, { status: 409 });
 
   // ── Upload XML dans Supabase Storage ─────────────────────────────────────

@@ -88,6 +88,14 @@ describe("POST /api/supplier-invoices/[id]/sepa-xml", () => {
     }));
   });
 
+  it("refuse avant remise du XML la copie d’une référence déjà réglée",async()=>{
+    prismaMock.supplierInvoice.findMany.mockResolvedValue([{invoiceNumber:"F1",supplierName:"Fournisseur SAS"}] as never);
+    const res=await route.POST(request(),{params:Promise.resolve({id:"inv-1"})});
+    expect(res.status).toBe(409);
+    expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
+    expect(upload).not.toHaveBeenCalled();
+  });
+
   it("génère le XML et marque le paiement soumis, dans la société active", async () => {
     const res = await route.POST(request(), { params: Promise.resolve({ id: "inv-1" }) });
 
@@ -110,3 +118,5 @@ describe("POST /api/supplier-invoices/[id]/sepa-xml", () => {
     expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
   });
 });
+
+beforeEach(()=>{prismaMock.supplierInvoice.findMany.mockResolvedValue([]);prismaMock.bankTransaction.findMany.mockResolvedValue([]);});

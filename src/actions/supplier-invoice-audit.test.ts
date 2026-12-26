@@ -225,8 +225,11 @@ describe("A43 — marquage « payée » concurrent", () => {
 
   function makePayTx(claimed: number) {
     const tx = {
+      $queryRaw:vi.fn(),
       fiscalYear: prismaMock.fiscalYear,
+      bankTransaction:{findMany:vi.fn().mockResolvedValue([])},
       supplierInvoice: {
+        findMany:vi.fn().mockResolvedValue([]),
         updateMany: vi.fn().mockResolvedValue({ count: claimed }),
         update: vi.fn().mockResolvedValue({}),
       },
@@ -253,7 +256,7 @@ describe("A43 — marquage « payée » concurrent", () => {
 
     expect(result).toEqual({ success: true, data: { bankJournalEntryId: "bque-1" } });
     expect(tx.supplierInvoice.updateMany).toHaveBeenCalledWith({
-      where: { id: INVOICE_ID, societyId: SOCIETY_ID, status: "VALIDATED" },
+      where: expect.objectContaining({ id: INVOICE_ID, societyId: SOCIETY_ID, status: "VALIDATED",OR:expect.any(Array) }),
       data: expect.objectContaining({ status: "PAID" }),
     });
     expect(tx.supplierInvoice.updateMany.mock.invocationCallOrder[0]).toBeLessThan(
@@ -329,7 +332,9 @@ describe("Relecture A294 (A2) — exercice verrouillé dans la transaction qui c
     const tx = {
       fiscalYear: prismaMock.fiscalYear,
       $queryRaw: vi.fn().mockResolvedValue([{ isClosed }]),
+      bankTransaction:{findMany:vi.fn().mockResolvedValue([])},
       supplierInvoice: {
+        findMany:vi.fn().mockResolvedValue([]),
         updateMany: vi.fn().mockResolvedValue({ count: 1 }),
         update: vi.fn().mockResolvedValue({}),
       },

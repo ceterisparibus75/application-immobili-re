@@ -1,3 +1,5 @@
+import {paymentRisk} from "@/lib/supplier-payment-check";
+import {getOptionalSocietyActionContext} from "@/lib/action-society";
 import { headers } from "next/headers";
 import { redirect, notFound } from "next/navigation";
 import Link from "next/link";
@@ -63,7 +65,10 @@ export default async function SupplierInvoiceDetailPage({ params }: PageProps) {
   const ibanCheck = hasIban ? await checkSupplierInvoiceIban(societyId, id) : null;
 
   // Construire l'objet sûr à passer au client (sans IBAN chiffré)
+  const risk=invoice.status==="VALIDATED" && await getOptionalSocietyActionContext(societyId,{minRole:"COMPTABLE",module:"banque",permission:"write"})
+    ? await paymentRisk(prisma,societyId,invoice) : null;
   const safeInvoice = {
+    risk,
     id: invoice.id,
     status: invoice.status,
     reference: invoice.reference,

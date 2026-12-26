@@ -1,4 +1,5 @@
 "use server";
+import { guardPayment, PaymentConflict } from "@/lib/supplier-payment-check";
 
 import { checkChargeDuplicate, DuplicateCharge, type Duplicate } from "@/lib/charge-duplicate";
 
@@ -758,7 +759,8 @@ export async function rejectSupplierInvoice(
 
 export async function markSupplierInvoicePaid(
   societyId: string,
-  input: MarkSupplierInvoicePaidInput
+  input: MarkSupplierInvoicePaidInput,
+  review?: string
 ): Promise<ActionResult<{ bankJournalEntryId: string | null }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
@@ -793,11 +795,13 @@ export async function markSupplierInvoicePaid(
       // l'écriture de règlement (relecture A294, A2).
       const paidFiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, paidEntryDate);
 
+      await guardPayment(tx, societyId, invoice, review);
       // 0. Passage VALIDATED → PAID par mise à jour conditionnelle, AVANT
       // l'écriture bancaire : de deux marquages simultanés, un seul obtient
       // count = 1, l'autre ne crée rien (A43).
       const claimed = await tx.supplierInvoice.updateMany({
-        where: { id: parsed.data.invoiceId, societyId, status: "VALIDATED" },
+        where: { id: parsed.data.invoiceId, societyId, status: "VALIDATED", updatedAt: invoice.updatedAt,
+          OR: [{paymentStatus:null},{paymentStatus:{in:["FAILED","CANCELLED"]}}], NOT:{charge:{isPaid:true}} },
         data: {
           status: "PAID",
           paymentMethod: "MANUAL",
@@ -890,6 +894,7 @@ export async function markSupplierInvoicePaid(
     revalidatePath(REVALIDATE_PATH);
     return { success: true, data: result };
   } catch (error) {
+    if (error instanceof PaymentConflict) return { success:false,error:error.message };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof NoOpenFiscalYearError) return { success: false, error: error.message };
@@ -907,7 +912,8 @@ export async function markSupplierInvoicePaid(
 export async function initiateQontoPayment(
   societyId: string,
   invoiceId: string,
-  bankAccountId: string
+  bankAccountId: string,
+  review?: string
 ): Promise<ActionResult<{ qontoTransferId: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
@@ -962,11 +968,14 @@ export async function initiateQontoPayment(
     const supplierIban = decrypt(invoice.supplierIbanEncrypted);
 
     // La fusion modifie la version de la facture sous le même verrou de ligne.
-    const reserved = await prisma.supplierInvoice.updateMany({
+    const reserved = await prisma.$transaction(async tx => {
+      await guardPayment(tx, societyId, invoice, review);
+      return tx.supplierInvoice.updateMany({
       where: { id: invoiceId, societyId, updatedAt: invoice.updatedAt, status: "VALIDATED",
         OR: [{ paymentStatus: null }, { paymentStatus: { in: ["FAILED", "CANCELLED"] } }],
         NOT: { charge: { isPaid: true } } },
       data: { paymentMethod: "QONTO", paymentStatus: "PENDING" },
+    });
     });
     if (reserved.count !== 1) return { success: false, error: "Facture modifiée ou paiement en cours. Actualisez la page." };
 
@@ -1014,6 +1023,7 @@ export async function initiateQontoPayment(
     revalidatePath(REVALIDATE_PATH);
     return { success: true, data: { qontoTransferId: transfer.id } };
   } catch (error) {
+    if (error instanceof PaymentConflict) return { success:false,error:error.message };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[initiateQontoPayment]", error);
