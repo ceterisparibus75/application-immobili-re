@@ -92,3 +92,6 @@ done
 # Applique toutes les migrations pendantes. Grâce à IF NOT EXISTS, une
 # migration dont les colonnes existent déjà se termine sans erreur.
 npx prisma migrate deploy
+
+# Le compte applicatif peut différer du compte de migration.
+node scripts/check-api-rls.mjs

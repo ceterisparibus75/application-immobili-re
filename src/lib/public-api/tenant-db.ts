@@ -11,5 +11,5 @@ export async function withApiTenant<T>(
     await tx.$executeRaw`SET LOCAL ROLE mygestia_api_tenant`;
     await tx.$queryRaw`SELECT set_config('app.current_society_id', ${societyId}, true)`;
     return work(tx);
-  });
+  }, { isolationLevel: "ReadCommitted" });
 }

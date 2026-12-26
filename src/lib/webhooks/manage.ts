@@ -66,6 +66,9 @@ export async function createWebhookForSociety(
   const secret = generateWebhookSecret();
   const events = [...new Set(parsed.data.events)];
   const webhook = await withApiTenant(societyId, async tx => {
+    // Une seule création à la fois par société. Le comptage suivant doit
+    // observer le commit du précédent détenteur du verrou (READ COMMITTED).
+    await tx.$queryRaw`SELECT 1 AS locked FROM pg_advisory_xact_lock(hashtextextended(${societyId}, 81203))`;
     const count = await tx.webhook.count({ where: { societyId } });
     if (count >= MAX_WEBHOOKS_PER_SOCIETY) return null;
     return tx.webhook.create({

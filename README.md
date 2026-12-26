@@ -488,3 +488,5 @@ Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture éc
 ## Isolation de l’API v1
 
 La [procédure RLS](docs/rls-api-v1.md) décrit le rôle limité à six tables, les tests et les prérequis de migration. La couverture du reste de l’application demeure partielle.
+
+La livraison s’arrête si la connexion applicative ne peut pas prendre le rôle PostgreSQL de l’API. Après restauration, exécuter `node scripts/check-api-rls.mjs` avec la configuration du serveur. L’autorisation du compte serveur distinct et les tests de concurrence sont décrits dans [la procédure](docs/rls-api-v1.md).
