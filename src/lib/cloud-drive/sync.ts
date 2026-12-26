@@ -144,6 +144,7 @@ type Folder = {
 };
 type Browser = { folder: Folder; dirs: Folder[]; next?: string };
 export type FileRef = Remote & {
+  comparisonOnly?: boolean;
   path: string;
   side: "Drive" | "GED";
   sha: string;
@@ -188,7 +189,12 @@ export function compare(
     seen = new Set<string>();
   const sides = new Map<string, Set<string>>(),
     names = new Map<string, FileRef[]>();
+  // Private index: excluded records never become export candidates or conflict labels.
+  const protectedHashes = new Set(
+    items.filter((x) => x.comparisonOnly && x.side === "GED").map((x) => x.sha),
+  );
   for (const x of items) {
+    if (x.comparisonOnly) continue;
     const group = sides.get(x.sha) ?? new Set<string>();
     group.add(x.side);
     sides.set(x.sha, group);
@@ -198,7 +204,11 @@ export function compare(
     names.set(k, g);
   }
   for (const x of items) {
-    if (sides.get(x.sha)!.size > 1) {
+    if (x.comparisonOnly) continue;
+    if (
+      sides.get(x.sha)!.size > 1 ||
+      (x.side === "Drive" && protectedHashes.has(x.sha))
+    ) {
       matched.add(x.sha);
       continue;
     }
@@ -218,7 +228,20 @@ export function compare(
   }
   return { pairs, matched: [...matched] };
 }
-export async function ged(societyId: string) {
+export function protectedPath(path: string) {
+  const label = path
+    .normalize("NFKD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, " ");
+  return (
+    isBankDocument({ fileName: path }) ||
+    /(?:^| )(?:banques?|bancaires?|rib|iban|sepa|prelevements?|mandats? sdd|releves? de comptes?|passeports?|pieces? d identite|bulletins? (?:de )?paie)(?: |$|[0-9])/.test(
+      label,
+    )
+  );
+}
+export async function ged(societyId: string, includeProtected = false) {
   const docs = await prisma.document.findMany({
     where: { societyId, deletedAt: null },
     select: {
@@ -243,17 +266,19 @@ export async function ged(societyId: string) {
       latest.set(ref, d);
   }
   const out: FileRef[] = [];
-  for (const d of latest.values()) {
+  for (const d of includeProtected ? docs : latest.values()) {
     const path = d.storagePath;
-    if (
-      !path ||
-      !isSocietyStoragePath(path, societyId) ||
+    if (!path || !isSocietyStoragePath(path, societyId)) continue;
+    const comparisonOnly =
+      latest.get(d.versionOf ?? d.id)?.id !== d.id ||
       !["invoices", "documents", "quittances"].includes(path.split("/")[0]) ||
       path.includes("/reprise-interne-") ||
-      isBankDocument(d)
-    )
-      continue;
+      protectedPath(d.fileName) ||
+      protectedPath(path) ||
+      isBankDocument(d);
+    if (comparisonOnly && !includeProtected) continue;
     out.push({
+      comparisonOnly,
       id: d.id,
       name: d.fileName,
       dir: false,
@@ -273,7 +298,7 @@ export function eligible(x: Remote) {
     x.size <= max &&
     /\.pdf$/i.test(x.name) &&
     !/[\/\\\x00-\x1f]/.test(x.name) &&
-    !isBankDocument({ fileName: x.name })
+    !protectedPath(x.name)
   );
 }
 async function bytes(c: Connection, access: string, x: FileRef) {
@@ -297,7 +322,8 @@ async function bytes(c: Connection, access: string, x: FileRef) {
 async function transfer(c: Connection, access: string, pair: Pair) {
   const { societyId, userId, provider } = c,
     x = pair.file;
-  if (!c.root || !eligible(x)) throw Error();
+  if (!c.root || x.comparisonOnly || !eligible(x) || protectedPath(x.path))
+    throw Error();
   if (
     x.side === "GED" &&
     !(await ged(societyId)).some((d) => identity(d) === identity(x))
@@ -399,7 +425,7 @@ async function transfer(c: Connection, access: string, pair: Pair) {
   c.known = [...new Set([...(c.known || []), x.sha])];
 }
 function start(c: Connection) {
-  if (!c.root) throw Error();
+  if (!c.root || protectedPath(c.root.name)) throw Error();
   c.scan = { queue: [{ ...c.root }], items: [], skipped: 0, read: 0 };
   c.review = undefined;
 }
@@ -412,10 +438,9 @@ async function advance(c: Connection, access: string, deadline: number) {
     for (const x of page.items) {
       const path = f.name + "/" + x.name;
       if (x.dir) {
-        if (!isBankDocument({ fileName: x.name }))
-          scan.queue.push({ id: x.id, name: path });
+        if (!protectedPath(path)) scan.queue.push({ id: x.id, name: path });
         else scan.skipped++;
-      } else if (eligible(x))
+      } else if (!protectedPath(path) && eligible(x))
         scan.items.push({ ...x, side: "Drive", path, sha: "" });
       else scan.skipped++;
     }
@@ -426,8 +451,14 @@ async function advance(c: Connection, access: string, deadline: number) {
       throw Error();
     }
     if (!scan.queue.length) {
-      for (const x of await ged(c.societyId)) {
-        if (eligible(x)) scan.items.push(x);
+      const driveSizes = new Set(scan.items.map((x) => x.size));
+      for (const x of await ged(c.societyId, true)) {
+        if (
+          x.comparisonOnly
+            ? driveSizes.has(x.size) && /\.pdf$/i.test(x.name)
+            : eligible(x)
+        )
+          scan.items.push(x);
         else scan.skipped++;
       }
     }
@@ -439,7 +470,7 @@ async function advance(c: Connection, access: string, deadline: number) {
     const x = scan.items[scan.read],
       k = identity(x);
     if (!cache[k]) {
-      scan.blocked = x.name;
+      scan.blocked = x.comparisonOnly ? "Document protégé" : x.name;
       cache[k] = hash(await bytes(c, access, x));
       scan.blocked = undefined;
       work++;
@@ -568,7 +599,9 @@ export async function operate(
           c.browser = {
             folder,
             dirs: data.items
-              .filter((x) => x.dir)
+              .filter(
+                (x) => x.dir && !protectedPath(folder.name + "/" + x.name),
+              )
               .map((x) => ({
                 ancestors: [...(folder.ancestors ?? []), folder.id].filter(
                   Boolean,
@@ -588,7 +621,7 @@ export async function operate(
         c.browser = {
           folder,
           dirs: data.items
-            .filter((x) => x.dir)
+            .filter((x) => x.dir && !protectedPath(folder.name + "/" + x.name))
             .map((x) => ({
               ancestors: [...(folder.ancestors ?? []), folder.id].filter(
                 Boolean,
@@ -605,7 +638,7 @@ export async function operate(
         start(c);
       } else if (c.root && op === "skip" && c.scan?.blocked && !c.active) {
         const x = c.scan.items[c.scan.read];
-        if (!x || identity(x) !== arg) throw Error();
+        if (!x || x.comparisonOnly || identity(x) !== arg) throw Error();
         c.scan.items.splice(c.scan.read, 1);
         c.scan.skipped++;
         c.scan.blocked = undefined;

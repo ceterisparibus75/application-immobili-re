@@ -180,3 +180,39 @@ it("réserve la racine sans bloquer les dossiers frères", () => {
   expect(overlaps(["a", "b"], ["a"])).toBe(true);
   expect(overlaps(["a", "b"], ["a", "c"])).toBe(false);
 });
+
+import { protectedPath } from "./sync";
+it("écarte les dossiers bancaires et les pièces personnelles dans les sous-dossiers", () => {
+  for (const path of [
+    "Banques/mandat.pdf",
+    "BANQUE/archives",
+    "Société/Relevés bancaires/01.pdf",
+    "Archives/Pièces d’identité/P.pdf",
+    "Dossier/IBAN.pdf",
+    "Banques_2026",
+  ])
+    expect(protectedPath(path)).toBe(true);
+  expect(protectedPath("Immeuble/Produits/2026-11/Facture.pdf")).toBe(false);
+});
+it("un historique identique bloque la réimportation sans jamais être exporté", () => {
+  const old: FileRef = {
+    ...f,
+    side: "GED",
+    comparisonOnly: true,
+    name: "Historique.pdf",
+  };
+  expect(compare([old]).pairs).toEqual([]);
+  expect(compare([old, f]).pairs).toEqual([]);
+  expect(compare([old, { ...f, sha: hash("different") }]).pairs).toHaveLength(
+    1,
+  );
+  const current: FileRef = {
+    ...old,
+    comparisonOnly: false,
+    sha: hash("new"),
+    name: f.name,
+  };
+  expect(
+    compare([old, f, current]).pairs.map((p) => [p.file.side, p.conflict]),
+  ).toEqual([["GED", true]]);
+});

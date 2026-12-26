@@ -1026,6 +1026,8 @@ Rappels automatiques : tâche `/api/cron/insurance-reminder` (voir « Tâches pl
 
 ### Mon Drive
 
+Le classement Drive contrôle chaque segment du chemin, y compris les répertoires Banques et les noms de pièces d’identité. Les versions antérieures et les reprises internes de même taille restent comparables par empreinte pour empêcher un nouvel import. Ne jamais les proposer à l’export. En cas de lecture impossible, suspendre la comparaison. Les fichiers de même référence doivent être rapprochés des empreintes des pièces jointes envoyées avant tout arbitrage.
+
 Depuis Documents ou le facturier, un administrateur autorisé choisit un compte et un sous-dossier dédié par société. Voir docs/facturier.md. Google reste en mode test privé. Ne jamais publier le client, connecter de compte ou activer une copie sans accord. Les secrets OAuth restent côté serveur. Les paramètres de connexion chiffrés sont séparés par société. La réservation du chemin utilise les empreintes des identifiants de dossier.
 
 Le cron /api/cron/cloud-drive passe toutes les 15 minutes. Conserver la comparaison avant activation, les contrôles de droits à chaque passage, le traitement manuel des conflits et l’absence de suppression ou d’écrasement. Tester le parcours avec deux sociétés fictives, les doublons, les conflits, la pause et la déconnexion. Ne jamais lancer ces essais avec les identifiants réels.

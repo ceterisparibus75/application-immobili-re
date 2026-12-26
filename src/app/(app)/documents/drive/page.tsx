@@ -257,9 +257,10 @@ export default async function Drive({
               <>
                 <p className="break-all">{c.root.name}</p>
                 <p className="text-sm">
-                  PDF jusqu’à 15 Mo. Les pièces bancaires identifiées et les
-                  reprises internes sont exclues. Les imports restent à classer
-                  dans la GED. Aucune écriture comptable n’est créée.
+                  PDF jusqu’à 15 Mo. Les dossiers bancaires, les pièces
+                  sensibles identifiées et les reprises internes sont exclues.
+                  Les imports restent à classer dans la GED. Aucune écriture
+                  comptable n’est créée.
                 </p>
                 <div className="flex flex-wrap gap-2">
                   {button(
@@ -317,9 +318,10 @@ export default async function Drive({
                       Écarts à examiner · {review.length}
                     </h2>
                     <p className="text-sm">
-                      Les PDF identiques sont écartés. Pour un conflit,
-                      conserver les deux crée une copie distincte. Ignorer
-                      laisse les deux côtés inchangés.
+                      Les PDF identiques sont écartés, y compris les copies déjà
+                      conservées en historique. Pour un conflit, conserver les
+                      deux crée une copie distincte. Ignorer laisse les deux
+                      côtés inchangés.
                     </p>
                     <nav className="flex flex-wrap gap-3 text-sm text-primary">
                       {[
