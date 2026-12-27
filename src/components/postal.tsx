@@ -40,7 +40,8 @@ export function PostalButton({
   source: PostalSource;
 }) {
   const reason = registeredReason(source);
-  const [enabled, setEnabled] = useState<boolean>();
+  const [enabled, setEnabled] = useState<boolean | "manual">();
+  const [payer, setPayer] = useState("");
   const [mode, setMode] = useState(reason ? "LRAR" : "ECOPLI");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -59,7 +60,11 @@ export function PostalButton({
       const { postalOrder } = await import("@/actions/postal");
       const result = await postalOrder(
         societyId,
-        { source, mode: reason ? "LRAR" : mode },
+        {
+          source,
+          mode: reason ? "LRAR" : mode,
+          ...(enabled === "manual" ? { payer } : {}),
+        },
         annex,
         preview?.token,
       );
@@ -91,6 +96,7 @@ export function PostalButton({
         }
         reset();
         setAnnex(undefined);
+        setPayer("");
       }}
     >
       <DialogTrigger asChild>
@@ -117,6 +123,39 @@ export function PostalButton({
               ? "Envoi postal en attente d’activation. Aucun paiement ne sera demandé."
               : "Vérification de la disponibilité…"}
           </p>
+        )}
+        {enabled === "manual" && (
+          <div className="space-y-1 text-sm">
+            <label>
+              Profil fiscal du payeur
+              <select
+                className="block w-full border rounded-md p-2"
+                value={payer}
+                disabled={busy}
+                onChange={(e) => {
+                  reset();
+                  setPayer(e.target.value);
+                }}
+              >
+                <option value="">Choisir le profil du payeur</option>
+                <option value="PART_FR">Particulier en métropole</option>
+                <option value="PART_RE">Particulier à La Réunion</option>
+                <option value="PRO_FR">
+                  Professionnel assujetti en métropole
+                </option>
+                <option value="PRO_RE">
+                  Professionnel assujetti à La Réunion
+                </option>
+              </select>
+            </label>
+            <p>
+              Choisissez le profil du client facturé, indépendamment du
+              destinataire du courrier. Pour un achat professionnel, indiquez le
+              territoire de l’établissement bénéficiaire. Une adresse de
+              facturation Stripe située dans un autre territoire bloquera
+              l’envoi après paiement.
+            </p>
+          </div>
         )}
         {reason && <p className="rounded-md bg-muted p-3 text-sm">{reason}</p>}
         <label className="text-sm">
@@ -170,8 +209,15 @@ export function PostalButton({
               Relire le PDF complet ({preview.pages} p.)
             </Button>
             <p className="font-semibold">
-              {euro(preview.quotedCents)} HT · taxes calculées par Stripe avant
-              paiement
+              {euro(preview.quotedCents)} HT ·{" "}
+              {preview.vat ? (
+                <>
+                  TVA {(preview.vat.basisPoints / 100).toLocaleString("fr-FR")}{" "}
+                  % ({euro(preview.vat.tax)}) · {euro(preview.vat.gross)} TTC
+                </>
+              ) : (
+                "taxes calculées par Stripe avant paiement"
+              )}
             </p>
             <label className="flex items-start gap-2">
               <input
@@ -179,8 +225,9 @@ export function PostalButton({
                 checked={checked}
                 onChange={(e) => setChecked(e.target.checked)}
               />
-              J’ai vérifié le PDF, les adresses, les mentions, les délais et les
-              annexes. Le paiement déclenchera l’envoi.
+              J’ai vérifié le profil fiscal du payeur, le PDF, les adresses, les
+              mentions, les délais et les annexes. Le paiement déclenchera
+              l’envoi.
             </label>
           </div>
         )}
@@ -191,7 +238,12 @@ export function PostalButton({
         )}
         <Button
           type="button"
-          disabled={!enabled || busy || (!!preview && !checked)}
+          disabled={
+            !enabled ||
+            busy ||
+            (enabled === "manual" && !payer) ||
+            (!!preview && !checked)
+          }
           onClick={order}
         >
           {busy
@@ -249,6 +301,9 @@ function PostalRow({
         {row.priceCents
           ? euro(row.priceCents) + " TTC"
           : euro(row.quotedCents) + " HT"}{" "}
+        {row.state === "PENDING" && row.fiscal && (
+          <>· {euro(row.fiscal.gross)} TTC · {row.fiscal.payer.startsWith("PRO_") ? "Professionnel" : "Particulier"} {row.fiscal.payer.endsWith("_RE") ? "La Réunion" : "Métropole"} · Pour changer de profil, laissez expirer le paiement puis recréez le pli. </>
+        )}
         · {status?.label ?? labels[row.state]} {status?.tracking}
         {row.state === "SENT" &&
           (row.documentId

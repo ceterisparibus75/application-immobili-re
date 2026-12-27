@@ -560,7 +560,7 @@ Les lots 45 à 49 ajoutent une [simulation des loyers indexés](docs/dataroom-di
 Le suivi des négociations conserve la compatibilité avec Node 20 pour les tests du comparateur.
 
 ### Courrier postal
-Pour activer les envois individuels MySendingBox, le prépaiement Stripe Tax et les preuves dans Documents, suivre le [guide de configuration et de reprise](docs/courrier-postal.md).
+Pour activer les envois individuels MySendingBox, le prépaiement Stripe avec TVA manuelle selon le payeur et les preuves dans Documents, suivre le [guide de configuration et de reprise](docs/courrier-postal.md).
 
 Lors d’une fusion de locataires, les courriers postaux suivent le dossier conservé avec leurs preuves et leurs adresses d’origine.
 

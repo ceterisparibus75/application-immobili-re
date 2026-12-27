@@ -16,3 +16,8 @@ export function previewHtml(body: string, values: Record<string, string>, groupe
       : '<span class="text-muted-foreground italic">[' + key + ']</span>';
   });
 }
+
+// Certains modèles donnent un objet plus précis que leur titre générique.
+export function hasLetterSubject(body: string): boolean {
+  return /^\s*<p>\s*Objet\s*:\s*(?:<strong>\s*)?[^\s<]/i.test(body);
+}

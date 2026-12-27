@@ -167,3 +167,39 @@ it("conserve le paiement à rapprocher lorsque les expéditions viennent d’êt
   expect(db.updateMany.mock.calls[1][0].data.state).toBe("CHECK");
   expect(fetchMock).not.toHaveBeenCalled();
 });
+it("isole un paiement de test au mauvais taux sans transmettre le pli", async () => {
+  vi.stubEnv("VERCEL_ENV", "preview");
+  vi.stubEnv("VERCEL_GIT_COMMIT_REF", "codex/recette-postale");
+  vi.stubEnv("POSTAL_TEST_VAT_RE", "txr_RE");
+  db.findUnique.mockResolvedValue({
+    sessionId: "cs_1",
+    environment: "test",
+    mode: "LRAR",
+    quotedCents: 1150,
+    state: "PENDING",
+    societyId: "s",
+    actorId: "a",
+    source: "avis_travaux",
+    addresses: {
+      from: address,
+      to: address,
+      vat: { payer: "PART_FR", rate: "txr_RE" },
+    },
+    pdf: Buffer.from("pdf"),
+  });
+  await expect(
+    fulfillPostal({
+      ...paid,
+      metadata: {
+        postalId: "abc",
+        postalRate: "txr_RE",
+        postalPayer: "PART_FR",
+      },
+      automatic_tax: { enabled: false },
+      customer_details: { address: { country: "FR", postal_code: "75001" } },
+      total_details: { amount_tax: 230 },
+    } as unknown as Stripe.Checkout.Session),
+  ).rejects.toThrow();
+  expect(db.updateMany.mock.calls[1][0].data.state).toBe("CHECK");
+  expect(fetchMock).not.toHaveBeenCalled();
+});

@@ -2,7 +2,7 @@
   "framework": "nextjs",
   "regions": ["dub1"],
   "installCommand": "npm install --legacy-peer-deps",
-  "buildCommand": "npm run build",
+  "buildCommand": "if [ \"$POSTAL_PREFLIGHT\" = 1 ]; then node scripts/check-postal-live.cjs || exit 1; fi; npm run build",
   "crons": [
     { "path": "/api/cron/postal-proofs", "schedule": "*/10 * * * *" },
     { "path": "/api/cron/mail-followup", "schedule": "*/5 9,20-22 2,26 1,12 *" },

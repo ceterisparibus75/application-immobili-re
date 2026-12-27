@@ -4,6 +4,8 @@
  */
 import { PDFDocument, rgb, StandardFonts } from "pdf-lib";
 
+import { hasLetterSubject } from "./letter-html";
+
 const PW = 595.28; // A4 width
 const PH = 841.89; // A4 height
 const MRG = 50;
@@ -171,11 +173,13 @@ export async function generateLetterPdf(options: LetterPdfOptions): Promise<Buff
   y -= LINE_HEIGHT * 2;
 
   // ── Objet ──
-  checkSpace(40);
-  page.drawText("Objet : " + options.subject, { x: MRG, y, size: FONT_SIZE, font: bold, color: BLUE });
-  y -= LINE_HEIGHT;
-  page.drawLine({ start: { x: MRG, y: y + 4 }, end: { x: MRG + CW, y: y + 4 }, thickness: 1, color: BLUE });
-  y -= LINE_HEIGHT;
+  if (!hasLetterSubject(options.bodyHtml)) {
+    checkSpace(40);
+    page.drawText("Objet : " + options.subject, { x: MRG, y, size: FONT_SIZE, font: bold, color: BLUE });
+    y -= LINE_HEIGHT;
+    page.drawLine({ start: { x: MRG, y: y + 4 }, end: { x: MRG + CW, y: y + 4 }, thickness: 1, color: BLUE });
+    y -= LINE_HEIGHT;
+  }
 
   // ── Corps du courrier ──
   const contentLines = htmlToLines(options.bodyHtml);
