@@ -387,6 +387,7 @@ export async function mergeTenants(
       await tx.reminder.updateMany(move);
       await tx.chargeStatementDelivery.updateMany(move);
       await tx.emailDeliveryProof.updateMany(move);
+      await tx.postalLetter.updateMany({ where: { societyId, tenantId: sourceId }, data: move.data });
       await tx.sepaMandate.updateMany(move);
       await tx.ticket.updateMany(move);
       await tx.supplierInvoice.updateMany(move);

@@ -1476,6 +1476,8 @@ Branche `chantier/reception-preuves`.
 
 [Courriers papier](docs/courrier-postal.md) — src/lib/postal, Stripe Checkout (tarif MySendingBox × 1,15 HT et Stripe Tax), webhook signé puis réservation unique. Ne jamais rejouer un POST incertain. Le script scripts/20261227_postal.sql précède le déploiement. Reconstituer la pièce Documents à partir des originaux via postal-proofs. Le paiement et la transmission ne fixent aucune date juridique.
 
+La fusion des locataires transfère uniquement le rattachement PostalLetter.tenantId dans la société active. Le contenu, les adresses, les preuves et les états de paiement et d’envoi restent inchangés.
+
 ### Emails (`src/lib/email.ts`)
 
 Via Resend. Templates HTML intégrés : relance (3 niveaux), facture, quittance, bienvenue utilisateur, bienvenue locataire.

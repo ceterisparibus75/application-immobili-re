@@ -139,6 +139,7 @@ export default function LocatifPage() {
       </HelpSection>
 
       <HelpSection id="locataires" title="Gestion des locataires">
+        <p>Lorsque vous fusionnez deux fiches du même locataire, ses courriers postaux sont rattachés à la fiche conservée. Les adresses, les preuves et le statut des envois restent inchangés.</p>
         <p>
           La page <strong>Locataires</strong> affiche un tableau paginé avec recherche et filtres avancés.
         </p>

@@ -559,3 +559,5 @@ Le suivi des négociations conserve la compatibilité avec Node 20 pour les test
 
 ### Courrier postal
 Pour activer les envois individuels MySendingBox, le prépaiement Stripe Tax et les preuves dans Documents, suivre le [guide de configuration et de reprise](docs/courrier-postal.md).
+
+Lors d’une fusion de locataires, les courriers postaux suivent le dossier conservé avec leurs preuves et leurs adresses d’origine.

@@ -149,6 +149,14 @@ describe("fusions — exhaustivité des relations du schéma", () => {
     });
   }
 
+  it("rattache le pli sans changer ses preuves ni toucher à une autre société", async () => {
+    const letter = { id: "pli", societyId: SOCIETY_ID, tenantId: SOURCE, recipient: "Destinataire", state: "SENT", deliveryProof: "preuve" };
+    const other = { ...letter, id: "autre", societyId: "autre" };
+    const db = installFakeDb({ ...CASES[2].base(), postalLetter: [{ ...letter }, { ...other }] });
+    expect((await mergeTenants(SOCIETY_ID, SOURCE, TARGET)).success).toBe(true);
+    expect(db.postalLetter).toEqual([{ ...letter, tenantId: TARGET }, other]);
+  });
+
   // Fiche d'annuaire de la source quand la cible a la sienne (décision D1 du
   // 17/12/2026) : toute clé étrangère vers `Contact` doit être listée.
   it("Contact : chaque clé étrangère vers la fiche d'annuaire est listée dans TENANT_CONTACT_MERGE_RELATIONS", () => {
