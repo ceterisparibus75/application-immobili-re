@@ -1285,7 +1285,7 @@ export async function sendDataroomViewerCodeEmail(params: DataroomViewerCodeEmai
   return sendMail(
     params.to,
     params.signer?`[${params.societyName}] Signature de confidentialité — ${params.dataroomName}`:`[${params.societyName}] Code d'accès — ${params.dataroomName}`,
-    baseTemplate("Code d'accès à la dataroom", content, { societyName: params.societyName }),
+    baseTemplate(params.signer?"Code de signature de l'accord de confidentialité":"Code d'accès à la dataroom", content, { societyName: params.societyName }),
     undefined,
     undefined,
     undefined,

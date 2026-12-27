@@ -9,9 +9,8 @@ it("publie les trois correspondances commerciales sans quatrième tarif", () => 
   for (const p of Object.values(roomPlans)) {
     expect(html).toContain("Abonnement " + p.subscription);
     expect(html).toContain("Dataroom " + p.name);
-    expect(plans.find((x) => x.name === p.subscription)?.features.some((f) => f.includes("Dataroom " + p.name))).toBe(
-      true,
-    );
+    expect(p.name).toBe(p.subscription);
+    expect(plans.find((x) => x.name === p.subscription)?.features.some((f) => f.startsWith("Dataroom"))).toBe(true);
   }
   expect(html).toContain("configuration distincte");
   expect(renderToStaticMarkup(<DataroomShowcase />)).toContain("/pricing#dataroom");

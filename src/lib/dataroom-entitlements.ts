@@ -9,5 +9,5 @@ export async function hasDataroomTier(societyId: string, requested: RoomTier) {
 export async function checkDataroomSignature(societyId: string): Promise<{ allowed: boolean; message?: string }> {
   return (await hasDataroomTier(societyId, "BUSINESS"))
     ? { allowed: true }
-    : { allowed: false, message: "La signature de confidentialité nécessite Dataroom Business ou Enterprise." };
+    : { allowed: false, message: "La signature de confidentialité nécessite l’abonnement Pro ou Enterprise." };
 }

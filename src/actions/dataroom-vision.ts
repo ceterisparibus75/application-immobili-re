@@ -28,7 +28,7 @@ async function authorize(societyId: string) {
     module: "documents",
     permission: "write",
   });
-  if (!(await hasDataroomTier(societyId, "BUSINESS"))) throw Error("Dataroom Business requise");
+  if (!(await hasDataroomTier(societyId, "BUSINESS"))) throw Error("Abonnement Pro ou Enterprise requis pour cette fonction dataroom");
   return context.userId;
 }
 

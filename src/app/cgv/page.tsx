@@ -36,15 +36,15 @@ export default function CGVPage() {
             <div className="space-y-4">
               <div className="border rounded-lg p-4">
                 <h3 className="font-semibold mb-2">Starter</h3>
-                <p className="text-muted-foreground">Gestion de patrimoine, baux et locataires, facturation et tableau de bord. Jusqu&apos;à 20 lots, 1 société, 2 utilisateurs.</p>
+                <p className="text-muted-foreground">Gestion de patrimoine, baux et locataires, facturation, tableau de bord et dataroom avec invitations. Jusqu&apos;à 20 lots, 1 société, 2 utilisateurs.</p>
               </div>
               <div className="border rounded-lg p-4">
                 <h3 className="font-semibold mb-2">Pro</h3>
-                <p className="text-muted-foreground">Toutes les fonctionnalités Starter, plus la comptabilité complète, connexion bancaire, relances automatiques, export FEC et portail locataire. Jusqu&apos;à 50 lots, 3 sociétés, 5 utilisateurs.</p>
+                <p className="text-muted-foreground">Toutes les fonctionnalités Starter, plus la comptabilité complète, connexion bancaire, relances automatiques, export FEC, portail locataire et dataroom avancée (signature de confidentialité par code, lecture protégée). Jusqu&apos;à 50 lots, 3 sociétés, 5 utilisateurs.</p>
               </div>
               <div className="border rounded-lg p-4">
                 <h3 className="font-semibold mb-2">Enterprise</h3>
-                <p className="text-muted-foreground">Toutes les fonctionnalités Pro, plus lots et sociétés illimités, signature électronique, import IA de documents, fonctionnalités d&apos;intelligence artificielle (analyse de documents, génération de courriers, prédiction de paiements, évaluation patrimoniale), support prioritaire et accès API.</p>
+                <p className="text-muted-foreground">Toutes les fonctionnalités Pro, plus lots et sociétés illimités, signature électronique, dataroom investisseurs (indicateurs financiers et comparaison des offres), import IA de documents, fonctionnalités d&apos;intelligence artificielle (analyse de documents, génération de courriers, prédiction de paiements, évaluation patrimoniale), support prioritaire et accès API.</p>
               </div>
             </div>
             <p className="text-muted-foreground mt-3">

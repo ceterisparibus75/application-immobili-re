@@ -181,7 +181,7 @@ function SignaturePanel({ societyId, dataroomId }: { societyId: string; dataroom
             </p>
             <p>
               {!desk.allowed
-                ? "La signature nécessite Dataroom Business ou Enterprise."
+                ? "La signature nécessite l’abonnement Pro ou Enterprise."
                 : desk.mode
                   ? "Compte DocuSign · " + desk.mode
                   : "Connecteur indisponible. Vous pouvez préparer vos modèles. Aucun envoi DocuSign ne sera effectué."}

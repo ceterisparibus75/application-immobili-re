@@ -35,7 +35,7 @@ export const PLANS = {
     maxUsers: 2,
     features: [
       "Gestion de patrimoine",
-      "Dataroom Pro",
+      "Dataroom avec invitations",
       "Baux et locataires",
       "Facturation",
       "Tableau de bord",
@@ -48,7 +48,7 @@ export const PLANS = {
     maxUsers: 5,
     features: [
       "Tout Starter +",
-      "Dataroom Business et signature par code",
+      "Dataroom avancée : signature de confidentialité par code, lecture protégée",
       "Comptabilite complete",
       "Connexion bancaire",
       "Relances automatiques",
@@ -63,7 +63,7 @@ export const PLANS = {
     maxUsers: -1,
     features: [
       "Tout Pro +",
-      "Dataroom Enterprise et dossiers investisseurs",
+      "Dataroom investisseurs : indicateurs financiers et comparaison des offres",
       "Lots et societes illimites",
       "Signature electronique",
       "Import IA de documents",

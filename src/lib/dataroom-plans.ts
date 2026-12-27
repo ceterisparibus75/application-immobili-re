@@ -1,6 +1,6 @@
 export const roomPlans = {
   STARTER: {
-    name: "Pro",
+    name: "Starter",
     subscription: "Starter",
     features: [
       "Dossiers, invitations et groupes",
@@ -9,10 +9,10 @@ export const roomPlans = {
     ],
   },
   PRO: {
-    name: "Business",
+    name: "Pro",
     subscription: "Pro",
     features: [
-      "Tout Dataroom Pro",
+      "Tout Dataroom Starter",
       "Signature de confidentialité par code e-mail",
       "Lecture protégée, droits avancés et suivi d’activité",
     ],
@@ -21,7 +21,7 @@ export const roomPlans = {
     name: "Enterprise",
     subscription: "Enterprise",
     features: [
-      "Tout Dataroom Business",
+      "Tout Dataroom Pro",
       "Assistant invité et personnalisation bilingue",
       "Dossier investisseur, simulations et offres",
     ],
