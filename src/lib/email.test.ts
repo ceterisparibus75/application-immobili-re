@@ -1081,3 +1081,15 @@ describe("échappement HTML des valeurs interpolées", () => {
     expect(html).not.toContain("a<b>c");
   });
 });
+
+it("utilise la preuve réservée et un libellé de facture pour un rappel hors bail", async () => {
+  await sendInvoiceReminderEmail({
+    to: "client@example.org", tenantName: "Client", invoiceNumber: "TEST-0055",
+    amount: 1200, dueDate: "21/07/2026", societyName: "Test",
+    reservation: { proofId: "refact-proof", context: { entityType: "RefacturationReminder", entityId: "i" } },
+  });
+  expect(mockFillReserved).toHaveBeenCalledWith("refact-proof", expect.objectContaining({
+    subject: expect.stringContaining("Rappel — Facture TEST-0055"), html: expect.not.stringContaining("Loyer impayé"),
+  }));
+  expect(mockEmailsSend).toHaveBeenCalledWith(expect.anything(), { idempotencyKey: "mygestia-proof-refact-proof" });
+});

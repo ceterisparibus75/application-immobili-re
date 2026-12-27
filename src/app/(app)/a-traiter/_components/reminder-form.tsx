@@ -3,14 +3,15 @@
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
+import { sendRefacturationReminder } from "@/actions/refacturation-reminder";
 import { sendManualReminder } from "@/actions/reminder";
 import { setWorkItemState } from "@/actions/work-items";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/utils";
 import type { ReminderLevel } from "@/generated/prisma/client";
 
-export function ReminderForm({ societyId, invoiceId, email, cents, lastId, lastLabel }: {
-  societyId: string; invoiceId: string; email: string; cents: number; lastId: string | null; lastLabel: string | null;
+export function ReminderForm({ societyId, invoiceId, email, cents, lastId, lastLabel, refacturationTenantId }: {
+  societyId: string; invoiceId: string; email: string; cents: number; lastId: string | null; lastLabel: string | null; refacturationTenantId?: string;
 }) {
   const router = useRouter();
   const [level, setLevel] = useState<ReminderLevel>("RELANCE_1");
@@ -22,7 +23,9 @@ export function ReminderForm({ societyId, invoiceId, email, cents, lastId, lastL
     setError("");
     start(async () => {
       try {
-        const result = await sendManualReminder(societyId, invoiceId, level, { email, cents, lastId });
+        const result = refacturationTenantId
+          ? await sendRefacturationReminder(societyId, invoiceId, { tenantId: refacturationTenantId, email, cents, lastId })
+          : await sendManualReminder(societyId, invoiceId, level, { email, cents, lastId });
         if (!result.success || result.error) {
           setError(result.error ?? "Relance non envoyée.");
           return;
@@ -42,19 +45,20 @@ export function ReminderForm({ societyId, invoiceId, email, cents, lastId, lastL
   }
   return (
     <div className="space-y-3 rounded-xl border p-4 text-sm">
-      <h3 className="font-semibold">Relancer par e-mail</h3>
+      <h3 className="font-semibold">{refacturationTenantId ? "Rappel amiable de facture" : "Relancer par e-mail"}</h3>
+      {refacturationTenantId && <p>Cette refacturation est sans bail. Le rappel sera adressé au destinataire de la facture, sans mention de loyer.</p>}
       <p className="break-all">{email}</p>
       <p className="text-muted-foreground">{lastLabel ?? "Aucune relance envoyée pour cette facture."}</p>
-      <select aria-label="Niveau de relance" className="w-full rounded-md border bg-background p-2"
+      {!refacturationTenantId && <select aria-label="Niveau de relance" className="w-full rounded-md border bg-background p-2"
         value={level} disabled={locked || pending} onChange={event => setLevel(event.target.value as ReminderLevel)}>
         <option value="RELANCE_1">Rappel amiable</option>
         <option value="RELANCE_2">Relance formelle</option>
         <option value="MISE_EN_DEMEURE">Mise en demeure</option>
-      </select>
+      </select>}
       <p>La relance portera sur {formatCurrency(cents / 100)} TTC. L’envoi classera cette tâche pour vous. La facture restera impayée.</p>
       {error && <p role="alert" className="text-danger">{error}</p>}
       <Button onClick={send} disabled={pending || locked}>
-        {pending ? "Envoi en cours…" : level === "MISE_EN_DEMEURE" ? "Envoyer la mise en demeure" : "Envoyer la relance"}
+        {pending ? "Envoi en cours…" : refacturationTenantId ? "Envoyer le rappel de facture" : level === "MISE_EN_DEMEURE" ? "Envoyer la mise en demeure" : "Envoyer la relance"}
       </Button>
     </div>
   );

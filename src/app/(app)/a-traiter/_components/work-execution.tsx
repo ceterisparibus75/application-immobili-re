@@ -3,6 +3,7 @@ import { prisma } from "@/lib/prisma";
 import { computeTenantBalances } from "@/lib/tenant-balances";
 import { isInvoiceOverdue, invoiceRemainingDue, INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
 import { toCents } from "@/lib/money-cents";
+import { billingAddress, lastRefacturationReminder } from "@/lib/refacturation-reminder";
 import { latestSentReminder } from "@/lib/work-reminder";
 import { formatCurrency } from "@/lib/utils";
 import { formatDateFr } from "@/lib/paris-date";
@@ -18,20 +19,24 @@ async function Overdue({ societyId, item, canPay, canRemind, canSeeBalance }: Pr
   const invoice = await prisma.invoice.findFirst({
     where: { societyId, id: item.entityId },
     select: {
-      ...INVOICE_REMAINING_DUE_SELECT, tenantId: true, invoiceType: true, status: true, dueDate: true,
+      ...INVOICE_REMAINING_DUE_SELECT, tenantId: true, leaseId: true, sentAt: true, invoiceNumber: true,
+      invoiceType: true, status: true, dueDate: true,
+      tenant: { select: { societyId: true, deletedAt: true, email: true, billingEmail: true } },
       lease: { select: { societyId: true, tenant: { select: { id: true, email: true, billingEmail: true } } } },
     },
   });
   if (!invoice || invoice.status === "LITIGIEUX" || !isInvoiceOverdue(invoice, new Date())) return <p>Facture indisponible.</p>;
-  const [balances, last] = await Promise.all([
+  const standalone = invoice.leaseId === null && invoice.invoiceType === "REFACTURATION";
+  const [balances, last, proof] = await Promise.all([
     canSeeBalance ? computeTenantBalances(societyId, [invoice.tenantId]) : null,
-    canRemind ? latestSentReminder(societyId, item.entityId) : null,
+    canRemind && !standalone ? latestSentReminder(societyId, item.entityId) : null,
+    canRemind && standalone ? lastRefacturationReminder(societyId, item.entityId) : null,
   ]);
   const balance = balances?.get(invoice.tenantId);
   const remaining = invoiceRemainingDue(invoice, { basis: "locataire" });
   const net = invoiceRemainingDue(invoice);
   const tenant = invoice.lease?.societyId === societyId ? invoice.lease.tenant : null;
-  const email = tenant && tenant.id === invoice.tenantId ? tenant.billingEmail || tenant.email : null;
+  const email = standalone ? billingAddress(invoice.tenant, societyId) : tenant && tenant.id === invoice.tenantId ? tenant.billingEmail || tenant.email : null;
   const blocked = balance !== undefined && toCents(balance) < toCents(remaining);
   const labels = { RELANCE_1: "Rappel amiable", RELANCE_2: "Relance formelle", MISE_EN_DEMEURE: "Mise en demeure", CONTENTIEUX: "Contentieux" };
   return <div className="space-y-5">
@@ -40,10 +45,21 @@ async function Overdue({ societyId, item, canPay, canRemind, canSeeBalance }: Pr
       <p className="flex justify-between gap-3 pt-2">Reste sur la facture TTC <strong>{formatCurrency(remaining)}</strong></p>
       {balance !== undefined && <p className="flex justify-between gap-3 pt-2">Solde du locataire <strong>{formatCurrency(balance)}</strong></p>}
     </div>
-    {canRemind && (!email ? <p>Vérifiez le bail et l’adresse du locataire avant de relancer.</p>
+    {canRemind && (standalone && (!invoice.sentAt || !invoice.invoiceNumber)
+      ? <p>Envoyez la facture avant de la relancer.</p>
+      : !standalone && (!tenant || tenant.id !== invoice.tenantId)
+      ? <p>Le bail ne permet pas de confirmer le locataire de cette facture.</p>
+      : !email ? <p>Adresse du locataire absente ou invalide. Vérifiez la fiche locataire.</p>
+      : proof?.status === "SENDING" ? <p>Rappel en cours ou non confirmé. Vérifiez le suivi des envois.</p>
+      : proof?.status === "COMPLAINED" ? <p>Le destinataire a signalé ce message. Aucun nouvel envoi possible.</p>
       : blocked ? <p className="rounded-lg bg-warning-soft p-3 text-sm">Le solde du locataire est inférieur au montant de la relance. Vérifiez les crédits à affecter avant de relancer.</p>
       : <ReminderForm societyId={societyId} invoiceId={item.entityId} email={email} cents={toCents(remaining)}
-          lastId={last?.id ?? null} lastLabel={last ? `${labels[last.level]} envoyé${last.sentAt ? " le " + formatDateFr(last.sentAt) : ""}` : null} />)}
+          refacturationTenantId={standalone ? invoice.tenantId : undefined}
+          lastId={proof?.id ?? last?.id ?? null} lastLabel={proof
+            ? proof.status === "FAILED" || proof.status === "BOUNCED"
+              ? "Le dernier rappel a échoué. Vérifiez l’adresse avant de réessayer."
+              : `Dernier rappel de facture envoyé le ${formatDateFr(proof.sentAt)}`
+            : last ? `${labels[last.level]} envoyé${last.sentAt ? " le " + formatDateFr(last.sentAt) : ""}` : null} />)}
     {canPay && <div className="space-y-2">
       {net !== remaining && <p className="text-sm">Montant net attendu du mandataire · {formatCurrency(net)}</p>}
       <PaymentForm key={net} invoiceId={item.entityId} societyId={societyId} remaining={net} fromQueue />

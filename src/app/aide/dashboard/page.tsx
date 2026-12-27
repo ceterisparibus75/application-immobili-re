@@ -22,6 +22,7 @@ export default function DashboardPage() {
         <p>Dans <strong>Imports</strong>, reprenez uniquement les lignes rejetées puis marquez le lot traité. La liste reprend les erreurs dont le nombre a été enregistré. Elle ne conserve pas le fichier à réimporter.</p>
         <p>Les administrateurs autorisés voient les demandes <strong>RGPD</strong> à examiner ou à reprendre. Ouvrez la demande pour consulter son détail.</p>
         <p>Le volet <strong>Facturation</strong> affiche le total TTC des brouillons à valider et des pièces à envoyer. Si la livraison échoue, vérifiez la preuve et le destinataire avant de renvoyer la pièce. La relance apparaît ensuite si la facture reste échue et impayée.</p>
+        <p>Pour une refacturation déjà envoyée sans bail, ouvrez <strong>Relancer ou encaisser</strong>. Vérifiez le montant et l’adresse de facturation du locataire, ou son adresse principale si aucune adresse de facturation n’est renseignée. Choisissez <strong>Envoyer le rappel de facture</strong> pour envoyer un rappel amiable sans créer de bail.</p>
         <p>Pour une relance, le montant affiché est le reste sur cette facture. Vérifiez le solde du locataire avant de le relancer. Un crédit à affecter peut déjà couvrir cette somme.</p>
         <p>Dans la vue multi-sociétés du propriétaire, le titre propose de choisir la société si nécessaire. Les factures échues dont le compte est soldé ou créditeur apparaissent dans « Factures à rapprocher ».</p>
       </HelpSection>
