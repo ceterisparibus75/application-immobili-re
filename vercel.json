@@ -2,7 +2,8 @@
   "framework": "nextjs",
   "regions": ["dub1"],
   "installCommand": "npm install --legacy-peer-deps",
-  "buildCommand": "npm run build",
+  "git": {"deploymentEnabled": {"codex/recette-postale": false}},
+  "buildCommand": "node scripts/recette-postale.cjs && npm run build",
   "crons": [
     { "path": "/api/cron/postal-proofs", "schedule": "*/10 * * * *" },
     { "path": "/api/cron/mail-followup", "schedule": "*/5 9,20-22 2,26 1,12 *" },

@@ -559,3 +559,7 @@ Le suivi des négociations conserve la compatibilité avec Node 20 pour les test
 Pour activer les envois individuels MySendingBox, le prépaiement Stripe Tax et les preuves dans Documents, suivre le [guide de configuration et de reprise](docs/courrier-postal.md).
 
 Recette postale isolée : voir [les scénarios de paiement et de classement](docs/courrier-postal.md#recette-reproductible).
+
+## Branche codex/recette-postale
+
+Réservée au déploiement manuel en Preview. Le script scripts/recette-postale.cjs vérifie la branche Supabase de recette, les modes de paiement et d’envoi de test, la présence du secret de signature et la désactivation des migrations au build. Ne pas promouvoir en production ni fusionner cette configuration dans main.

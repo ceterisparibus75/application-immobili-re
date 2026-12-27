@@ -2037,3 +2037,7 @@ Le comparateur regroupe les offres avec une Map et une boucle pour rester compat
 - Une autre facture du même fournisseur et de même référence déjà payée ou engagée bloque le règlement. Comparer les SIRET complets lorsqu’ils sont présents, sinon les noms normalisés. Pour une facture EUR datée, additionner en centimes les débits identifiant la référence et le fournisseur. En cas d’acompte, vérifier le solde en banque avant tout nouvel ordre. Aucune compensation automatique.
 - Pour les débits ambigus du fournisseur depuis la date de facture, faire confirmer la vérification des mouvements. Recalculer l’empreinte au moment de la réservation. Une modification des débits invalide la confirmation. Sans date, sans libellé exploitable ou pour un paiement hors application, le contrôle bancaire est limité. Conserver une vérification humaine.
 - Recette PostgreSQL locale avec données fictives dans supplier-payment-check.test.ts, complétée par les tests des actions et de la remise XML. Retour arrière par réversion du seul commit fournisseurs après mise en attente opérationnelle des ordres et vérification des paiements déjà soumis. Ne jamais rejouer un ordre ou supprimer une écriture. Aucune migration.
+
+## Branche codex/recette-postale
+
+Réservée au déploiement manuel en Preview. Le script scripts/recette-postale.cjs vérifie la branche Supabase de recette, les modes de paiement et d’envoi de test, la présence du secret de signature et la désactivation des migrations au build. Ne pas promouvoir en production ni fusionner cette configuration dans main.
