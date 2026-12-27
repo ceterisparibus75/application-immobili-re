@@ -567,6 +567,7 @@ Lors d’une fusion de locataires, les courriers postaux suivent le dossier cons
 Administra attend le chargement du menu, identifie les commandes par leur texte, leur nom accessible ou leur titre et évite de refermer un volet déjà ouvert. Les appels au format « Ch 3T 2025.pdf » sont également reconnus.
 
 Sur l’accueil Administra, MyGestia fait défiler la page jusqu’à Documents et ouvre la carte Appels de Fonds. Si la section reste vide, il recharge une seule fois l’accueil sans renvoyer le formulaire.
+La collecte Administra utilise le fuseau de Paris. Les mises à jour WSS sont limitées à l’hôte exact du portail Administra sur le port standard. Les erreurs de rendu et de chargement sont classées sans journaliser les adresses ni le contenu.
 
 ### TVA des abonnements
 Les souscriptions utilisent les mêmes taux Stripe exclusifs que les courriers (POSTAL_VAT_FR et POSTAL_VAT_RE en production, POSTAL_TEST_VAT_FR et POSTAL_TEST_VAT_RE en test). La déclaration du payeur et la vérification du SIRET via l’API Recherche d’entreprises précèdent Checkout. Les particuliers sans SIRET déclarent leur territoire. Un changement de situation exige un contrôle du contrat Stripe avant renouvellement.

@@ -1,7 +1,7 @@
 // @vitest-environment node
 import {it,expect,vi} from "vitest";
 import {chromium} from "playwright-core";
-import {browse,unsupportedFonciaPdf,isFonciaGroup,fonciaWarning,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
+import {browse,adminSocket,unsupportedFonciaPdf,isFonciaGroup,fonciaWarning,fonciaFileName,matchesFonciaPdf} from "./syndic-browser";
 vi.mock("@sparticuz/chromium",()=>({default:{args:[],executablePath:async()=>""}}));
 vi.mock("./document-fulltext",()=>({readPdfText:async(b:Buffer)=>b.toString()}));
 
@@ -174,4 +174,11 @@ it("distingue un format non pris en charge d’un PDF téléchargeable",()=>{
   expect(unsupportedFonciaPdf("Télécharger en PDF - divers 2019","/2019.pdf")).toBe(false);
   expect(unsupportedFonciaPdf("Télécharger en PDF - Bilan des charges 2019","")).toBe(false);
   expect(unsupportedFonciaPdf("Télécharger en PDF - BILAN-CHARGES-20250101-20251231","")).toBe(false);
+});
+
+it("réserve les mises à jour en temps réel au seul hôte Administra sur WSS",()=>{
+  expect(adminSocket(new URL("wss://administra-immo.crypto-extranet.com/"))).toBe(true);
+  for(const url of ["ws://administra-immo.crypto-extranet.com/","wss://autre.crypto-extranet.com/",
+    "wss://administra-immo.crypto-extranet.com:8443/","wss://administra-immo.crypto-extranet.com.example.org/"])
+    expect(adminSocket(new URL(url))).toBe(false);
 });

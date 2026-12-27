@@ -127,9 +127,34 @@ async function revealAdministra(page:Page,check:()=>Promise<void>){
   }
 }
 
+export function adminSocket(url:URL){
+  return url.protocol==="wss:"&&url.host===new URL(administra).host&&!url.username&&!url.password;
+}
+
+// Diagnostics limités à des catégories fixes. Aucun contenu, nom de fichier ou lien.
+function observeAdminPage(page:Page){
+  const flags=new Set<string>();
+  const context=page.context();
+  context.on("weberror",()=>flags.add("erreur de rendu"));
+  context.on("requestfailed",req=>{
+    if(!["script","fetch","xhr","document"].includes(req.resourceType()))return;
+    if(req.failure()?.errorText==="net::ERR_ABORTED")return;
+    const local=acceptsUrl(req.url(),[new URL(administra).origin]);
+    if(req.resourceType()==="script")flags.add(local?"script indisponible":"script externe bloqué");
+    else flags.add(local?"service inaccessible":"service externe bloqué");
+  });
+  context.on("response",res=>{
+    if(res.status()>=400&&acceptsUrl(res.url(),[new URL(administra).origin])&&
+       ["script","fetch","xhr","document"].includes(res.request().resourceType()))
+      flags.add("réponse HTTP "+res.status());
+  });
+  return ()=>[...flags].slice(0,4).join(", ");
+}
+
 async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
   const origins=allowedOrigins(access.portalUrl);
   const submission=observeSubmission(page,access.portalUrl);
+  const diagnostics=access.portalUrl===administra?observeAdminPage(page):undefined;
   const check=async()=>{
     if(!acceptsUrl(page.url(),origins)||await page.getByText(challenge).filter({visible:true}).first().isVisible()||
       await page.locator('input[id*="captcha" i]:visible,iframe[src*="captcha"]:visible,input[autocomplete="one-time-code"]:visible').count())
@@ -272,6 +297,8 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
       page=popup;
       await check();
     }
+    await page.waitForLoadState("load",{timeout:12000}).catch(()=>{});
+    await check();
     await revealAdministra(page,check);
     await check();
     const landing=new URL(page.url());
@@ -304,7 +331,8 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
       if(!await page.locator(adminPane).count()&&await page.getByText(/espace copropri[eé]taire/i).filter({visible:true}).count())
         throw new Pause("Administra · Compte ouvert, dossier Appels de Fonds indisponible.");
       const state=await adminState(page);
-      throw new Pause("Administra · "+state+". "+await submission.reason());
+      const detail=diagnostics?.();
+      throw new Pause("Administra · "+state+". "+await submission.reason()+(detail?" ("+detail+")":""));
     }
     throw new Pause("Connexion ou espace documents non confirmé. Vérifiez le portail et les éventuels codes demandés.")});
   await check();
@@ -504,7 +532,7 @@ export async function browse(access:Access,start:number,position:number,beforeLo
   const stop=setTimeout(()=>void browser.close().catch(()=>{}),195000);
   const deadline=Date.now()+150000;
   try{
-    const context=await browser.newContext({viewport:{width:1600,height:1000},serviceWorkers:"block",locale:"fr-FR"});
+    const context=await browser.newContext({viewport:{width:1600,height:1000},serviceWorkers:"block",locale:"fr-FR",...(access.portalUrl===administra?{timezoneId:"Europe/Paris"}:{})});
     await context.route("**/*",route=>{
       const req=route.request();
       const pdf=access.portalUrl==="https://myfoncia.com/"&&req.method()==="GET"&&
@@ -512,7 +540,8 @@ export async function browse(access:Access,start:number,position:number,beforeLo
       const api=!req.isNavigationRequest()&&allowsPortalApi(access.portalUrl,req.url(),req.resourceType());
       return pdf||api||acceptsUrl(req.url(),origins)?route.continue():route.abort();
     });
-    await context.routeWebSocket("**/*",socket=>socket.close());
+    // Seul le portail Administra peut actualiser son propre espace en temps réel.
+    await context.routeWebSocket(url=>access.portalUrl!==administra||!adminSocket(url),socket=>socket.close());
     let page=await context.newPage();
     page.setDefaultTimeout(10000);
     page=await connect(page,access,beforeLogin).catch(error=>{
