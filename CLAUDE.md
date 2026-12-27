@@ -2044,3 +2044,7 @@ Réservée au déploiement manuel en Preview. Le script scripts/recette-postale.
 Les connexions directes et mutualisées doivent désigner le même projet de recette.
 
 Courriers types — Si le premier paragraphe contient déjà un objet, l’aperçu et le PDF conservent cet objet sans répéter le titre générique. Les documents déjà archivés restent inchangés.
+
+### TVA postale de test
+
+La Preview Git codex/recette-postale nécessite POSTAL_TEST_VAT_FR (20 %) et POSTAL_TEST_VAT_RE (8,5 %), deux taux exclusifs Stripe de test. L’hypothèse est un service unique de droit commun fourni depuis La Réunion. Seul un assujetti agissant pour son établissement métropolitain est à 20 %. Le profil déclaré engage le devis, sans modifier la clé anti-doublon du pli. Le webhook rapproche le profil conservé dans addresses.vat, les montants et le territoire de facturation. Une divergence après paiement entraîne CHECK sans expédition. Avant toute extension, confirmer la qualification de l’offre et les justificatifs du statut du client. Ne pas réutiliser les identifiants de test en production.

@@ -1,3 +1,4 @@
+import { payerSchema } from "./vat";
 import { createHash } from "node:crypto";
 import { PDFDocument } from "pdf-lib";
 import { z } from "zod";
@@ -25,6 +26,7 @@ import {
 } from "./mysendingbox-client";
 
 export const postalInput = z.object({
+  payer: payerSchema.optional(),
   source: z.union([
     z.object({ revisionId: z.string().cuid() }).strict(),
     generateLetterSchema.required({ tenantId: true }),

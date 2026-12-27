@@ -1,5 +1,6 @@
 "use server";
 
+import { postalTrial, postalVat } from "@/lib/postal/vat";
 import { cookies } from "next/headers";
 import { z } from "zod";
 import { createAuditLog } from "@/lib/audit";
@@ -36,14 +37,14 @@ async function authorize(societyId: string, revision: boolean) {
 
 export async function postalEnabled() {
   const msb = mySendingBoxDisponible();
-  return (
+  const enabled =
     msb.enabled &&
     !!env.STRIPE_SECRET_KEY?.match(
       msb.environment === "production" ? /^(sk|rk)_live_/ : /^(sk|rk)_test_/,
     ) &&
     !!env.STRIPE_WEBHOOK_SECRET &&
-    !!process.env.STRIPE_POSTAL_TAX_CODE?.match(/^txcd_\d+$/)
-  );
+    !!process.env.STRIPE_POSTAL_TAX_CODE?.match(/^txcd_\d+$/);
+  return enabled && postalTrial() ? ("manual" as const) : enabled;
 }
 
 export async function postalOrder(
@@ -54,14 +55,20 @@ export async function postalOrder(
 ) {
   try {
     const input = postalInput.parse(raw);
+    if (postalTrial() !== !!input.payer)
+      throw new MySendingBoxError("Vérifiez le profil fiscal du payeur.");
     const actorId = await authorize(societyId, "revisionId" in input.source);
     const { pages, ...data } = await prepare(societyId, input, annex);
     const { id, quotedCents, mode, environment, addresses } = data;
-    const token = digest(JSON.stringify([id, mode, quotedCents, actorId]));
+    if (input.payer && environment !== "test")
+      throw Error("Recette uniquement");
+    const vat = input.payer ? postalVat(input.payer, quotedCents) : undefined;
+    const token = digest(JSON.stringify([id, mode, quotedCents, actorId, vat]));
     if (!confirmation)
       return {
         preview: {
           token,
+          vat,
           pages,
           quotedCents,
           environment,
@@ -115,6 +122,8 @@ export async function postalOrder(
         } else if (
           session.status === "open" &&
           session.url &&
+          session.metadata?.postalPayer === vat?.payer &&
+          session.metadata?.postalRate === vat?.rate &&
           previous.mode === mode &&
           previous.quotedCents === quotedCents
         ) {
@@ -143,7 +152,11 @@ export async function postalOrder(
     const row = await prisma.postalLetter.create({
       data: {
         ...data,
-        addresses: { from: { ...addresses.from }, to: { ...addresses.to } },
+        addresses: {
+          from: { ...addresses.from },
+          to: { ...addresses.to },
+          ...(vat ? { vat } : {}),
+        },
         actorId,
       },
       select: { createdAt: true },
@@ -154,7 +167,7 @@ export async function postalOrder(
       entity: "PostalLetter",
       entityId: id,
       action: "CREATE",
-      details: { mode, environment, quotedCents },
+      details: { mode, environment, quotedCents, ...(vat ? { vat } : {}) },
     });
     const target =
       new URL("/courriers", env.AUTH_URL).href +
@@ -165,14 +178,18 @@ export async function postalOrder(
           mode: "payment",
           payment_method_types: ["card"],
           billing_address_collection: "required",
-          automatic_tax: { enabled: true },
-          tax_id_collection: { enabled: true },
-          metadata: { postalId: id },
+          automatic_tax: { enabled: !vat },
+          tax_id_collection: { enabled: !vat || vat.payer.startsWith("PRO_") },
+          metadata: {
+            postalId: id,
+            ...(vat ? { postalPayer: vat.payer, postalRate: vat.rate } : {}),
+          },
           success_url: target + "&postal=retour",
           cancel_url: target + "&postal=annule",
           line_items: [
             {
               quantity: 1,
+              ...(vat ? { tax_rates: [vat.rate] } : {}),
               price_data: {
                 currency: "eur",
                 unit_amount: quotedCents,

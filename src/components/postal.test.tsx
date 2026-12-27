@@ -105,3 +105,21 @@ it("aucun paiement possible si le service est suspendu", async () => {
   ).toBeDisabled();
   expect(api.postalOrder).not.toHaveBeenCalled();
 });
+it("exige un profil en recette et annule le devis si le payeur change", async () => {
+  api.postalEnabled.mockResolvedValue("manual");
+  render(
+    <PostalButton
+      societyId="s"
+      source={{ templateId: "courrier_libre", tenantId: "t", values: {} }}
+    />,
+  );
+  fireEvent.click(screen.getByRole("button", { name: "Envoi postal" }));
+  const payer = await screen.findByLabelText(/Profil fiscal du payeur/);
+  const quote = screen.getByRole("button", { name: "Voir le pli et le tarif" });
+  expect(quote).toBeDisabled();
+  fireEvent.change(payer, { target: { value: "PART_RE" } });
+  fireEvent.click(quote);
+  fireEvent.click(await screen.findByRole("checkbox"));
+  fireEvent.change(payer, { target: { value: "PRO_FR" } });
+  expect(screen.queryByRole("checkbox")).toBeNull();
+});

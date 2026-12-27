@@ -120,3 +120,47 @@ it("refuse le mode simple côté serveur et la démo avant toute API", async () 
   expect((await postalOrder("s", input)).error).toMatch(/démonstration/);
   expect(mocks.fetch).not.toHaveBeenCalled();
 });
+
+it.each(["PRO_FR", "PRO_RE", "PART_FR", "PART_RE"])(
+  "recette MTG %s, taux exclusif sur le prix majoré",
+  async (payer) => {
+    vi.stubEnv("VERCEL_ENV", "preview");
+    vi.stubEnv("VERCEL_GIT_COMMIT_REF", "codex/recette-postale");
+    vi.stubEnv("POSTAL_TEST_VAT_FR", "txr_FR");
+    vi.stubEnv("POSTAL_TEST_VAT_RE", "txr_RE");
+    expect((await postalOrder("s", input)).error).toMatch(/profil fiscal/);
+    const target = { ...input, payer };
+    const { preview } = await postalOrder("s", target);
+    const metro = payer === "PRO_FR";
+    expect(preview?.vat).toMatchObject({
+      payer,
+      tax: metro ? 230 : 98,
+      gross: metro ? 1380 : 1248,
+    });
+    const change = {
+      ...target,
+      payer: payer === "PRO_RE" ? "PART_RE" : "PRO_RE",
+    };
+    expect(
+      (await postalOrder("s", change, undefined, preview!.token)).error,
+    ).toMatch(/changé/);
+    expect(mocks.checkout).not.toHaveBeenCalled();
+    await postalOrder("s", target, undefined, preview!.token);
+    expect(mocks.checkout.mock.calls[0][0]).toMatchObject({
+      automatic_tax: { enabled: false },
+      metadata: { postalPayer: payer },
+      line_items: [
+        {
+          tax_rates: [metro ? "txr_FR" : "txr_RE"],
+          price_data: { unit_amount: 1150, tax_behavior: "exclusive" },
+        },
+      ],
+    });
+  },
+);
+it("refuse les profils de recette sur les autres déploiements", async () => {
+  expect(
+    (await postalOrder("s", { ...input, payer: "PART_RE" })).error,
+  ).toMatch(/profil fiscal/);
+  expect(mocks.checkout).not.toHaveBeenCalled();
+});

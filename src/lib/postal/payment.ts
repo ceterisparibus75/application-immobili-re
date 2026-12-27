@@ -1,3 +1,4 @@
+import { storedVat, verifyPostalVat } from "./vat";
 import type Stripe from "stripe";
 import { prisma } from "@/lib/prisma";
 import { createAuditLog } from "@/lib/audit";
@@ -22,12 +23,13 @@ export async function fulfillPostal(session: Stripe.Checkout.Session) {
   if (!id || session.mode !== "payment" || session.payment_status !== "paid")
     return;
   const row = await prisma.postalLetter.findUnique({ where: { id } });
+  const vat = storedVat(row?.addresses);
   if (
     !row ||
     row.sessionId !== session.id ||
     session.currency !== "eur" ||
     session.amount_subtotal !== row.quotedCents ||
-    session.automatic_tax?.status !== "complete" ||
+    (!vat && session.automatic_tax?.status !== "complete") ||
     !session.amount_total ||
     session.amount_total < row.quotedCents ||
     session.livemode !== (row.environment === "production")
@@ -46,6 +48,8 @@ export async function fulfillPostal(session: Stripe.Checkout.Session) {
   if (!claim.count) return;
   // Une perte de réponse après le POST ne doit jamais provoquer une deuxième expédition.
   try {
+    if (vat && !verifyPostalVat(session, vat, row.quotedCents))
+      throw new Error("TVA ou adresse de facturation à vérifier");
     if (configMySendingBox().environment !== row.environment)
       throw new Error("Environnement postal incompatible");
     await requireSocietyAccess(
