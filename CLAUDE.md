@@ -2049,3 +2049,4 @@ Sur l’accueil Administra, MyGestia fait défiler la page jusqu’à Documents 
 La collecte Administra utilise le fuseau de Paris. Les mises à jour WSS sont limitées à l’hôte exact du portail Administra sur le port standard. Les erreurs de rendu et de chargement sont classées sans journaliser les adresses ni le contenu.
 
 **TVA des abonnements** — src/lib/subscription-vat.ts, src/actions/subscription.ts et src/lib/stripe.ts. Ne jamais déduire le statut fiscal du seul SIRET. Contrôler la fiche du payeur et l’établissement actif avant Checkout. Utiliser subscription_data.default_tax_rates, sans taxe automatique ni surcharge de ligne. Conserver le taux lors des changements de formule. Vérifier les échéances avec une prévisualisation Stripe sans réémettre les factures passées.
+Le test Administra vérifie aussi l’ouverture des années de publication et la présence des commandes de téléchargement, sans importer de fichier.

@@ -393,23 +393,33 @@ export function matchesFonciaPdf(name:string|undefined,expected:string){
 const rows='a[href]:visible,button:visible,[role=button]:visible';
 const adminRows=".row.mat-mdc-tooltip-trigger i.fa-download:visible";
 async function openAdministra(page:Page){
-  const folder=adminCalls(page);
-  await folder.click();
-  const root=await page.locator(adminPane).count()?page.locator(adminPane):page;
+  const pane=page.locator(adminPane);
+  const title=pane.locator("mat-card.dossier-card mat-card-title").filter({hasText:adminFolder,visible:true});
+  if(await title.count()>1)throw new Pause("Administra · Plusieurs dossiers Appels de fonds.");
+  const folder=await title.count()===1?title:adminCalls(page);
+  await folder.click({timeout:12000}).catch(()=>{throw new Pause("Administra · Carte Appels de fonds non cliquable.")});
+  const root=await pane.count()?pane:page;
   const years=root.getByRole("button",{name:/^20\d\d$/});
-  await years.first().waitFor();
+  await years.first().waitFor({timeout:18000}).catch(()=>{throw new Pause("Administra · Années de publication absentes après ouverture de la carte.")});
   const count=await years.count();
   if(count>30)throw new Pause("Nombre de rubriques Administra inattendu.");
+  const lists=[];
   for(let i=0;i<count;i++){
     const year=years.nth(i);
-    const name=(await year.innerText()).trim();
-    if(await year.getAttribute("aria-expanded")!=="true")await year.click();
-    await root.getByRole("region",{name,exact:true}).locator(adminRows).first().waitFor();
+    const name=(await year.innerText()).match(/\b20\d\d\b/)?.[0];
+    if(!name)throw new Pause("Administra · Année de publication illisible.");
+    const panel=root.locator("mat-expansion-panel").filter({has:page.getByRole("button",{name,exact:true})});
+    const list=(await panel.count()===1?panel:root.getByRole("region",{name,exact:true})).locator(adminRows);
+    if(await year.getAttribute("aria-expanded")!=="true"&&!await list.first().isVisible())
+      await year.click().catch(()=>{throw new Pause("Administra · Ouverture impossible pour "+name+".")});
+    await list.first().waitFor({timeout:15000}).catch(async()=>{
+      const rows=await panel.locator(".row.mat-mdc-tooltip-trigger").count();
+      throw new Pause("Administra · "+name+(rows?" · lignes présentes sans bouton de téléchargement visible.":" · aucune ligne de document chargée."));
+    });
+    lists.push(list);
   }
-  for(const name of await years.allInnerTexts()){
-    if(!await root.getByRole("region",{name:name.trim(),exact:true}).locator(adminRows).first().isVisible())
-      throw new Pause("Une rubrique Administra a été refermée.");
-  }
+  for(const list of lists)if(!await list.first().isVisible())
+    throw new Pause("Une rubrique Administra a été refermée.");
 }
 async function documents(page:Page){
   if(acceptsUrl(page.url(),[new URL(administra).origin])){
@@ -548,8 +558,11 @@ export async function browse(access:Access,start:number,position:number,beforeLo
       if(error instanceof Pause)throw error;
       throw new Pause("Connexion interrompue au niveau du formulaire du syndic. Vérifiez les étapes de connexion.");
     });
+    if(access.portalUrl===administra)await openAdministra(page).catch(error=>{
+      if(error instanceof Pause)throw error;
+      throw new Pause("Administra · Lecture des années interrompue.");
+    });
     if(testOnly)return {more:false,skipped:0,seen:0};
-    if(access.portalUrl===administra)await openAdministra(page).catch(()=>{throw new Pause("Administra · Dossier des appels et apurements inaccessible.")});
     let expenseList:(()=>Promise<void>)|undefined;
     if(access.portalUrl===foncia){
       const annual=page.getByRole("link",{name:"Lien vers les documents bilan annuel des charges"});
