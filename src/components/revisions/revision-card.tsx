@@ -22,6 +22,7 @@ export function RevisionCard({
   revision,
   societyId,
   showLease = false,
+  confirmValidation = false,
   canEdit,
 }: {
   revision: SocietyRevisionItem;
@@ -30,6 +31,7 @@ export function RevisionCard({
   canEdit: boolean;
   /** Affiche le locataire / lot et le lien vers le bail (liste société) */
   showLease?: boolean;
+  confirmValidation?: boolean;
 }) {
   const isIncrease = revision.newRentHT >= revision.previousRentHT;
   const isClosed = revision.status === "REJETEE" || revision.status === "RENONCEE";
@@ -122,6 +124,7 @@ export function RevisionCard({
       <div className="flex flex-wrap items-center justify-between gap-2">
         <RevisionActions
           societyId={societyId}
+          confirmValidation={confirmValidation}
           canEdit={leaseActive}
           canWrite={canEdit}
           size="xs"

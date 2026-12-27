@@ -6,7 +6,7 @@ import { toCents } from "@/lib/money-cents";
 import { billingAddress, lastRefacturationReminder } from "@/lib/refacturation-reminder";
 import { latestSentReminder } from "@/lib/work-reminder";
 import { formatCurrency } from "@/lib/utils";
-import { formatDateFr } from "@/lib/paris-date";
+import { formatDateFr, toParisDayKey } from "@/lib/paris-date";
 import { ReminderForm } from "./reminder-form";
 import PaymentForm from "../../facturation/[id]/_components/payment-form";
 
@@ -101,10 +101,42 @@ export async function WorkExecution(props: Props) {
       const { default: Invoice } = await import("../../facturation/[id]/page");
       return <Invoice params={params} />;
     }
-    case "lease_expiring":
     case "rent_revision": {
-      const { default: Lease } = await import("../../baux/[id]/page");
-      return <Lease params={params} searchParams={Promise.resolve({ tab: item.type === "rent_revision" ? "loyer" : "contrat" })} />;
+      const { getSocietyRevisions } = await import("@/actions/rent-revision-list");
+      const { RevisionCard } = await import("@/components/revisions/revision-card");
+      const result = await getSocietyRevisions(societyId, {
+        ids: [item.entityId], leaseId: parts.at(-1), statuses: ["PROPOSEE"], limit: 1,
+      });
+      if (!result.success) return <p role="alert">{result.error || "Révision indisponible."}</p>;
+      const revision = result.data?.[0];
+      if (!revision || revision.id !== item.entityId || revision.lease.id !== parts.at(-1) ||
+          revision.status !== "PROPOSEE" || revision.lease.status !== "EN_COURS") {
+        return <p role="status">Cette révision n’est plus en attente. Actualisez la file.</p>;
+      }
+      return <RevisionCard revision={revision} societyId={societyId} canEdit confirmValidation />;
+    }
+    case "lease_expiring": {
+      const { getLeaseExitSummary } = await import("@/actions/lease-exit");
+      const { LeaseExitPanel } = await import("../../baux/[id]/_components/lease-exit-panel");
+      const { LeaseRenewal } = await import("./lease-renewal");
+      if (!item.dueDate) return <p role="alert">Échéance indisponible.</p>;
+      const lease = await prisma.lease.findFirst({
+        where: { id: item.entityId, societyId, deletedAt: null, status: "EN_COURS", exitDate: null, endDate: item.dueDate },
+        select: { id: true, tenantId: true, startDate: true, endDate: true, leaseType: true, isFurnished: true,
+          legalEvents: { where: { type: "CONGE", status: "EN_COURS" }, select: { id: true }, take: 1 } },
+      });
+      if (!lease) return <p role="status">Le bail ou son échéance a changé. Actualisez la file.</p>;
+      const summary = await getLeaseExitSummary(societyId, lease.id);
+      if (!summary) return <p role="alert">Situation du bail indisponible. Rechargez la page.</p>;
+      return <div className="space-y-4">
+        <p>Fin du bail le <strong>{formatDateFr(lease.endDate)}</strong></p>
+        {lease.legalEvents.length ? <p>Un congé est en cours. Vérifiez la sortie avant tout renouvellement.</p> :
+          <LeaseRenewal societyId={societyId} leaseId={lease.id} tenantId={lease.tenantId}
+            endDate={toParisDayKey(lease.endDate)} back={back} />}
+        <LeaseExitPanel societyId={societyId} leaseId={lease.id} leaseType={lease.leaseType}
+          isFurnished={lease.isFurnished} leaseStartDate={lease.startDate.toISOString()}
+          currentTermEnd={lease.endDate.toISOString()} summary={summary} />
+      </div>;
     }
     case "candidate_active": {
       const { default: Candidate } = await import("../../candidatures/[id]/page");

@@ -316,7 +316,7 @@ async function scanQueue(
       }),
     scan("rent_revision", (page, after) => prisma.rentRevision.findMany({
         ...page,
-        where: { status: "PROPOSEE", lease: { societyId, status: "EN_COURS" }, ...after },
+        where: { status: "PROPOSEE", lease: { societyId, deletedAt: null, status: "EN_COURS" }, ...after },
         select: {
           id: true,
           effectiveDate: true,
@@ -351,7 +351,7 @@ async function scanQueue(
       }),
     scan("lease_expiring", (page, after) => prisma.lease.findMany({
         ...page,
-        where: { societyId, status: "EN_COURS", endDate: deadlines, ...after },
+        where: { societyId, deletedAt: null, exitDate: null, status: "EN_COURS", endDate: deadlines, ...after },
         select: {
           id: true,
           endDate: true,
@@ -552,14 +552,14 @@ export async function proveWorkItemInSociety(
     }
     case "rent_revision": {
       const found = await prisma.rentRevision.findFirst({
-        where: { id: entityId, status: "PROPOSEE", lease: { societyId, status: "EN_COURS" } },
+        where: { id: entityId, status: "PROPOSEE", lease: { societyId, deletedAt: null, status: "EN_COURS" } },
         select: { id: true },
       });
       return found ? { type, entityId } : null;
     }
     case "lease_expiring": {
       const found = await prisma.lease.findFirst({
-        where: { id: entityId, societyId, status: "EN_COURS", endDate: deadlines },
+        where: { id: entityId, societyId, deletedAt: null, exitDate: null, status: "EN_COURS", endDate: deadlines },
         select: { id: true },
       });
       return found ? { type, entityId } : null;

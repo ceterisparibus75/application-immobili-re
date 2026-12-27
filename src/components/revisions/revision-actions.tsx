@@ -130,7 +130,7 @@ export type RevisionActionTarget = {
   regime: string | null;
 };
 
-type DialogKind = "reject" | "renounce" | "notify" | "both" | "mark" | null;
+type DialogKind = "validate" | "reject" | "renounce" | "notify" | "both" | "mark" | null;
 
 function todayInputValue(): string {
   const d = new Date();
@@ -149,6 +149,7 @@ export function RevisionActions({
   societyId,
   revision,
   canEdit = true,
+  confirmValidation = false,
   canWrite = false,
   size = "sm",
 }: {
@@ -156,6 +157,7 @@ export function RevisionActions({
   revision: RevisionActionTarget;
   /** Bail en cours : actions de décision disponibles */
   canEdit?: boolean;
+  confirmValidation?: boolean;
   /**
    * Droit de modification de l'utilisateur (GESTIONNAIRE et plus), indépendant de l'état du
    * bail : « Classer le courrier » reste possible sur un bail résilié (relecture R21).
@@ -441,7 +443,7 @@ export function RevisionActions({
           </Button>
         )}
         {isPending && canEdit && !revision.isStale && (
-          <Button size="sm" className={btn} onClick={handleValidate} disabled={busy !== null}>
+          <Button size="sm" className={btn} onClick={confirmValidation ? () => openDialog("validate") : handleValidate} disabled={busy !== null}>
             {busy === "validate" ? spinner : <CheckCircle2 className="mr-1 h-3.5 w-3.5" />}
             Valider
           </Button>
@@ -543,6 +545,18 @@ export function RevisionActions({
 
       <Dialog open={dialog !== null} onOpenChange={(open) => !open && setDialog(null)}>
         <DialogContent className="sm:max-w-md">
+          {dialog === "validate" && (
+            <>
+              <DialogHeader>
+                <DialogTitle>Valider sans notifier le locataire ?</DialogTitle>
+                <DialogDescription>Cette action valide le loyer proposé pour le {effectLabel}. Aucun courriel ne sera envoyé.</DialogDescription>
+              </DialogHeader>
+              <DialogFooter>
+                <Button variant="outline" onClick={() => setDialog(null)}>Annuler</Button>
+                <Button onClick={() => { setDialog(null); void handleValidate(); }}>Confirmer la validation</Button>
+              </DialogFooter>
+            </>
+          )}
           {dialog === "reject" && (
             <>
               <DialogHeader>

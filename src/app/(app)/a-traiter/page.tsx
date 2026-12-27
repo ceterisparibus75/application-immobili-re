@@ -175,7 +175,7 @@ export default async function WorkQueuePage({
     <div className="space-y-6 max-w-5xl">
       {params.action && <WorkPanel key={params.action} title={selected?.title ?? "Tâche sortie de la file"}
         description={selected?.subtitle ?? "Cette tâche ne figure plus dans votre liste ouverte."}
-        back={back} compact={!selected || selected.type === "invoice_overdue"}>
+        back={back} compact={!selected || ["invoice_overdue", "lease_expiring", "rent_revision"].includes(selected.type)}>
         {selected ? <Suspense fallback={<p role="status">Chargement du dossier…</p>}>
           <WorkExecution item={selected} societyId={societyId} back={back} canPay={canPay} canRemind={canRemind}
             canSeeBalance={Boolean(permissions?.locataires?.includes("read"))} />

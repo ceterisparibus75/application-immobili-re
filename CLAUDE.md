@@ -1976,6 +1976,8 @@ Les [outils de capacité](docs/dataroom-lot-13.md) utilisent des données synth�
 
 ## Module « À traiter » — file de travail unifiée (26/12/2026, décision DSI)
 
+Les tâches locatives chargent une seule proposition par société, bail et identifiant de révision. La validation seule exige confirmation. Pour une échéance, utiliser renewLease avec contrôle du titulaire, de la date, de la sortie et du congé sous verrou. Le renouvellement par avenant conserve le statut EN_COURS.
+
 Banque — Le rapprochement direct partage les règles de montant des prêts avec le serveur. Un reliquat ouvert ne présélectionne que son bénéficiaire unique. La clôture est explicite et vérifie sous verrou le montant et le bénéficiaire. Un virement partagé ne donne aucun crédit implicite.
 
 Page `/a-traiter` : file de travail unifiée de la société, en **vues calculées** — les items ne sont jamais stockés, ils sont recalculés depuis leurs sources à chaque lecture (src/lib/work-queue.ts, `fetchWorkItems`). Seuls les états de suivi sont persistés dans `WorkItemState` (prisma/schema.prisma). **MIGRATION-GATED** : exécuter `scripts/20261226_work_item_state.sql` en production AVANT le déploiement du code (migration Prisma idempotente `20261227060000_work_item_state` dans le même commit) ; la lecture dégrade sans états si la table est absente (try/catch, pattern TransactionAutoTag).

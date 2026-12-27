@@ -55,3 +55,15 @@ it("demande confirmation pour une proposition et masque le bouton pour une révi
   view.rerender(<RevisionActions societyId="soc-1" revision={revision} canEdit canWrite />)
   expect(screen.queryByRole("button", { name: "Valider et notifier" })).toBeNull()
 })
+
+it("À traiter permet de relire puis annuler la validation sans envoi", async () => {
+  const actions = await import("@/actions/rent-revision");
+  render(<RevisionActions societyId="soc-1" confirmValidation canEdit canWrite
+    revision={{ ...revision, status: "PROPOSEE", notifiedAt: null, effectiveDate: "2027-01-19", letterToFile: false }} />);
+  fireEvent.click(screen.getByRole("button", { name: "Valider" }));
+  expect(screen.getByRole("button", { name: "Confirmer la validation" })).toBeTruthy();
+  fireEvent.click(screen.getByRole("button", { name: "Annuler" }));
+  expect(actions.validateRevision).not.toHaveBeenCalled();
+  expect(actions.sendRevisionNotification).not.toHaveBeenCalled();
+  expect(actions.validateAndNotifyRevision).not.toHaveBeenCalled();
+});

@@ -239,10 +239,32 @@ describe("renewLease", () => {
     expect(r.error).toBe("Bail introuvable");
   });
 
+  it("refuse un bail ayant changé ou reçu un congé sous verrou", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    const lease = buildLease({ tenantId: "tenant" });
+    prismaMock.lease.findFirst.mockResolvedValueOnce(lease as never).mockResolvedValueOnce(lease as never).mockResolvedValueOnce(null);
+    const result = await renewLease(SOCIETY_ID, { leaseId: LEASE_ID, newEndDate: "2027-12-31",
+      expected: { tenantId: "tenant", endDate: "2026-12-31" } });
+    expect(result.error).toMatch(/congé/);
+    expect(prismaMock.lease.findFirst).toHaveBeenLastCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ societyId: SOCIETY_ID, tenantId: "tenant", endDate: lease.endDate,
+        legalEvents: { none: { type: "CONGE", status: "EN_COURS" } } }),
+    }));
+    expect(prismaMock.leaseAmendment.create).not.toHaveBeenCalled();
+  });
+
+  it.each(["2027-02-29", "invalide"])("refuse une date impossible %s", async newEndDate => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.lease.findFirst.mockResolvedValue(buildLease() as never);
+    expect((await renewLease(SOCIETY_ID, { leaseId: LEASE_ID, newEndDate })).success).toBe(false);
+    expect(prismaMock.leaseAmendment.create).not.toHaveBeenCalled();
+  });
+
   it("renouvelle le bail via un avenant de renouvellement", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE);
     prismaMock.lease.findFirst
       .mockResolvedValueOnce(buildLease({ _count: undefined }) as never)
+      .mockResolvedValueOnce(buildLease() as never)
       .mockResolvedValueOnce(buildLease() as never);
     prismaMock.leaseAmendment.create.mockResolvedValue({
       id: AMENDMENT_ID,

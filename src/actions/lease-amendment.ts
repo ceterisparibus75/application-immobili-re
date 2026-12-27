@@ -24,7 +24,7 @@ import {
 } from "@/lib/lease-amendment-fields";
 import { lotChangesRecord } from "@/lib/lease-state-at";
 import { lockLotsForUpdate, lotsOccupiedByOtherLeases } from "@/lib/lot-availability";
-import { toParisDay } from "@/lib/paris-date";
+import { toParisDay, toParisDayKey, formatDateFr } from "@/lib/paris-date";
 import { validateDocumentUploadMetadata, verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import type { Prisma } from "@/generated/prisma/client";
 
@@ -108,6 +108,7 @@ async function persistLeaseAmendment(
   userId: string,
   rawInput: CreateLeaseAmendmentInput,
   signedDocument?: SignedDocumentToCreate,
+  renewal?: { endDate: Date; tenantId: string },
 ): Promise<ActionResult<{ id: string; amendmentNumber: number; alreadyRecorded?: boolean }>> {
   const parsed = createLeaseAmendmentSchema.safeParse(rawInput);
   if (!parsed.success) {
@@ -165,6 +166,16 @@ async function persistLeaseAmendment(
     const result = await prisma.$transaction(async (tx) => {
       // Verrou du bail : sérialise les avenants concurrents du même bail.
       await tx.$queryRaw`SELECT "id" FROM "Lease" WHERE "id" = ${input.leaseId} FOR UPDATE`;
+
+      if (renewal) {
+        const current = await tx.lease.findFirst({
+          where: { id: input.leaseId, societyId, deletedAt: null, status: "EN_COURS", exitDate: null,
+            endDate: renewal.endDate, tenantId: renewal.tenantId,
+            legalEvents: { none: { type: "CONGE", status: "EN_COURS" } } },
+          select: { id: true },
+        });
+        if (!current) throw new AmendmentRuleError("Le bail a changé ou un congé est en cours. Actualisez le dossier.");
+      }
 
       // Idempotence d'un avenant signé : même PDF déjà enregistré sur ce bail.
       if (signedDocument) {
@@ -478,33 +489,42 @@ export async function renewLease(
   input: {
     leaseId: string;
     newEndDate: string;
+    expected?: { endDate: string; tenantId: string };
     newRentHT?: number;
     description?: string;
   }
 ): Promise<ActionResult<{ id: string; amendmentId: string }>> {
   try {
-    await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
+    const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "baux", permission: "write" });
 
     const lease = await prisma.lease.findFirst({
-      where: { id: input.leaseId, societyId, status: "EN_COURS" },
+      where: { id: input.leaseId, societyId, status: "EN_COURS", deletedAt: null, exitDate: null },
     });
     if (!lease) return { success: false, error: "Bail introuvable ou inactif" };
 
     const newEnd = new Date(input.newEndDate);
-    if (newEnd <= lease.endDate) {
+    if (input.expected && (input.expected.endDate !== toParisDayKey(lease.endDate) || input.expected.tenantId !== lease.tenantId)) {
+      return { success: false, error: "Le bail a changé. Actualisez le dossier." };
+    }
+    if (Number.isNaN(newEnd.getTime()) || !/^\d{4}-\d{2}-\d{2}$/.test(input.newEndDate) ||
+        newEnd.toISOString().slice(0, 10) !== input.newEndDate) {
+      return { success: false, error: "Date de fin invalide" };
+    }
+    if (input.newEndDate <= toParisDayKey(lease.endDate)) {
       return { success: false, error: "La nouvelle date de fin doit être postérieure à l'actuelle" };
     }
 
-    const result = await createLeaseAmendment(societyId, {
+    const result = await persistLeaseAmendment(societyId, context.userId, {
       leaseId: input.leaseId,
       effectiveDate: lease.endDate.toISOString(),
-      description: input.description || `Renouvellement du bail jusqu'au ${newEnd.toLocaleDateString("fr-FR")}`,
+      description: input.description || `Renouvellement du bail jusqu'au ${formatDateFr(newEnd)}`,
       amendmentType: "RENOUVELLEMENT",
       newRentHT: input.newRentHT,
       newEndDate: input.newEndDate,
-    });
+    }, undefined, { endDate: lease.endDate, tenantId: lease.tenantId });
 
     if (!result.success) return { success: false as const, error: result.error };
+    revalidatePath("/a-traiter");
     return { success: true, data: { id: input.leaseId, amendmentId: result.data!.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: "Non authentifié" };
