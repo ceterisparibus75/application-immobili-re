@@ -1210,7 +1210,7 @@ export async function reconcileWithBalanceAdjustment(
     const txRemaining = roundCents(
       transaction.amount - alreadyAllocatedReconciliations - alreadyAllocatedAdjustments
     );
-    if (txRemaining < adjustment.amount - 0.01) {
+    if (toCents(txRemaining) < toCents(adjustment.amount)) {
       return {
         success: false,
         error: `Solde restant de la transaction (${txRemaining.toFixed(2)} €) insuffisant pour cette reprise (${adjustment.amount.toFixed(2)} €).`,
@@ -1229,12 +1229,12 @@ export async function reconcileWithBalanceAdjustment(
       if (!stillOpen) throw new PaymentConflictError("Reprise de solde introuvable ou déjà rapprochée");
       const consumed = await bankTransactionConsumed(tx, transactionId, { excludeAdjustmentId: adjustmentId });
       const remainingLocked = roundCents(locked.amount - consumed);
-      if (remainingLocked < adjustment.amount - 0.01) {
+      if (toCents(remainingLocked) < toCents(adjustment.amount)) {
         throw new PaymentConflictError(
           `Solde restant de la transaction (${remainingLocked.toFixed(2)} €) insuffisant pour cette reprise (${adjustment.amount.toFixed(2)} €).`,
         );
       }
-      const fullyConsumesTx = adjustment.amount >= remainingLocked - 0.01;
+      const fullyConsumesTx = toCents(adjustment.amount) === toCents(remainingLocked);
       // Le journal BQUE n'est créé que si la transaction est entièrement
       // consommée (sinon on aurait plusieurs écritures partielles pour la
       // même tx, cf. reconcileWithInvoice).
@@ -1449,7 +1449,7 @@ export async function reconcileWithInvoice(
     // virement (anomalie A05 — une reprise de 400 € rapprochée consomme 400 €).
     const alreadyAllocatedOnTx = (transaction.reconciliations ?? []).reduce((s, r) => s + r.amount, 0);
     const txRemainingBeforeLock = round2(transaction.amount - alreadyAllocatedOnTx);
-    if (txRemainingBeforeLock <= 0.01) {
+    if (toCents(txRemainingBeforeLock) <= 0) {
       return { success: false, error: "Cette transaction est déjà entièrement ventilée" };
     }
 
@@ -1461,7 +1461,7 @@ export async function reconcileWithInvoice(
       await lockInvoices(tx, [invoiceId]);
       const consumed = await bankTransactionConsumed(tx, transactionId);
       const txRemaining = round2(locked.amount - consumed);
-      if (txRemaining <= 0.01) throw new PaymentConflictError("Cette transaction est déjà entièrement ventilée");
+      if (toCents(txRemaining) <= 0) throw new PaymentConflictError("Cette transaction est déjà entièrement ventilée");
       const fresh = await tx.invoice.findFirst({
         where: { id: invoiceId, societyId },
         select: { ...INVOICE_REMAINING_DUE_SELECT, invoiceType: true, status: true },
@@ -1481,7 +1481,7 @@ export async function reconcileWithInvoice(
       // On ne surpaye jamais la facture, on n'alloue jamais plus que ce qu'il reste sur la tx.
       const allocAmount = round2(Math.min(txRemaining, invoiceUnpaid));
       const status = paidSoFar + allocAmount >= targetAmount - 0.01 ? "PAYE" : "PARTIELLEMENT_PAYE";
-      const fullyConsumesTx = allocAmount >= txRemaining - 0.01;
+      const fullyConsumesTx = toCents(allocAmount) === toCents(txRemaining);
 
       const payment = await tx.payment.create({
         data: {
@@ -1929,6 +1929,12 @@ export async function reconcileTransactionWithAllocations(
         }
       }
       const excessUnderLock = round2(locked.amount - consumed - totalAllocated);
+      if (!locked.isReconciled && consumed > 0 && excessUnderLock > 0 && creditExcess) {
+        const prior = (await loadBankTransactionShares([locked], societyId, tx)).get(transactionId);
+        if (!prior || prior.hasIgnored || prior.byTenant.size !== 1 || !prior.byTenant.has(tenantId)) {
+          throw new PaymentConflictError("Virement partagé. Laissez le surplus à ventiler puis désignez son bénéficiaire.");
+        }
+      }
       const fullyReconcile = excessUnderLock === 0 || (excessUnderLock > 0 && creditExcess);
 
       const paymentIds: string[] = [];
@@ -2085,6 +2091,7 @@ export async function closeTransactionWithSurplusCredit(
   societyId: string,
   transactionId: string,
   tenantIdOverride?: string,
+  expectedRemainingCents?: number,
 ): Promise<ActionResult<{ creditedAmount: number; tenantId: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
@@ -2156,12 +2163,13 @@ export async function closeTransactionWithSurplusCredit(
       // est inscrit explicitement dans son compte : reprise créditrice
       // rattachée au virement (source BANK_RECONCILIATION, supprimée si le
       // rapprochement est annulé).
-      const adjustments = await tx.tenantBalanceAdjustment.findMany({
-        where: { reconciledBankTransactionId: transactionId, isReconciled: true },
-        select: { tenantId: true },
-      });
-      const beneficiaries = new Set([...tenantIds, ...(adjustments ?? []).map((a) => a.tenantId)]);
-      const implicit = beneficiaries.size === 1 && beneficiaries.has(tenantId);
+      const share = (await loadBankTransactionShares([locked], societyId, tx)).get(transactionId);
+      const beneficiaries = new Set(share?.byTenant.keys());
+      if (expectedRemainingCents !== undefined &&
+          (toCents(rest) !== expectedRemainingCents || share?.hasIgnored || !beneficiaries.has(tenantId))) {
+        throw new PaymentConflictError("Le reste ou son bénéficiaire a changé. Actualisez le rapprochement.");
+      }
+      const implicit = !share?.hasIgnored && beneficiaries.size === 1 && beneficiaries.has(tenantId);
       if (!implicit) {
         await tx.tenantBalanceAdjustment.create({
           data: {

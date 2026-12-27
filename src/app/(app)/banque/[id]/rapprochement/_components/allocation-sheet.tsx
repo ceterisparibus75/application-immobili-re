@@ -49,7 +49,7 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
   const [loading, setLoading] = useState(true);
   const [activeTenantId, setActiveTenantId] = useState<string | null>(null);
   const [selections, setSelections] = useState<Map<string, LineSelection>>(new Map());
-  const [creditExcess, setCreditExcess] = useState(true);
+  const [creditExcess, setCreditExcess] = useState(false);
   const [isPending, startTransition] = useTransition();
   // Erreur de saisie d'un montant (champ fautif : aria-invalid).
   const [error, setError] = useState("");
@@ -57,6 +57,7 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
   const errorRef = useScrollToError(error);
 
   function applySuggestionFromGroup(group: AllocationContext["groups"][number]) {
+    setCreditExcess(false);
     const exact = group.suggestions.find((s) => s.delta === 0) ?? group.suggestions[0];
     const map = new Map<string, LineSelection>();
     for (const inv of group.invoices) {
@@ -79,11 +80,15 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
           return;
         }
         setCtx(data);
-        // Pré-sélectionner le premier locataire avec une suggestion exacte
-        const tenantWithExact = data?.groups.find((g) =>
+        // Ne pas substituer un autre locataire au bénéficiaire d’un reliquat.
+        const exactGroups = data.groups.filter((g) =>
           g.suggestions.some((s) => s.delta === 0),
         );
-        const initial = tenantWithExact ?? data?.groups[0] ?? null;
+        const initial = data.closedCredit || data.groups.length === 1 && !data.alreadyAllocated
+          ? data.groups[0]
+          : data.alreadyAllocated > 0
+            ? data.groups.find(g => g.tenantId === data.soleBeneficiaryId)
+            : exactGroups.length === 1 ? exactGroups[0] : null;
         if (initial) {
           setActiveTenantId(initial.tenantId);
           applySuggestionFromGroup(initial);
@@ -108,13 +113,21 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
   }
 
   function toggleLine(invoiceId: string) {
+    setCreditExcess(false);
     const next = new Map(selections);
     const current = next.get(invoiceId);
-    if (current) next.set(invoiceId, { ...current, selected: !current.selected });
+    const invoice = activeGroup?.invoices.find(inv => inv.id === invoiceId);
+    if (!current || !invoice) return;
+    const available = Math.max(0, Math.min(toCents(invoice.remaining), toCents(delta)));
+    next.set(invoiceId, {
+      selected: !current.selected,
+      amount: current.selected ? current.amount : String(available / 100).replace(".", ","),
+    });
     setSelections(next);
   }
 
   function updateLineAmount(invoiceId: string, value: string) {
+    setCreditExcess(false);
     const next = new Map(selections);
     const current = next.get(invoiceId);
     if (current) next.set(invoiceId, { ...current, amount: value });
@@ -122,6 +135,8 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
   }
 
   const activeGroup = ctx?.groups.find((g) => g.tenantId === activeTenantId) ?? null;
+  const canCredit = !!ctx && !ctx.closedCredit &&
+    (ctx.alreadyAllocated === 0 || ctx.soleBeneficiaryId === activeTenantId);
   const selectedLines = activeGroup
     ? activeGroup.invoices.filter((inv) => selections.get(inv.id)?.selected)
     : [];
@@ -183,7 +198,7 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
         societyId,
         transactionId,
         allocations,
-        { creditExcessToTenant: creditExcess, expectedRemainingCents: toCents(txAmount) },
+        { creditExcessToTenant: !!ctx?.closedCredit || (canCredit && creditExcess), expectedRemainingCents: toCents(txAmount) },
       );
       if (result.success) {
         const msg = ctx?.closedCredit ? "Crédit affecté au locataire" : isUnder && creditExcess
@@ -273,6 +288,7 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
                   </div>
                 </div>
 
+                {!activeGroup && <p className="text-sm">Sélectionnez le locataire dont vous souhaitez régler les factures.</p>}
                 {activeGroup && (
                   <div className="space-y-2">
                     <div className="flex items-center justify-between">
@@ -300,6 +316,8 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
                           >
                             <input
                               type="checkbox"
+                              aria-label={`Affecter à ${inv.invoiceNumber ?? inv.id}`}
+                              disabled={!sel?.selected && delta <= 0}
                               checked={sel?.selected ?? false}
                               onChange={() => toggleLine(inv.id)}
                               className="h-4 w-4"
@@ -371,7 +389,10 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
                         )}
                       </div>
 
-                      {isUnder && !ctx.closedCredit && (
+                      {isUnder && !ctx.closedCredit && !canCredit && (
+                        <p className="text-xs">Le surplus restera ouvert. Choisissez son bénéficiaire après la ventilation.</p>
+                      )}
+                      {isUnder && canCredit && (
                         <label className="flex items-center gap-2 text-xs pt-2 cursor-pointer">
                           <input
                             type="checkbox"
@@ -379,7 +400,7 @@ function OpenAllocationSheet({ societyId, transactionId, onClose }: Props & { tr
                             onChange={(e) => setCreditExcess(e.target.checked)}
                             className="h-3.5 w-3.5"
                           />
-                          Clôturer le virement avec le surplus ({formatCurrency(delta)})
+                          Clôturer le virement et créditer {formatCurrency(delta)} à {activeGroup.tenantLabel}
                         </label>
                       )}
                     </div>

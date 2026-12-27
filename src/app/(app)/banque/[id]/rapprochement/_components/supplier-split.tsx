@@ -31,7 +31,7 @@ export function SupplierSplit({ societyId, bankAccountId, bank, invoices, done }
   const [proof, setProof] = useState("");
   const confirm = useConfirm();
   const eligible = invoices.filter(i => i.status === "VALIDATED" && i.currency === "EUR" && !i.paymentStatus
-    && !i.paymentExecutedAt && !i.paymentScheduledAt && (!i.bankAccountId || i.bankAccountId === bankAccountId)
+    && !i.hasTransfer && !i.bankJournalEntryId && !i.paymentExecutedAt && !i.paymentScheduledAt && (!i.bankAccountId || i.bankAccountId === bankAccountId)
     && i.supplierName?.trim() && (i.amountTTC ?? 0) > 0 && (i.amountTTC ?? 0) <= -bank.amount);
   const selected = eligible.filter(i => ids.includes(i.id));
   const supplier = selected[0]?.supplierName?.trim().toLowerCase();
@@ -79,7 +79,7 @@ export function SupplierSplit({ societyId, bankAccountId, bank, invoices, done }
         <DialogDescription>{formatDate(bank.transactionDate)} · {bank.label}</DialogDescription>
         <fieldset disabled={busy} className="space-y-4 min-w-0 text-sm">
           <legend className="font-semibold">1. Vérifiez le compte et le bénéficiaire</legend>
-          {!entries.length ? <p>Aucune écriture de banque disponible à cette date et pour ce montant. Vérifiez le journal de banque et les écritures déjà rapprochées.</p> :
+          {!entries.length ? <p>Aucune écriture de banque disponible à cette date et pour ce montant. La ventilation nécessite une écriture BQUE en brouillon non liée, du même jour et du même montant.</p> :
           entries.map(e => <label key={e.id} className="flex items-center gap-2 rounded-lg border p-3">
             <input type="radio" name="entry" checked={entryId === e.id} onChange={() => choose(e.id)} />
             <span>{e.bank} → {e.supplier}<br/>{e.label}</span>
@@ -87,7 +87,7 @@ export function SupplierSplit({ societyId, bankAccountId, bank, invoices, done }
           <h3 className="font-semibold">2. Cochez les factures du même fournisseur</h3>
           <Input type="search" placeholder="Fournisseur, numéro ou montant" aria-label="Filtrer les factures" value={query} onChange={e => search(e.target.value)}/>
           <div className="max-h-44 overflow-y-auto divide-y">
-            {!visible.length && <p>Aucune facture validée disponible dans la sélection chargée.</p>}
+            {!visible.length && <p>Aucune facture éligible dans cette sélection. Vérifiez le filtre, le compte et le montant de la facture, qui ne doit pas dépasser le débit.</p>}
             {visible.map(i => <div key={i.id} className="flex items-center gap-2 py-2">
               <label className="flex flex-1 items-center gap-2">
                 <input type="checkbox" checked={ids.includes(i.id)} disabled={!ids.includes(i.id) && ids.length >= 50}

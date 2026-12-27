@@ -13,7 +13,7 @@ vi.mock("@/actions/bank-reconciliation", () => ({
 function context(id: string) {
   return {
     transactionId: id, transactionAmount: 125, transactionLabel: "Virement " + id, transactionDate: new Date(),
-    remaining: 100, alreadyAllocated: 25, groups: [{
+    remaining: 100, alreadyAllocated: 25, soleBeneficiaryId: "t", groups: [{
       tenantId: "t", tenantLabel: "Locataire", suggestions: [{ delta: 0, invoiceIds: ["i"] }],
       invoices: [{ id: "i", invoiceNumber: "F1", invoiceType: "APPEL_LOYER", totalTTC: 120, paidSoFar: 0,
         remaining: 120, dueDate: new Date(), status: "ENVOYEE" }],
@@ -45,6 +45,7 @@ it("distingue un centime en plus ou en moins et transmet le disponible vérifié
   enter("100,01");
   expect(button).toBeDisabled();
   enter("99,99");
+  fireEvent.click(screen.getByRole("checkbox", { name: /Clôturer le virement/ }));
   expect(screen.getByText("Surplus à la clôture")).toBeInTheDocument();
   enter("99,999");
   fireEvent.click(button);
@@ -55,5 +56,35 @@ it("distingue un centime en plus ou en moins et transmet le disponible vérifié
   fireEvent.click(button);
   await waitFor(() => expect(reconcileTransactionWithAllocations).toHaveBeenCalledWith(
     "soc", "C", [{ invoiceId: "i", amount: 100 }], expect.objectContaining({ expectedRemainingCents: 10000 }),
+  ));
+});
+
+it("privilégie le bénéficiaire existant et plafonne la facture au reliquat", async () => {
+  const data = context("D");
+  data.remaining = 14.44;
+  data.groups.unshift({ ...data.groups[0], tenantId: "other", tenantLabel: "Autre" });
+  data.groups[1].suggestions = [];
+  vi.mocked(getAllocationContextForTransaction).mockResolvedValueOnce(data);
+  render(sheet("D"));
+  const line = await screen.findByLabelText("Affecter à F1");
+  expect(line).not.toBeChecked();
+  fireEvent.click(line);
+  expect(screen.getByLabelText("Montant alloué à F1")).toHaveValue("14,44");
+  expect(screen.getByText("Somme exacte")).toBeInTheDocument();
+});
+
+it("ne choisit aucun autre bénéficiaire par défaut et conserve le surplus ouvert", async () => {
+  const data = context("E");
+  data.soleBeneficiaryId = "absent";
+  data.groups[0].suggestions = [];
+  vi.mocked(getAllocationContextForTransaction).mockResolvedValueOnce(data);
+  render(sheet("E"));
+  fireEvent.click(await screen.findByRole("button", { name: /Locataire/ }));
+  fireEvent.click(screen.getByLabelText("Affecter à F1"));
+  fireEvent.change(screen.getByLabelText("Montant alloué à F1"), { target: { value: "80" } });
+  expect(screen.queryByRole("checkbox", { name: /Clôturer/ })).toBeNull();
+  fireEvent.click(screen.getByText("Valider la ventilation"));
+  await waitFor(() => expect(reconcileTransactionWithAllocations).toHaveBeenCalledWith(
+    "soc", "E", [{ invoiceId: "i", amount: 80 }], { expectedRemainingCents: 10000, creditExcessToTenant: false },
   ));
 });

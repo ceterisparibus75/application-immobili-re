@@ -279,10 +279,23 @@ describe("A08 — clôture d'un virement en désignant un locataire", () => {
         ? [{ amount: 600, payment: { invoice: { tenantId: reconciledTenant, leaseId: null, isThirdPartyManaged: false, managementFeeTTC: null } } }]
         : [],
     } as never);
+    prismaMock.bankReconciliation.findMany.mockResolvedValue((reconciledTenant ? [{
+      transactionId: TX_ID, amount: 600, payment: { invoice: { id: INVOICE_1, tenantId: reconciledTenant, status: "PAYE", invoiceType: "APPEL_LOYER" } },
+    }] : []) as never);
     prismaMock.bankReconciliation.aggregate.mockResolvedValue({ _sum: { amount: reconciledTenant ? 600 : 0 } } as never);
     prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([] as never);
     prismaMock.tenant.findFirst.mockResolvedValue({ id: TENANT_B } as never);
   }
+
+  it.each([[TENANT_A, 40001], [TENANT_B, 40000]] as const)("refuse la clôture obsolète %s %s", async (tenant, cents) => {
+    mockAuthSession(UserRole.COMPTABLE);
+    serializeTransactions();
+    mockClosableTransaction(TENANT_A);
+    const result = await closeTransactionWithSurplusCredit(SOCIETY_ID, TX_ID, tenant, cents);
+    expect(result.error).toMatch(/a changé/);
+    expect(prismaMock.bankTransaction.update).not.toHaveBeenCalled();
+    expect(prismaMock.tenantBalanceAdjustment.create).not.toHaveBeenCalled();
+  });
 
   it("le crédit annoncé pour un autre locataire est inscrit dans son compte (reprise créditrice rattachée)", async () => {
     mockAuthSession(UserRole.COMPTABLE);

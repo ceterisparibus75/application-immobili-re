@@ -56,6 +56,8 @@ Les filtres d’« À traiter » regroupent la facturation, la banque, les charg
 
 La carte « À traiter » ouvre `/a-traiter` pour la société active. La page affiche 50 tâches à la fois après tri et filtrage. Le badge et la carte comptent toutes les tâches ouvertes de l’utilisateur. Une affectation rouvre la tâche pour son destinataire et conserve son ancien état en historique. Le tableau multi-sociétés du propriétaire conserve son sélecteur de société.
 
+Depuis « À traiter » ou Banque, la ventilation propose le montant encore disponible. Le surplus reste ouvert sauf choix explicite de clôture. Les prêts ne proposent le rapprochement que pour une échéance ou une composante disponible du même montant.
+
 **Avant le déploiement**, appliquer `scripts/20261226_work_item_state.sql` (copie de la migration `20261227060000_work_item_state`). Vérifier les deux index uniques partiels et régénérer le client Prisma. La lecture sans table ne permet aucun suivi persistant. Les tests `work-items-postgres`, `work-queue-volume` et `work-queue-badge` couvrent la migration, les volumes et le rafraîchissement du compteur.
 
 ## Vérifications des traitements automatiques

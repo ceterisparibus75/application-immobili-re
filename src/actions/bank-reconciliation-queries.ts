@@ -11,6 +11,7 @@ import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, UNPAID_EPSILON, unpaidInvoiceWhere } from "@/lib/invoice-unpaid";
 import { invoiceCreditedAmount, invoicePaidAmount } from "@/lib/invoice-outstanding";
 import {
+  agencyCollectedInvoiceIds,
   computeSuggestionScore,
   findLoanComponentMatch,
   tenantDisplayName,
@@ -66,10 +67,13 @@ export async function getUnreconciledTransactions(
     orderBy: { transactionDate: "desc" },
   });
 
-  // Expose la part déjà allouée + le reste à affecter + un flag tenant unique
-  // (pour que l'UI puisse proposer "clôturer en créditant le reste" sans aller
-  // chercher d'autres infos).
   const amounts = await loadOpenBankAmounts(societyId, rows);
+  const partialIds = rows.filter(row => row.amount > 0 && amounts(row).allocated > 0).map(row => row.id);
+  const adjustments = partialIds.length ? await prisma.tenantBalanceAdjustment.findMany({
+    where: { societyId, isReconciled: true, reconciledBankTransactionId: { in: partialIds } },
+    select: { reconciledBankTransactionId: true, tenantId: true,
+      tenant: { select: { companyName: true, firstName: true, lastName: true, entityType: true } } },
+  }) : [];
   return rows.map((tx) => {
     const { allocated, remaining } = amounts(tx);
     const tenantIds = new Set<string>();
@@ -84,6 +88,11 @@ export async function getUnreconciledTransactions(
           ? (t.companyName ?? "—")
           : `${t?.firstName ?? ""} ${t?.lastName ?? ""}`.trim() || "—";
       tenants.push({ id: tid, name });
+    }
+    for (const adj of adjustments) {
+      if (adj.reconciledBankTransactionId !== tx.id || tenantIds.has(adj.tenantId)) continue;
+      tenantIds.add(adj.tenantId);
+      tenants.push({ id: adj.tenantId, name: tenantDisplayName(adj.tenant) });
     }
     return {
       id: tx.id,
@@ -103,7 +112,7 @@ export async function getUnreconciledTransactions(
 export async function getUnreconciledPayments(societyId: string) {
   if (!(await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" }))) return [];
 
-  return prisma.payment.findMany({
+  const payments = await prisma.payment.findMany({
     where: {
       isReconciled: false,
       // Part retenue par une agence : aucune somme reçue en banque (agency-payment.ts).
@@ -118,12 +127,15 @@ export async function getUnreconciledPayments(societyId: string) {
       reference: true,
       invoice: {
         select: {
+          id: true, isThirdPartyManaged: true,
           tenant: { select: { companyName: true, firstName: true, lastName: true } },
         },
       },
     },
     orderBy: { paidAt: "desc" },
   });
+  const reports = await agencyCollectedInvoiceIds(prisma, societyId, payments.map(payment => ({ payment })));
+  return payments.map(p => ({ ...p, allowsRounding: reports.has(p.invoice?.id) }));
 }
 
 export async function getReconciledItems(societyId: string, bankAccountId: string) {
@@ -242,7 +254,7 @@ export async function getUpcomingLoanLines(societyId: string) {
 export async function getSupplierInvoicesToReconcile(societyId: string) {
   if (!(await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" }))) return [];
 
-  return prisma.supplierInvoice.findMany({
+  const bills = await prisma.supplierInvoice.findMany({
     where: {
       societyId,
       status: { in: ["VALIDATED", "PAID"] },
@@ -258,6 +270,8 @@ export async function getSupplierInvoicesToReconcile(societyId: string) {
       chargeId: true,
       updatedAt: true,
       currency: true,
+      qontoTransferId: true,
+      sepaXmlStoragePath: true,
       paymentScheduledAt: true,
       paymentExecutedAt: true,
       amountTTC: true,
@@ -272,6 +286,9 @@ export async function getSupplierInvoicesToReconcile(societyId: string) {
     orderBy: [{ dueDate: "asc" }, { createdAt: "desc" }],
     take: 100,
   });
+  return bills.map(({ qontoTransferId, sepaXmlStoragePath, ...bill }) => ({
+    ...bill, hasTransfer: qontoTransferId != null || sepaXmlStoragePath != null,
+  }));
 }
 
 // ─── Reprises de solde à rapprocher ──────────────────────────────────────────
@@ -364,6 +381,7 @@ export async function getBankReconciliationSuggestions(
         OR: [{ paymentStatus: null }, { paymentStatus: { not: "PENDING" } }],
         bankJournalEntryId: null,
         amountTTC: { not: null },
+        AND: [{ OR: [{ bankAccountId: null }, { bankAccountId }] }],
       },
       select: {
         id: true,
@@ -559,6 +577,7 @@ export interface AllocationTenantGroup {
 }
 
 export interface AllocationContext {
+  soleBeneficiaryId?: string | null;
   closedCredit?: boolean;
   transactionId: string;
   transactionAmount: number;
@@ -617,6 +636,8 @@ export async function getAllocationContextForTransaction(
     };
   }
 
+  const prior = alreadyAllocated > 0 && !residual
+    ? (await loadBankTransactionShares([transaction], societyId)).get(transaction.id) : null;
   const pendingInvoices = await prisma.invoice.findMany({
     where: { ...unpaidInvoiceWhere({ societyId, deposits: "include" }), ...(residual && { tenantId: residual.tenantId, isThirdPartyManaged: false }) },
     select: {
@@ -683,7 +704,7 @@ export async function getAllocationContextForTransaction(
         tenantId: group.tenantId,
       })),
       {
-        toleranceExact: 0.01,
+        toleranceExact: 0,
         maxCombinationSize: 4,
         maxResults: 3,
         // Petit excédent toléré (jusqu'à 10% du virement) pour proposer
@@ -708,6 +729,8 @@ export async function getAllocationContextForTransaction(
     transactionDate: transaction.transactionDate,
     alreadyAllocated,
     remaining,
+    soleBeneficiaryId: residual?.tenantId ??
+      (prior && !prior.hasIgnored && prior.byTenant.size === 1 ? [...prior.byTenant.keys()][0] : null),
     closedCredit: transaction.isReconciled,
     groups,
   };

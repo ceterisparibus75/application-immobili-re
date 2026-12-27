@@ -1,5 +1,6 @@
 "use client";
 
+import { findLoanComponentMatch } from "@/lib/loan-reconciliation-match";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -44,6 +45,7 @@ type Transaction = {
   allocatedTenants?: Array<{ id: string; name: string }>;
 };
 type Payment = {
+  allowsRounding?: boolean;
   id: string;
   amount: number;
   paidAt: Date;
@@ -251,10 +253,10 @@ export default function ReconciliationClient({
     });
   }
 
-  async function handleCreditSurplus(transactionId: string, tenantName: string) {
+  async function handleCreditSurplus(transactionId: string, tenant: { id: string; name: string }, amount: number) {
     const ok = await confirm({
       title: "Clôturer ce virement ?",
-      description: `Le reste sera crédité au compte de ${tenantName} (reprise de solde).`,
+      description: `${formatCurrency(amount)} seront crédités au compte de ${tenant.name}.`,
       confirmLabel: "Clôturer",
     });
     if (!ok) return;
@@ -262,7 +264,7 @@ export default function ReconciliationClient({
     startTransition(() => {
       void (async () => {
         try {
-          const res = await closeTransactionWithSurplusCredit(societyId, transactionId);
+          const res = await closeTransactionWithSurplusCredit(societyId, transactionId, tenant.id, toCents(amount));
           if (res.success && res.data) {
             setOperationNotice({
               type: "success",
@@ -468,7 +470,7 @@ export default function ReconciliationClient({
       (direction === "manual" && !suggestionsByTransaction.get(t.id)?.bestCandidate)) &&
     matchesSearch(query, [t.label, t.reference, formatDate(t.transactionDate)], t.amount));
   const exact = (n: number | null) => !!selectedTx && selectedTx.amount < 0 && toCents(n ?? 0) === -toCents(selectedTx.amount);
-  const bills = supplierInvoices.filter(i => matchesSearch(billQuery, [i.supplierName, i.invoiceNumber, i.paymentReference], i.amountTTC ?? 0))
+  const bills = supplierInvoices.filter(i => (!i.bankAccountId || i.bankAccountId === bankAccountId) && matchesSearch(billQuery, [i.supplierName, i.invoiceNumber, i.paymentReference], i.amountTTC ?? 0))
     .sort((a,b) => Number(exact(b.amountTTC)) - Number(exact(a.amountTTC)));
   if (transactions.length === 0 && totalRight === 0) {
     return (
@@ -667,20 +669,19 @@ const KIND_LABELS: Record<string, string> = {
                     {tx.isPartiallyAllocated &&
                       typeof tx.remainingAmount === "number" &&
                       tx.remainingAmount > 0.005 &&
-                      tx.allocatedTenants &&
-                      tx.allocatedTenants.length === 1 && (
-                        <div className="px-4 pb-3 flex items-center gap-2 text-xs">
+                      tx.allocatedTenants?.map(tenant => (
+                        <div key={tenant.id} className="px-4 pb-3 flex items-center gap-2 text-xs">
                           <Button
                             type="button"
                             variant="outline"
                             size="sm"
                             disabled={isPending}
-                            onClick={() => handleCreditSurplus(tx.id, tx.allocatedTenants?.[0]?.name ?? "")}
+                            onClick={() => handleCreditSurplus(tx.id, tenant, tx.remainingAmount!)}
                           >
-                            Clôturer en créditant {formatCurrency(tx.remainingAmount)} à {tx.allocatedTenants[0].name}
+                            Clôturer en créditant {formatCurrency(tx.remainingAmount!)} à {tenant.name}
                           </Button>
                         </div>
-                      )}
+                      ))}
                   </div>
                 ))}
               </div>
@@ -865,7 +866,7 @@ const KIND_LABELS: Record<string, string> = {
                           <span className="text-sm font-medium tabular-nums text-success">
                             {formatCurrency(p.amount)}
                           </span>
-                          {canMatchPayment && Math.abs(toCents(p.amount) - remainingCents) <= 1 && reconcileBtn("payment", p.id)}
+                          {canMatchPayment && Math.abs(toCents(p.amount) - remainingCents) <= (p.allowsRounding ? 1 : 0) && reconcileBtn("payment", p.id)}
                         </div>
                       </div>
                     ))}
@@ -976,7 +977,9 @@ const KIND_LABELS: Record<string, string> = {
                           <span className="text-sm font-medium tabular-nums text-warning">
                             {formatCurrency(line.totalPayment)}
                           </span>
-                          {remainingCents < 0 && reconcileBtn("loanLine", line.id)}
+                          {remainingCents < 0 && (!selectedTx?.isPartiallyAllocated && findLoanComponentMatch(line, -remainingCents / 100)
+                            ? reconcileBtn("loanLine", line.id)
+                            : <span className="text-xs text-muted-foreground">Débit incompatible avec l’échéance ou ses composantes disponibles.</span>)}
                         </div>
                       </div>
                     ))}

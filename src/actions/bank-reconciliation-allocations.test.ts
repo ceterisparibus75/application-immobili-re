@@ -182,6 +182,19 @@ describe("reconcileTransactionWithAllocations", () => {
     expect(r.error).toMatch(/même locataire/i);
   });
 
+  it("refuse le crédit implicite d’un virement partagé avant toute écriture", async () => {
+    mockAuthSession(UserRole.COMPTABLE);
+    mockTransaction(1000, [500]);
+    mockInvoices([{ id: INVOICE_B, tenantId: TENANT_ID, totalTTC: 400 }]);
+    const { txMock, created } = mockTxScope();
+    txMock.bankReconciliation.findMany.mockResolvedValue([{ transactionId: TX_ID, amount: 500,
+      payment: { invoice: { id: INVOICE_A, tenantId: "autre", status: "PAYE", invoiceType: "APPEL_LOYER" } } }]);
+    const result = await reconcileTransactionWithAllocations(SOCIETY_ID, TX_ID, [{ invoiceId: INVOICE_B, amount: 400 }],
+      { creditExcessToTenant: true });
+    expect(result.error).toMatch(/partagé/);
+    expect(created.paymentIds).toHaveLength(0);
+  });
+
   it("cas Meuth : virement 2400 → 2 factures 1200, somme exacte", async () => {
     mockAuthSession(UserRole.COMPTABLE);
     mockTransaction(2400);
