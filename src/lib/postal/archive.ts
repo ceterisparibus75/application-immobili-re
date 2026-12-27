@@ -178,7 +178,16 @@ export async function archivePostal(id: string, societyId: string) {
 }
 
 export async function syncPostalProofs() {
-  const config = mySendingBoxDisponible();
+  // Une transmission interrompue requiert un rapprochement, jamais un deuxième POST.
+  await prisma.postalLetter.updateMany({
+    where: {
+      state: "SENDING",
+      nextCheck: { lte: new Date() },
+      society: { isDemo: false },
+    },
+    data: { state: "CHECK" },
+  });
+  const config = mySendingBoxDisponible(true);
   if (!config.enabled) return { processed: 0, failed: 0 };
   const due = await prisma.postalLetter.findMany({
     where: {

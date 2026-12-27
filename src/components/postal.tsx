@@ -40,6 +40,7 @@ export function PostalButton({
   source: PostalSource;
 }) {
   const reason = registeredReason(source);
+  const [enabled, setEnabled] = useState<boolean>();
   const [mode, setMode] = useState(reason ? "LRAR" : "ECOPLI");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState("");
@@ -80,7 +81,14 @@ export function PostalButton({
   }
   return (
     <Dialog
-      onOpenChange={() => {
+      onOpenChange={(open) => {
+        if (open) {
+          setEnabled(undefined);
+          void import("@/actions/postal")
+            .then((m) => m.postalEnabled())
+            .then(setEnabled)
+            .catch(() => setEnabled(false));
+        }
         reset();
         setAnnex(undefined);
       }}
@@ -103,6 +111,13 @@ export function PostalButton({
             transmission.
           </DialogDescription>
         </DialogHeader>
+        {!enabled && (
+          <p role="status">
+            {enabled === false
+              ? "Envoi postal en attente d’activation. Aucun paiement ne sera demandé."
+              : "Vérification de la disponibilité…"}
+          </p>
+        )}
         {reason && <p className="rounded-md bg-muted p-3 text-sm">{reason}</p>}
         <label className="text-sm">
           Affranchissement
@@ -176,7 +191,7 @@ export function PostalButton({
         )}
         <Button
           type="button"
-          disabled={busy || (!!preview && !checked)}
+          disabled={!enabled || busy || (!!preview && !checked)}
           onClick={order}
         >
           {busy

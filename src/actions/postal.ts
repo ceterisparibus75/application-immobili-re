@@ -10,7 +10,7 @@ import { getStripe } from "@/lib/stripe";
 import { postalPolicy } from "@/lib/postal/payment";
 import { digest, prepare, postalInput } from "@/lib/postal/prepare";
 import {
-  configMySendingBox,
+  mySendingBoxDisponible,
   etatLettre,
   lireLettre,
   MySendingBoxError,
@@ -32,6 +32,18 @@ async function authorize(societyId: string, revision: boolean) {
   )
     throw new MySendingBoxError("Service indisponible en démonstration.");
   return context.userId;
+}
+
+export async function postalEnabled() {
+  const msb = mySendingBoxDisponible();
+  return (
+    msb.enabled &&
+    !!env.STRIPE_SECRET_KEY?.match(
+      msb.environment === "production" ? /^(sk|rk)_live_/ : /^(sk|rk)_test_/,
+    ) &&
+    !!env.STRIPE_WEBHOOK_SECRET &&
+    !!process.env.STRIPE_POSTAL_TAX_CODE?.match(/^txcd_\d+$/)
+  );
 }
 
 export async function postalOrder(
@@ -81,6 +93,7 @@ export async function postalOrder(
       select: {
         state: true,
         sessionId: true,
+        createdAt: true,
         actorId: true,
         mode: true,
         quotedCents: true,
@@ -110,6 +123,16 @@ export async function postalOrder(
           throw new MySendingBoxError(
             "Paiement déjà engagé. Vérifiez le suivi avant de continuer.",
           );
+      } else if (Date.now() - previous.createdAt.getTime() > 600000) {
+        await prisma.postalLetter.delete({
+          where: {
+            id,
+            societyId,
+            state: "PENDING",
+            AND: { sessionId: null },
+            createdAt: previous.createdAt,
+          },
+        });
       } else
         throw new MySendingBoxError(
           "Paiement en préparation. Vérifiez le suivi postal.",
@@ -174,7 +197,7 @@ export async function postalOrder(
             id,
             societyId,
             state: "PENDING",
-            sessionId: null,
+            AND: { sessionId: null },
             createdAt: row.createdAt,
           },
         });
@@ -184,7 +207,13 @@ export async function postalOrder(
       });
     if (!session.url || session.livemode !== live) throw new Error();
     await prisma.postalLetter.update({
-      where: { id, societyId, state: "PENDING" },
+      where: {
+        id,
+        societyId,
+        state: "PENDING",
+        createdAt: row.createdAt,
+        AND: { sessionId: null },
+      },
       data: { sessionId: session.id },
     });
     return { url: session.url };
@@ -277,6 +306,11 @@ export async function postalStatus(
       const session = await getStripe().checkout.sessions.retrieve(
         row.sessionId,
       );
+      if (
+        session.status === "open" &&
+        row.environment !== mySendingBoxDisponible().environment
+      )
+        return { label: "Paiement suspendu" };
       if (session.status === "open")
         return { label: "Paiement en attente", url: session.url };
       return {
@@ -304,7 +338,7 @@ export async function postalStatus(
     return_to_sender_proof: stored.returnProof,
   };
   const letter =
-    row.environment === configMySendingBox().environment
+    row.environment === mySendingBoxDisponible(true).environment
       ? await lireLettre(row.providerId).catch(() => null)
       : null;
   if (!letter)

@@ -49,7 +49,7 @@ export function validerAdresse(v: unknown): AdresseMSB {
   return out;
 }
 
-export function configMySendingBox() {
+export function configMySendingBox(readOnly = false) {
   const cle = process.env.MYSENDINGBOX_API_KEY?.trim() ?? "";
   if (!/^(test|live)_\S+$/.test(cle))
     throw new MySendingBoxError(
@@ -58,16 +58,20 @@ export function configMySendingBox() {
   const environment = cle.startsWith("live_") ? "production" : "test";
   if (
     environment === "production" &&
-    process.env.MYSENDINGBOX_LIVE_ENABLED !== "true"
+    ((process.env.VERCEL_ENV && process.env.VERCEL_ENV !== "production") ||
+      (!readOnly && process.env.MYSENDINGBOX_LIVE_ENABLED !== "true"))
   )
     throw new MySendingBoxError(
       "Envoi MySendingBox en production désactivé (MYSENDINGBOX_LIVE_ENABLED).",
     );
   return { cle, environment } as const;
 }
-export function mySendingBoxDisponible() {
+export function mySendingBoxDisponible(readOnly = false) {
   try {
-    return { enabled: true, environment: configMySendingBox().environment };
+    return {
+      enabled: true,
+      environment: configMySendingBox(readOnly).environment,
+    };
   } catch {
     return { enabled: false, environment: "non configuré" };
   }
@@ -77,7 +81,7 @@ async function appel(
   chemin: string,
   init: RequestInit & { idempotence?: string } = {},
 ) {
-  const { cle } = configMySendingBox();
+  const { cle } = configMySendingBox(!init.method || init.method === "GET");
   // Les identifiants du prestataire peuvent contenir « _ » et « - » (ShortID).
   if (!/^\/letters(\/[A-Za-z0-9_-]{1,128})?$/.test(chemin))
     throw new MySendingBoxError("Chemin MySendingBox interdit.");

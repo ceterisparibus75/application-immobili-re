@@ -125,6 +125,7 @@ it("ignore les paiements incomplets ou incohérents", async () => {
 it("bloque les dossiers indisponibles et les changements de droits", async () => {
   db.tenant.mockResolvedValue(null);
   await expect(fulfillPostal(paid)).rejects.toThrow();
+  db.updateMany.mockResolvedValueOnce({ count: 1 });
   db.access.mockRejectedValue(new Error());
   await expect(fulfillPostal(paid)).rejects.toThrow();
   expect(fetchMock).not.toHaveBeenCalled();
@@ -149,4 +150,20 @@ it("isole un paiement dont la réponse postale est perdue", async () => {
   fetchMock.mockRejectedValue(new Error());
   await expect(fulfillPostal(paid)).rejects.toThrow();
   expect(db.updateMany.mock.calls[1][0].data.state).toBe("CHECK");
+});
+it("conserve le paiement à rapprocher lorsque les expéditions viennent d’être suspendues", async () => {
+  vi.stubEnv("MYSENDINGBOX_API_KEY", "live_fake");
+  vi.stubEnv("MYSENDINGBOX_LIVE_ENABLED", "false");
+  db.findUnique.mockResolvedValue({
+    sessionId: "cs_1",
+    environment: "production",
+    quotedCents: 1150,
+    state: "PENDING",
+    societyId: "s",
+    actorId: "a",
+  });
+  await expect(fulfillPostal({ ...paid, livemode: true })).rejects.toThrow();
+  expect(db.updateMany.mock.calls[0][0].data.priceCents).toBe(1380);
+  expect(db.updateMany.mock.calls[1][0].data.state).toBe("CHECK");
+  expect(fetchMock).not.toHaveBeenCalled();
 });

@@ -36,6 +36,8 @@ const SUBSCRIPTION_EVENT_TYPES = new Set<string>([
   "invoice.paid",
 ]);
 
+export const maxDuration = 180;
+
 export async function POST(request: NextRequest) {
   const rateLimitResponse = await enforceWebhookRateLimit(request, "stripe");
   if (rateLimitResponse) return rateLimitResponse;

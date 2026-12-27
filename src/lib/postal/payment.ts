@@ -34,46 +34,50 @@ export async function fulfillPostal(session: Stripe.Checkout.Session) {
   )
     throw new Error("Paiement postal incohérent");
   if (row.state !== "PENDING") return;
-  if (configMySendingBox().environment !== row.environment)
-    throw new Error("Environnement postal incompatible");
   const { societyId, actorId: userId } = row;
-  await requireSocietyAccess(
-    userId,
-    societyId,
-    postalPolicy(row.source.startsWith("revision/")),
-  );
-  const tenant = await prisma.tenant.findFirst({
-    where: {
-      id: row.tenantId,
-      societyId,
-      deletedAt: null,
-      society: { isDemo: false },
-    },
-    select: { id: true },
-  });
-  if (!tenant) throw new Error("Dossier postal indisponible");
-  if (row.source.startsWith("revision/")) {
-    const { revisionForPost } = await import("./prepare");
-    const revision = await revisionForPost(
-      societyId,
-      row.source.slice("revision/".length),
-    );
-    if (revision.lease.tenantId !== row.tenantId)
-      throw new Error("Destinataire modifié");
-  }
-  const addresses = row.addresses as unknown as {
-    from: AdresseMSB;
-    to: AdresseMSB;
-  };
-  const from = validerAdresse(addresses.from);
-  const to = validerAdresse(addresses.to);
   const claim = await prisma.postalLetter.updateMany({
     where: { id, societyId, sessionId: session.id, state: "PENDING" },
-    data: { state: "SENDING", priceCents: session.amount_total },
+    data: {
+      state: "SENDING",
+      priceCents: session.amount_total,
+      nextCheck: new Date(Date.now() + 600000),
+    },
   });
   if (!claim.count) return;
   // Une perte de réponse après le POST ne doit jamais provoquer une deuxième expédition.
   try {
+    if (configMySendingBox().environment !== row.environment)
+      throw new Error("Environnement postal incompatible");
+    await requireSocietyAccess(
+      userId,
+      societyId,
+      postalPolicy(row.source.startsWith("revision/")),
+    );
+    const tenant = await prisma.tenant.findFirst({
+      where: {
+        id: row.tenantId,
+        societyId,
+        deletedAt: null,
+        society: { isDemo: false },
+      },
+      select: { id: true },
+    });
+    if (!tenant) throw new Error("Dossier postal indisponible");
+    if (row.source.startsWith("revision/")) {
+      const { revisionForPost } = await import("./prepare");
+      const revision = await revisionForPost(
+        societyId,
+        row.source.slice("revision/".length),
+      );
+      if (revision.lease.tenantId !== row.tenantId)
+        throw new Error("Destinataire modifié");
+    }
+    const addresses = row.addresses as unknown as {
+      from: AdresseMSB;
+      to: AdresseMSB;
+    };
+    const from = validerAdresse(addresses.from);
+    const to = validerAdresse(addresses.to);
     const letter = await creerLettre({
       from,
       to,
@@ -89,6 +93,7 @@ export async function fulfillPostal(session: Stripe.Checkout.Session) {
       where: { id, societyId },
       data: {
         state: "SENT",
+        nextCheck: new Date(),
         providerId: letter._id,
         providerTotal: letter.price?.total,
       },
