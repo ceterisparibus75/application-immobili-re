@@ -24,3 +24,9 @@ Documents reçoit le PDF du pli. Le cron /api/cron/postal-proofs passe toutes le
 
 ## Exploitation
 Exécuter scripts/20261227_postal.sql avant le premier déploiement. Le contrôle automatique reclasse les transmissions interrompues depuis dix minutes en CHECK. Sans lien Stripe délivré, une préparation interrompue est renouvelable après dix minutes. La désactivation de l’expédition conserve la collecte des preuves si la clé reste configurée. En production, la destination Stripe existante sur www.mygestia.immo/api/webhooks/stripe dessert le même projet. Conserver cette destination unique si elle est active.
+
+## Recette reproductible
+
+Lancer `node_modules/.bin/vitest run src/components/postal.test.tsx src/test/postal-workflow-postgres.test.ts src/actions/postal.test.ts src/lib/postal` sur une machine autorisant les connexions locales. Les tests utilisent une base PostgreSQL éphémère, les migrations du dépôt, des destinataires fictifs et le SDK Stripe pour signer les événements de test. Checkout, les réponses postales et le stockage objet sont simulés. Aucune clé réelle n’est requise.
+
+Vérifier séparément les devis du prestataire avec une clé de test et la saisie de carte dans un Checkout de bac à sable. Pour la LRAR, la recette locale contrôle les quatre pages finales (lettre, annexe, dépôt et AR), le maintien du fichier original et l’absence de second envoi au rejeu du paiement. Un pli simulé ne constitue pas un justificatif postal.

@@ -557,3 +557,5 @@ Le suivi des négociations conserve la compatibilité avec Node 20 pour les test
 
 ### Courrier postal
 Pour activer les envois individuels MySendingBox, le prépaiement Stripe Tax et les preuves dans Documents, suivre le [guide de configuration et de reprise](docs/courrier-postal.md).
+
+Recette postale isolée : voir [les scénarios de paiement et de classement](docs/courrier-postal.md#recette-reproductible).

@@ -1475,6 +1475,7 @@ Branche `chantier/reception-preuves`.
 ## Courriels, preuves d'envoi et courriers
 
 [Courriers papier](docs/courrier-postal.md) — src/lib/postal, Stripe Checkout (tarif MySendingBox × 1,15 HT et Stripe Tax), webhook signé puis réservation unique. Ne jamais rejouer un POST incertain. Le script scripts/20261227_postal.sql précède le déploiement. Reconstituer la pièce Documents à partir des originaux via postal-proofs. Le paiement et la transmission ne fixent aucune date juridique.
+Recette isolée : src/test/postal-workflow-postgres.test.ts et src/components/postal.test.tsx. Les preuves et le transport sont simulés, le webhook est signé avec le SDK Stripe de test.
 
 ### Emails (`src/lib/email.ts`)
 
