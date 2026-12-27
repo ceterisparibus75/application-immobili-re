@@ -142,3 +142,36 @@ it("réserve une seule relance et invalide le panneau après envoi", async () =>
   await expect(reserve()).rejects.toThrow("ont changé");
   expect(await db.reminder.count({ where: { leaseId } })).toBe(1);
 });
+
+it("rappelle une refacturation sans bail au destinataire de facturation et réserve un seul envoi", async () => {
+  const { reserveRefacturationReminder, lastRefacturationReminder } = await import("./refacturation-reminder");
+  const db = pg.prisma;
+  const societyId = "hors-bail";
+  const tenantId = "client-sans-bail";
+  const email = "facturation@example.org";
+  await db.society.create({ data: { id: societyId, name: "SCI Test", addressLine1: "2 rue Test", city: "Lyon",
+    postalCode: "69001", legalForm: "SCI", taxRegime: "IS", vatRegime: "TVA" } });
+  await db.tenant.create({ data: { id: tenantId, societyId, entityType: "PERSONNE_PHYSIQUE",
+    email: "contact@example.org", billingEmail: email } });
+  const id = "refact";
+  await db.invoice.create({ data: { id, societyId, tenantId, invoiceType: "REFACTURATION", invoiceNumber: "TEST-0055",
+    issueDate: past, dueDate: past, sentAt: past, totalHT: 1000, totalVAT: 200, totalTTC: 1200, status: "EN_RETARD" } });
+  const snapshot = { tenantId, email, cents: 120000, lastId: null };
+  const reserve = (change = {}) => reserveRefacturationReminder(societyId, id, "admin", { ...snapshot, ...change });
+  await expect(reserve({ email: "contact@example.org" })).rejects.toThrow("changé");
+  await expect(reserve({ cents: 119999 })).rejects.toThrow("changé");
+  await expect(reserve({ tenantId: "autre" })).rejects.toThrow("changé");
+  await expect(reserveRefacturationReminder("autre", id, "admin", snapshot)).rejects.toThrow("changé");
+  const first = await reserve();
+  expect(first.address).toBe(email);
+  await expect(reserve()).rejects.toThrow("dernier rappel");
+  await db.emailDeliveryProof.update({ where: { id: first.proofId }, data: { subject: "Rappel", status: "SENT" } });
+  expect((await lastRefacturationReminder(societyId, id))?.id).toBe(first.proofId);
+  await expect(reserve()).rejects.toThrow("dernier rappel");
+  for (const data of [{ status: "PAYE" }, { status: "LITIGIEUX" }, { status: "EN_RETARD", sentAt: null },
+    { sentAt: past, invoiceType: "APPEL_LOYER" }] as const) {
+    await db.invoice.update({ where: { id }, data });
+    await expect(reserve({ lastId: first.proofId })).rejects.toThrow("changé");
+  }
+  expect(await db.emailDeliveryProof.count({ where: { societyId } })).toBe(1);
+});

@@ -1617,6 +1617,7 @@ export async function sendDataroomReportEmail(params: DataroomReportEmailParams)
 // ============================================================
 
 interface InvoiceReminderEmailParams {
+  reservation?: { proofId: string; context: EmailDeliveryProofContext };
   to: string;
   tenantName: string;
   invoiceNumber: string;
@@ -1646,7 +1647,14 @@ export async function sendInvoiceReminderEmail(params: InvoiceReminderEmailParam
     baseTemplate("Rappel — Facture impayée", content, { societyName: params.societyName, borderLeftColor: BRAND.deep }),
     undefined,
     undefined,
-    params.bcc
+    params.bcc,
+    params.reservation?.context,
+    undefined,
+    params.reservation ? {
+      reservedProofId: params.reservation.proofId,
+      idempotencyKey: `mygestia-proof-${params.reservation.proofId}`,
+      keepProofPendingWhenUncertain: true,
+    } : undefined
   );
 }
 
