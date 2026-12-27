@@ -634,7 +634,7 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
   function mockStripe(updatedSub: Record<string, unknown>) {
     const update = vi.fn().mockResolvedValue({})
     const retrieve = vi.fn()
-      .mockResolvedValueOnce({ status: "active", items: { data: [{ id: "si_1", price: { id: "price_starter_m" } }] } })
+      .mockResolvedValueOnce({ status: "active", default_tax_rates: [{ active: true, inclusive: false, percentage: 20, country: "FR" }], items: { data: [{ id: "si_1", price: { id: "price_starter_m" } }] } })
       .mockResolvedValueOnce(updatedSub)
     return { update, retrieve }
   }
@@ -681,7 +681,7 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
     const { getStripe } = await import("@/lib/stripe")
     const update = vi.fn().mockResolvedValue({})
     const retrieve = vi.fn()
-      .mockResolvedValueOnce({ status: "active", items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] } })
+      .mockResolvedValueOnce({ status: "active", default_tax_rates: [{ active: true, inclusive: false, percentage: 20, country: "FR" }], items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] } })
       .mockRejectedValueOnce(new Error("Stripe injoignable"))
     vi.mocked(getStripe).mockReturnValue({ subscriptions: { update, retrieve } } as never)
     prismaMock.subscription.updateMany.mockResolvedValue({ count: 1 } as never)
@@ -707,8 +707,8 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
     const { getStripe } = await import("@/lib/stripe")
     const update = vi.fn().mockResolvedValue({})
     const retrieve = vi.fn()
-      .mockResolvedValueOnce({ status: "active", items: { data: [{ id: "si_1", price: { id: "price_starter_m" } }] } })
-      .mockResolvedValueOnce({ status: "active", items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] }, latest_invoice: null, pending_update: null })
+      .mockResolvedValueOnce({ status: "active", default_tax_rates: [{ active: true, inclusive: false, percentage: 20, country: "FR" }], items: { data: [{ id: "si_1", price: { id: "price_starter_m" } }] } })
+      .mockResolvedValueOnce({ status: "active", default_tax_rates: [{ active: true, inclusive: false, percentage: 20, country: "FR" }], items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] }, latest_invoice: null, pending_update: null })
     vi.mocked(getStripe).mockReturnValue({ subscriptions: { update, retrieve } } as never)
     // Le webhook a passé la fiche à CANCELED : la condition status ≠ CANCELED ne touche aucune ligne.
     prismaMock.subscription.updateMany.mockResolvedValue({ count: 0 } as never)
@@ -728,7 +728,7 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
     prismaMock.subscription.findUnique.mockResolvedValue(buildSubscription() as never)
     const { getStripe } = await import("@/lib/stripe")
     const update = vi.fn().mockRejectedValue(new Error("Stripe injoignable"))
-    const retrieve = vi.fn().mockResolvedValueOnce({ status: "active", items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] } })
+    const retrieve = vi.fn().mockResolvedValueOnce({ status: "active", default_tax_rates: [{ active: true, inclusive: false, percentage: 20, country: "FR" }], items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] } })
     vi.mocked(getStripe).mockReturnValue({ subscriptions: { update, retrieve } } as never)
 
     const r = await changeSubscriptionPlan("society-1", "STARTER" as never, "monthly")
@@ -799,8 +799,8 @@ describe("changeSubscriptionPlan — upgrade avec pending_if_incomplete", () => 
     const { getStripe } = await import("@/lib/stripe")
     const update = vi.fn().mockResolvedValue({})
     const retrieve = vi.fn()
-      .mockResolvedValueOnce({ status: "active", items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] } })
-      .mockResolvedValueOnce({ status: "active", items: { data: [{ id: "si_1", price: { id: "price_starter_m" } }] }, latest_invoice: null })
+      .mockResolvedValueOnce({ status: "active", default_tax_rates: [{ active: true, inclusive: false, percentage: 20, country: "FR" }], items: { data: [{ id: "si_1", price: { id: "price_pro_m" } }] } })
+      .mockResolvedValueOnce({ status: "active", default_tax_rates: [{ active: true, inclusive: false, percentage: 20, country: "FR" }], items: { data: [{ id: "si_1", price: { id: "price_starter_m" } }] }, latest_invoice: null })
     vi.mocked(getStripe).mockReturnValue({ subscriptions: { update, retrieve } } as never)
 
     const r = await changeSubscriptionPlan("society-1", "STARTER" as never, "monthly")

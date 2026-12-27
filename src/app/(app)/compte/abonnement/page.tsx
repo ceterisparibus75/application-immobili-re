@@ -127,6 +127,8 @@ export default function AbonnementPage() {
   const [actionLoading, setActionLoading] = useState(false);
   const [upgradeError, setUpgradeError] = useState<string | null>(null);
   const [billingPeriod, setBillingPeriod] = useState<"monthly" | "yearly">("monthly");
+  const [payer, setPayer] = useState("");
+  const [siret, setSiret] = useState("");
   const [confirmPlan, setConfirmPlan] = useState<{ id: "STARTER" | "PRO" | "ENTERPRISE"; isUpgrade: boolean } | null>(null);
   const [planPreview, setPlanPreview] = useState<PlanChangePreview | null>(null);
   const router = useRouter();
@@ -134,6 +136,9 @@ export default function AbonnementPage() {
 
   useEffect(() => {
     if (!activeSociety?.id) return;
+    setPayer("");
+    setSiret("");
+    setConfirmPlan(null);
     const params = new URLSearchParams(window.location.search);
     if (params.get("success") === "true") {
       // Synchroniser automatiquement depuis Stripe après retour du checkout
@@ -231,7 +236,9 @@ export default function AbonnementPage() {
     setConfirmPlan(null);
     setActionLoading(true);
     setUpgradeError(null);
-    const result = await changeSubscriptionPlan(activeSociety.id, planId, billingPeriod);
+    const result = hasLivePaidSubscription
+      ? await changeSubscriptionPlan(activeSociety.id, planId, billingPeriod)
+      : await changeSubscriptionPlan(activeSociety.id, planId, billingPeriod, { payer, siret });
     if (result.success) {
       if (result.data?.url) {
         // Checkout ou authentification 3DS requise → redirection Stripe
@@ -634,6 +641,29 @@ if (loading) {
             </div>
           </div>
 
+          {hasLivePaidSubscription ? (
+            <p className="mb-6 text-sm">La TVA du contrat reste applicable. Si votre établissement ou votre statut fiscal change, contactez le support avant la prochaine échéance.</p>
+          ) : (
+            <fieldset className="mb-7 rounded-lg border p-4 space-y-3" disabled={actionLoading}>
+              <legend className="px-2 font-semibold">TVA de l’abonnement</legend>
+              <p className="text-sm">Je certifie le statut fiscal et le territoire du payeur pour cet abonnement. Le SIRET identifie l’établissement, il ne détermine pas à lui seul son assujettissement.</p>
+              <div className="grid gap-3 md:grid-cols-2">
+                <label className="text-sm">Profil fiscal du payeur
+                  <select className="block w-full mt-1 rounded-md border p-2 bg-background" value={payer} onChange={e => setPayer(e.target.value)}>
+                    <option value="">Choisir un profil</option>
+                    <option value="PRO_FR">Assujetti agissant comme tel · Métropole · 20 %</option>
+                    <option value="PRO_RE">Assujetti agissant comme tel · La Réunion · 8,5 %</option>
+                    <option value="PART_FR">Particulier ou non-assujetti · Métropole · 8,5 %</option>
+                    <option value="PART_RE">Particulier ou non-assujetti · La Réunion · 8,5 %</option>
+                  </select>
+                </label>
+                <label className="text-sm">SIRET de l’établissement
+                  <input className="block w-full mt-1 rounded-md border p-2 bg-background" placeholder="14 chiffres" inputMode="numeric" maxLength={14} value={siret} onChange={e => setSiret(e.target.value.replace(/\D/g,""))} />
+                </label>
+              </div>
+              <p className="text-sm text-muted-foreground">Obligatoire pour les organisations et les professionnels. Le SIRET et le code postal de la fiche sont vérifiés dans le registre public. Utilisez la même adresse dans Stripe. Pour un particulier sans SIRET, laissez le champ vide.</p>
+            </fieldset>
+          )}
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {plansToShow.map((plan) => {
               const price = billingPeriod === "monthly" ? plan.priceMonthly : plan.priceYearly;
@@ -672,7 +702,10 @@ if (loading) {
                     <CardDescription>{plan.description}</CardDescription>
                     <div className="pt-3">
                       <span className="text-4xl font-extrabold">{price}</span>
-                      <span className="text-base text-muted-foreground ml-1">&euro;{priceLabel}</span>
+                      <span className="text-base text-muted-foreground ml-1">&euro; HT{priceLabel}</span>
+                      {!hasLivePaidSubscription && payer && (
+                        <p className="text-sm mt-1">{((price * 100 + Math.round(price * (payer === "PRO_FR" ? 20 : 8.5))) / 100).toLocaleString("fr-FR", { minimumFractionDigits: 2 })} € TTC{priceLabel} avant remise</p>
+                      )}
                       {billingPeriod === "yearly" && (
                         <p className="text-xs text-muted-foreground mt-1">
                           soit {Math.round(plan.priceYearly / 12)}&euro;/mois

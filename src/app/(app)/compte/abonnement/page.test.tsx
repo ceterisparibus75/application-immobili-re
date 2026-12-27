@@ -219,8 +219,10 @@ describe("nouvelle souscription d'une formule trop petite (décision du 16/12/20
     actions.previewPlanChange.mockResolvedValue({ success: true, data: { blocked: false, messages: [], readOnlySocieties: ["SCI B"], otherReadOnlyCount: 0 } });
     actions.changeSubscriptionPlan.mockResolvedValue({ success: false, error: "test" });
     render(<AbonnementPage />);
+    fireEvent.change(await screen.findByLabelText(/Profil fiscal du payeur/), {target:{value:"PART_FR"}});
+    expect(screen.getByText(/20,62 € TTC/)).toBeTruthy();
     fireEvent.click(await screen.findByRole("button", { name: /Souscrire au plan Starter/ }));
-    await waitFor(() => expect(actions.changeSubscriptionPlan).toHaveBeenCalledWith("society-1", "STARTER", "monthly"));
+    await waitFor(() => expect(actions.changeSubscriptionPlan).toHaveBeenCalledWith("society-1", "STARTER", "monthly", {payer:"PART_FR",siret:""}));
   });
 
   it("toutes les sociétés couvertes : aucune demande de confirmation", async () => {

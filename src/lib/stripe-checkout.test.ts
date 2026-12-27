@@ -6,6 +6,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const stripeApi = vi.hoisted(() => ({
+  customersUpdate: vi.fn(),
   sessionsList: vi.fn(),
   sessionsExpire: vi.fn(),
   sessionsCreate: vi.fn(),
@@ -18,6 +19,8 @@ const envMock = vi.hoisted(() => ({
 
 vi.mock("stripe", () => ({
   default: class {
+    taxRates = { retrieve: async () => ({ active: true, inclusive: false, percentage: 20, country: "FR" }) };
+    customers = { update: stripeApi.customersUpdate, retrieve: async () => ({ tax_exempt: "none", metadata: {} }) };
     checkout = { sessions: { list: stripeApi.sessionsList, expire: stripeApi.sessionsExpire, create: stripeApi.sessionsCreate } };
     billingPortal = { sessions: { create: stripeApi.portalCreate } };
   },
@@ -34,6 +37,8 @@ const params = {
   successUrl: "https://app/compte/abonnement?success=true&session_id={CHECKOUT_SESSION_ID}",
   cancelUrl: "https://app/compte/abonnement?canceled=true",
   stripeCustomerId: "cus_1",
+  address: { country: "FR", postal_code:"75001", city:"Paris", line1:"1 rue de Test" },
+  fiscal: { payer: "PRO_FR" as const, rate: "txr_FR", siret: "12345678901234", zip: "75001", percent: 20 },
 };
 
 beforeEach(() => {
@@ -103,4 +108,18 @@ describe("portail client", () => {
     await createCustomerPortalSession({ customerId: "cus_1", returnUrl: "https://app/compte/abonnement" });
     expect(stripeApi.portalCreate.mock.calls[0][0]).not.toHaveProperty("configuration");
   });
+});
+
+it("reconduit le taux exclusif sur le contrat sans doubler la taxe", async () => {
+  await createCheckoutSession(params);
+  expect(stripeApi.customersUpdate).toHaveBeenCalledWith("cus_1", {address: params.address});
+  expect(stripeApi.sessionsCreate.mock.calls[0][0]).toMatchObject({
+    automatic_tax: { enabled: false },
+    customer_update: { address: "never" },
+    subscription_data: { default_tax_rates: ["txr_FR"], metadata: { fiscalPayer: "PRO_FR", fiscalSiret: params.fiscal.siret } },
+  });
+});
+it("refuse un taux inversé avant Checkout", async () => {
+  await expect(createCheckoutSession({...params, fiscal: {...params.fiscal, percent: 8.5}})).rejects.toThrow();
+  expect(stripeApi.sessionsCreate).not.toHaveBeenCalled();
 });

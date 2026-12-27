@@ -31,6 +31,10 @@ export default function DemarragePage() {
         </InfoBox>
       </HelpSection>
 
+      <HelpSection id="tva-abonnement" title="TVA de l’abonnement">
+        <p>Dans Mon compte &gt; Abonnement, déclarez le statut fiscal du payeur et le territoire de l’établissement bénéficiaire. Les organisations et professionnels doivent saisir le SIRET à 14 chiffres de leur fiche. MyGestia vérifie son activité et le code postal auprès du registre public. Un particulier sans SIRET laisse le champ vide.</p>
+        <p>Les prix sont hors taxes. La TVA est de 20 % pour les assujettis agissant comme tels en métropole et de 8,5 % à La Réunion ou pour les non-assujettis de métropole. Le taux reste celui du contrat au renouvellement. En cas de changement, contactez le support avant l’échéance.</p>
+      </HelpSection>
       <HelpSection id="donnees-demo" title="Explorer avec des données de démonstration">
         <p>
           Dans les étapes de démarrage, <strong>Explorer une démo</strong> (ou <strong>Ouvrir la société de démo</strong>) ouvre une <strong>société de démonstration séparée</strong>, « Démo — votre nom » : votre société réelle n'est pas touchée. Elle contient un immeuble avec deux lots, une locataire, un bail d'habitation de 6 ans <strong>sans TVA</strong> (loyer 850 € hors charges, dépôt d'un mois), l'appel de loyer du mois réglé (850 €, calculé comme une vraie facture), sa quittance, un compte bancaire et le virement rapproché avec cet appel. L'application bascule sur cette société ; le sélecteur de société permet de revenir à la vôtre à tout moment.

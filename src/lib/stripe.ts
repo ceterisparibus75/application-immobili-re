@@ -1,3 +1,4 @@
+import type { SubscriptionFiscal } from "./subscription-vat";
 import Stripe from "stripe";
 import { env } from "@/lib/env";
 
@@ -153,8 +154,22 @@ export async function createCheckoutSession(params: {
   trialEnd?: Date | null;
   /** Client Stripe de la société, toujours créé avant le Checkout (seconde relecture adverse). */
   stripeCustomerId: string;
+  fiscal: SubscriptionFiscal;
+  address: Stripe.AddressParam;
 }): Promise<string> {
+  const { fiscal } = params;
+  const [rate, customer] = await Promise.all([
+    getStripe().taxRates.retrieve(fiscal.rate),
+    getStripe().customers.retrieve(params.stripeCustomerId),
+  ]);
+  if (!rate.active || rate.inclusive || rate.percentage !== fiscal.percent ||
+      rate.country !== (fiscal.percent === 20 ? "FR" : "RE") ||
+      customer.deleted || customer.tax_exempt !== "none" ||
+      (customer.metadata.societyId && customer.metadata.societyId !== params.societyId))
+    throw new Error("TVA du client ou taux Stripe à vérifier");
   await expireOpenCheckoutSessions(params.societyId, params.stripeCustomerId);
+  // Le titulaire et son établissement proviennent de la fiche déclarée, pas de la carte.
+  await getStripe().customers.update(params.stripeCustomerId, { address: params.address });
   const trial = params.trialEnd
     ? { trial_end: Math.floor(params.trialEnd.getTime() / 1000) }
     : params.trialDays && params.trialDays > 0
@@ -162,6 +177,9 @@ export async function createCheckoutSession(params: {
       : {};
   const session = await getStripe().checkout.sessions.create({
     mode: "subscription",
+    automatic_tax: { enabled: false },
+    billing_address_collection: "auto",
+    customer_update: { address: "never" },
     payment_method_types: ["card"],
     line_items: [{ price: params.priceId, quantity: 1 }],
     success_url: params.successUrl,
@@ -169,7 +187,12 @@ export async function createCheckoutSession(params: {
     customer: params.stripeCustomerId,
     subscription_data: {
       ...trial,
+      default_tax_rates: [fiscal.rate],
       metadata: {
+        fiscalPayer: fiscal.payer,
+        fiscalPostalCode: fiscal.zip,
+        fiscalSiret: fiscal.siret,
+        fiscalDeclaredAt: new Date().toISOString(),
         societyId: params.societyId,
         userId: params.userId,
         planId: params.planId,

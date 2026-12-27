@@ -2046,3 +2046,5 @@ Le comparateur regroupe les offres avec une Map et une boucle pour rester compat
 Administra attend le chargement du menu, identifie les commandes par leur texte, leur nom accessible ou leur titre et évite de refermer un volet déjà ouvert. Les appels au format « Ch 3T 2025.pdf » sont également reconnus.
 
 Sur l’accueil Administra, MyGestia fait défiler la page jusqu’à Documents et ouvre la carte Appels de Fonds. Si la section reste vide, il recharge une seule fois l’accueil sans renvoyer le formulaire.
+
+**TVA des abonnements** — src/lib/subscription-vat.ts, src/actions/subscription.ts et src/lib/stripe.ts. Ne jamais déduire le statut fiscal du seul SIRET. Contrôler la fiche du payeur et l’établissement actif avant Checkout. Utiliser subscription_data.default_tax_rates, sans taxe automatique ni surcharge de ligne. Conserver le taux lors des changements de formule. Vérifier les échéances avec une prévisualisation Stripe sans réémettre les factures passées.

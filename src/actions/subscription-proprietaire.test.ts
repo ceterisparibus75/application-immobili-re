@@ -49,7 +49,7 @@ beforeEach(() => {
 
 function ownerWithTwoSocieties(subA: Record<string, unknown>) {
   mockAuthSession(UserRole.ADMIN_SOCIETE, "society-B")
-  prismaMock.society.findUnique.mockResolvedValue({ id: "society-B", ownerId: "user-1", isDemo: false, proprietaire: null } as never)
+  prismaMock.society.findUnique.mockResolvedValue({ id: "society-B", legalForm: "PERSONNE_PHYSIQUE", country: "France", postalCode:"75001", updatedAt: new Date(), ownerId: "user-1", isDemo: false, proprietaire: null } as never)
   prismaMock.society.findMany.mockResolvedValue([
     { id: "society-A", name: "SCI Mère", createdAt: new Date("2026-01-01"), proprietaire: null, subscription: subA },
     { id: "society-B", name: "SCI Fille", createdAt: new Date("2026-02-01"), proprietaire: null, subscription: row("society-B") },
@@ -79,7 +79,9 @@ describe("refus d'un second abonnement pour le même propriétaire", () => {
 
   it("l'autre société n'a plus de contrat (résilié) : la souscription s'ouvre", async () => {
     ownerWithTwoSocieties({ planId: "PRO", status: "CANCELED", stripeSubscriptionId: "sub_A", trialEnd: null })
-    const r = await changeSubscriptionPlan("society-B", "PRO", "monthly")
+    vi.stubEnv("POSTAL_TEST_VAT_RE", "txr_RE")
+    const r = await changeSubscriptionPlan("society-B", "PRO", "monthly", { payer:"PART_FR", siret:"" })
+    vi.unstubAllEnvs()
     expect(r).toEqual({ success: true, data: { url: "https://checkout.stripe.com/test" } })
     expect(createCheckoutSession).toHaveBeenCalledTimes(1)
   })

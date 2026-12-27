@@ -1,5 +1,6 @@
 "use server";
 
+import { subscriptionFiscalProfile, type Declaration } from "@/lib/subscription-vat";
 import { isDemoSociety } from "@/lib/demo-society";
 import { requireAuthenticatedActionContext } from "@/lib/action-auth";
 import { prisma } from "@/lib/prisma";
@@ -475,7 +476,8 @@ async function startNewSubscription(
   userId: string,
   societyId: string,
   planId: PlanId,
-  priceId: string
+  priceId: string,
+  declaration?: Declaration
 ): Promise<ActionResult<PlanChangeOutcome>> {
   // Hors verrou : l'usage de la société doit tenir dans la formule (A305) et le client
   // Stripe est créé et ENREGISTRÉ (B1 résiduel).
@@ -495,6 +497,13 @@ async function startNewSubscription(
   };
   const refusal = await otherContract();
   if (refusal) return { success: false, error: refusal };
+
+  const identity = await prisma.society.findUnique({
+    where: { id: societyId },
+    select: { addressLine1: true, addressLine2: true, city: true, siret: true, legalForm: true, postalCode: true, country: true, vatNumber: true, updatedAt: true },
+  });
+  const result = await subscriptionFiscalProfile(identity, declaration);
+  if (!result.fiscal || !identity) return { success: false, error: result.error ?? "Profil fiscal indisponible." };
 
   try {
     await ensureStripeCustomer(societyId, await prisma.subscription.findUnique({ where: { societyId } }));
@@ -584,7 +593,18 @@ async function startNewSubscription(
     const trialEnd = remainingTrialEnd(existingSub);
     const trialDays = existingSub.trialUsed ? 0 : 14;
     const baseUrl = env.AUTH_URL ?? "http://localhost:3000";
+    const latest = await prisma.society.findUnique({ where: { id: societyId }, select: { updatedAt: true } });
+    if (latest?.updatedAt.getTime() !== identity.updatedAt.getTime())
+      return { success: false, error: "La fiche du payeur a changé. Vérifiez les données fiscales." };
     const url = await createCheckoutSession({
+      fiscal: result.fiscal,
+      address: {
+        line1: identity.addressLine1,
+        line2: identity.addressLine2 ?? "",
+        city: identity.city,
+        postal_code: result.fiscal.zip,
+        country: result.fiscal.payer.endsWith("_RE") ? "RE" : "FR",
+      },
       societyId,
       userId,
       priceId,
@@ -664,7 +684,8 @@ export async function previewPlanChange(
 export async function changeSubscriptionPlan(
   societyId: string,
   planId: PlanId,
-  billingPeriod: "monthly" | "yearly"
+  billingPeriod: "monthly" | "yearly",
+  declaration?: Declaration
 ): Promise<ActionResult<PlanChangeOutcome>> {
   try {
     // Souscrire ou changer d'offre engage la société : réservé aux administrateurs.
@@ -687,7 +708,7 @@ export async function changeSubscriptionPlan(
     // Pas de contrat payant en cours (essai, essai expiré, contrat résilié) → nouvelle
     // souscription par Checkout, même pour la formule déjà inscrite (A304, A307).
     if (!existingSub || !hasLivePaidContract(existingSub)) {
-      return await startNewSubscription(context.userId, societyId, planId, priceId);
+      return await startNewSubscription(context.userId, societyId, planId, priceId, declaration);
     }
 
     // Contrat Stripe existant → mise à jour directe avec prorata
@@ -695,7 +716,7 @@ export async function changeSubscriptionPlan(
     // Contrat résilié chez Stripe alors que la base n'est pas encore à jour (webhook en
     // retard) : il ne se modifie plus, on en souscrit un nouveau (A307).
     if (isEndedStripeStatus(stripeSub.status)) {
-      return await startNewSubscription(context.userId, societyId, planId, priceId);
+      return await startNewSubscription(context.userId, societyId, planId, priceId, declaration);
     }
     // État relu chez Stripe enregistré AVANT de calculer les conséquences (audit A534) :
     // un paiement régularisé, ou un changement fait ailleurs, dont le webhook n'est pas
@@ -759,6 +780,14 @@ export async function changeSubscriptionPlan(
     let stripeChanged = false;
     let leaveToWebhook = false;
     try {
+      const rates = stripeSub.default_tax_rates;
+      const profile = stripeSub.metadata?.fiscalPayer;
+      const expected = profile === "PRO_FR" ? 20 : 8.5;
+      if (stripeSub.automatic_tax?.enabled || stripeSub.items.data.length !== 1 || currentItem.tax_rates?.length ||
+          rates?.length !== 1 || rates[0].inclusive || !rates[0].active ||
+          !(rates[0].percentage === 20 && rates[0].country === "FR" || rates[0].percentage === 8.5 && rates[0].country === "RE") ||
+          (profile && (!["PRO_FR","PRO_RE","PART_FR","PART_RE"].includes(profile) || rates[0].percentage !== expected)))
+        return { success: false, error: "TVA du contrat à vérifier par le support avant tout changement." };
       // always_invoice : Stripe émet immédiatement une facture proratisée
       // → upgrade : tente de débiter la différence immédiatement (peut nécessiter 3DS)
       // → downgrade : émet un avoir créditeur appliqué à la prochaine facture (pas de débit)
