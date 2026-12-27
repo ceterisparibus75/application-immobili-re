@@ -12,6 +12,7 @@ import {
 } from "@/lib/action-society";
 import {
   canReadWorkItem,
+  canExecuteWorkItem,
   parseItemKey,
   proveWorkItemInSociety,
   WORK_ITEM_TYPE_CONFIG,
@@ -252,6 +253,9 @@ export async function assignWorkItem(
           success: false,
           error: "Ce membre n'a pas accès en lecture au module concerné",
         };
+      }
+      if (!canExecuteWorkItem(assigneeAccess, proof.type)) {
+        return { success: false, error: "Ce membre ne peut pas exécuter cette tâche" };
       }
     }
 

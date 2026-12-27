@@ -39,7 +39,7 @@ const NATURE_LABELS: Record<string, string> = {
 };
 
 
-export default async function ComptesRendusPage({ searchParams }: { searchParams: Promise<{ buildingId?: string; year?: string; q?: string }> }) {
+export default async function ComptesRendusPage({ searchParams }: { searchParams: Promise<{ buildingId?: string; year?: string; q?: string; report?: string }> }) {
   const h = await headers();
   const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
   if (!societyId) redirect("/societes");
@@ -53,6 +53,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
     prisma.building.findMany({ where: { societyId }, select: { id: true, name: true }, orderBy: { name: "asc" } }),
   ]);
   const reports = allReports.filter(r => {
+    if (params.report && r.id !== params.report) return false;
     if (!q) return true;
     const d = r.details;
     const name = d && typeof d === "object" && !Array.isArray(d) ? d.tenantName : "";
@@ -94,6 +95,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
 
   return (
     <div className="space-y-6">
+      {!params.report && <>
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex min-w-0 flex-1 items-center gap-4">
           <Button asChild aria-label="Retour aux charges" variant="ghost" size="icon">
@@ -118,6 +120,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
         <Button size="sm" type="submit">Filtrer</Button>
         <Link className="text-primary underline" href="/charges/comptes-rendus">Tout afficher</Link>
       </form>
+      </>}
       {buildingId && <p className="text-xs text-muted-foreground">Chaque décompte inclut tous les lots du bail, y compris ceux des autres immeubles.</p>}
       {q && reports.length === 0 ? <p>Aucun décompte pour cette recherche.</p> : reports.length === 0 ? (
         <ChargeReportsEmptyState generateAction={null} />
@@ -141,7 +144,7 @@ export default async function ComptesRendusPage({ searchParams }: { searchParams
                     </CardTitle>
                     <div className="text-right text-sm">
                       <p>Compléments <strong>{formatCurrency(supplements)}</strong> · Trop-perçus <strong>{formatCurrency(credits)}</strong></p>
-                      <p className="text-xs text-muted-foreground">Avant TVA · Tous décomptes, dont {yearReports.filter(r => !r.isFinalized).length} en brouillon</p>
+                      <p className="text-xs text-muted-foreground">Avant TVA · Décomptes affichés, dont {yearReports.filter(r => !r.isFinalized).length} en brouillon</p>
                     </div>
                   </div>
                 </CardHeader>

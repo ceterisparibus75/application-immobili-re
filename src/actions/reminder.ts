@@ -1,6 +1,9 @@
 "use server";
 
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue, isInvoiceUnpaid } from "@/lib/invoice-unpaid";
+import { PaymentConflictError } from "@/lib/payment-locks";
+import { reserveWorkReminder } from "@/lib/work-reminder";
+import { toCents } from "@/lib/money-cents";
 import { prisma } from "@/lib/prisma";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -37,7 +40,8 @@ const LEVEL_SUBJECTS: Record<ReminderLevel, string> = {
 export async function sendManualReminder(
   societyId: string,
   invoiceId: string,
-  level: ReminderLevel
+  level: ReminderLevel,
+  expected?: { email: string; cents: number; lastId: string | null },
 ): Promise<ActionResult<{ reminderId: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
@@ -90,6 +94,14 @@ export async function sendManualReminder(
     // Reste dû par le locataire : TTC − paiements − avoirs émis rattachés.
     const remaining = invoiceRemainingDue(invoice, { basis: "locataire" });
 
+    if (expected) {
+      if (tenant.id !== invoice.tenantId || invoice.lease.society?.id !== societyId ||
+          invoice.status === "LITIGIEUX" || invoice.dueDate >= new Date() ||
+          tenantEmail !== expected.email || toCents(remaining) !== expected.cents) {
+        return { success: false, error: "La facture, le destinataire ou les relances ont changé. Actualisez avant d’envoyer." };
+      }
+    }
+
     const tenantName =
       tenant.entityType === "PERSONNE_MORALE"
         ? (tenant.companyName ?? "")
@@ -99,8 +111,7 @@ export async function sendManualReminder(
     const subject = LEVEL_SUBJECTS[level];
 
     // Créer l'enregistrement Reminder
-    const reminder = await prisma.reminder.create({
-      data: {
+    const reminderData = {
         leaseId: invoice.leaseId as string,
         tenantId: tenant.id,
         level,
@@ -109,8 +120,10 @@ export async function sendManualReminder(
         channel: "email",
         subject,
         body: `Relance ${level} pour la facture ${invoice.invoiceNumber ?? invoiceId}`,
-      },
-    });
+    };
+    const reminder = expected
+      ? await reserveWorkReminder(societyId, invoiceId, expected, reminderData)
+      : await prisma.reminder.create({ data: reminderData });
 
     // Générer / réutiliser un lien de paiement Stripe si la société est
     // connectée et qu'il reste un montant dû (A300 : un paiement en ligne
@@ -127,7 +140,7 @@ export async function sendManualReminder(
         if (res.success && res.data?.url) paymentUrl = res.data.url;
       } catch (err) {
         // Non bloquant : la relance part sans le CTA de paiement
-        console.warn("[sendManualReminder] createInvoicePaymentLink", err);
+        console.error("[sendManualReminder] createInvoicePaymentLink", err);
       }
     }
 
@@ -142,7 +155,10 @@ export async function sendManualReminder(
       ...mandataireBcc,
     ];
     const emailQuotaError = await consumeEmailQuota(societyId);
-    if (emailQuotaError) return { success: false, error: emailQuotaError };
+    if (emailQuotaError) {
+      if (expected) await prisma.reminder.update({ where: { id: reminder.id }, data: { emailStatus: "failed" } });
+      return { success: false, error: emailQuotaError };
+    }
     const emailResult = await sendReminderEmail({
       to: tenantEmail,
       tenantName,
@@ -172,8 +188,8 @@ export async function sendManualReminder(
         invoice.status,
       )
     ) {
-      await prisma.invoice.update({
-        where: { id: invoiceId },
+      await prisma.invoice.updateMany({
+        where: { id: invoiceId, societyId, status: invoice.status },
         data: { status: "RELANCEE" },
       });
     }
@@ -203,6 +219,7 @@ export async function sendManualReminder(
     return { success: true, data: { reminderId: reminder.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     console.error("[sendManualReminder]", error);
     return { success: false, error: "Erreur lors de l'envoi de la relance" };

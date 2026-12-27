@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
   AlertTriangle,
+  Ellipsis,
   Landmark,
   Receipt,
   FileWarning,
@@ -43,6 +44,25 @@ export interface WorkItemRowData {
   assignedToMe: boolean;
 }
 
+const ACTION_LABEL: Record<WorkItemType, string> = {
+  invoice_overdue: "Relancer ou encaisser",
+  invoice_draft: "Vérifier et valider",
+  invoice_send: "Préparer l’envoi",
+  invoice_delivery: "Vérifier et renvoyer",
+  bank_reconcile: "Rapprocher",
+  charge_review: "Contrôler le décompte",
+  gdpr_request: "Traiter la demande",
+  import_property: "Reprendre l’import",
+  import_contact: "Reprendre l’import",
+  import_tenant: "Reprendre l’import",
+  import_journal: "Reprendre l’import",
+  rent_revision: "Examiner la révision",
+  lease_expiring: "Gérer le bail",
+  diagnostic_expiring: "Ajouter le diagnostic",
+  ticket_open: "Répondre au ticket",
+  candidate_active: "Examiner la candidature",
+};
+
 const TYPE_ICONS: Record<WorkItemType, React.ElementType> = {
   invoice_overdue: AlertTriangle,
   invoice_draft: FileText,
@@ -78,16 +98,21 @@ export function WorkItemRow({
   societyId,
   item,
   canAct,
+  actionHref,
+  actionLabel,
   members,
 }: {
   societyId: string;
   item: WorkItemRowData;
   canAct: boolean;
+  actionHref?: string;
+  actionLabel?: string;
   members: { id: string; name: string }[];
 }) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
+  const [more, setMore] = useState(false);
   const [ignoreOpen, setIgnoreOpen] = useState(false);
   const [reason, setReason] = useState("");
   const [assignOpen, setAssignOpen] = useState(false);
@@ -106,6 +131,7 @@ export function WorkItemRow({
         setError(result.error ?? "Erreur inattendue");
         return;
       }
+      setMore(false);
       setIgnoreOpen(false);
       setAssignOpen(false);
       setReason("");
@@ -166,68 +192,50 @@ export function WorkItemRow({
         </div>
       </div>
 
-      {canAct && (
-        <div className="flex items-center gap-2 mt-2 pl-10 flex-wrap">
+      {(canAct || actionHref) && (
+        <div className="flex items-center gap-2 mt-2 sm:pl-10 flex-wrap">
           {item.personalStatus ? (
-            <Button
-              variant="ghost"
-              size="sm"
-              className="h-7 text-xs"
-              disabled={pending}
-              onClick={() => run(() => setWorkItemState(societyId, { itemKey: item.itemKey, action: "reopen" }))}
-            >
-              <RotateCcw className="h-3 w-3 mr-1" />
-              Rouvrir
+            <Button variant="ghost" size="sm" className="h-8 text-xs" disabled={pending}
+              onClick={() => run(() => setWorkItemState(societyId, { itemKey: item.itemKey, action: "reopen" }))}>
+              <RotateCcw className="size-3" /> Rouvrir
             </Button>
           ) : (
             <>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs"
-                disabled={pending}
-                onClick={() => run(() => setWorkItemState(societyId, { itemKey: item.itemKey, action: "done" }))}
-              >
-                <Check className="h-3 w-3 mr-1" />
-                Traité
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs"
-                disabled={pending}
-                onClick={() => setIgnoreOpen((v) => !v)}
-              >
-                <X className="h-3 w-3 mr-1" />
-                Ignorer
-              </Button>
-              <Button
-                variant="ghost"
-                size="sm"
-                className="h-7 text-xs"
-                disabled={pending}
-                onClick={() => setAssignOpen((v) => !v)}
-              >
-                <UserPlus className="h-3 w-3 mr-1" />
-                Assigner
-              </Button>
-              {item.assignedToName && (
-                <Button
-                  variant="ghost"
-                  size="sm"
-                  className="h-7 text-xs"
-                  disabled={pending}
-                  onClick={() => run(() => assignWorkItem(societyId, { itemKey: item.itemKey, expectedAssignmentId: item.assignmentId, assigneeId: null }))}
-                >
-                  Retirer l&apos;assignation
+              {actionHref && <Button asChild size="sm" className="h-8 text-xs">
+                <Link replace scroll={false} prefetch={false} href={actionHref}>
+                  {actionLabel ?? ACTION_LABEL[item.type]}
+                </Link>
+              </Button>}
+              {canAct && <>
+                <Button variant="outline" size="sm" className="h-8 text-xs" disabled={pending}
+                  aria-expanded={assignOpen} onClick={() => { setAssignOpen(!assignOpen); setMore(false); setIgnoreOpen(false); }}>
+                  <UserPlus className="size-3.5" /> {item.assignedToName ? "Réassigner" : "Assigner"}
                 </Button>
-              )}
+                <Button variant="ghost" size="sm" className="h-8 w-8 text-muted-foreground" disabled={pending}
+                  aria-label="Autres options de suivi" aria-expanded={more}
+                  onClick={() => { setMore(!more); setAssignOpen(false); setIgnoreOpen(false); }}>
+                  <Ellipsis className="size-4" />
+                </Button>
+              </>}
             </>
           )}
         </div>
       )}
+      {canAct && more && !item.personalStatus && <div className="mt-2 flex flex-wrap gap-2 sm:pl-10">
+        <Button variant="ghost" size="sm" disabled={pending}
+          onClick={() => run(() => setWorkItemState(societyId, { itemKey: item.itemKey, action: "done" }))}>
+          <Check className="size-3" /> Déjà traité
+        </Button>
+        <Button variant="ghost" size="sm" disabled={pending} onClick={() => setIgnoreOpen(!ignoreOpen)}>
+          <X className="size-3" /> Ignorer
+        </Button>
+        {item.assignedToName && <Button variant="ghost" size="sm" disabled={pending}
+          onClick={() => run(() => assignWorkItem(societyId, { itemKey: item.itemKey, expectedAssignmentId: item.assignmentId, assigneeId: null }))}>
+          Retirer l’assignation
+        </Button>}
+      </div>}
 
-      {canAct && ignoreOpen && (
+      {canAct && !item.personalStatus && ignoreOpen && (
         <div className="mt-2 pl-10 flex items-center gap-2 flex-wrap">
           <input
             type="text"
@@ -261,7 +269,7 @@ export function WorkItemRow({
         </div>
       )}
 
-      {canAct && assignOpen && (
+      {canAct && !item.personalStatus && assignOpen && (
         <div className="mt-2 pl-10 flex items-center gap-2 flex-wrap">
           <select
             aria-label="Responsable de la tâche"

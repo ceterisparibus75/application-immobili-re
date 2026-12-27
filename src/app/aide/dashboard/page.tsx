@@ -16,6 +16,7 @@ export default function DashboardPage() {
     >
       <HelpSection id="a-traiter" title="Ouvrir les éléments à traiter">
         <p>Dans le menu ou sur le tableau de bord, ouvrez <strong>À traiter</strong> pour consulter les tâches de la société active. Le compteur indique votre total sur toutes les pages. Chaque page contient jusqu’à 50 tâches, classées par urgence puis par échéance.</p>
+        <p>Pour agir vous-même, choisissez le bouton de la ligne, par exemple <strong>Relancer ou encaisser</strong> ou <strong>Rapprocher</strong>. Vérifiez les informations dans le panneau avant de confirmer. Pour déléguer, choisissez <strong>Assigner</strong> puis un collègue autorisé à réaliser cette opération.</p>
         <p>La liste regroupe les factures échues avec un reste à payer, les révisions proposées, les baux et diagnostics qui arrivent à échéance d’ici 90 jours, les tickets ouverts ou en attente et les candidatures actives. Une révision ouvre l’onglet Loyer du bail. Une candidature ouvre le dossier concerné.</p>
         <p>Choisissez un volet pour filtrer les tâches. Le compteur en haut de page conserve le total de la société. Dans <strong>Banque</strong>, ouvrez une opération pour rapprocher le montant restant. Dans <strong>Charges</strong>, vérifiez le solde provisoire avant de finaliser le décompte.</p>
         <p>Dans <strong>Imports</strong>, reprenez uniquement les lignes rejetées puis marquez le lot traité. La liste reprend les erreurs dont le nombre a été enregistré. Elle ne conserve pas le fichier à réimporter.</p>

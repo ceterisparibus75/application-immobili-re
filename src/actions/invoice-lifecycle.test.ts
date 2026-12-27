@@ -1798,3 +1798,11 @@ it("deux avoirs de 300 et 500 € soldent une facture de 800 €", async () => {
   expect(prismaMock.invoice.update).toHaveBeenCalledWith({ where: { id: "orig-1" }, data: { status: "PAYE" } });
   expect(prismaMock.invoice.update).toHaveBeenCalledWith({ where: { id: INVOICE_ID }, data: { status: "PAYE" } });
 });
+
+it("refuse un paiement depuis la file si un règlement a modifié le reste dû", async () => {
+  mockAuthSession("COMPTABLE", SOCIETY_ID);
+  prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ payments: [{ amount: 100 }] }) as never);
+  const result = await recordPayment(SOCIETY_ID, { ...validPaymentInput, amount: 500 }, 80000);
+  expect(result.error).toContain("reste dû actualisé");
+  expect(prismaMock.payment.create).not.toHaveBeenCalled();
+});

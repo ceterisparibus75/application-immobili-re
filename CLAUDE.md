@@ -2001,6 +2001,12 @@ La phase 3 reste à réaliser (notification au destinataire, statistiques et ali
 ### Mon Drive — retour après authentification
 La connexion enregistrée détermine l’état des copies. Une activation déjà réussie ne doit plus inviter à ressaisir le mot de passe. Conserver les erreurs de déconnexion et les blocages réels. Retirer les paramètres temporaires de vérification du mot de passe après affichage, sans perdre les filtres. Désactiver le bouton pendant la soumission. Tests dans `src/app/(app)/documents/drive/page.test.tsx`.
 
+### Actions directes dans /a-traiter
+- Le paramètre action désigne une tâche ouverte de la société active. WorkExecution charge uniquement son panneau à partir des données serveur. canExecuteWorkItem contrôle aussi le destinataire de l’attribution. Chaque opération garde les contrôles du module source.
+- Une relance depuis la file réserve la facture sous verrou commun aux paiements, recontrôle le destinataire, le solde et la dernière relance, puis libère la transaction avant l’envoi. Une réservation en cours bloque un second envoi depuis la file pendant 15 minutes. Un encaissement revalide le montant restant sous verrou.
+- Le classement personnel reste dans le menu secondaire. Les imports exigent toujours le fichier corrigé. Aucune migration supplémentaire.
+- Retour arrière des actions directes par réversion du seul commit applicatif puis validation et redéploiement du code précédent. Conserver les écritures métier déjà effectuées et contrôler les relances en cours avant toute reprise. Ne jamais rejouer un envoi ou un encaissement pour tester le retour arrière.
+
 ## Lots 45 à 54 · Simulation et offres
 
 Dans dataroom-valuation, conserver le même échantillon avant et après, annualiser selon la fréquence du bail et appliquer la part retenue aux seules hausses récupérables. Les baisses restent intégrales. Garder les hypothèses dans le contrôle interne. Dans le comparateur, toujours repartir de la dernière offre comparable par adresse sur la version publiée et exclure les historiques tronqués. Export limité à la sélection courante sans coordonnées ni conditions libres. Tests indexation-valuation et offer-comparison.
