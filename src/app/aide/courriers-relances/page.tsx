@@ -14,6 +14,11 @@ export default function CourriersRelancesPage() {
       title="Courriers et relances"
       description="Modèles de lettres conformes à la législation, relances automatiques à 3 niveaux et génération de courriers assistée par IA."
     >
+      <HelpSection id="postal" title="Envoyer une lettre simple ou un recommandé avec AR">
+        <p>Choisissez un locataire dans Courriers. Vérifiez les adresses, joignez vos annexes en un PDF puis relisez le pli complet. Le mode recommandé est présélectionné et verrouillé pour les modèles concernés. Pour une demande triennale, partez de la révision du bail.</p>
+        <p>Chaque pli est payé par carte avant envoi. Le prix HT comprend une majoration de 15 % du tarif postal. Stripe calcule les taxes avant validation.</p>
+        <p>Consultez le suivi dans Courriers. Documents rassemble automatiquement le pli, la preuve de dépôt et l’accusé de réception ou la preuve de retour dès leur disponibilité. En cas de doute après paiement, contactez le support avant tout nouvel envoi.</p>
+      </HelpSection>
       <HelpSection id="modeles" title="Bibliothèque de modèles de courriers">
         <p>
           Le module <strong>Courriers</strong> propose une bibliothèque de modèles de lettres prêts à l'emploi, classés par catégorie et conformes à la législation en vigueur.

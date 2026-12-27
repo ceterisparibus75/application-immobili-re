@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -53,6 +54,9 @@ export function ReminderForm({ societyId, invoiceId, email, cents, lastId, lastL
       </select>
       <p>La relance portera sur {formatCurrency(cents / 100)} TTC. L’envoi classera cette tâche pour vous. La facture restera impayée.</p>
       {error && <p role="alert" className="text-danger">{error}</p>}
+      {level === "MISE_EN_DEMEURE" && (
+        <Link className="text-sm underline" href="/courriers/mise_en_demeure">Préparer une LRAR</Link>
+      )}
       <Button onClick={send} disabled={pending || locked}>
         {pending ? "Envoi en cours…" : level === "MISE_EN_DEMEURE" ? "Envoyer la mise en demeure" : "Envoyer la relance"}
       </Button>

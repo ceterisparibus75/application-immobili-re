@@ -1474,6 +1474,8 @@ Branche `chantier/reception-preuves`.
 
 ## Courriels, preuves d'envoi et courriers
 
+[Courriers papier](docs/courrier-postal.md) — src/lib/postal, Stripe Checkout (tarif MySendingBox × 1,15 HT et Stripe Tax), webhook signé puis réservation unique. Ne jamais rejouer un POST incertain. Reconstituer la pièce Documents à partir des originaux via postal-proofs. Le paiement et la transmission ne fixent aucune date juridique.
+
 ### Emails (`src/lib/email.ts`)
 
 Via Resend. Templates HTML intégrés : relance (3 niveaux), facture, quittance, bienvenue utilisateur, bienvenue locataire.

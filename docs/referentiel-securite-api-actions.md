@@ -237,3 +237,6 @@ La [suite de la revue indépendante](securite-vague2.md#suite-de-la-revue-indép
 Après un dépôt confirmé, la fiche garde la même référence pour « Voir » et la signature. Si un rafraîchissement annonce un autre PDF, `getCurrentLeasePdf` relit le bail non supprimé de la société avec le droit de lecture des baux. En l’absence de fichier direct, la même sélection GED que sur la fiche s’applique. Seule la référence interne ou une absence de fichier est retournée.
 
 Une réponse antérieure à un nouveau dépôt est ignorée. Si la relecture échoue, la fiche signale l’erreur et conserve la dernière référence confirmée. Rechargez la fiche avant de signer. Voir `lease-detail-tabs.test.tsx` et `src/actions/lease.test.ts`.
+
+### Courrier papier
+Actions postalOrder, postalHistory et postalStatus sous société active, hors démo, GESTIONNAIRE avec relances.write ou baux.write pour les demandes triennales. Le webhook Stripe signé contrôle session, devise, montant, taxes et environnement avant réservation atomique. GET /api/cron/postal-proofs vérifie CRON_SECRET, exclut les démos et ne peut pas expédier.

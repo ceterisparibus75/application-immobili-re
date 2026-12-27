@@ -1,4 +1,5 @@
 "use client";
+import { PostalHistory } from "@/components/postal";
 
 import { useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
@@ -53,10 +54,11 @@ export default function CourriersPage() {
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Courriers types</h1>
         <p className="text-muted-foreground">
-          Bibliothèque de modèles de courriers conformes à la législation en vigueur
+          Choisissez un modèle pour envoyer une lettre simple ou un recommandé avec AR.
         </p>
       </div>
 
+      <PostalHistory />
       {/* Recherche et filtres */}
       <div className="flex flex-col sm:flex-row gap-3">
         <div className="relative flex-1">

@@ -1,6 +1,7 @@
 // Le proxy délègue au mécanisme de la route. Cette liste ne confère aucun droit métier.
 export const delegatedRoutes = {
   cron: [
+    "postal-proofs",
     "ai-retry",
     "apply-pending-bank-changes",
     "bank-consent-expiration",

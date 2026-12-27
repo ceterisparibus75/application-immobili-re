@@ -68,6 +68,11 @@ export async function POST(request: NextRequest) {
   try {
     switch (event.type) {
       case "checkout.session.completed":
+        if (event.data.object.metadata?.postalId) {
+          const { fulfillPostal } = await import("@/lib/postal/payment");
+          await fulfillPostal(event.data.object);
+          return NextResponse.json({ received: true });
+        }
         await handleCheckoutCompleted(event, event.data.object as Stripe.Checkout.Session);
         break;
       case "customer.subscription.created":

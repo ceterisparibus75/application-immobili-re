@@ -186,6 +186,7 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
     variables: [
       VAR_BAILLEUR_NOM, VAR_BAILLEUR_ADRESSE, VAR_LOCATAIRE_NOM, VAR_LOCATAIRE_ADRESSE, VAR_BIEN_ADRESSE, VAR_DESTINATION_BIEN, VAR_DATE, VAR_LIEU,
       { key: "DATE_FIN_BAIL", label: "Date de fin du bail", type: "date", required: true, autoFill: "lease_end" },
+      { key: "CONDITIONS_VENTE", label: "Conditions de vente et désignation des annexes", type: "textarea", required: true },
       { key: "PRIX_VENTE", label: "Prix de vente proposé", type: "currency", required: true },
       { key: "SURFACE", label: "Surface du bien (m2)", type: "number", required: true },
       { key: "NOMBRE_PIECES", label: "Nombre de pièces", type: "number", required: true },
@@ -201,6 +202,7 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
 <li>Surface : {{SURFACE}} m2</li>
 <li>Nombre de pièces principales : {{NOMBRE_PIECES}}</li>
 </ul>
+<p>{{CONDITIONS_VENTE}}</p>
 <p><strong>Conformément à la loi, vous bénéficiez d'un droit de préemption.</strong> Le prix de vente proposé est de {{PRIX_VENTE}}. Vous disposez d'un délai de deux mois à compter de la réception de ce congé pour vous porter acquéreur aux conditions indiquées.</p>
 <p>Si vous ne souhaitez pas acquérir le {{DESTINATION_BIEN}}, vous devrez le libérer au plus tard le {{DATE_FIN_BAIL}}.</p>
 <p>Je vous prie d'agréer, Madame, Monsieur, l'expression de mes salutations distinguées.</p>`,
@@ -214,6 +216,8 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
     variables: [
       VAR_BAILLEUR_NOM, VAR_BAILLEUR_ADRESSE, VAR_LOCATAIRE_NOM, VAR_LOCATAIRE_ADRESSE, VAR_BIEN_ADRESSE, VAR_DESTINATION_BIEN, VAR_DATE, VAR_LIEU,
       { key: "DATE_FIN_BAIL", label: "Date de fin du bail", type: "date", required: true, autoFill: "lease_end" },
+      { key: "BENEFICIAIRE_ADRESSE", label: "Adresse du bénéficiaire", type: "textarea", required: true },
+      { key: "JUSTIFICATION_REPRISE", label: "Motifs réels et sérieux de la reprise", type: "textarea", required: true },
       { key: "BENEFICIAIRE_NOM", label: "Nom du bénéficiaire de la reprise", type: "text", required: true },
       { key: "BENEFICIAIRE_LIEN", label: "Lien de parenté", type: "text", required: true, placeholder: "fils, conjoint, etc." },
     ],
@@ -221,7 +225,8 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
 <p><strong>Lettre recommandée avec accusé de réception</strong></p>
 <p>Madame, Monsieur,</p>
 <p>Par la présente, je vous notifie mon intention de reprendre le {{DESTINATION_BIEN}} que vous occupez situé au {{BIEN_ADRESSE}}, conformément à l'article 15-I (logement loué vide) ou à l'article 25-8 (logement loué meublé) de la loi n°89-462 du 6 juillet 1989.</p>
-<p>Le {{DESTINATION_BIEN}} est destiné à l'usage de {{BENEFICIAIRE_NOM}} ({{BENEFICIAIRE_LIEN}}).</p>
+<p>Le {{DESTINATION_BIEN}} est destiné à l'usage de {{BENEFICIAIRE_NOM}} ({{BENEFICIAIRE_LIEN}}), domicilié à {{BENEFICIAIRE_ADRESSE}}.</p>
+<p>{{JUSTIFICATION_REPRISE}}</p>
 <p>Votre bail arrivant à échéance le {{DATE_FIN_BAIL}}, le présent congé prendra effet à cette date. Vous devrez libérer les lieux au plus tard à cette date.</p>
 <p>Conformément à la loi, ce congé vous est notifié au moins six mois avant la date d'échéance de votre bail s'il s'agit d'un logement loué vide (article 15-I), ou au moins trois mois avant cette date s'il s'agit d'un logement loué meublé (article 25-8).</p>
 <p>Je vous prie d'agréer, Madame, Monsieur, l'expression de mes salutations distinguées.</p>`,
@@ -283,6 +288,7 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
     subject: "Avis de travaux",
     variables: [
       VAR_BAILLEUR_NOM, VAR_BAILLEUR_ADRESSE, VAR_LOCATAIRE_NOM, VAR_LOCATAIRE_ADRESSE, VAR_BIEN_ADRESSE, VAR_DESTINATION_BIEN, VAR_DATE, VAR_LIEU,
+      { key: "MODALITES_TRAVAUX", label: "Modalités d’exécution et accès", type: "textarea", required: true },
       { key: "NATURE_TRAVAUX", label: "Nature des travaux", type: "textarea", required: true, placeholder: "Remplacement de la chaudière collective" },
       { key: "DATE_DEBUT", label: "Date de début des travaux", type: "date", required: true },
       { key: "DUREE_ESTIMEE", label: "Durée estimée", type: "text", required: true, placeholder: "2 semaines" },
@@ -290,6 +296,7 @@ export const BUILTIN_TEMPLATES: LetterTemplateDefinition[] = [
     bodyHtml: `<p>Objet : Avis de travaux</p>
 <p>Madame, Monsieur,</p>
 <p>Je vous informe que des travaux vont être réalisés dans le {{DESTINATION_BIEN}}/l'immeuble situé au {{BIEN_ADRESSE}}.</p>
+<p><strong>Modalités :</strong> {{MODALITES_TRAVAUX}}</p>
 <p><strong>Nature des travaux :</strong> {{NATURE_TRAVAUX}}</p>
 <p><strong>Date de début :</strong> {{DATE_DEBUT}}</p>
 <p><strong>Durée estimée :</strong> {{DUREE_ESTIMEE}}</p>

@@ -574,6 +574,7 @@ model TreasuryForecast {
 
 /// Société propriétaire (tenant principal)
 model Society {
+  postalLetters PostalLetter[]
   signatureWorkspace SignatureWorkspace?
   transfers Transfer[]
   outgoingArbitrages TreasuryArbitrage[] @relation("ArbitrageSource")
@@ -5714,4 +5715,33 @@ model WorkItemState {
   @@index([societyId, itemKey])
   @@index([societyId, itemKey, userId])
   @@index([userId])
+}
+
+model PostalLetter {
+  id String @id
+  societyId String
+  society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
+  source String
+  tenantId String
+  recipient String
+  mode String
+  environment String
+  pdf Bytes
+  providerId String?
+  documentId String?
+  filingProof Bytes?
+  deliveryProof Bytes?
+  returnProof Bytes?
+  nextCheck DateTime? @default(now())
+  actorId String
+  addresses Json
+  state String @default("PENDING")
+  sessionId String? @unique
+  quotedCents Int
+  providerTotal Decimal? @db.Decimal(12, 6)
+  priceCents Int?
+  createdAt DateTime @default(now())
+
+  @@index([societyId, createdAt, id])
+  @@index([state, nextCheck])
 }

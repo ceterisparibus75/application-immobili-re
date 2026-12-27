@@ -1,4 +1,5 @@
 "use client";
+import { PostalButton } from "@/components/postal";
 
 import { useState } from "react";
 import { useRouter } from "next/navigation";
@@ -506,6 +507,9 @@ export function RevisionActions({
               Demande (LRAR ou acte)
             </a>
           </Button>
+        )}
+        {canWrite && !revision.isStale && isTriennial && !revision.notifiedAt && (
+          <PostalButton societyId={societyId} source={{revisionId:revision.id}} />
         )}
         {revision.notificationFileUrl && (
           <Button variant="ghost" size="sm" className={btn} asChild>

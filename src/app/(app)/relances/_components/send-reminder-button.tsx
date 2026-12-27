@@ -1,4 +1,5 @@
 "use client";
+import Link from "next/link";
 
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
@@ -67,6 +68,9 @@ export default function SendReminderButton({
         options={LEVEL_OPTIONS}
         className="h-7 text-xs w-48"
       />
+      {level === "MISE_EN_DEMEURE" && (
+        <Link className="text-sm underline" href="/courriers/mise_en_demeure">Préparer une LRAR</Link>
+      )}
       <Button
         size="sm"
         className="h-7 text-xs"
@@ -78,7 +82,7 @@ export default function SendReminderButton({
         ) : (
           <Bell className="h-3 w-3" />
         )}
-        Envoyer
+        Envoyer par courriel
       </Button>
       <Button
         variant="ghost"

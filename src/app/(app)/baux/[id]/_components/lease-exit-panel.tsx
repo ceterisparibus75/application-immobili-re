@@ -241,6 +241,12 @@ export function LeaseExitPanel({
           <DoorOpen className="h-4 w-4" />
           Sortie du locataire
         </CardTitle>
+        {!terminated && ["HABITATION","MEUBLE","COLOCATION"].includes(leaseType) && (
+          <div className="flex flex-wrap gap-3 text-sm">
+            <a className="underline" href={`/courriers/conge_bailleur_reprise?bail=${encodeURIComponent(leaseId)}`}>Congé pour reprise en LRAR</a>
+            {leaseType !== "MEUBLE" && !isFurnished && <a className="underline" href={`/courriers/conge_bailleur_vente?bail=${encodeURIComponent(leaseId)}`}>Congé pour vente en LRAR</a>}
+          </div>
+        )}
         <CardDescription>Congé, sortie effective, dépôt de garantie et solde de tout compte.</CardDescription>
       </CardHeader>
       <CardContent className="space-y-4">

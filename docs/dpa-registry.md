@@ -124,3 +124,6 @@ La boîte Gandi existante est consultée par IMAP TLS en lecture seule. Les adre
 Le journal d’audit sert à retracer les opérations de gestion. Le champ `details` et les exports CSV peuvent contenir en clair des identifiants, noms et adresses de courriel. Réserver la consultation du journal de la société et son export aux administrateurs habilités. La conservation applicative prévue est d’un an. Les copies exportées échappent à la purge automatique. Restreindre leur accès et les supprimer à la fin du besoin.
 
 La recherche globale garde sur le poste un historique qui peut identifier les locataires. La déconnexion explicite efface cette trace locale. Sur un poste partagé, se déconnecter avant de fermer le navigateur et, si nécessaire, effacer les données du site.
+
+### Envois papier
+MySendingBox reçoit les adresses, le PDF et les références du pli. Vérifier le DPA, la conservation et les sous-traitants avant activation. Stripe Checkout et Tax reçoivent le prix, le mode, la référence technique et les données de facturation du payeur. Voir [courrier postal](courrier-postal.md).

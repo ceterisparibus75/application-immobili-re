@@ -1,4 +1,6 @@
 "use client";
+import { PostalButton } from "@/components/postal";
+import { registeredReason } from "@/lib/postal/rules";
 import { previewHtml } from "@/lib/letter-html";
 
 import { useState, useEffect, useCallback, useRef } from "react";
@@ -194,6 +196,18 @@ export default function GenerateLetterPage() {
       if (request === autoFillRequest.current) setAutoFilling(false);
     }
   }, [societyId, tenants, template]);
+
+  const openedLease = useRef("");
+  useEffect(() => {
+    const lease = new URLSearchParams(window.location.search).get("bail");
+    if (!lease || openedLease.current === lease) return;
+    const target = tenants.find(t=>t.leaseId === lease);
+    if (!target || tenants.find(t=>t.id===target.id)?.leaseId !== lease) return;
+    openedLease.current = lease;
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    setSelectedTenantId(target.id);
+    void handleAutoFill(target.id);
+  }, [tenants,handleAutoFill]);
 
   /** Oublie le destinataire précédent : champs du destinataire vidés, demande en cours ignorée. */
   const resetRecipient = useCallback(() => {
@@ -731,6 +745,9 @@ export default function GenerateLetterPage() {
             </div>
           )}
 
+          {registeredReason({templateId,values,tenantId:selectedTenantId}) && (
+            <p className="rounded-md bg-muted p-3 text-sm">Pour notifier par voie postale, sélectionnez un locataire et envoyez en LRAR. Le courriel seul ne fournit pas de preuve de remise postale.</p>
+          )}
           {/* Actions */}
           <div className="flex flex-wrap items-center gap-3">
             {sendMode === "individual" && (
@@ -743,6 +760,10 @@ export default function GenerateLetterPage() {
                   )}
                   Générer le PDF
                 </Button>
+                {societyId && selectedTenantId && !autoFilling && (
+                  <PostalButton key={societyId + selectedTenantId} societyId={societyId}
+                    source={{templateId,values,tenantId:selectedTenantId,leaseId:tenants.find(t=>t.id===selectedTenantId)?.leaseId}} />
+                )}
                 {selectedTenantId && (
                   <Button
                     variant="outline"
