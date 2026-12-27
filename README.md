@@ -563,3 +563,4 @@ Recette postale isolée : voir [les scénarios de paiement et de classement](doc
 ## Branche codex/recette-postale
 
 Réservée au déploiement manuel en Preview. Le script scripts/recette-postale.cjs vérifie la branche Supabase de recette, les modes de paiement et d’envoi de test, la présence du secret de signature et la désactivation des migrations au build. Ne pas promouvoir en production ni fusionner cette configuration dans main.
+Les connexions directes et mutualisées doivent désigner le même projet de recette.
