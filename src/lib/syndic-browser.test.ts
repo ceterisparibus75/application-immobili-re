@@ -92,9 +92,12 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("Administra ouvre
     "/xnet":'<a href="/space">Mon espace copropriétaire</a>',
     "/space":popup?`<button aria-label="Ouvrir le menu" onclick="document.querySelector('nav').hidden=false">☰</button>
     <nav hidden><button aria-label="Mes documents" onclick="document.querySelector('a').hidden=false">📂</button>
-    <a hidden href="/docs" title="Appels de fonds (2)">📄</a></nav>`:`<button aria-expanded="true" onclick="document.querySelector('div').remove()">DOCUMENTS</button>
-    <div hidden onclick="location.href='/docs'">Appels de Fonds</div>
-    <script>setTimeout(()=>document.querySelector('div').hidden=false,800)</script>`,
+    <a hidden href="/docs" title="Appels de fonds (2)">📄</a></nav>`:`<div style="height:2000px">ACCUEIL FINANCES DOCUMENTS</div>
+    <app-documents id="documents"><p class="titleSection">DOCUMENTS</p>
+    <mat-card class="dossier-card" style="display:block" onclick="location.href='/docs'" hidden>
+    <mat-card-title style="display:contents">Appels de Fonds</mat-card-title><span>10 Fichiers</span></mat-card>
+    </app-documents><script>const card=document.querySelector('mat-card');card.style.display='none';
+    window.addEventListener("scroll",()=>{card.hidden=false;card.style.display="block"})</script>`,
     "/docs":`<button onclick="document.querySelector('section').hidden=false">2026</button>
     <section aria-label="2026" hidden><div class="row mat-mdc-tooltip-trigger"><div>Apurement de Charges 2025</div><div>30/07/2026</div>
     <a download="document.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="fa-download">PDF</i></a></div></section>

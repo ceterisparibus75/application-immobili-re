@@ -64,7 +64,22 @@ function adminControl(page:Page,name:RegExp){
     .or(page.getByRole("tab",{name})).or(page.getByTitle(name));
   return control.or(page.getByText(name)).filter({visible:true}).first();
 }
+const adminPane="app-documents#documents";
+function adminCalls(page:Page){
+  const cards=page.locator(adminPane+" mat-card.dossier-card:visible")
+    .filter({has:page.locator("mat-card-title").filter({hasText:adminFolder})});
+  // Le titre peut ne pas avoir de boîte visible. Cliquer sur la carte qui le porte.
+  return cards.or(adminControl(page,adminFolder)).first();
+}
 async function adminState(page:Page){
+  const pane=page.locator(adminPane);
+  if(await pane.count()===1){
+    const cards=await pane.locator("mat-card.dossier-card").count();
+    if(cards)return "Documents · "+cards+" dossiers sans carte Appels de fonds reconnue";
+    if(await pane.locator("mat-expansion-panel").count())return "Documents · vue par années déjà ouverte";
+    if(await pane.getByText(/aucun document|aucun dossier/i).count())return "Documents · aucun document publié";
+    return "Documents · section chargée sans carte ni liste";
+  }
   if(await page.locator("input[type=password]:visible").count())return "formulaire toujours affiché";
   const text=(await page.locator("body").innerText()).trim();
   if(/choisi(?:r|ssez)|sélectionne(?:r|z)/i.test(text)&&/profil|compte|espace|immeuble/i.test(text))return "choix de compte ou d’espace requis";
@@ -79,7 +94,7 @@ async function adminState(page:Page){
   return new URL(page.url()).pathname.startsWith("/xnet")?"accueil sans rubrique Documents":"accueil non atteint";
 }
 async function revealAdministra(page:Page,check:()=>Promise<void>){
-  const folder=adminControl(page,adminFolder);
+  const folder=adminCalls(page);
   const documents=adminControl(page,adminDocs);
   const space=page.getByRole("link",{name:/^(?:mon )?espace copropriétaire$/i}).or(page.getByRole("button",{name:/^(?:mon )?espace copropriétaire$/i}));
   const toggle=page.getByRole("button",{name:/^(?:ouvrir (?:le )?)?menu(?: principal| de navigation)?$/i})
@@ -91,7 +106,13 @@ async function revealAdministra(page:Page,check:()=>Promise<void>){
   while(Date.now()<until){
     await check();
     if(await folder.isVisible()||await page.locator("input[type=password]:visible").count())return;
-    if(await documents.isVisible()&&!used.has("documents")){
+    const heading=page.locator(adminPane+" p.titleSection").filter({hasText:adminDocs});
+    if(await heading.isVisible()){
+      if(!used.has("section")){
+        used.add("section");
+        await heading.evaluate(el=>el.scrollIntoView({block:"start",behavior:"instant"}));
+      }
+    }else if(await documents.isVisible()&&!used.has("documents")){
       used.add("documents");
       if(await documents.getAttribute("aria-expanded")!=="true"&&await documents.getAttribute("aria-selected")!=="true")
         await documents.click();
@@ -254,16 +275,20 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
     await revealAdministra(page,check);
     await check();
     const landing=new URL(page.url());
+    const emptyPane=await page.locator(adminPane+" p.titleSection:visible").count()===1&&
+      !await page.locator(adminPane+" mat-card,"+adminPane+" mat-expansion-panel,"+adminPane+" .row").count()&&
+      !await page.locator("dialog:visible,[role=dialog]:visible,input[type=password]:visible,iframe:visible").count()&&
+      !await adminCalls(page).isVisible();
     if(landing.origin===new URL(administra).origin&&/^\/xnet(?:\/|$)/.test(landing.pathname)&&
-      !landing.search&&!landing.hash&&!await page.locator("form:visible,iframe:visible,input:visible,button:visible").count()&&
-      !(await page.locator("body").innerText()).trim()){
+      !landing.search&&!landing.hash&&(emptyPane||(!await page.locator("form:visible,iframe:visible,input:visible,button:visible").count()&&
+      !(await page.locator("body").innerText()).trim()))){
       // Une navigation GET sur l’accueil vide, jamais de nouvelle soumission du formulaire.
       await page.goto(landing.href,{waitUntil:"domcontentloaded",timeout:18000});
       await check();
       await revealAdministra(page,check);
     }
   }
-  const menu=access.portalUrl===administra?adminControl(page,adminFolder):page.getByText(section,{exact:true}).filter({visible:true}).first();
+  const menu=access.portalUrl===administra?adminCalls(page):page.getByText(section,{exact:true}).filter({visible:true}).first();
   if(access.portalUrl===powimo){
     const prompt=page.getByText(accounts).filter({visible:true}).first();
     await menu.or(prompt).first().waitFor({timeout:20000}).catch(()=>{});
@@ -276,7 +301,7 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
     if(access.portalUrl===powimo&&await page.getByText(/aucun compte|aucun espace|sélectionnez (?:un|votre) compte/i).filter({visible:true}).count())
       throw new Pause("Powimo ne propose pas de compte exploitable. Vérifiez le rattachement auprès de Citya Nord de France.");
     if(access.portalUrl===administra){
-      if(await page.getByText(/espace copropri[eé]taire/i).filter({visible:true}).count())
+      if(!await page.locator(adminPane).count()&&await page.getByText(/espace copropri[eé]taire/i).filter({visible:true}).count())
         throw new Pause("Administra · Compte ouvert, dossier Appels de Fonds indisponible.");
       const state=await adminState(page);
       throw new Pause("Administra · "+state+". "+await submission.reason());
@@ -340,9 +365,10 @@ export function matchesFonciaPdf(name:string|undefined,expected:string){
 const rows='a[href]:visible,button:visible,[role=button]:visible';
 const adminRows=".row.mat-mdc-tooltip-trigger i.fa-download:visible";
 async function openAdministra(page:Page){
-  const folder=adminControl(page,adminFolder);
+  const folder=adminCalls(page);
   await folder.click();
-  const years=page.getByRole("button",{name:/^20\d\d$/});
+  const root=await page.locator(adminPane).count()?page.locator(adminPane):page;
+  const years=root.getByRole("button",{name:/^20\d\d$/});
   await years.first().waitFor();
   const count=await years.count();
   if(count>30)throw new Pause("Nombre de rubriques Administra inattendu.");
@@ -350,10 +376,10 @@ async function openAdministra(page:Page){
     const year=years.nth(i);
     const name=(await year.innerText()).trim();
     if(await year.getAttribute("aria-expanded")!=="true")await year.click();
-    await page.getByRole("region",{name,exact:true}).locator(adminRows).first().waitFor();
+    await root.getByRole("region",{name,exact:true}).locator(adminRows).first().waitFor();
   }
   for(const name of await years.allInnerTexts()){
-    if(!await page.getByRole("region",{name:name.trim(),exact:true}).locator(adminRows).first().isVisible())
+    if(!await root.getByRole("region",{name:name.trim(),exact:true}).locator(adminRows).first().isVisible())
       throw new Pause("Une rubrique Administra a été refermée.");
   }
 }
@@ -362,7 +388,7 @@ async function documents(page:Page){
     return page.locator(adminRows).evaluateAll(elements=>elements.map((e,i)=>{
       const row=e.closest(".row");
       const name=(row instanceof HTMLElement?row.innerText:"").split("\n")[0]?.trim()??"";
-      const call=/^ch[ _-]*([1-4])[ _-]*t[ _-]*(20\d\d)(?:\.pdf)?$/i.exec(name);
+      const call=/^(?:ch|appel)[ _-]*([1-4])[ _-]*t[ _-]*(20\d\d)(?:\.pdf)?$/i.exec(name);
       const title=call?"Appel de fonds "+call[2]+" T"+call[1]:/^apurement\b/i.test(name)&&!/charges/i.test(name)?"Charges "+name:name;
       return {i,title,label:"Télécharger",href:""};
     }));

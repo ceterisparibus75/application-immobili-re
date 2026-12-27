@@ -565,3 +565,5 @@ Pour activer les envois individuels MySendingBox, le prépaiement Stripe avec TV
 Lors d’une fusion de locataires, les courriers postaux suivent le dossier conservé avec leurs preuves et leurs adresses d’origine.
 
 Administra attend le chargement du menu, identifie les commandes par leur texte, leur nom accessible ou leur titre et évite de refermer un volet déjà ouvert. Les appels au format « Ch 3T 2025.pdf » sont également reconnus.
+
+Sur l’accueil Administra, MyGestia fait défiler la page jusqu’à Documents et ouvre la carte Appels de Fonds. Si la section reste vide, il recharge une seule fois l’accueil sans renvoyer le formulaire.

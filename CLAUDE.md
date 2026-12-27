@@ -2044,3 +2044,5 @@ Le comparateur regroupe les offres avec une Map et une boucle pour rester compat
 - Recette PostgreSQL locale avec données fictives dans supplier-payment-check.test.ts, complétée par les tests des actions et de la remise XML. Retour arrière par réversion du seul commit fournisseurs après mise en attente opérationnelle des ordres et vérification des paiements déjà soumis. Ne jamais rejouer un ordre ou supprimer une écriture. Aucune migration.
 
 Administra attend le chargement du menu, identifie les commandes par leur texte, leur nom accessible ou leur titre et évite de refermer un volet déjà ouvert. Les appels au format « Ch 3T 2025.pdf » sont également reconnus.
+
+Sur l’accueil Administra, MyGestia fait défiler la page jusqu’à Documents et ouvre la carte Appels de Fonds. Si la section reste vide, il recharge une seule fois l’accueil sans renvoyer le formulaire.
