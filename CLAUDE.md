@@ -2042,3 +2042,5 @@ Le comparateur regroupe les offres avec une Map et une boucle pour rester compat
 
 Réservée au déploiement manuel en Preview. Le script scripts/recette-postale.cjs vérifie la branche Supabase de recette, les modes de paiement et d’envoi de test, la présence du secret de signature et la désactivation des migrations au build. Ne pas promouvoir en production ni fusionner cette configuration dans main.
 Les connexions directes et mutualisées doivent désigner le même projet de recette.
+
+Courriers types — Si le premier paragraphe contient déjà un objet, l’aperçu et le PDF conservent cet objet sans répéter le titre générique. Les documents déjà archivés restent inchangés.

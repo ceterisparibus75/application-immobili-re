@@ -1,3 +1,5 @@
+import { hasLetterSubject } from "./letter-html";
+import { BUILTIN_TEMPLATES } from "./letter-templates";
 import { describe, it, expect } from "vitest";
 import { generateLetterPdf } from "./letter-pdf";
 
@@ -79,5 +81,17 @@ describe("generateLetterPdf", () => {
     // Les deux doivent être des PDFs valides et de taille comparable
     expect(buf1.byteLength).toBeGreaterThan(0);
     expect(Math.abs(buf1.byteLength - buf2.byteLength)).toBeLessThan(200);
+  });
+});
+
+describe("Objet unique dans l’aperçu et le PDF", () => {
+  it.each(["avis_travaux", "courrier_libre", "conge_bailleur_vente"])(
+    "conserve l’objet du modèle %s",
+    id => expect(hasLetterSubject(BUILTIN_TEMPLATES.find(t => t.id === id)!.bodyHtml)).toBe(true),
+  );
+  it("garde le titre si le corps ne commence pas par un objet renseigné", () => {
+    expect(hasLetterSubject(BASE_OPTS.bodyHtml)).toBe(false);
+    expect(hasLetterSubject("<p>Objet : </p>")).toBe(false);
+    expect(hasLetterSubject("<p>Bonjour</p><p>Objet : exemple</p>")).toBe(false);
   });
 });

@@ -1,7 +1,7 @@
 "use client";
 import { PostalButton } from "@/components/postal";
 import { registeredReason } from "@/lib/postal/rules";
-import { previewHtml } from "@/lib/letter-html";
+import { hasLetterSubject, previewHtml } from "@/lib/letter-html";
 
 import { useState, useEffect, useCallback, useRef } from "react";
 import { useParams } from "next/navigation";
@@ -862,11 +862,13 @@ export default function GenerateLetterPage() {
                 <p className="text-xs text-muted-foreground mt-3">
                   {values.LIEU || "Lieu"}, le {values.DATE || "..."}
                 </p>
-                <div className="border-t pt-2 mt-2">
-                  <p className="font-semibold text-primary text-xs">
-                    Objet : {previewSubject}
-                  </p>
-                </div>
+                {!hasLetterSubject(template.bodyHtml) && (
+                  <div className="border-t pt-2 mt-2">
+                    <p className="font-semibold text-primary text-xs">
+                      Objet : {previewSubject}
+                    </p>
+                  </div>
+                )}
                 <div
                   className="mt-2 prose prose-xs text-xs leading-relaxed"
                   dangerouslySetInnerHTML={{
