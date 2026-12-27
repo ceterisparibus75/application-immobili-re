@@ -91,13 +91,15 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("Administra ouvre
     "/connexion":`<input type="text"><input type="password"><button onclick="${popup?"window.open('/xnet')":"location.href='/xnet'"}">S'identifier</button>`,
     "/xnet":'<a href="/space">Mon espace copropriétaire</a>',
     "/space":popup?`<button aria-label="Ouvrir le menu" onclick="document.querySelector('nav').hidden=false">☰</button>
-    <nav hidden><button onclick="document.querySelector('a').hidden=false">Mes documents</button>
-    <a hidden href="/docs">Appels de fonds (2)</a></nav>`:`<p>DOCUMENTS</p><div onclick="location.href='/docs'">Appels de Fonds</div>`,
+    <nav hidden><button aria-label="Mes documents" onclick="document.querySelector('a').hidden=false">📂</button>
+    <a hidden href="/docs" title="Appels de fonds (2)">📄</a></nav>`:`<button aria-expanded="true" onclick="document.querySelector('div').remove()">DOCUMENTS</button>
+    <div hidden onclick="location.href='/docs'">Appels de Fonds</div>
+    <script>setTimeout(()=>document.querySelector('div').hidden=false,800)</script>`,
     "/docs":`<button onclick="document.querySelector('section').hidden=false">2026</button>
     <section aria-label="2026" hidden><div class="row mat-mdc-tooltip-trigger"><div>Apurement de Charges 2025</div><div>30/07/2026</div>
     <a download="document.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="fa-download">PDF</i></a></div></section>
     <button onclick="document.getElementById('older').hidden=false">2025</button>
-    <section id="older" aria-label="2025" hidden><div class="row mat-mdc-tooltip-trigger"><div>Ch3t2025</div><div>13/06/2025</div>
+    <section id="older" aria-label="2025" hidden><div class="row mat-mdc-tooltip-trigger"><div>Ch 3T 2025.pdf</div><div>13/06/2025</div>
     <a download="Ch3t2025.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="fa-download">PDF</i></a></div></section>`
   };
   let landings=0,logins=0;

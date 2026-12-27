@@ -56,7 +56,14 @@ async function completeEmptyInput(field:ElementHandle,value:string,secret:boolea
   },{value,secret,origins});
 }
 
-const adminFolder=/^\s*appels?\s+de\s+fonds(?:\s*\(\d+\))?\s*$/i;
+const adminFolder=/^\s*(?:dossier\s*[:–-]?\s*)?appels?\s+de\s+fonds(?:\s*(?:\(\d+\)|\d+))?\s*$/i;
+const adminDocs=/^\s*(?:(?:mes|vos|les)\s+)?documents(?:\s+(?:privés|personnels|comptables|de la copropriété))?(?:\s*\(\d+\))?\s*$/i;
+function adminControl(page:Page,name:RegExp){
+  const control=page.getByRole("button",{name}).or(page.getByRole("link",{name}))
+    .or(page.getByRole("treeitem",{name})).or(page.getByRole("menuitem",{name}))
+    .or(page.getByRole("tab",{name})).or(page.getByTitle(name));
+  return control.or(page.getByText(name)).filter({visible:true}).first();
+}
 async function adminState(page:Page){
   if(await page.locator("input[type=password]:visible").count())return "formulaire toujours affiché";
   const text=(await page.locator("body").innerText()).trim();
@@ -64,34 +71,39 @@ async function adminState(page:Page){
   if(await page.locator("dialog:visible,[role=dialog]:visible,.modal:visible").count())return "fenêtre de dialogue à vérifier sur le portail";
   if(await page.locator("iframe:visible").count())return "espace intégré non reconnu";
   if(!text)return "page vide après connexion";
-  if(/documents/i.test(text))return "rubrique Documents présente sans dossier reconnu";
+  if(/appels?\s+de\s+fonds/i.test(text))return "intitulé des appels présent mais commande non reconnue";
+  if(await adminControl(page,adminDocs).isVisible())return "menu Documents visible sans dossier Appels de fonds";
+  if(/documents/i.test(text))return "mention de documents sans menu reconnu";
+
   if(/erreur|indisponible/i.test(text))return "erreur affichée par le portail";
   return new URL(page.url()).pathname.startsWith("/xnet")?"accueil sans rubrique Documents":"accueil non atteint";
 }
 async function revealAdministra(page:Page,check:()=>Promise<void>){
-  const folder=page.getByText(adminFolder).filter({visible:true}).first();
+  const folder=adminControl(page,adminFolder);
+  const documents=adminControl(page,adminDocs);
   const space=page.getByRole("link",{name:/^(?:mon )?espace copropriétaire$/i}).or(page.getByRole("button",{name:/^(?:mon )?espace copropriétaire$/i}));
-  const documents=page.getByText(/^(?:(?:mes|vos|les)\s+)?documents(?:\s+(?:privés|personnels|comptables|de la copropriété))?$/i)
-    .filter({visible:true}).first();
-  const toggle=page.locator('button[aria-label],button[title],[role=button][aria-label]').and(
-    page.getByRole("button",{name:/^(?:ouvrir (?:le )?)?menu(?: principal| de navigation)?$/i})
-  ).or(page.locator("button:has(.fa-bars)")).filter({visible:true});
-  await folder.or(documents).or(toggle).or(space).first().waitFor({timeout:8000}).catch(()=>{});
-  await check();
-  if(await folder.isVisible()||await page.locator("input[type=password]:visible").count())return;
-  if(!await documents.isVisible()&&await space.count()===1&&await space.isVisible()){
-    await space.click();
-    await folder.or(documents).or(toggle).first().waitFor({timeout:5000}).catch(()=>{});
+  const toggle=page.getByRole("button",{name:/^(?:ouvrir (?:le )?)?menu(?: principal| de navigation)?$/i})
+    .or(page.locator("button:has(.fa-bars)")).filter({visible:true});
+  // Le menu peut être rendu après l’accueil. Attendre la prochaine commande
+  // disponible après chaque changement, sans actionner deux fois un volet.
+  const used=new Set<string>();
+  const until=Date.now()+18000;
+  while(Date.now()<until){
     await check();
-    if(await folder.isVisible())return;
+    if(await folder.isVisible()||await page.locator("input[type=password]:visible").count())return;
+    if(await documents.isVisible()&&!used.has("documents")){
+      used.add("documents");
+      if(await documents.getAttribute("aria-expanded")!=="true"&&await documents.getAttribute("aria-selected")!=="true")
+        await documents.click();
+    }else if(!used.has("documents")&&!used.has("space")&&await space.count()===1&&await space.isVisible()){
+      used.add("space");
+      await space.click();
+    }else if(!used.has("documents")&&!used.has("toggle")&&await toggle.count()===1&&await toggle.getAttribute("aria-expanded")!=="true"){
+      used.add("toggle");
+      await toggle.click();
+    }else if(!used.size&&until-Date.now()<10000&&!(await page.locator("body").innerText()).trim())return;
+    await folder.waitFor({timeout:450}).catch(()=>{});
   }
-  if(!await documents.isVisible()&&await toggle.count()===1&&await toggle.getAttribute("aria-expanded")!=="true"){
-    await toggle.click();
-    await folder.or(documents).first().waitFor({timeout:5000}).catch(()=>{});
-    await check();
-  }
-  if(!await folder.isVisible()&&await documents.isVisible()&&await documents.getAttribute("aria-expanded")!=="true")
-    await documents.click();
 }
 
 async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
@@ -251,7 +263,7 @@ async function connect(page:Page,access:Access,beforeLogin:()=>Promise<void>){
       await revealAdministra(page,check);
     }
   }
-  const menu=page.getByText(access.portalUrl===administra?adminFolder:section,{exact:true}).filter({visible:true}).first();
+  const menu=access.portalUrl===administra?adminControl(page,adminFolder):page.getByText(section,{exact:true}).filter({visible:true}).first();
   if(access.portalUrl===powimo){
     const prompt=page.getByText(accounts).filter({visible:true}).first();
     await menu.or(prompt).first().waitFor({timeout:20000}).catch(()=>{});
@@ -328,7 +340,7 @@ export function matchesFonciaPdf(name:string|undefined,expected:string){
 const rows='a[href]:visible,button:visible,[role=button]:visible';
 const adminRows=".row.mat-mdc-tooltip-trigger i.fa-download:visible";
 async function openAdministra(page:Page){
-  const folder=page.getByText(adminFolder).filter({visible:true});
+  const folder=adminControl(page,adminFolder);
   await folder.click();
   const years=page.getByRole("button",{name:/^20\d\d$/});
   await years.first().waitFor();
@@ -350,7 +362,7 @@ async function documents(page:Page){
     return page.locator(adminRows).evaluateAll(elements=>elements.map((e,i)=>{
       const row=e.closest(".row");
       const name=(row instanceof HTMLElement?row.innerText:"").split("\n")[0]?.trim()??"";
-      const call=/^ch([1-4])t(20\d\d)$/i.exec(name);
+      const call=/^ch[ _-]*([1-4])[ _-]*t[ _-]*(20\d\d)(?:\.pdf)?$/i.exec(name);
       const title=call?"Appel de fonds "+call[2]+" T"+call[1]:/^apurement\b/i.test(name)&&!/charges/i.test(name)?"Charges "+name:name;
       return {i,title,label:"Télécharger",href:""};
     }));
