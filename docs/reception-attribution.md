@@ -1,6 +1,12 @@
 # Réception commune · mode d’emploi de la version de recette
 
-## Pour le responsable désigné
+## Mise à jour du 28 décembre 2026 · consultation en ligne
+
+Après ouverture de la boîte pour le responsable commun habilité, ouvrir **À traiter → Réception commune** ou **Banque → Factures fournisseurs**. Vérifier la dernière relève complète. Télécharger chaque original et contrôler société, référence, montant, paiement et éventuel doublon avec le syndic. Une pièce reçue ne prouve aucune dette. L’absence de pièce ne prouve pas une relève réussie. Les indésirables et les pièces non reconnues doivent être examinés dans la messagerie. Aucun rattrapage des anciens messages.
+
+Le stockage en ligne est déjà installé. Ne pas rejouer le script de recette. La version en ligne permet uniquement de consulter les pièces et de télécharger les originaux. Les décisions décrites plus bas restent réservées à la recette. En cas d’indisponibilité ou de doute, conserver les messages et demander une vérification. Pour revenir en arrière, fermer l’affichage et arrêter les relèves sans effacer le journal.
+
+## Pour le responsable désigné en recette
 
 Cette fonction est fermée par défaut. La boîte commune est distincte de la boîte dédiée à chaque société. Pour cette première étape, seul le compte actif désigné qui est déjà propriétaire de toutes les sociétés actives de la boîte peut consulter ou attribuer les pièces. Un simple rôle administrateur ne suffit pas. L’absence de lien ne signifie pas que la boîte est vide.
 

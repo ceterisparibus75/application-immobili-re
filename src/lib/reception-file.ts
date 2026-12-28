@@ -15,12 +15,17 @@ export type Decision={mode?:string;proof?:string;digest:string;revision:string;s
 const companies=z.array(z.object({id:z.string().min(1),name:z.string().min(1),siren:z.string().regex(/^\d{9}$/)})).min(1);
 export async function reviewFile(q:ReadSql,{user,active}:Context,decision?:Decision){
   if(!user || !active) return null;
+  const restricted=process.env.NODE_ENV==="production" || process.env.MG_INBOX_RESTRICTED==="1";
+  if(restricted && decision)throw Error("Consultation seule");
+  if(!restricted)await q`SELECT box FROM mg_reception.source_box WHERE client=${user} AND actor=${user} FOR UPDATE`;
   const [box]=await q<Box>`SELECT box,companies,contacts,enabled,last_complete::text AS last
-    FROM mg_reception.source_box WHERE client=${user} AND actor=${user} FOR UPDATE`;
+    FROM mg_reception.source_box WHERE client=${user} AND actor=${user}`;
   if(!box) return null;
   const scoped=companies.parse(box.companies);
   if(!scoped.some(c=>c.id===active)) return null;
-  const members=await q<{id:string;name:string}>`SELECT s.id,s.name FROM public."Society" s
+  const members=restricted?
+    await q<{id:string;name:string}>`SELECT id,name FROM mg_reception.members(${user},${box.box})`:
+    await q<{id:string;name:string}>`SELECT s.id,s.name FROM public."Society" s
     JOIN public."User" u ON u.id=s."ownerId" WHERE u.id=${user} AND u."isActive" AND s."isActive"
     AND s.id IN (SELECT x->>'id' FROM jsonb_array_elements(${JSON.stringify(scoped)}::jsonb) x)
     ORDER BY s.id FOR SHARE OF s,u`;
@@ -95,7 +100,7 @@ export async function reviewFile(q:ReadSql,{user,active}:Context,decision?:Decis
         VALUES(${user},${box.box},${row.digest},${row.revision},${user},${row.target},${proof},${note})
         ON CONFLICT DO NOTHING RETURNING digest`;
       if(filed.length!==1)throw Error("Classement indisponible");
-      return {enabled:box.enabled,last:box.last,companies:members,items};
+      return {readOnly:restricted,enabled:box.enabled,last:box.last,companies:members,items};
     }
     if(decision.mode || row.assigned || row.reason ||
         !members.some(m=>m.id===decision.society) || (row.suggested && row.suggested!==decision.society) ||
@@ -105,7 +110,7 @@ export async function reviewFile(q:ReadSql,{user,active}:Context,decision?:Decis
       ON CONFLICT DO NOTHING RETURNING digest`;
     if(result.length!==1)throw Error("Déjà attribuée");
   }
-  return {enabled:box.enabled,last:box.last,companies:members,items};
+  return {readOnly:restricted,enabled:box.enabled,last:box.last,companies:members,items};
 }
 export type Queue=NonNullable<Awaited<ReturnType<typeof reviewFile>>>;
 export async function readOriginal(q:ReadSql,ctx:Context,digest:string){

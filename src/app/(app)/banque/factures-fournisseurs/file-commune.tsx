@@ -6,7 +6,7 @@ export function FileCommune({data,submit}:{data:Queue;submit:(form:FormData)=>Pr
     <h2 className="font-semibold">Réception commune · {data.items.length} pièce(s)</h2>
     <p>{data.enabled?"Collecte autorisée":"Collecte suspendue"} · {data.last?
       "Dernier relevé complet "+new Date(data.last).toLocaleString("fr-FR",{timeZone:"Europe/Paris"}):"Aucun relevé complet confirmé"}</p>
-    <p>Vérifiez l’original, le syndic, les doublons et les règlements. Attribuer une pièce ne crée ni facture ni paiement.</p>
+    {data.readOnly?<p>Consultation seule. Vérifiez le destinataire, les doublons, les appels déjà enregistrés et les règlements. Les indésirables et les pièces non reconnues restent à examiner dans la messagerie. Aucun paiement ni import automatique.</p>:<p>Vérifiez l’original, le syndic, les doublons et les règlements. Attribuer une pièce ne crée ni facture ni paiement.</p>}
     {data.items.map(r=><article key={r.digest} className="space-y-2 border-t pt-3">
       <h3 className="font-medium">{r.kind==="call"?"Appel de charges":r.kind==="invoice"?"Facture":"Pièce"} · {r.issuer??"Émetteur inconnu"} · {r.reference??r.digest.slice(0,12)}</h3>
       <p>{r.date} {r.cents!=null && (r.cents/100).toLocaleString("fr-FR",{minimumFractionDigits:2})} {r.currency} · {r.count} trace(s) de réception</p>
@@ -14,7 +14,7 @@ export function FileCommune({data,submit}:{data:Queue;submit:(form:FormData)=>Pr
       <a className="underline" href={"/banque/factures-fournisseurs/original?id="+r.digest}>Télécharger l’original</a>
       {r.reason && !r.filing && <p role="status">Bloquée · {r.reason}</p>}
       {r.filing && <p>Classée avec preuve · {r.filing.proof} · {r.filing.decided}</p>}
-      {r.canFile && data.enabled && <form action={submit} className="space-y-2">
+      {!data.readOnly && r.canFile && data.enabled && <form action={submit} className="space-y-2">
         <p>Correspondance exacte trouvée · {r.target}. Règlement enregistré. Vérifier la preuve avant de classer.</p>
         <input type="hidden" name="digest" value={r.digest}/><input type="hidden" name="revision" value={r.revision}/>
         <input type="hidden" name="mode" value="file"/>
@@ -23,7 +23,7 @@ export function FileCommune({data,submit}:{data:Queue;submit:(form:FormData)=>Pr
         <button type="submit" className="rounded border p-2">Classer sans créer de dette</button>
       </form>}
       {r.assigned?<p>Attribution enregistrée · {company(r.assigned)} · {r.decided} · {r.note}</p>:
-       !r.reason && data.enabled?<form action={submit} className="flex flex-wrap gap-3 items-end">
+       !data.readOnly && !r.reason && data.enabled?<form action={submit} className="flex flex-wrap gap-3 items-end">
         <input type="hidden" name="digest" value={r.digest}/><input type="hidden" name="revision" value={r.revision}/>
         <label>Société à confirmer<select required name="society" defaultValue="" className="block rounded border p-2">
           <option value="">Choisir après vérification</option>
