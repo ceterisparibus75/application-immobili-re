@@ -1,3 +1,4 @@
+import { InvoiceMatchPreview } from "./_components/invoice-match-preview";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 // Rattrapage des quittances manquantes (PDF + email par lot de 15).
 export const maxDuration = 120;
@@ -297,6 +298,7 @@ export default async function FacturationPage({ searchParams }: PageProps) {
         </div>
       )}
 
+      <InvoiceMatchPreview key={societyId} />
       {/* Tabs: À traiter | Brouillons | Factures | Relances | Quittances */}
       <Suspense fallback={<div className="h-96 animate-pulse rounded-lg bg-muted" />}>
         <FacturationTabs

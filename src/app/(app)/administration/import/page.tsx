@@ -42,6 +42,7 @@ import { withEndOfPeriodConfirmation } from "@/lib/end-of-period-confirm";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 
 import { quotedCsvText } from "@/lib/export-csv";
+import { PortfolioPractice } from "./portfolio-practice";
 
 function csvCell(value: string | number): string {
   return quotedCsvText(String(value));
@@ -63,7 +64,7 @@ function parseEntityType(value: string | null): ImportEntityType | null {
   return null;
 }
 
-export default function ImportPage({ searchParams }: { searchParams?: Promise<{ type?: string }> } = {}) {
+export default function ImportPage({ searchParams }: { searchParams?: Promise<{ type?: string }> }) {
   const initialType = searchParams ? parseEntityType(use(searchParams).type ?? null) : null;
   const confirmEndOfPeriod = useConfirm();
   const { activeSociety } = useSociety();
@@ -269,6 +270,8 @@ export default function ImportPage({ searchParams }: { searchParams?: Promise<{ 
           Importez des locataires, contacts, immeubles ou lots depuis un fichier CSV ou Excel.
         </p>
       </div>
+
+      {!fileName && !parsedData && !result && <PortfolioPractice />}
 
       {/* Configuration */}
       <Card>

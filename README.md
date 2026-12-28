@@ -1,5 +1,9 @@
 # MyGestia — Application SaaS de gestion locative
 
+## Huit exercices de gestion en recette locale
+
+Les [notes de version et modes opératoires](docs/recette22.md) couvrent les baux, les emprunts, la facturation, les documents, les sinistres, les envois incertains, les cessions et la reprise de portefeuille. Les exercices restent temporaires. Conserver les contrôles de société des écrans et réinitialiser les hypothèses au changement de dossier. Aucun abonnement, envoi, partage, engagement ni mouvement financier ne doit résulter de ces simulations.
+
 Intégration sur `9e98e272` — Les partages conservent les invitations, les deux modes de signature et le choix de langue. La présentation de l’espace et le logo sont chargés après validation de l’accès. Conserver le nonce sur les liens de transfert et la purge horaire. Les références aux bases antérieures décrivent les recettes précédentes.
 
 

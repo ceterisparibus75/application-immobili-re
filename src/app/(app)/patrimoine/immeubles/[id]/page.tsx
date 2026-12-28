@@ -1,3 +1,4 @@
+import { SaleComparison } from "./_components/sale-comparison";
 import { getBuildingById } from "@/actions/building";
 import { LOT_STATUS_LABELS, LOT_STATUS_TONES } from "@/lib/labels/lot-status";
 import { Badge } from "@/components/ui/badge";
@@ -179,6 +180,9 @@ export default async function ImmeubleDetailPage({
         />
       </div>
 
+      {building.societyId === societyId && building.id === id && (
+        <SaleComparison key={JSON.stringify([societyId, id])} />
+      )}
       {/* Infos immeuble */}
       <div className="grid gap-6 md:grid-cols-2">
         <Card>

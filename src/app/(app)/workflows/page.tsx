@@ -1,3 +1,5 @@
+import { WorkflowReview } from "./_components/workflow-review";
+import { workflowReviewProposal } from "@/lib/workflow-review-proposal";
 import type { Metadata } from "next";
 import { workflowRunNeedsReview, workflowRunStepResults } from "@/lib/workflow-run-progress";
 import { getFullSession } from "@/lib/auth-session";
@@ -121,6 +123,11 @@ export default async function WorkflowsPage() {
       ) : (
         <div className="grid gap-4 md:grid-cols-2 xl:grid-cols-3">
           {workflows.map((wf) => {
+            const latest = wf.runs[0];
+            const proposal = latest && !runningWorkflowIds.has(wf.id)
+              && latest.createdAt.getTime() > (wf.runs[1]?.createdAt.getTime() ?? -Infinity)
+              ? workflowReviewProposal(societyId, latest)
+              : null;
             const trigger = normalizeTrigger(wf.trigger);
             const steps = normalizeSteps(wf.steps);
             const triggerConfig = TRIGGER_LABELS[trigger.type] ?? TRIGGER_LABELS.manual;
@@ -205,6 +212,10 @@ export default async function WorkflowsPage() {
                         </div>
                       ))}
                     </div>
+                  )}
+
+                  {proposal && (
+                    <WorkflowReview key={JSON.stringify([societyId, latest.id, proposal])} proposal={proposal} />
                   )}
 
                   <WorkflowActions

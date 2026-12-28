@@ -20,6 +20,7 @@ import { buildDebtProfile } from "@/lib/loan-debt-profile";
 // période décroissante, take 1) ; règle commune de src/lib/loan-outstanding.ts (A55).
 import { outstandingFromLineInForce } from "@/lib/loan-outstanding";
 import { DebtProfileChart } from "./_components/debt-profile-chart";
+import { DebtComparison } from "./_components/debt-comparison";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 
 
@@ -95,6 +96,7 @@ export default async function EmpruntsPage() {
         </Button>
       </div>
 
+      <DebtComparison key={societyId} />
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label="Capital total emprunté" value={fmt(totalCapital)} icon={Landmark} tone="neutral" />

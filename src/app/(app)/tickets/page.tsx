@@ -1,4 +1,5 @@
 ﻿import type { Metadata } from "next";
+import { ClaimPlanner } from "./claim-planner";
 import { getTickets } from "@/actions/ticket";
 
 export const metadata: Metadata = { title: "Tickets locataires" };
@@ -55,6 +56,8 @@ export default async function TicketsPage() {
           </p>
         </div>
       </div>
+
+      <ClaimPlanner key={societyId} />
 
       {tickets.length === 0 ? (
         <Card>

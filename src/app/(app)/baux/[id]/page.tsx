@@ -281,6 +281,7 @@ export default async function BailDetailPage({
             primaryLotId={primaryLotId}
             currentRentHT={lease.currentRentHT}
             contrat={{
+              commercial369: lease.leaseType === "COMMERCIAL_369",
               leaseTypeLabel: TYPE_LABELS[lease.leaseType],
               destinationLabel: lease.destination
                 ? (DESTINATION_LABELS[lease.destination as LeaseDestination] ?? lease.destination)

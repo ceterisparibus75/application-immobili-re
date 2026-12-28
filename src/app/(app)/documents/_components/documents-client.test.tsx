@@ -98,3 +98,21 @@ it("isole les classements à vérifier sans modifier les documents", () => {
   expect(screen.queryByText("Bail Marie Dupont.pdf")).not.toBeInTheDocument();
   expect(unknown.category).toBe("autre");
 });
+
+it("compare dans Versions une preuve antérieure et un original destiné au partage", () => {
+  const item = { ...documentItem, versions: [{ id: "v2", versionNumber: 2, fileName: "Bail révisé.pdf", createdAt: new Date("2026-02-01"), fileUrl: "/demo/v2.pdf", storagePath: null }] };
+  render(<DocumentsClient societyId="society-1" initialDocuments={[item]} datarooms={[]} />);
+  fireEvent.click(screen.getByText(item.fileName));
+  fireEvent.click(screen.getByText("Versions"));
+  fireEvent.click(screen.getByText(/Comparer la preuve de signature/));
+  const select = screen.getByLabelText(/Version visée par la preuve/);
+  fireEvent.change(select, { target: { value: item.id } });
+  for (const field of ["Version actuelle", "Original présenté à la signature", "Pièce prévue en dataroom"]) {
+    fireEvent.change(screen.getByLabelText(field), { target: { value: "b".repeat(64) } });
+  }
+  expect(screen.getByText(/La preuve ne vise pas/)).toBeInTheDocument();
+  fireEvent.change(select, { target: { value: "v2" } });
+  expect(screen.getByText(/empreintes saisies concordent/)).toBeInTheDocument();
+  fireEvent.change(screen.getByLabelText("Pièce prévue en dataroom"), { target: { value: "c".repeat(64) } });
+  expect(screen.getByText(/La pièce prévue en dataroom diffère/)).toBeInTheDocument();
+});

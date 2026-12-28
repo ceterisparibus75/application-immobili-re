@@ -20,6 +20,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { ChargeProvisions } from "./charge-provisions";
+import { CommercialReview } from "./commercial-review";
 import { LeaseIndexationPanel, type IndexationClauses, type UpcomingRent } from "./lease-indexation-panel";
 import { RentRevisions } from "./rent-revisions";
 import { RentSteps } from "./rent-steps";
@@ -159,6 +160,7 @@ type SerializedSignatureRequest = {
 // ─── Props ─────────────────────────────────────────────────────────────────────
 
 type ContractData = {
+  commercial369?: boolean;
   leaseTypeLabel: string;
   destinationLabel: string;
   frequencyLabel: string;
@@ -544,6 +546,10 @@ function LeaseTabs({
             />
           </CardContent>
         </Card>
+
+        {contrat.commercial369 && (
+          <CommercialReview key={JSON.stringify([societyId, leaseId])} contract={contrat} />
+        )}
 
         {/* Révisions de loyer */}
         <Card>

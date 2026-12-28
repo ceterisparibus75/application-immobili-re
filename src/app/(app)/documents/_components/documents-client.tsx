@@ -1,5 +1,6 @@
 "use client";
 
+import { VersionReview } from "./version-review";
 import { classificationIssue } from "@/lib/document-classification";
 import { quotedCsvText } from "@/lib/export-csv";
 
@@ -768,6 +769,9 @@ function VersionsTab({ doc, societyId, onRefresh }: { doc: DocumentItem; society
           {uploading ? "Upload…" : "Nouvelle version"}
         </Button>
       </div>
+      {!uploading && !refreshing && !refreshFailed && !error && (
+        <VersionReview versions={allVersions} societyId={societyId} category={doc.category} syndicEvidence={doc.syndicEvidence} />
+      )}
       <div className="space-y-1">
         {allVersions.map((v, i) => (
           <div key={v.id} className={cn("flex items-center justify-between gap-2 p-2 rounded border text-sm",

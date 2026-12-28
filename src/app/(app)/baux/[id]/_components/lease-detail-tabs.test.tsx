@@ -121,3 +121,35 @@ it.each([
   expect(screen.queryByRole("link", { name: "Voir" })).toBeNull();
   expect(screen.queryByRole("status")).toBeNull();
 });
+
+it("simule dans Loyer uniquement sur 3/6/9 et remet à zéro entre sociétés", () => {
+  const props = {
+    leaseId: "b", societyId: "s", initialTab: "loyer",
+    contrat: { baseRentHT: 1, currentRentHT: 1, depositAmount: 0, commercial369: true, rentFreeMonths: 2, indexType: "ILC", baseIndexQuarter: "T2", revisionFrequency: 12 },
+    loyer: {}, vie: {}, documents: { signatureRequests: [], leaseDocuments: [] },
+  } as unknown as ComponentProps<typeof LeaseDetailTabs>;
+  const { rerender } = render(<LeaseDetailTabs {...props} />);
+  fireEvent.click(screen.getByText("Simuler une régularisation commerciale"));
+  const change = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  change(/Dépense du local/, "1200");
+  change(/Frais exclus/, "100");
+  change(/Vacance/, "200");
+  change(/Part prévue/, "80");
+  change(/Provisions de la période/, "600");
+  expect(screen.getByText(/Vérifiez la clause/)).toBeVisible();
+  change(/Version du bail/, "v1 art.3 F1 T1");
+  change(/Répartition après/, "confirmed");
+  expect(screen.getByText(/Complément estimé · 120,00/)).toBeVisible();
+  change(/Répartition après/, "owner");
+  expect(screen.getByLabelText(/Part prévue/)).toBeDisabled();
+  expect(screen.getByLabelText(/Part prévue/)).toHaveValue("0");
+  expect(screen.getByText(/Excédent de provisions · 600,00/)).toBeVisible();
+  change(/Répartition après/, "confirmed");
+  expect(screen.getByLabelText(/Part prévue/)).toHaveValue("80");
+  change(/Montant contesté/, "1");
+  expect(screen.getByText(/solde suspendu/)).toBeVisible();
+  rerender(<LeaseDetailTabs {...props} societyId="s2" />);
+  expect(screen.getByLabelText(/Dépense du local/)).toHaveValue("");
+  rerender(<LeaseDetailTabs {...props} contrat={{ ...props.contrat, commercial369: false }} />);
+  expect(screen.queryByText("Simuler une régularisation commerciale")).toBeNull();
+});
