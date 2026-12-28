@@ -86,3 +86,9 @@ it("n’ouvre pas un dossier absent ou sans droit d’action via le paramètre a
   expect(screen.getByRole("dialog")).toHaveTextContent("ne figure plus");
   expect(screen.queryByText("Répondre au ticket")).not.toBeInTheDocument();
 });
+
+it("propose l’actualisation de la liste personnelle horodatée", async () => {
+  render(await WorkQueuePage({ searchParams: Promise.resolve({ volet: "assignees" }) }));
+  expect(screen.getByText(/Liste à .*Paris/)).toBeVisible();
+  expect(screen.getByRole("button", { name: "Actualiser la liste" })).toBeVisible();
+});

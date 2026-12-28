@@ -31,3 +31,34 @@ it("évite les ratios trompeurs et respecte les dates civiles", () => {
   expect(simulateDebt({ ...project, value: "0", income: "", works: "" }, offer)).toMatchObject({ dscr: null, ltv: null, upfront: null, annualCash: null });
   expect(simulateDebt(project, { ...offer, amount: "1000", rate: "0", insurance: "0", months: "3" })).toMatchObject({ cost: 0, service: 1000, dscr: 36 });
 });
+
+const example = { ...project, date: "2027-01-31", cash: "160000" };
+
+it.each([
+  ["3,5", 2399.44, 2280048, 360176, 28798.08],
+  ["5,5", 2831.34, 2150535, -114705, 33978.60],
+] as const)("rapproche les horizons sans addition à %s %%", (rate, last, week, month, service) => {
+  const result = simulateDebt(example, { ...offer, rate })!;
+  expect(result).toMatchObject({ upfront: 130000, afterPurchase: 30000, service });
+  expect(result.schedule[239]).toMatchObject({ remainingBalance: 0, totalPayment: last });
+  const { weeks, months } = result.projection!;
+  expect(weeks).toHaveLength(13);
+  expect(months).toHaveLength(12);
+  expect(weeks[12]).toMatchObject({ end: "2027-05-02", balance: week });
+  expect(months[11]).toMatchObject({ end: "2028-01-31", balance: month });
+  expect(months.reduce((sum, row) => sum + row.count, 0)).toBe(11);
+  for (const row of [...weeks, ...months]) expect(row.total).toBe(row.principal + row.interest + row.insurance);
+});
+
+it("conserve le 31 après différé et solde le reliquat", () => {
+  const result = simulateDebt(example, { amount: "1000", months: "4", rate: "12", insurance: "1,2", grace: "1" })!;
+  expect(result.schedule[0]).toMatchObject({ principalPayment: 0, interestPayment: 10, insurancePayment: 1, totalPayment: 11, remainingBalance: 1000 });
+  expect(result.schedule[1].dueDate.toISOString().slice(0, 10)).toBe("2027-03-31");
+  expect(result.schedule[3]).toMatchObject({ principalPayment: 336.66, totalPayment: 341.03, remainingBalance: 0 });
+  expect(result.service).toBe(1034.07);
+});
+
+it("refuse un différé indéterminé ou sans amortissement et préserve le solde inconnu", () => {
+  for (const grace of ["", "-1", "1.5", "240"]) expect(simulateDebt(example, { ...offer, grace })).toBeNull();
+  expect(simulateDebt(project, offer)!.projection!.weeks[12].balance).toBeNull();
+});

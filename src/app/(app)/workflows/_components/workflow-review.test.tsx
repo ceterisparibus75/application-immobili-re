@@ -1,4 +1,4 @@
-import { fireEvent, render, screen } from "@testing-library/react";
+import { fireEvent, render, screen, within } from "@testing-library/react";
 import { expect, it, vi } from "vitest";
 import { workflowReviewProposal } from "@/lib/workflow-review-proposal";
 import { WorkflowReview } from "./workflow-review";
@@ -48,4 +48,51 @@ it("simule le choix humain sans transmission et réinitialise la décision si le
     expect(screen.getByRole("status")).toHaveTextContent("écartée");
     expect(request).not.toHaveBeenCalled();
   } finally { request.mockRestore(); }
+});
+
+it("isole deux panneaux, retire les avis périmés et oublie le choix au redémarrage", () => {
+  const request = vi.spyOn(globalThis, "fetch").mockRejectedValue(new Error("Interdit"));
+  const write = vi.spyOn(Storage.prototype, "setItem");
+  try {
+    const open = () => {
+      const view = render(<WorkflowReview proposal={workflowReviewProposal("A", run)!} />);
+      const panel = within(view.container);
+      fireEvent.click(panel.getByText(/Vérifier sans relancer/));
+      fireEvent.click(panel.getByLabelText(/Essayer sur/));
+      return { panel, close: view.unmount };
+    };
+    const { panel: a, close } = open();
+    const { panel: b } = open();
+    const ask = () => fireEvent.click(a.getByText(/Le silence prouve/));
+    const status = () => a.getByRole("status");
+    fireEvent.change(b.getByLabelText(/Société fictive/), { target: { value: "Boréal" } });
+    fireEvent.change(b.getByLabelText(/Session fictive/), { target: { value: "Soir" } });
+    fireEvent.click(b.getByText(/Puis-je relancer/));
+    expect(b.queryByText(/AT-/)).toBeNull();
+    for (const [label, value] of [[/Événement/, "AT-3"], [/Session fictive/, "Soir"], [/Version de pièce/, "v3"]] as const) {
+      ask();
+      expect(status()).toHaveTextContent("ni remise ni échec");
+      fireEvent.change(a.getByLabelText(label), { target: { value } });
+      expect(status()).toBeEmptyDOMElement();
+    }
+    ask();
+    expect(status()).toHaveTextContent("Version différente");
+    fireEvent.change(a.getByLabelText(/Version de pièce/), { target: { value: "v1" } });
+    ask();
+    fireEvent.click(a.getByLabelText(/Simuler un doublon/));
+    expect(status()).toBeEmptyDOMElement();
+    ask();
+    expect(status()).toHaveTextContent("en double");
+    fireEvent.click(a.getByLabelText(/Simuler un doublon/));
+    ask();
+    fireEvent.change(a.getByLabelText(/Société fictive/), { target: { value: "Boréal" } });
+    expect(status()).toBeEmptyDOMElement();
+    expect(a.queryByText(/AT-/)).toBeNull();
+    expect(b.getByRole("status")).toHaveTextContent("Impossible de recommander");
+    ask();
+    close();
+    expect(open().panel.getByRole("status")).toBeEmptyDOMElement();
+    expect(request).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  } finally { request.mockRestore(); write.mockRestore(); }
 });

@@ -42,6 +42,7 @@ export const BREADCRUMB_LABELS: Record<string, string> = {
   "coherence-facturation": "Cohérence de la facturation", "diagnostic-facturation": "Diagnostic de la facturation", ecritures: "Écritures",
   "en-masse": "Import en masse", "etats-annuels": "États annuels",
   "factures-fournisseurs": "Factures fournisseurs", finances: "Finances",
+  original: "Pièce originale",
   glossaire: "Glossaire", "grand-livre": "Grand livre", immobilisations: "Immobilisations",
   importer: "Importer", journaux: "Journaux", lettrage: "Lettrage", locatif: "Locatif",
   location: "Location", mappings: "Correspondances de comptes",

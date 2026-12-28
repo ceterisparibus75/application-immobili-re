@@ -16,6 +16,11 @@ export default function DemarragePage() {
       title="Démarrage rapide"
       description="Créez votre société, ajoutez vos immeubles et lots, et commencez à gérer votre patrimoine en quelques minutes."
     >
+      <HelpSection id="reprise-fictive" title="Essayer une reprise et le portail">
+        <p>Dans Import en masse, avant de choisir un fichier, ouvrez « Essayer une reprise fictive ». Comparez chaque société séparément. Deux erreurs de montant opposé peuvent se compenser. La correction fictive ne modifie aucun lot.</p>
+        <p>Dans « Essayer le portail locataire fictif », sélectionnez une société et un profil pour consulter un exemple de justificatif, préparer une attestation ou suivre un ticket. L’exercice ne crée aucun compte, ne dépose aucun fichier et ne transmet rien. Recharger efface les choix temporaires.</p>
+      </HelpSection>
+
       <HelpSection id="essai-gratuit" title="Essai gratuit de 14 jours">
         <p>
           À la création de votre première société, vous bénéficiez automatiquement d'un essai gratuit de 14 jours, sans carte bancaire requise, avec les fonctionnalités du plan choisi à l'inscription (Starter, Pro ou Enterprise) et des quotas d'IA et d'envoi d'e-mails réduits pendant l'essai. Une bannière vous indique le nombre de jours restants.

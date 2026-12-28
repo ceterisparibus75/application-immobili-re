@@ -65,6 +65,12 @@ export default function EmpruntsPage() {
         </p>
       </HelpSection>
 
+      <HelpSection id="simulation-acquisition" title="Comparer deux financements">
+        <p>Dans Emprunts, ouvrez le comparateur même sans prêt existant. Renseignez le disponible avant achat. Pour 500 000 € de prix, 30 000 € de travaux et 400 000 € empruntés, prévoyez 130 000 € hors frais.</p>
+        <p>Comparez les deux soldes sans additionner les périodes. Les prévisions retranchent les échéances sans anticiper les loyers. Une échéance le jour de fin passe dans la période suivante. Le service de la dette en année 1 inclut les douze premières mensualités.</p>
+        <p>Le changement de société ou le rechargement efface les hypothèses. Le comparateur ne crée aucun emprunt et ne modifie pas le prévisionnel enregistré.</p>
+      </HelpSection>
+
       <HelpSection id="types-emprunts" title="Les 3 types d'emprunts">
         <div className="space-y-4">
           <div className="rounded-lg border p-4">

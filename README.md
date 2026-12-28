@@ -598,3 +598,7 @@ Le formulaire dépend de la société active. Le changement de société réinit
 [Réception commune · pièces jointes répétées](docs/reception-attribution.md) · un original et une trace par position, sans interrompre les messages suivants.
 
 [Réception commune · rapprochement et classement justifié](docs/reception-attribution.md) · aucun changement comptable.
+
+- À traiter · La liste personnelle suit les changements de nombre observés par la cloche. Terminer la saisie et utiliser « Actualiser la liste » en cas de remplacement à nombre égal. Voir l’aide Tableau de bord. Aucun changement de droits, de fréquence ni de stockage.
+
+- Simulations temporaires uniquement · Emprunts compare les soldes sur 13 semaines et 12 mois. Tickets distingue devis, factures, avoirs et indemnités reçues. Import en masse propose des exemples de reprise et de portail. Automatisation propose trois questions guidées sur exemples fictifs. Aucun envoi ni changement de dossier, de prêt ou de règlement. Voir les aides Emprunts, Démarrage, Automatisation et les questions fréquentes.

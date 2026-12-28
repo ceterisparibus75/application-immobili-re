@@ -17,6 +17,7 @@ export default function AutomatisationPage() {
       description="Workflows automatisés, assistant IA conversationnel, prédiction d'impayés, import intelligent et tickets de maintenance."
     >
       <HelpSection id="workflows" title="Workflows automatisés">
+        <p>Lorsqu’une exécution permet la revue, ouvrez « Assistant · Vérifier sans relancer ». Cocher « Essayer sur des exemples fictifs » efface le choix manuel temporaire. Choisissez un exemple et une des trois questions. En cas de doublon ou de version discordante, le panneau suspend sa réponse. Ce simulateur applique des règles fixes et ne relance aucun envoi.</p>
         <p>
           Le module <strong>Workflows</strong> permet de créer, activer, exécuter et suivre des automatisations simples pour votre gestion locative. Depuis le menu <strong>Documents et réglages › Workflows</strong>, vous pouvez configurer un déclencheur, une première étape opérationnelle et consulter l'historique d'exécution.
         </p>

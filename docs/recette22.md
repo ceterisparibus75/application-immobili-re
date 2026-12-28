@@ -18,3 +18,9 @@ Aucun changement de schéma ni d’habilitation. Les simulations n’enregistren
 La page Import accepte une ouverture directe ou depuis le guide. Ces huit simulations ne demandent aucune modification de la base.
 
 Après le second facteur, attendre le chargement de la société active avant de choisir un exercice. Le contrôle automatisé de la clôture attend aussi que le tableau des exercices soit affiché.
+
+## Actualisation des tâches et exercices guidés
+
+Dans **À traiter → Mes tâches assignées**, la liste est relue au retour sur l’onglet et lorsque la cloche détecte un changement de nombre. Si une tâche en remplace une autre, le nombre peut rester identique. Terminez votre saisie, fermez les options et utilisez **Actualiser la liste**. Vérifiez la société active avant de décider.
+
+Les exercices temporaires couvrent aussi les horizons de financement, les factures et avoirs après sinistre, le portail fictif et les questions guidées sur un envoi incertain. Le libellé de navigation « Pièce originale » est ajouté. La collecte commune reste inactive. Pour vérifier les pièces reçues par la boîte dédiée, consulter le [guide des factures fournisseurs](reception-boite-dediee.md).

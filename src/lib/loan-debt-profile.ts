@@ -1,4 +1,7 @@
-﻿import { loanOutstandingAt } from "@/lib/loan-outstanding";
+﻿import { windows } from "./treasury/model";
+import type { AmortizationLine } from "@/actions/loan-shared";
+
+import { loanOutstandingAt } from "@/lib/loan-outstanding";
 
 export type LoanForProfile = {
   id: string;
@@ -141,4 +144,49 @@ export function buildDebtProfile(loans: LoanForProfile[], today: Date = new Date
   }
 
   return { timeline, extinctionCurve };
+}
+type Scenario = { company: string; offer: string };
+export type SimulatedDue = Scenario & {
+  line: AmortizationLine;
+  settled: boolean;
+};
+
+const cents = (amount: number) => Math.round(amount * 100);
+
+// Only synthetic, whole instalments. A settled duplicate is already in opening cash.
+export function projectDebt(scope: Scenario, start: string, openingCents: number | null, rows: SimulatedDue[]) {
+  const unique = new Map<number, SimulatedDue>();
+  for (const row of rows) {
+    if (row.company !== scope.company || row.offer !== scope.offer) continue;
+    const { line } = row;
+    const previous = unique.get(line.period);
+    if (previous) {
+      const other = previous.line;
+      if (+other.dueDate !== +line.dueDate || other.principalPayment !== line.principalPayment ||
+        other.interestPayment !== line.interestPayment || other.insurancePayment !== line.insurancePayment ||
+        other.totalPayment !== line.totalPayment) return null;
+      if (previous.settled) continue;
+    }
+    unique.set(line.period, row);
+  }
+
+  const pending = Array.from(unique.values()).filter(row => !row.settled)
+    .map(({ line }) => ({ ...line, day: line.dueDate.toISOString().slice(0, 10) }));
+  function horizon(weekly: boolean) {
+    let balance = openingCents;
+    return windows(start, weekly).map(({ start: from, end }) => {
+      let principal = 0, interest = 0, insurance = 0, count = 0;
+      for (const line of pending) {
+        if (line.day < from || line.day >= end) continue;
+        principal += cents(line.principalPayment);
+        interest += cents(line.interestPayment);
+        insurance += cents(line.insurancePayment);
+        count++;
+      }
+      const total = principal + interest + insurance;
+      if (balance !== null) balance -= total;
+      return { from, end, count, principal, interest, insurance, total, balance };
+    });
+  }
+  return { weeks: horizon(true), months: horizon(false) };
 }

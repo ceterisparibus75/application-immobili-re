@@ -1,6 +1,7 @@
 "use client";
 
 import { useState } from "react";
+import { WorkflowReviewDemo } from "./workflow-review-demo";
 import type { ReviewProposal } from "@/lib/workflow-review-proposal";
 
 const outcomes = {
@@ -10,12 +11,21 @@ const outcomes = {
 };
 
 export function WorkflowReview({ proposal }: { proposal: ReviewProposal }) {
+  const [demo, setDemo] = useState(false);
   const [choice, setChoice] = useState<keyof typeof outcomes>();
   const [decision, setDecision] = useState("");
   return (
     <details className="rounded-md border p-3 text-sm">
       <summary className="cursor-pointer font-medium">Assistant · Vérifier sans relancer</summary>
       <div className="mt-3 space-y-3">
+        <label className="block font-medium">
+          <input type="checkbox" checked={demo} onChange={e => {
+            setDemo(e.target.checked);
+            setChoice(undefined);
+            setDecision("");
+          }} /> Essayer sur des exemples fictifs
+        </label>
+        {demo ? <WorkflowReviewDemo /> : <>
         <p>Journal de cette exécution · étape {proposal.position} · {proposal.channel} · début le {proposal.started} (Paris). Résultat non enregistré.</p>
         <p>{proposal.check}</p>
         <p className="text-muted-foreground">Simulation locale. Aucun envoi, blocage ou changement de statut. Actualisez la page si le dossier a changé.</p>
@@ -42,6 +52,7 @@ export function WorkflowReview({ proposal }: { proposal: ReviewProposal }) {
             {decision && <p role="status">{decision} Rien n’a été enregistré ni exécuté.</p>}
           </>
         )}
+        </>}
       </div>
     </details>
   );

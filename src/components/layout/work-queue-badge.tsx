@@ -47,8 +47,12 @@ export function WorkQueueBadge({ onAssignments }: {
         if (!res.ok) throw new Error("Compteur indisponible");
         const data = (await res.json()) as { count?: unknown; societyId?: unknown; assigned?: unknown };
         if (request === version) {
-          onAssignments?.(data.societyId === currentId && typeof data.assigned === "number"
-            ? { societyId: currentId, assigned: data.assigned } : null);
+          const notice = data.societyId === currentId && typeof data.assigned === "number"
+            ? { societyId: currentId, assigned: data.assigned } : null;
+          onAssignments?.(notice);
+          if (watch && notice && Number.isSafeInteger(notice.assigned) && notice.assigned >= 0) {
+            window.dispatchEvent(new CustomEvent("work-queue:observed", { detail: notice }));
+          }
           if (watch && data.societyId === currentId && data.count === undefined) return;
           setResult(data.societyId === currentId && typeof data.count === "number" ? { societyId: currentId, count: data.count } : null);
         }

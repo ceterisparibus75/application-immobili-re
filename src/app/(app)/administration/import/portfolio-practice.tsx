@@ -2,6 +2,8 @@
 
 import { useState } from "react";
 import { usageExceedsPlan } from "@/lib/subscription-plan-choices";
+import { PortalPractice } from "@/components/portal/portal-practice";
+import { useSociety } from "@/providers/society-provider";
 import { Button } from "@/components/ui/button";
 
 type Unit = { company: string; lot: string; cents: number };
@@ -23,11 +25,20 @@ export function reconcile(ledger: Unit[], rows: Unit[]) {
   return Array.from(new Set([...ledger, ...rows].map(row => row.company)), company => {
     const expected = ledger.filter(row => row.company === company);
     const received = rows.filter(row => row.company === company);
-    const remaining = new Map(expected.map(row => [row.lot, row.cents]));
-    const valid = received.every(row => remaining.get(row.lot) === row.cents && remaining.delete(row.lot));
+    const issues: string[] = [];
+    for (const lot of new Set([...expected, ...received].map(row => row.lot))) {
+      const target = expected.find(row => row.lot === lot);
+      const lines = received.filter(row => row.lot === lot);
+      if (!target) issues.push(lot + " absent du registre de cette société.");
+      if (!lines.length) issues.push(lot + " manquant dans les lignes reçues.");
+      if (lines.length > 1) issues.push(lot + " en doublon (" + lines.length + " lignes).");
+      if (target && lines.some(row => row.cents !== target.cents)) {
+        issues.push(lot + " · Loyer attendu de " + euros.format(target.cents / 100) + ".");
+      }
+    }
     const sum = (list: Unit[]) => list.reduce((total, row) => total + row.cents, 0);
     return {
-      company, ok: valid && !remaining.size, count: received.length,
+      company, issues, ok: issues.length === 0, count: received.length,
       target: expected.length, cents: sum(received), delta: sum(received) - sum(expected),
     };
   });
@@ -43,6 +54,16 @@ export const samplePlans = [
 const euros = new Intl.NumberFormat("fr-FR", { style: "currency", currency: "EUR" });
 
 export function PortfolioPractice() {
+  const { activeSociety } = useSociety();
+  return (
+    <div key={activeSociety?.id} className="space-y-3">
+      <ImportPractice />
+      <PortalPractice />
+    </div>
+  );
+}
+
+function ImportPractice() {
   const [index, setIndex] = useState(0);
   const [fixed, setFixed] = useState(false);
   const [users, setUsers] = useState(2);
@@ -62,7 +83,7 @@ export function PortfolioPractice() {
         <p>Exercice sans fichier ni enregistrement. Comparez les lots et les loyers mensuels à un registre fictif avant d’estimer un abonnement.</p>
         <label className="block">Exemple à vérifier
           <select className="mt-1 block w-full rounded-md border bg-background p-2" value={index}
-            onChange={event => { setIndex(Number(event.target.value)); setFixed(false); }}>
+            onChange={event => { setIndex(Number(event.target.value)); setFixed(false); setUsers(2); }}>
             {exercises.map((item, i) => <option key={item.title} value={i}>{item.title}</option>)}
           </select>
         </label>
@@ -70,13 +91,16 @@ export function PortfolioPractice() {
           {report.map(item => (
             <p key={item.company} className="rounded-md bg-muted p-3">
               <strong>{item.company} · {item.ok ? "Conforme" : "À vérifier"}</strong><br />
-              {item.count} lignes pour {item.target} lots attendus · {euros.format(item.cents / 100)} par mois · Écart {euros.format(item.delta / 100)}
+              {item.count} lignes pour {item.target} lots attendus · {euros.format(item.cents / 100)} par mois<br />
+              Registre · {euros.format((item.cents - item.delta) / 100)} par mois<br />
+              Écart · {item.delta > 0 ? "+" : ""}{euros.format(item.delta / 100)}
+              {item.issues.map(issue => <span className="block font-medium" key={issue}>{issue}</span>)}
             </p>
           ))}
           {!ready && <p>{example.advice}</p>}
           {ready && <p>Registre vérifié · {rows.length} lots. Pour préparer la reprise, commencez par les immeubles, puis rattachez les lots à leur société.</p>}
         </div>
-        {example.advice && <Button variant="outline" type="button" onClick={() => setFixed(!fixed)}>
+        {example.advice && <Button className="h-auto min-h-11 max-w-full whitespace-normal" variant="outline" type="button" onClick={() => setFixed(!fixed)}>
           {fixed ? "Revoir l’écart initial" : "Appliquer la correction fictive"}
         </Button>}
         {ready && plan && (

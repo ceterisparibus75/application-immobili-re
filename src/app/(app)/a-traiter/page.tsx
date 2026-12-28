@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Suspense } from "react";
 import { WorkExecution } from "./_components/work-execution";
 import { WorkPanel } from "./_components/work-panel";
+import { QueueFreshness } from "./_components/queue-freshness";
 import { WorkItemRow, type WorkItemRowData } from "./_components/work-item-row";
 
 export const metadata: Metadata = { title: "À traiter" };
@@ -145,6 +146,7 @@ export default async function WorkQueuePage({
   const mine = items.filter(item => item.assignedTo?.userId === userId);
   const group = params.volet && (params.volet === "assignees" || counts.has(params.volet)) ? params.volet : null;
   const suffix = group ? `&volet=${group}` : "";
+  const assigned = mine.filter(isWorkItemOpen).length;
   const filtered = group === "assignees" ? mine : group ? items.filter(item => workGroup(item) === group) : items;
   const open = filtered.filter(isWorkItemOpen);
   const closed = filtered.filter((item) => !isWorkItemOpen(item));
@@ -174,7 +176,7 @@ export default async function WorkQueuePage({
   }
 
   return (
-    <div className="space-y-6 max-w-5xl">
+    <div data-queue-list="" className="space-y-6 max-w-5xl">
       {process.env.MG_SHARED_RECEIPTS==="1" && await (await import("../banque/factures-fournisseurs/reception-commune")).receptionCommune(societyId,true)}
       {params.action && <WorkPanel key={params.action} title={selected?.title ?? "Tâche sortie de la file"}
         description={selected?.subtitle ?? "Cette tâche ne figure plus dans votre liste ouverte."}
@@ -192,6 +194,9 @@ export default async function WorkQueuePage({
           <p className="text-sm text-muted-foreground mt-1">
             {total} tâche{total > 1 ? "s" : ""} ouverte{total > 1 ? "s" : ""} dans cette société
           </p>
+          {group === "assignees" && !params.action && (
+            <QueueFreshness societyId={societyId} assigned={assigned} at={now.toLocaleTimeString("fr-FR", { timeZone: "Europe/Paris" })} />
+          )}
         </div>
         {closed.length > 0 && (
           <Link
@@ -208,7 +213,7 @@ export default async function WorkQueuePage({
             <Link key={id} href={id ? `/a-traiter?volet=${id}` : "/a-traiter"} prefetch={false}
               aria-current={(group ?? "") === id ? "page" : undefined}
               className="rounded-full border px-3 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground">
-              {label} ({id === "assignees" ? mine.filter(isWorkItemOpen).length : id ? counts.get(id) : total})
+              {label} ({id === "assignees" ? assigned : id ? counts.get(id) : total})
             </Link>
           ))}
       </nav>

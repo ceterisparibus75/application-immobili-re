@@ -1,5 +1,5 @@
 ﻿import { describe, it, expect } from "vitest";
-import { buildDebtProfile } from "./loan-debt-profile";
+import { buildDebtProfile, projectDebt } from "./loan-debt-profile";
 import type { LoanForProfile } from "./loan-debt-profile";
 
 const TODAY = new Date(2026, 4, 1); // 1er mai 2026
@@ -213,4 +213,21 @@ describe("buildDebtProfile", () => {
     const { extinctionCurve } = buildDebtProfile([cc, normal], TODAY);
     expect(extinctionCurve[0].totalCrd).toBe(10_000);
   });
+});
+it("isole société et offre, ignore les échéances rapprochées et rejoue sans doublon", () => {
+  const scope = { company: "alpha", offer: "A" };
+  const line = { period: 1, dueDate: new Date("2027-02-28"), principalPayment: 100,
+    interestPayment: 1.25, insurancePayment: 0.55, totalPayment: 101.8, remainingBalance: 100 };
+  const first = { ...scope, line, settled: false };
+  const second = { ...first, line: { ...line, period: 2, dueDate: new Date("2027-03-31"), remainingBalance: 0 } };
+  const rows = [first, second, { ...first, settled: true }, { ...second, company: "beta", settled: true },
+    { ...second, offer: "B", settled: true }, { ...first, company: "beta" }];
+  const run = (input: typeof rows) => projectDebt(scope, "2027-01-31", 20000, input);
+  const projection = run(rows)!;
+  expect(projection.weeks[12].balance).toBe(9820);
+  expect(projection.months[11].balance).toBe(9820);
+  expect(projection.months[1].count).toBe(0);
+  expect(projection.months[2].count).toBe(1);
+  expect(run([...rows, ...rows].reverse())).toEqual(projection);
+  expect(run([...rows, { ...first, line: { ...line, interestPayment: 2, totalPayment: 102.55 } }])).toBeNull();
 });
