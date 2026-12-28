@@ -100,7 +100,7 @@ it.skipIf(!process.env.SYNDIC_BROWSER_TEST).each([true,false])("Administra ouvre
     window.addEventListener("scroll",()=>{card.hidden=false;card.style.display="block"})</script>`,
     "/docs":`<app-documents id="documents"><mat-expansion-panel style="display:block"><button aria-label="2026" aria-expanded="false" onclick="this.setAttribute('aria-expanded','true');document.querySelector('section').hidden=false">▸</button>
     <section hidden><div class="row mat-mdc-tooltip-trigger"><div>Apurement de Charges 2025</div><div>30/07/2026</div>
-    <a download="document.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="iconDL fas fa-download" style="font-size:0"><!-- icône --></i></a></div></section>
+    <a download="document.pdf" onclick="setTimeout(()=>{document.querySelectorAll('i.fa-download').forEach(el=>{el.textContent='';el.style.cssText='font-size:0'})},0)" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="iconDL fas fa-download" style="font-size:0"><!-- icône --></i></a></div></section>
     </mat-expansion-panel><button aria-label="2025" onclick="document.getElementById('older').hidden=false">▸</button>
     <section id="older" aria-label="2025" hidden><div class="row mat-mdc-tooltip-trigger"><div>Ch 3T 2025.pdf</div><div>13/06/2025</div>
     <a download="Ch3t2025.pdf" href="data:application/pdf;base64,JVBERi0xLjcgMTIzNDU2"><i class="iconDL fas fa-download" style="font-size:0"><!-- icône --></i></a></div></section></app-documents>`

@@ -476,12 +476,15 @@ async function openAdministra(page:Page){
 }
 async function documents(page:Page){
   if(acceptsUrl(page.url(),[new URL(administra).origin])){
+    // Administra reconstruit parfois toutes les lignes après un téléchargement.
+    await labelAdminDownloads(page);
     return page.locator(adminRows).evaluateAll(elements=>elements.map((e,i)=>{
       const row=e.closest(".row");
       const name=(row?.querySelector(".col-8 span")?.textContent??(row instanceof HTMLElement?row.innerText:"")).split("\n")[0]?.trim()??"";
       const call=/^(?:ch|appel)[ _-]*([1-4])[ _-]*t[ _-]*(20\d\d)(?:\.pdf)?$/i.exec(name);
       const title=call?"Appel de fonds "+call[2]+" T"+call[1]:/^apurement\b/i.test(name)&&!/charges/i.test(name)?"Charges "+name:name;
-      return {i,title,label:"Télécharger",href:""};
+      const date=row?.textContent?.match(/\d{2}\/\d{2}\/20\d\d/)?.[0]??"";
+      return {i,title,label:"Télécharger",href:"",publication:date,original:name};
     }));
   }
   return page.locator(rows).evaluateAll(elements=>elements.map((e,i)=>{
@@ -701,7 +704,18 @@ export async function browse(access:Access,start:number,position:number,beforeLo
               await advance(n,i+1);
               continue;
             }
-            if(JSON.stringify((await documents(page))[i])!==JSON.stringify(item))throw new Pause("La liste du syndic a changé.");
+            if(access.portalUrl===administra){
+              let stable=false;
+              for(let attempt=0;attempt<8;attempt++){
+                const current=await documents(page);
+                if(current.length===items.length&&JSON.stringify(current[i])===JSON.stringify(item)){
+                  stable=true;
+                  break;
+                }
+                await page.waitForTimeout(500);
+              }
+              if(!stable)throw new Pause("Administra · La liste des publications a changé. Vérifiez les années et les pièces.");
+            }else if(JSON.stringify((await documents(page))[i])!==JSON.stringify(item))throw new Pause("La liste du syndic a changé.");
             read++;
             if(annualName&&i>=attemptedUntil){
               batch.clear();
