@@ -4,7 +4,7 @@ import { describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 
 vi.mock("next/navigation", () => ({ useRouter: () => ({ push: vi.fn(), refresh: vi.fn() }) }));
-vi.mock("@/actions/society", () => ({ createSociety: vi.fn() }));
+vi.mock("@/app/(app)/societes/nouvelle/create-and-open", () => ({ createAndOpenSociety: vi.fn() }));
 vi.mock("@/actions/personal-society", () => ({ createPersonalSociety: vi.fn() }));
 
 import NouvelleSocietePage from "@/app/(app)/societes/nouvelle/page";

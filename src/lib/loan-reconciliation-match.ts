@@ -34,7 +34,7 @@ export function roundCents(value: number): number {
 }
 
 export function isPositiveAccountingAmount(value: number): boolean {
-  return roundCents(value) > 0.01;
+  return roundCents(value) > 0;
 }
 
 /**

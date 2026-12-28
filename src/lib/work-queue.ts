@@ -233,7 +233,7 @@ async function scanQueue(
   societyId: string,
   userId: string,
   collect?: WorkItem[],
-  assigned?: { count: number },
+  assigned?: string[],
 ): Promise<number> {
   const now = new Date();
   const deadlines = deadlineWindow(now);
@@ -268,7 +268,11 @@ async function scanQueue(
         mergeWorkItemStates(batch, states, userId, new Map());
         const active = batch.filter(isWorkItemOpen);
         open += active.length;
-        if (assigned) assigned.count += active.filter(item => item.assignedTo?.userId === userId).length;
+        if (assigned) {
+          for (const item of active) {
+            if (item.assignedTo?.userId === userId) assigned.push(item.itemKey);
+          }
+        }
         collect?.push(...batch);
       }
       if (rows.length < BATCH_SIZE) return open;
@@ -516,16 +520,16 @@ export async function fetchWorkItems(societyId: string, userId: string): Promise
 // Une affectation historique ne doit pas provoquer une lecture de toutes les
 // sources chaque minute. Au-delà du seuil on garde le parcours paginé habituel
 // plutôt que de multiplier les requêtes individuelles ou de tronquer le total.
-export async function watchedAssignments(societyId: string, userId: string): Promise<number> {
+export async function watchedAssignmentKeys(societyId: string, userId: string): Promise<string[]> {
   const limit = 12;
   const rows = await prisma.workItemState.findMany({
     where: { societyId, userId, status: "ASSIGNED" },
     select: { itemKey: true }, take: limit + 1,
   });
-  if (!rows.length) return 0;
-  if (rows.length > limit) return (await workQueueCounts(societyId, userId)).assigned;
+  if (!rows.length) return [];
+  if (rows.length > limit) return (await workQueueSnapshot(societyId, userId)).keys;
   const effective = await getEffectivePermissions(userId, societyId);
-  if (!effective?.permissions.dashboard?.includes("read")) return 0;
+  if (!effective?.permissions.dashboard?.includes("read")) return [];
   const closed = await prisma.workItemState.findMany({
     where: { societyId, userId, itemKey: { in: rows.map(r => r.itemKey) }, status: { in: ["DONE", "IGNORED"] } },
     select: { itemKey: true },
@@ -537,13 +541,22 @@ export async function watchedAssignments(societyId: string, userId: string): Pro
     return key && !excluded.has(itemKey) && canReadWorkItem(effective, key.type)
       && await proveWorkItemInSociety(societyId, itemKey, billing);
   }));
-  return open.filter(Boolean).length;
+  return rows.filter((_, index) => open[index]).map(row => row.itemKey);
+}
+
+export async function watchedAssignments(societyId: string, userId: string) {
+  return (await watchedAssignmentKeys(societyId, userId)).length;
+}
+
+export async function workQueueSnapshot(societyId: string, userId: string) {
+  const keys: string[] = [];
+  const count = await scanQueue(societyId, userId, undefined, keys);
+  return { count, keys };
 }
 
 export async function workQueueCounts(societyId: string, userId: string) {
-  const assigned = { count: 0 };
-  const count = await scanQueue(societyId, userId, undefined, assigned);
-  return { count, assigned: assigned.count };
+  const { count, keys } = await workQueueSnapshot(societyId, userId);
+  return { count, assigned: keys.length };
 }
 
 export function countOpenWorkItems(societyId: string, userId: string): Promise<number> {

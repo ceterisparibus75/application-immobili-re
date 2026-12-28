@@ -1,5 +1,6 @@
 "use server";
 
+import { isPositiveAccountingAmount } from "@/lib/loan-reconciliation-match";
 import { downloadSocietyStorageFile } from "@/lib/society-storage";
 import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { isSocietyStoragePath, storageViewUrl } from "@/lib/society-storage-path";
@@ -330,9 +331,9 @@ export async function markAmortizationLinePaid(
         ? {
             isPaid: true,
             paidAt,
-            principalPaidAt: line.principalPaidAt ?? (line.principalPayment > 0.01 ? paidAt : null),
-            interestPaidAt: line.interestPaidAt ?? (line.interestPayment > 0.01 ? paidAt : null),
-            insurancePaidAt: line.insurancePaidAt ?? (line.insurancePayment > 0.01 ? paidAt : null),
+            principalPaidAt: line.principalPaidAt ?? (isPositiveAccountingAmount(line.principalPayment) ? paidAt : null),
+            interestPaidAt: line.interestPaidAt ?? (isPositiveAccountingAmount(line.interestPayment) ? paidAt : null),
+            insurancePaidAt: line.insurancePaidAt ?? (isPositiveAccountingAmount(line.insurancePayment) ? paidAt : null),
           }
         : {
             isPaid: false,

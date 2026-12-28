@@ -2,7 +2,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
 import { mockDraftEntryLocks } from "@/test/draft-entry-locks";
-import { UserRole } from "@/generated/prisma/client";
+import { Prisma, UserRole } from "@/generated/prisma/client";
 
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
@@ -1058,6 +1058,11 @@ describe("getUpcomingLoanLines", () => {
       expect.objectContaining({
         where: expect.objectContaining({
           isPaid: false,
+          OR: [
+            { principalPayment: { gte: 0.01 } },
+            { interestPayment: { gte: 0.01 } },
+            { insurancePayment: { gte: 0.01 } },
+          ],
           dueDate: { lte: expect.any(Date) },
         }),
       })
@@ -1430,6 +1435,37 @@ describe("reconcileWithLoanLine", () => {
     });
   });
 
+  it.each([
+    [0.01, false, false], [100, false, false], [100.01, false, true], [0.01, true, true],
+  ] as const)("débit de %s €, capital déjà pointé %s, échéance soldée %s", async (amount, prior, full) => {
+    const date = new Date("2027-01-02");
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(buildTransaction({
+      amount: -amount, transactionDate: date, journalEntryId: null,
+    }) as never);
+    prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({
+      id: LOAN_LINE_ID, principalPayment: 100, interestPayment: 0.01, insurancePayment: 0,
+      totalPayment: 100.01, principalPaidAt: prior ? date : null, interestPaidAt: null, insurancePaidAt: null,
+    } as never);
+    for (const id of ["bank", "capital", "interest", "insurance"]) {
+      prismaMock.accountingAccount.upsert.mockResolvedValueOnce({ id } as never);
+    }
+    prismaMock.journalEntry.create.mockResolvedValue({ id: JOURNAL_ID } as never);
+    prismaMock.$transaction.mockImplementation(async (fn: ((tx: typeof prismaMock) => Promise<unknown>) | unknown[]) =>
+      Array.isArray(fn) ? fn : fn(prismaMock));
+    expect((await reconcileWithLoanLine(SOCIETY_ID, TX_ID, LOAN_LINE_ID)).success).toBe(true);
+    const update = prismaMock.loanAmortizationLine.update.mock.calls[0][0];
+    expect(update.where).toMatchObject({ isPaid: false, principalPaidAt: prior ? date : null, interestPaidAt: null });
+    expect(update.data).toMatchObject({ isPaid: full, paidAt: full ? date : null });
+    expect(update.data.interestBankTransactionId).toBe(amount === 100 ? undefined : TX_ID);
+    expect(update.data.principalBankTransactionId).toBe(amount >= 100 ? TX_ID : undefined);
+    const lines = prismaMock.journalEntry.create.mock.calls[0][0].data.lines?.create;
+    expect(lines).toEqual([
+      ...(amount >= 100 ? [expect.objectContaining({ accountId: "capital", debit: 100 })] : []),
+      ...(amount !== 100 ? [expect.objectContaining({ accountId: "interest", debit: 0.01 })] : []),
+      expect.objectContaining({ accountId: "bank", credit: amount }),
+    ]);
+  });
+
   it("rapproche un prélèvement d'intérêts seul sans solder toute l'échéance", async () => {
     const transactionDate = new Date("2026-03-05");
     prismaMock.bankTransaction.findFirst.mockResolvedValue(
@@ -1479,7 +1515,7 @@ describe("reconcileWithLoanLine", () => {
       })
     );
     expect(prismaMock.loanAmortizationLine.update).toHaveBeenCalledWith({
-      where: { id: LOAN_LINE_ID },
+      where: { id: LOAN_LINE_ID, isPaid: false, principalPaidAt: null, interestPaidAt: null, insurancePaidAt: null },
       data: {
         interestPaidAt: transactionDate,
         interestBankTransactionId: TX_ID,
@@ -1527,7 +1563,7 @@ describe("reconcileWithLoanLine", () => {
 
     expect(r.success).toBe(true);
     expect(prismaMock.loanAmortizationLine.update).toHaveBeenCalledWith({
-      where: { id: LOAN_LINE_ID },
+      where: { id: LOAN_LINE_ID, isPaid: false, principalPaidAt: null, interestPaidAt, insurancePaidAt: null },
       data: {
         principalPaidAt,
         principalBankTransactionId: TX_ID,
@@ -1542,6 +1578,22 @@ describe("reconcileWithLoanLine", () => {
     const r = await reconcileWithLoanLine(SOCIETY_ID, TX_ID, LOAN_LINE_ID);
     expect(r.success).toBe(false);
     expect(r.error).toMatch(/insuffisantes|refus/i);
+  });
+
+  it.each([
+    ["P2025", "BankTransaction", true],
+    ["P2025", "LoanAmortizationLine", true],
+    ["P2002", "AccountingAccount", true],
+    ["P2002", "JournalEntry", false],
+    ["P2025", "AccountingAccount", false],
+  ] as const)("distingue le conflit de rapprochement %s sur %s", async (code, modelName, conflict) => {
+    prismaMock.$transaction.mockRejectedValueOnce(new Prisma.PrismaClientKnownRequestError("Détail interne", {
+      code, clientVersion: "test", meta: { modelName },
+    }));
+    const result = await reconcileWithLoanLine(SOCIETY_ID, TX_ID, LOAN_LINE_ID);
+    expect(result).toEqual({ success: false, error: conflict
+      ? "Une autre opération a modifié les données de ce rapprochement. Actualisez la page et vérifiez le débit et l’échéance avant de réessayer."
+      : "Erreur lors du rapprochement" });
   });
 
   it("retourne une erreur générique si la BDD échoue dans reconcileWithLoanLine (lignes 640-641)", async () => {
@@ -1794,6 +1846,22 @@ describe("getBankReconciliationSuggestions", () => {
       },
     ] as never);
     prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([] as never);
+  });
+
+  it("suggère une échéance composée uniquement d’un centime d’intérêts", async () => {
+    const dueDate = new Date("2026-05-05");
+    prismaMock.bankTransaction.findMany.mockResolvedValue([buildTransaction({
+      amount: -0.01, reconciliations: [], transactionDate: dueDate,
+    })] as never);
+    prismaMock.loanAmortizationLine.findMany.mockResolvedValue([{
+      id: LOAN_LINE_ID, dueDate, period: 1, loan: { label: "Test" },
+      principalPayment: 0, interestPayment: 0.01, insurancePayment: 0, totalPayment: 0.01,
+    }] as never);
+    const [result] = await getBankReconciliationSuggestions(SOCIETY_ID, ACCOUNT_ID);
+    expect(prismaMock.loanAmortizationLine.findMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ OR: expect.arrayContaining([{ interestPayment: { gte: 0.01 } }]) }),
+    }));
+    expect(result.candidates).toContainEqual(expect.objectContaining({ kind: "loanLine", amount: 0.01 }));
   });
 
   it("compare les factures au reliquat et écarte les opérations incompatibles", async () => {

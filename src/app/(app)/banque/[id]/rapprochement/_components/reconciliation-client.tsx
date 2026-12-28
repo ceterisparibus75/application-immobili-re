@@ -1,6 +1,6 @@
 "use client";
 
-import { findLoanComponentMatch } from "@/lib/loan-reconciliation-match";
+import { findLoanComponentMatch, isPositiveAccountingAmount } from "@/lib/loan-reconciliation-match";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -133,7 +133,7 @@ function LoanComponentStatus({
   amount: number;
   paidAt: Date | null;
 }) {
-  if (amount <= 0.01) return null;
+  if (!isPositiveAccountingAmount(amount)) return null;
 
   return (
     <span className="inline-flex items-center gap-1">
@@ -949,28 +949,10 @@ const KIND_LABELS: Record<string, string> = {
                             {line.loan.lender} · Éch. n°
                             {line.period} · {formatDate(line.dueDate)}
                           </p>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            <LoanComponentStatus
-                              label="Capital"
-                              amount={line.principalPayment}
-                              paidAt={line.principalPaidAt}
-                            />
-                            {" · "}
-                            <LoanComponentStatus
-                              label="Intérêts"
-                              amount={line.interestPayment}
-                              paidAt={line.interestPaidAt}
-                            />
-                            {line.insurancePayment > 0 && (
-                              <>
-                                {" · "}
-                                <LoanComponentStatus
-                                  label="Ass."
-                                  amount={line.insurancePayment}
-                                  paidAt={line.insurancePaidAt}
-                                />
-                              </>
-                            )}
+                          <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                            <LoanComponentStatus label="Capital" amount={line.principalPayment} paidAt={line.principalPaidAt} />
+                            <LoanComponentStatus label="Intérêts" amount={line.interestPayment} paidAt={line.interestPaidAt} />
+                            <LoanComponentStatus label="Ass." amount={line.insurancePayment} paidAt={line.insurancePaidAt} />
                           </p>
                         </div>
                         <div className="flex items-center gap-3 ml-2 shrink-0">

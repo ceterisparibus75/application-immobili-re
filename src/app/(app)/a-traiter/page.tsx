@@ -19,6 +19,8 @@ import {
 } from "@/lib/work-queue";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Suspense } from "react";
+import { assignmentVersion } from "@/lib/assignment-version";
+import { QueueRefresh } from "./_components/queue-refresh";
 import { WorkExecution } from "./_components/work-execution";
 import { WorkPanel } from "./_components/work-panel";
 import { QueueFreshness } from "./_components/queue-freshness";
@@ -144,9 +146,11 @@ export default async function WorkQueuePage({
     counts.set(group, (counts.get(group) ?? 0) + Number(isWorkItemOpen(item)));
   }
   const mine = items.filter(item => item.assignedTo?.userId === userId);
+  const openMine = mine.filter(isWorkItemOpen);
+  const assigned = openMine.length;
+  const version = assignmentVersion(societyId, userId, openMine.map(item => item.itemKey));
   const group = params.volet && (params.volet === "assignees" || counts.has(params.volet)) ? params.volet : null;
   const suffix = group ? `&volet=${group}` : "";
-  const assigned = mine.filter(isWorkItemOpen).length;
   const filtered = group === "assignees" ? mine : group ? items.filter(item => workGroup(item) === group) : items;
   const open = filtered.filter(isWorkItemOpen);
   const closed = filtered.filter((item) => !isWorkItemOpen(item));
@@ -178,6 +182,7 @@ export default async function WorkQueuePage({
   return (
     <div data-queue-list="" className="space-y-6 max-w-5xl">
       {process.env.MG_SHARED_RECEIPTS==="1" && await (await import("../banque/factures-fournisseurs/reception-commune")).receptionCommune(societyId,true)}
+      <QueueRefresh key={version} version={version} societyId={societyId} assigned={assigned} panel={Boolean(params.action)} />
       {params.action && <WorkPanel key={params.action} title={selected?.title ?? "Tâche sortie de la file"}
         description={selected?.subtitle ?? "Cette tâche ne figure plus dans votre liste ouverte."}
         back={back} compact={!selected || ["invoice_overdue", "lease_expiring", "rent_revision"].includes(selected.type)}>

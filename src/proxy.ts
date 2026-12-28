@@ -192,10 +192,19 @@ export default auth(async (req) => {
     return response;
   }
 
+  // Conserver uniquement la référence du débit lors des deux redirections
+  // (connexion puis première sélection de société).
+  const transaction = /^\/banque\/[^/]+\/rapprochement$/.test(pathname)
+    ? req.nextUrl.searchParams.get("transaction")
+    : null;
+  const returnPath = transaction && /^[a-zA-Z0-9_-]{1,128}$/.test(transaction)
+    ? pathname + "?transaction=" + transaction
+    : pathname;
+
   // Toutes les autres routes : authentification requise
   if (!req.auth) {
     const loginUrl = new URL("/login", pathname === "/documents/drive" ? driveBase : req.url);
-    loginUrl.searchParams.set("callbackUrl", pathname);
+    loginUrl.searchParams.set("callbackUrl", returnPath);
     return NextResponse.redirect(loginUrl);
   }
 
@@ -249,7 +258,7 @@ export default auth(async (req) => {
 
   // Injecter les headers dans la requete (accessibles via headers() dans les Server Components)
   const requestHeaders = cleanHeaders;
-  requestHeaders.set("x-pathname", pathname);
+  requestHeaders.set("x-pathname", returnPath);
   requestHeaders.set("x-nonce", nonce);
   requestHeaders.set("Content-Security-Policy", cspValue);
   if (activeSocietyId) {

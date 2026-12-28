@@ -274,7 +274,7 @@ export default async function EmpruntDetailPage({
             <p className="text-muted-foreground">
               Le capital restant dû affiché est basé sur les prélèvements de capital pointés.{" "}
               {loanMetrics.dueUnreconciledLinesCount} échéance{loanMetrics.dueUnreconciledLinesCount !== 1 ? "s" : ""} échue{loanMetrics.dueUnreconciledLinesCount !== 1 ? "s" : ""} reste{loanMetrics.dueUnreconciledLinesCount !== 1 ? "nt" : ""} à rapprocher totalement
-              {loanMetrics.dueUnreconciledAmount > 0.01 && `, soit ${fmt(loanMetrics.dueUnreconciledAmount)}`}.
+              {loanMetrics.dueUnreconciledAmount > 0 && `, soit ${fmt(loanMetrics.dueUnreconciledAmount)}`}.
             </p>
           </div>
         </div>

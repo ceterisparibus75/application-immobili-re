@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
-import { watchedAssignments, workQueueCounts } from "@/lib/work-queue";
+import { assignmentVersion } from "@/lib/assignment-version";
+import { watchedAssignmentKeys, workQueueSnapshot } from "@/lib/work-queue";
 
 /**
  * Compteur d'items ouverts de la file « À traiter » (badge du header).
@@ -16,8 +17,13 @@ export async function GET(request: Request) {
 
   const { societyId, userId } = context;
   // Le contrôle périodique ne parcourt pas les sources si rien n’est affecté.
-  if (new URL(request.url).searchParams.has("veille")) {
-    return NextResponse.json({ societyId, assigned: await watchedAssignments(societyId, userId) });
-  }
-  return NextResponse.json({ ...await workQueueCounts(societyId, userId), societyId });
+  const { count, keys } = new URL(request.url).searchParams.has("veille")
+    ? { count: undefined, keys: await watchedAssignmentKeys(societyId, userId) }
+    : await workQueueSnapshot(societyId, userId);
+  return NextResponse.json({ societyId, count, assigned: keys.length }, {
+    headers: {
+      "Cache-Control": "private, no-store",
+      "X-Assignment-Version": assignmentVersion(societyId, userId, keys),
+    },
+  });
 }

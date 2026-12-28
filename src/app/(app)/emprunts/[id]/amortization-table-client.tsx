@@ -1,5 +1,6 @@
 "use client";
 
+import { isPositiveAccountingAmount } from "@/lib/loan-reconciliation-match";
 import { useState, useTransition } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -43,15 +44,11 @@ function parseNum(s: string): number {
   return parseFloat(s.replace(",", ".").replace(/\s/g, "")) || 0;
 }
 
-function hasPositiveAmount(value: number): boolean {
-  return Math.round(value * 100) / 100 > 0.01;
-}
-
 function isFullyPointed(line: Line): boolean {
   if (line.isPaid) return true;
-  const principalOk = !hasPositiveAmount(line.principalPayment) || Boolean(line.principalPaidAt);
-  const interestOk = !hasPositiveAmount(line.interestPayment) || Boolean(line.interestPaidAt);
-  const insuranceOk = !hasPositiveAmount(line.insurancePayment) || Boolean(line.insurancePaidAt);
+  const principalOk = !isPositiveAccountingAmount(line.principalPayment) || Boolean(line.principalPaidAt);
+  const interestOk = !isPositiveAccountingAmount(line.interestPayment) || Boolean(line.interestPaidAt);
+  const insuranceOk = !isPositiveAccountingAmount(line.insurancePayment) || Boolean(line.insurancePaidAt);
   return principalOk && interestOk && insuranceOk;
 }
 
@@ -87,13 +84,13 @@ export function AmortizationTableClient({
                   isPaid: !l.isPaid,
                   paidAt,
                   principalPaidAt: !l.isPaid
-                    ? (hasPositiveAmount(l.principalPayment) ? paidAt : null)
+                    ? (isPositiveAccountingAmount(l.principalPayment) ? paidAt : null)
                     : (l.principalBankTransactionId ? l.principalPaidAt : null),
                   interestPaidAt: !l.isPaid
-                    ? (hasPositiveAmount(l.interestPayment) ? paidAt : null)
+                    ? (isPositiveAccountingAmount(l.interestPayment) ? paidAt : null)
                     : (l.interestBankTransactionId ? l.interestPaidAt : null),
                   insurancePaidAt: !l.isPaid
-                    ? (hasPositiveAmount(l.insurancePayment) ? paidAt : null)
+                    ? (isPositiveAccountingAmount(l.insurancePayment) ? paidAt : null)
                     : (l.insuranceBankTransactionId ? l.insurancePaidAt : null),
                 }
               : l

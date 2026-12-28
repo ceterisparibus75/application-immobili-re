@@ -13,7 +13,7 @@ import { useSociety } from "@/providers/society-provider";
  * l'affichage et au focus de la fenêtre ; toute erreur est silencieuse — le
  * badge ne doit jamais casser le header.
  */
-export type AssignmentNotice = { societyId: string; assigned: number };
+export type AssignmentNotice = { societyId: string; assigned: number; version?: string | null };
 
 export function WorkQueueBadge({ onAssignments }: {
   onAssignments?: (notice: AssignmentNotice | null) => void;
@@ -38,7 +38,7 @@ export function WorkQueueBadge({ onAssignments }: {
     let version = 0;
     let pending = false;
 
-    async function load(watch = false) {
+    async function load(watch = false, checkList = false) {
       if (watch && pending) return;
       pending = true;
       const request = ++version;
@@ -50,7 +50,10 @@ export function WorkQueueBadge({ onAssignments }: {
           const notice = data.societyId === currentId && typeof data.assigned === "number"
             ? { societyId: currentId, assigned: data.assigned } : null;
           onAssignments?.(notice);
-          if (watch && notice && Number.isSafeInteger(notice.assigned) && notice.assigned >= 0) {
+          const stamp = res.headers?.get("X-Assignment-Version");
+          if (stamp && (watch || checkList) && notice && Number.isSafeInteger(notice.assigned) && notice.assigned >= 0) {
+            window.dispatchEvent(new CustomEvent<AssignmentNotice>("work-queue:assignments", {detail: {...notice, version: stamp}}));
+          } else if (!stamp && watch && notice && Number.isSafeInteger(notice.assigned) && notice.assigned >= 0) {
             window.dispatchEvent(new CustomEvent("work-queue:observed", { detail: notice }));
           }
           if (watch && data.societyId === currentId && data.count === undefined) return;
@@ -67,18 +70,19 @@ export function WorkQueueBadge({ onAssignments }: {
     }
 
     load();
-    const onFocus = () => {
+    const onFocus = () => void load(false, true);
+    const onChange = () => {
       void load();
     };
     const timer = window.setInterval(() => {
       if (document.visibilityState === "visible") void load(true);
     }, 60_000);
     window.addEventListener("focus", onFocus);
-    window.addEventListener("work-queue:changed", onFocus);
+    window.addEventListener("work-queue:changed", onChange);
     return () => {
       version++;
       window.clearInterval(timer);
-      window.removeEventListener("work-queue:changed", onFocus);
+      window.removeEventListener("work-queue:changed", onChange);
       window.removeEventListener("focus", onFocus);
     };
   }, [societyId, onAssignments]);

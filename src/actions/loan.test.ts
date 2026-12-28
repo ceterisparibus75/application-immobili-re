@@ -387,7 +387,7 @@ describe("markAmortizationLinePaid", () => {
 
   it("sets isPaid=true and paidAt when marking paid", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
-    prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({ id: "line-1", loanId: "loan-1" } as never)
+    prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({ id: "line-1", interestPayment: 0.01, loanId: "loan-1" } as never)
     prismaMock.loanAmortizationLine.update.mockResolvedValue({} as never)
 
     const { markAmortizationLinePaid } = await importActions()
@@ -396,7 +396,7 @@ describe("markAmortizationLinePaid", () => {
     expect(prismaMock.loanAmortizationLine.update).toHaveBeenCalledWith(
       expect.objectContaining({
         where: { id: "line-1" },
-        data: expect.objectContaining({ isPaid: true }),
+        data: expect.objectContaining({ isPaid: true, interestPaidAt: expect.any(Date) }),
       })
     )
     // paidAt should be a Date when paid=true

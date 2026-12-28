@@ -79,3 +79,16 @@ describe("calculateLoanRepaymentMetrics", () => {
     expect(metrics.hasReconciliationWarning).toBe(true);
   });
 });
+
+it("conserve un centime à rapprocher sans changer le capital déjà remboursé", () => {
+  const date = new Date("2027-01-02");
+  const line = { ...baseLine, period: 1, dueDate: date, principalPayment: 100, principalPaidAt: date,
+    interestPayment: 0.01, totalPayment: 100.01 };
+  const get = (paid: Date | null) => calculateLoanRepaymentMetrics({
+    loanAmount: 100, lines: [{ ...line, interestPaidAt: paid }], asOf: date,
+  });
+  expect(get(null)).toMatchObject({ partiallyPaidLinesCount: 1, dueUnreconciledAmount: 0.01,
+    reconciledRemainingBalance: 0, theoreticalRemainingBalance: 0 });
+  expect(get(date)).toMatchObject({ fullyPaidLinesCount: 1, dueUnreconciledAmount: 0,
+    reconciledRemainingBalance: 0, theoreticalRemainingBalance: 0 });
+});

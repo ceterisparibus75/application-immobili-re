@@ -100,10 +100,12 @@ export default async function ProprietaireDashboardPage({
   const societiesPromise = getSocieties().catch((err) => { console.error("[ProprietairePage] getSocieties error:", err); return []; });
   let [propResult, claimableResult] = await Promise.all([loadProprietaires(), loadClaimable()]);
 
-  // Migration automatique : si l'utilisateur n'a pas de proprietaire, en créer un.
+  // Le rendu de la page peut commencer avant la redirection de la mise en page.
+  // Sans société, le formulaire de configuration créera la première fiche.
+  const societies = await societiesPromise;
   // A286 : fonction interne sans revalidation du cache (interdite pendant le rendu en
   // Next.js 16) ; les données sont relues juste après.
-  if (propResult.success && (!propResult.data || propResult.data.length === 0)) {
+  if (societies.length > 0 && propResult.success && (!propResult.data || propResult.data.length === 0)) {
     try {
       await ensureOwnerProprietaire(session.user.id);
     } catch (err) {
@@ -112,7 +114,6 @@ export default async function ProprietaireDashboardPage({
     // La migration rattache des sociétés : propriétaires et sociétés à revendiquer relus.
     [propResult, claimableResult] = await Promise.all([loadProprietaires(), loadClaimable()]);
   }
-  const societies = await societiesPromise;
 
   const proprietaires = propResult.success ? (propResult.data ?? []) : [];
   const activePid = selectedPid && proprietaires.find((p) => p.id === selectedPid)

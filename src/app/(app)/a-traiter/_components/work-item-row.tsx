@@ -142,7 +142,7 @@ export function WorkItemRow({
   }
 
   return (
-    <div className="rounded-lg px-2 py-2.5 hover:bg-accent/30 transition-colors">
+    <div data-queue-editing={ignoreOpen || assignOpen || pending || undefined} className="rounded-lg px-2 py-2.5 hover:bg-accent/30 transition-colors">
       <div className="flex flex-wrap items-center gap-3">
         <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${URGENCY_ICON_STYLE[item.urgency]}`}>
           <Icon className="h-3.5 w-3.5" />

@@ -2,7 +2,7 @@
 
 import { Suspense, useState } from "react";
 import { signIn } from "next-auth/react";
-import { useRouter, useSearchParams } from "next/navigation";
+import { useSearchParams } from "next/navigation";
 import Link from "next/link";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -11,7 +11,6 @@ import { Loader2 } from "lucide-react";
 import { safeCallbackUrl } from "./safe-callback-url";
 
 function LoginForm() {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const callbackUrl = safeCallbackUrl(searchParams.get("callbackUrl"));
   const reason = searchParams.get("reason");
@@ -28,15 +27,12 @@ function LoginForm() {
     setIsLoading(true);
     try {
       const result = await signIn("credentials", { email, password, redirect: false });
-      if (result?.error) {
+      if (!result?.ok || result.error) {
         setError("Email ou mot de passe incorrect");
       } else {
-        if (callbackUrl === "/banque/reprise" || callbackUrl === "/documents/drive") {
-          window.location.assign(callbackUrl);
-          return;
-        }
-        router.push(callbackUrl);
-        router.refresh();
+        // Une seule navigation complète laisse la sélection de société poser
+        // son cookie avant le rendu du lien direct, y compris sous WebKit.
+        window.location.assign(callbackUrl);
       }
     } catch {
       // La requête n'a pas pu partir (page ouverte avant une mise à jour, réseau coupé).

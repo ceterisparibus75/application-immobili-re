@@ -81,6 +81,19 @@ describe("proxy — limitation avant les routes publiques", () => {
     expect(mocks.used).toContain("api-user|actions:u");
   });
 
+  it.each([
+    ["/banque/abc/rapprochement?transaction=ref_B-1&autre=2", "/banque/abc/rapprochement?transaction=ref_B-1"],
+    ["/banque/abc/rapprochement", "/banque/abc/rapprochement"],
+    ["/banque/abc/rapprochement?transaction=", "/banque/abc/rapprochement"],
+    ["/banque?transaction=ref_B-1", "/banque"],
+  ])("conserve le débit du lien direct entre connexion et sélection de société (%s)", async (link, target) => {
+    const handle = proxy as unknown as Handler;
+    const login = await handle(req(link, "GET"));
+    expect(new URL(login.headers.get("location")!).searchParams.get("callbackUrl")).toBe(target);
+    const page = await handle(req(link, "GET", { user: { id: "u" } }));
+    expect(page.headers.get("x-middleware-request-x-pathname")).toBe(target);
+  });
+
   it("remplace les en-têtes internes de la page de connexion", async () => {
     const page = req("/login", "GET");
     for (const key of ["x-society-id", "x-nonce", "x-pathname"]) page.headers.set(key, "client");

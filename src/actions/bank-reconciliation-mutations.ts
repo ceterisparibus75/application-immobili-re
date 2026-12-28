@@ -20,7 +20,7 @@ import {
 import { revalidatePath } from "next/cache";
 import { releaseDepreciationLinesForEntries } from "@/lib/fixed-asset-depreciation";
 import type { ActionResult } from "@/actions/society";
-import type { InvoiceStatus, Prisma } from "@/generated/prisma/client";
+import { type InvoiceStatus, Prisma } from "@/generated/prisma/client";
 import { generateAndSendQuittance } from "@/lib/quittance";
 import { runAfterResponse } from "@/lib/after-response";
 import { INVOICE_REMAINING_DUE_SELECT, invoiceRemainingDue } from "@/lib/invoice-unpaid";
@@ -1726,9 +1726,28 @@ export async function reconcileWithLoanLine(
         },
       });
       await tx.loanAmortizationLine.update({
-        where: { id: loanLineId },
+        // Une autre opération peut avoir pointé une composante depuis la lecture.
+        where: {
+          id: loanLineId, isPaid: false,
+          principalPaidAt: loanLine.principalPaidAt,
+          interestPaidAt: loanLine.interestPaidAt,
+          insurancePaidAt: loanLine.insurancePaidAt,
+        },
         data: updateData,
       });
+    }).catch((error: unknown) => {
+      // Ne signaler un conflit que si la transaction a été annulée.
+      if (error instanceof Prisma.PrismaClientKnownRequestError) {
+        const model = error.meta?.modelName;
+        const changed = error.code === "P2025" && (model === "BankTransaction" || model === "LoanAmortizationLine");
+        const accountCreated = error.code === "P2002" && model === "AccountingAccount";
+        if (changed || accountCreated) {
+          throw new PaymentConflictError(
+            "Une autre opération a modifié les données de ce rapprochement. Actualisez la page et vérifiez le débit et l’échéance avant de réessayer."
+          );
+        }
+      }
+      throw error;
     });
 
     await createAuditLog({

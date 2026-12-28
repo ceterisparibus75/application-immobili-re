@@ -1,3 +1,5 @@
+import { isPositiveAccountingAmount, roundCents } from "./loan-reconciliation-match";
+
 export type LoanRepaymentMetricLine = {
   period: number;
   dueDate: Date | string;
@@ -36,16 +38,8 @@ const COMPONENTS: Array<{
   { key: "insurance", amountField: "insurancePayment", paidAtField: "insurancePaidAt" },
 ];
 
-function roundCents(value: number): number {
-  return Math.round(value * 100) / 100;
-}
-
-function isPositiveAmount(value: number): boolean {
-  return roundCents(value) > 0.01;
-}
-
 function isComponentPaid(line: LoanRepaymentMetricLine, component: (typeof COMPONENTS)[number]): boolean {
-  if (!isPositiveAmount(line[component.amountField])) return true;
+  if (!isPositiveAccountingAmount(line[component.amountField])) return true;
   if (line.isPaid) return true;
   return Boolean(line[component.paidAtField]);
 }
@@ -57,7 +51,7 @@ function isLineFullyPaid(line: LoanRepaymentMetricLine): boolean {
 function isLinePartiallyPaid(line: LoanRepaymentMetricLine): boolean {
   if (isLineFullyPaid(line)) return false;
   return COMPONENTS.some((component) => {
-    if (!isPositiveAmount(line[component.amountField])) return false;
+    if (!isPositiveAccountingAmount(line[component.amountField])) return false;
     return Boolean(line[component.paidAtField]);
   });
 }

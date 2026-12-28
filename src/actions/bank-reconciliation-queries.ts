@@ -213,6 +213,12 @@ export async function getPendingInvoices(societyId: string) {
 
 // ─── Échéances de prêts à rapprocher ─────────────────────────────────────────
 
+const positiveLoanComponents = [
+  { principalPayment: { gte: 0.01 } },
+  { interestPayment: { gte: 0.01 } },
+  { insurancePayment: { gte: 0.01 } },
+];
+
 export async function getUpcomingLoanLines(societyId: string) {
   if (!(await getOptionalSocietyActionContext(societyId, { module: "banque", permission: "read" }))) return [];
 
@@ -223,11 +229,7 @@ export async function getUpcomingLoanLines(societyId: string) {
       loan: { societyId, status: "EN_COURS" },
       // Exclut les lignes techniques (cap + int + ass = 0) — typiquement issues
       // d'un import PDF où une colonne du tableau n'a pas été extraite.
-      OR: [
-        { principalPayment: { gt: 0.01 } },
-        { interestPayment: { gt: 0.01 } },
-        { insurancePayment: { gt: 0.01 } },
-      ],
+      OR: positiveLoanComponents,
     },
     select: {
       id: true,
@@ -398,11 +400,7 @@ export async function getBankReconciliationSuggestions(
         isPaid: false,
         loan: { societyId, status: "EN_COURS" },
         // Idem getUpcomingLoanLines : on ignore les lignes sans rien à payer.
-        OR: [
-          { principalPayment: { gt: 0.01 } },
-          { interestPayment: { gt: 0.01 } },
-          { insurancePayment: { gt: 0.01 } },
-        ],
+        OR: positiveLoanComponents,
       },
       select: {
         id: true,
