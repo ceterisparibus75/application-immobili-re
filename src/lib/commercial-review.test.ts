@@ -27,3 +27,8 @@ it.each([{ share: "100,01" }, { total: "0" }, { total: "1e3" }, { vacant: "-1" }
   ("rejette %j", patch => {
     expect(reviewExpense({ ...line, ...patch }, "confirmed", "F1")).toHaveProperty("error");
   });
+
+it("arrondit une demi-unité de centime sur une grande dépense sans conversion en euros", () => {
+  expect(reviewExpense({ total: "550000000,05", share: "50", excluded: "0", vacant: "0", disputed: "0", provisions: "0" }, "confirmed", "F2"))
+    .toMatchObject({ tenant: 27500000003, owner: 27500000002 });
+});

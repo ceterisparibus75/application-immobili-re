@@ -1,5 +1,3 @@
-import { roundCents } from "./invoice-rounding";
-
 export const fields = {
   total: "Dépense du local (€ HT)",
   excluded: "Frais exclus (€ HT)",
@@ -31,7 +29,7 @@ export function reviewExpense(input: Amounts, clause: Clause, reference: string)
   const known = (clause === "confirmed" || clause === "owner") && !!reference.trim();
   // Product is at most 10^15, exactly representable before rounding.
   const tenant = known && clause === "confirmed"
-    ? Math.round(roundCents(eligible * share / 1_000_000) * 100) : 0;
+    ? Math.floor((eligible * share + 5_000) / 10_000) : 0;
   const pending = disputed + (known ? 0 : eligible);
   const owner = total - tenant - pending;
   return { tenant, owner, pending, eligible, balance: known && !pending ? tenant - provisions : null, known };

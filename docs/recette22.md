@@ -1,4 +1,4 @@
-# Notes de version • recette métier locale
+# Notes de version • huit simulations temporaires
 
 Huit exercices accessibles depuis les écrans habituels selon les accès et le dossier ouvert. Les résultats restent temporaires. Recharger la page abandonne les hypothèses. Les pages sur lesquelles ils apparaissent conservent leurs commandes habituelles. Utiliser uniquement les commandes décrites dans les guides.
 
