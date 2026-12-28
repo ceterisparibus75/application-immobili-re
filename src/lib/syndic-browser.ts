@@ -391,7 +391,22 @@ export function matchesFonciaPdf(name:string|undefined,expected:string){
     (_,kind,dates,suffix)=>"RGDD_"+kind+"_"+dates+(suffix?"_":""))===expected;
 }
 const rows='a[href]:visible,button:visible,[role=button]:visible';
-const adminRows=".row.mat-mdc-tooltip-trigger i.fa-download:visible";
+const adminIcon=".row.mat-mdc-tooltip-trigger:visible i.fa-download:not([disabled]):not([aria-disabled=true])";
+const adminRows=adminIcon+":visible";
+async function labelAdminDownloads(page:Page){
+  // Sans la police d’icônes, le <i> de la ligne peut mesurer 0 × 0.
+  // Lui donner un libellé de remplacement et conserver le clic normal du navigateur.
+  await page.locator(adminIcon).evaluateAll(icons=>{
+    for(const icon of icons){
+      if(icon.childNodes.length||icon.closest("[hidden],[inert],[disabled],[aria-disabled=true],.disabled"))continue;
+      const rect=icon.getBoundingClientRect();
+      if(rect.width&&rect.height)continue;
+      const style=getComputedStyle(icon);
+      if(style.display==="none"||style.visibility!=="visible"||style.pointerEvents==="none"||style.opacity==="0")continue;
+      icon.append(document.createTextNode("Télécharger"));
+    }
+  });
+}
 async function openAdministra(page:Page){
   const pane=page.locator(adminPane);
   const title=pane.locator("mat-card.dossier-card mat-card-title").filter({hasText:adminFolder,visible:true});
@@ -416,10 +431,16 @@ async function openAdministra(page:Page){
     if(!list)throw new Pause("Administra · Panneau de publication non identifié.");
     if(await year.getAttribute("aria-expanded")!=="true"&&!await list.first().isVisible())
       await year.click().catch(()=>{throw new Pause("Administra · Ouverture impossible pour "+label+".")});
-    await list.first().waitFor({timeout:15000}).catch(async()=>{
-      const rows=await panel.locator(".row.mat-mdc-tooltip-trigger").count();
-      throw new Pause("Administra · "+label+(rows?" · lignes présentes sans bouton de téléchargement visible.":" · aucune ligne de document chargée."));
+    await list.first().waitFor({timeout:2000}).catch(async()=>{
+      await (await panel.count()?panel:root).locator(adminIcon).first().waitFor({state:"attached",timeout:9000}).catch(()=>{});
+      await labelAdminDownloads(page);
     });
+    await list.first().waitFor({timeout:4500}).catch(async()=>{
+      const rows=await panel.locator(".row.mat-mdc-tooltip-trigger").count();
+      const icons=await panel.locator("i.fa-download").count();
+      throw new Pause("Administra · "+label+" · "+rows+" ligne(s), "+icons+" icône(s), aucune commande visible.");
+    });
+    await labelAdminDownloads(page);
     lists.push(list);
   }
   for(const list of lists)if(!await list.first().isVisible())
@@ -429,7 +450,7 @@ async function documents(page:Page){
   if(acceptsUrl(page.url(),[new URL(administra).origin])){
     return page.locator(adminRows).evaluateAll(elements=>elements.map((e,i)=>{
       const row=e.closest(".row");
-      const name=(row instanceof HTMLElement?row.innerText:"").split("\n")[0]?.trim()??"";
+      const name=(row?.querySelector(".col-8 span")?.textContent??(row instanceof HTMLElement?row.innerText:"")).split("\n")[0]?.trim()??"";
       const call=/^(?:ch|appel)[ _-]*([1-4])[ _-]*t[ _-]*(20\d\d)(?:\.pdf)?$/i.exec(name);
       const title=call?"Appel de fonds "+call[2]+" T"+call[1]:/^apurement\b/i.test(name)&&!/charges/i.test(name)?"Charges "+name:name;
       return {i,title,label:"Télécharger",href:""};
