@@ -42,7 +42,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
   if (!societyId) redirect("/societes");
 
   const admin = await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "banque", permission: "read" });
-  const inbox = admin ? await prisma.supplierInboxConfig.findUnique({ where: { societyId }, select: { trustedSenders: true } }) : null;
+  const inbox = admin ? await prisma.supplierInboxConfig.findUnique({ where: { societyId }, select: { trustedSenders: true, isActive: true } }) : null;
   const resolvedParams = await searchParams;
   const pagination = parsePaginationParams(resolvedParams);
   const statusFilter =
@@ -100,7 +100,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
       take: 51,
       select: {
         id: true,
-        createdAt: true,
+        emailReceivedAt: true,
         fileName: true,
         senderEmail: true, senderReviewRequired: true,
         emailSubject: true,
@@ -113,7 +113,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
 
   const [totalCount, pendingCount, validatedThisMonth] = kpis;
 
-  const isEmpty = total === 0 && !pagination.search && !statusFilter;
+  const isEmpty = total === 0 && !pagination.search && !statusFilter && !bankAccountIdsFilter.length;
   const buildPageHref = (targetPage: number) =>
     buildSupplierInvoicesHref({
       page: targetPage,
@@ -131,7 +131,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
             Factures fournisseurs
           </h1>
           <p className="text-muted-foreground">
-            {totalCount} facture{totalCount !== 1 ? "s" : ""} reçue{totalCount !== 1 ? "s" : ""}
+            Les fiches de la société incluent les factures rejetées. Les pièces en attente d’import sont séparées.
           </p>
         </div>
         <Button asChild className="gap-1.5">
@@ -145,13 +145,30 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
         </Button>
       </div>
 
+      <section aria-label="Réception par courriel" className="space-y-1 rounded-lg border p-4 text-sm">
+        <h2 className="font-medium">
+          {pendingInbound.length || inboxPage > 1
+            ? <a href="#pieces-non-importees" className="underline">Voir les pièces non importées · page {inboxPage}</a>
+            : "Boîte de collecte · aucune pièce en attente d’import dans cette société"}
+        </h2>
+        {admin && (
+          <p>
+            {!inbox ? "Collecte non configurée pour cette société."
+              : inbox.isActive ? "Collecte activée pour cette société. La remise de chaque courriel reste à vérifier."
+              : "Collecte désactivée pour cette société."}
+          </p>
+        )}
+        <p>Un courriel reçu sur une adresse générale ne suffit pas. Retrouvez la boîte dédiée dans Paramètres → Facturation. Vérifiez la remise du courriel et la société indiquée sur chaque pièce.</p>
+        <p>Avant validation, recherchez les doublons, les charges existantes et les règlements en banque. Pour un appel de fonds, vérifiez aussi Charges → Syndics.</p>
+      </section>
+
       {/* KPIs */}
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Card>
           <CardContent className="pt-4">
             <div className="flex items-center gap-2 mb-1">
               <FileText className="h-4 w-4 text-muted-foreground" />
-              <p className="text-xs text-muted-foreground">Total reçues</p>
+              <p className="text-xs text-muted-foreground">Factures enregistrées</p>
             </div>
             <p className="text-xl font-bold text-[var(--color-brand-deep)]">{totalCount}</p>
             <p className="text-xs text-muted-foreground">toutes périodes</p>
@@ -221,13 +238,13 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
             <div className="flex items-start gap-2 border-b border-border/60 px-4 py-3">
               <AlertCircle className="mt-0.5 h-4 w-4 text-warning" />
               <div>
-                <p className="text-sm font-medium text-[var(--color-brand-deep)]">
+                <p id="pieces-non-importees" className="text-sm font-medium text-[var(--color-brand-deep)]">
                   Pièces reçues par courriel non importées · page {inboxPage}
                   {inboxPage > 1 && <a className="ml-3 underline" href={`?inboxPage=${inboxPage - 1}`}>Précédente</a>}
                   {pendingInbound.length > 50 && <a className="ml-3 underline" href={`?inboxPage=${inboxPage + 1}`}>Suivante</a>}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Vérifiez chaque pièce par un canal connu. Une adresse enregistrée ne suffit plus pour autoriser l’import. Pour les pièces acceptées, un nouvel essai automatique a lieu toutes les 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
+                  Un administrateur doit examiner chaque pièce. Ne regroupez pas les documents de plusieurs sociétés dans un même transfert. Pour les pièces acceptées, un nouvel essai automatique a lieu toutes les 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
                 </p>
               </div>
             </div>
@@ -235,7 +252,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
               <table className="w-full text-sm">
                 <thead>
                   <tr className="border-b border-border/60 bg-muted/40">
-                    <th className="text-left font-medium text-muted-foreground px-4 py-2">Reçue le</th>
+                    <th className="text-left font-medium text-muted-foreground px-4 py-2">Réception du courriel</th>
                     <th className="text-left font-medium text-muted-foreground px-4 py-2">Expéditeur</th>
                     <th className="text-left font-medium text-muted-foreground px-4 py-2">Fichier</th>
                     <th className="text-left font-medium text-muted-foreground px-4 py-2">État</th>
@@ -246,7 +263,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                 <tbody className="divide-y divide-border/40">
                   {pendingInbound.slice(0, 50).map((piece) => (
                     <tr key={piece.id}>
-                      <td className="px-4 py-2 text-muted-foreground">{formatDate(piece.createdAt)}</td>
+                      <td className="px-4 py-2 text-muted-foreground">{piece.emailReceivedAt ? formatDate(piece.emailReceivedAt) : "Date inconnue"}</td>
                       <td className="px-4 py-2">
                         <span className="block">{piece.senderEmail ?? "—"}</span>
                         {piece.emailSubject && <span className="block text-xs text-muted-foreground">{piece.emailSubject}</span>}
@@ -303,7 +320,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                     <thead>
                       <tr className="border-b border-border/60 bg-muted/40">
                         <th className="text-left font-medium text-muted-foreground px-4 py-3">
-                          Date réception
+                          Création de la fiche
                         </th>
                         <th className="text-left font-medium text-muted-foreground px-4 py-3">
                           Fournisseur
@@ -365,7 +382,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                           <td className="px-4 py-3 text-muted-foreground">
                             {invoice.paymentStatus
                               ? SUPPLIER_PAYMENT_STATUS_LABELS[invoice.paymentStatus] ?? invoice.paymentStatus
-                              : "Non soumis"}
+                              : invoice.status === "PAID" ? "Réglée" : "Aucun ordre indiqué"}
                           </td>
                           <td className="px-4 py-3 text-right">
                             <Button asChild variant="ghost" size="sm" className="gap-1.5 h-7 text-xs">
