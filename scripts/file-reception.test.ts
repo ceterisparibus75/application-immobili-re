@@ -44,13 +44,13 @@ it("message → À traiter → original → attribution humaine → reprise et r
    pdf.addPage().drawText("Fiction - justificatif B - FAC-55");
    const bytes=Buffer.from(await pdf.save());
    const docs:Record<string,Buffer>={m1:bytes,m2:bytes,m3:Buffer.from("blocage")};
-   const stamp=(id:string)=>hash(JSON.stringify([hash(docs[id])]));
+   const parts=(id:string)=>id==="m1"?[bytes,bytes]:[docs[id]];
+   const stamp=(id:string)=>hash(JSON.stringify(parts(id).map(f=>hash(f))));
    const source={
      identity:async()=>({provider:ctx.provider,account:ctx.account}),
      evidence:async(id:string)=>({id,account:ctx.account,sender:ctx.contacts[0].sender,verified:true,fingerprint:stamp(id)}),
      list:async()=>Object.keys(docs),
-     read:async(id:string)=>({place:folders.drop,fingerprint:stamp(id),flags:"",files:[
-       {name:"essai.pdf",bytes:docs[id],hash:hash(docs[id])}]})
+     read:async(id:string)=>({place:folders.drop,fingerprint:stamp(id),flags:"",files:parts(id).map((part,i)=>({name:i+".pdf",bytes:part,hash:hash(part)}))})
    };
    const run=()=>receive(db,()=>ctx,source,folders,async b=>b.equals(bytes)?{
      recipients:[],item:{kind:"invoice",issuer:"Test",reference:"FAC-55",date:"2026-01-25",cents:12500,currency:"EUR"}
@@ -60,7 +60,8 @@ it("message → À traiter → original → attribution humaine → reprise et r
    const html=await page();
    expect(html).toContain("Dernier relevé complet");
    expect(html).toContain("Document illisible");
-   expect(html).toContain("2 trace(s)");
+   expect(html).toContain("3 trace(s)");
+   expect(html).toContain("positions 1, 2");
    const dom=new JSDOM(html).window.document;
    expect(dom.forms).toHaveLength(1);
    const form=new FormData();

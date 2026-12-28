@@ -594,3 +594,5 @@ Le formulaire dépend de la société active. Le changement de société réinit
 [Recette de réception isolée](docs/reception-hors-ligne.md) · lecteur sur réponses fictives uniquement, aucune relève planifiée.
 
 [Réception commune et attribution humaine](docs/reception-attribution.md) · version locale désactivée par défaut, SQL isolé hors migrations automatiques, sans dette ni règlement.
+
+[Réception commune · pièces jointes répétées](docs/reception-attribution.md) · un original et une trace par position, sans interrompre les messages suivants.

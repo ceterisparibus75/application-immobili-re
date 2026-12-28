@@ -10,6 +10,7 @@ export function FileCommune({data,submit}:{data:Queue;submit:(form:FormData)=>Pr
     {data.items.map(r=><article key={r.digest} className="space-y-2 border-t pt-3">
       <h3 className="font-medium">{r.kind==="call"?"Appel de charges":r.kind==="invoice"?"Facture":"Pièce"} · {r.issuer??"Émetteur inconnu"} · {r.reference??r.digest.slice(0,12)}</h3>
       <p>{r.date} {r.cents!=null && (r.cents/100).toLocaleString("fr-FR",{minimumFractionDigits:2})} {r.currency} · {r.count} trace(s) de réception</p>
+      {r.occurrences.length>0 && <p>Pièce répétée dans un même courriel · positions {r.occurrences.join(", ")} · un seul original conservé.</p>}
       <a className="underline" href={"/banque/factures-fournisseurs/original?id="+r.digest}>Télécharger l’original</a>
       {r.reason && <p role="status">Bloquée · {r.reason}</p>}
       {r.assigned?<p>Attribution enregistrée · {company(r.assigned)} · {r.decided} · {r.note}</p>:

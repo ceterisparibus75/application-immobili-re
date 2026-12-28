@@ -112,7 +112,7 @@ export function mailbox(p: Service, access: string) {
     }
     throw Error("Trop de messages en attente");
   }
-  async function read(id: string, f: Folders) {
+  async function read(id: string, f: Folders, mode: "strict" | "receipt-occurrences" = "strict") {
     const path = "messages/" + safe(id);
     const data = await api(
       path +
@@ -161,7 +161,7 @@ export function mailbox(p: Service, access: string) {
     }
     if (
       !files.length ||
-      new Set(files.map((x) => x.hash)).size !== files.length
+      (mode !== "receipt-occurrences" && new Set(files.map((x) => x.hash)).size !== files.length)
     )
       throw Error();
     return {

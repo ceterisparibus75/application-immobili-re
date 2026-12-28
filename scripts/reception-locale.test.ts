@@ -96,3 +96,43 @@ it("relève en lecture seule des PDF, arrêt entre messages, concurrence, réouv
     expect([...methods]).toEqual(["GET"]);
   }finally{await db.close()}
 });
+
+it("garde les deux rangs du même PDF et reprend le message suivant sans doubler les reçus",async()=>{
+  const path=await mkdtemp(join(tmpdir(),"occurrences-fictives-"));
+  let db=new PGlite(path);
+  try{
+    await initializeFixture(db);
+    const ctx=session();
+    await bindFixture(db,ctx);
+    const first=await pdf(a,"FAC-11"),next=await pdf(b,"AP-22",true);
+    const messages:Record<string,Buffer[]>={premier:[first,first],suivant:[next]};
+    let interrupt=true;
+    vi.stubGlobal("fetch",async(url:string,init:RequestInit)=>{
+      expect(init.method).toBe("GET");
+      const id=new URL(url).pathname.split("/").pop()!;
+      if(id==="messages")return Response.json({messages:[{id:"premier"},{id:"suivant"}]});
+      if(id==="suivant" && interrupt) throw Error("arrêt au deuxième message");
+      return Response.json({id,labelIds:[folders.drop],payload:{parts:messages[id].map((bytes,i)=>({
+        filename:"copie-"+i+".pdf",body:{size:bytes.length,data:bytes.toString("base64url")}
+      }))}});
+    });
+    const reader={...mailbox("google","fiction"),identity:async()=>({provider:ctx.provider,account:ctx.account}),
+      evidence:async(id:string)=>({id,account:ctx.account,sender:ctx.contacts[0].sender,verified:true,
+        fingerprint:hash(JSON.stringify(messages[id].map(f=>hash(f))))})};
+    const run=()=>receive(db,()=>ctx,reader,folders,extract);
+    await expect(reader.read("premier",folders)).rejects.toThrow();
+    await expect(run()).rejects.toThrow("arrêt au deuxième message");
+    expect((await db.query("SELECT digest FROM mg_reception.receipt")).rows).toHaveLength(1);
+    expect((await db.query("SELECT last_complete FROM mg_reception.source_box")).rows).toEqual([{last_complete:null}]);
+    await db.close();
+    db=new PGlite(path);
+    interrupt=false;
+    const plan=await run();
+    expect(await run()).toEqual(plan);
+    expect(plan.queues.map(q=>q.rows.map(r=>r.reference))).toEqual([["FAC-11"],["AP-22"]]);
+    expect((await db.query("SELECT digest FROM mg_reception.receipt")).rows).toHaveLength(2);
+    expect((await db.query("SELECT position_no,repeated FROM mg_reception.origin ORDER BY repeated,position_no")).rows)
+      .toEqual([{position_no:1,repeated:false},{position_no:1,repeated:true},{position_no:2,repeated:true}]);
+    expect((await db.query("SELECT digest FROM mg_reception.assignment")).rows).toHaveLength(0);
+  }finally{await db.close()}
+});

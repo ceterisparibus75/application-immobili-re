@@ -18,8 +18,9 @@ CREATE TABLE mg_reception.receipt(
 CREATE TABLE mg_reception.origin(
  client text,box text,digest text,message text,stamp text,
  sender text NOT NULL,verified boolean NOT NULL,actor text NOT NULL,
+ position_no smallint NOT NULL CHECK(position_no BETWEEN 1 AND 20), repeated boolean NOT NULL,
  seen timestamptz NOT NULL DEFAULT now(),
- PRIMARY KEY(client,box,digest,message,stamp,sender,verified),
+ PRIMARY KEY(client,box,digest,message,stamp,sender,verified,position_no),
  FOREIGN KEY(client,box,digest) REFERENCES mg_reception.receipt(client,box,digest));
 CREATE INDEX origin_message ON mg_reception.origin(client,box,message);
 CREATE TABLE mg_reception.assignment(

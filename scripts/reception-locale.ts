@@ -78,7 +78,7 @@ export async function receive(db:PGlite,session:SessionOf,r:Reader,folders:Folde
   await identity();
   for(const id of await r.list(folders)){
     await identity();
-    const {files,place,fingerprint}=await r.read(id,folders);
+    const {files,place,fingerprint}=await r.read(id,folders,"receipt-occurrences");
     const proof=await r.evidence(id);
     if(place!==s.drop || proof.account!==s.account || proof.id!==id ||
        fingerprint!==proof.fingerprint || !files.length ||
@@ -87,18 +87,24 @@ export async function receive(db:PGlite,session:SessionOf,r:Reader,folders:Folde
     const parts=partsSchema.parse(files.map(f=>({name:f.name,hash:f.hash,path:f.hash,
       size:f.bytes.length,invoiceId:null,result:"OPEN",kind:"review"})));
     if(commandFor(parts,true)!=="KEEP") throw Error("Conservation requise");
-    const docs=await Promise.all(files.map(async f=>{
-      try {return fields.parse(await extract(Buffer.from(f.bytes)))} catch {return null}
-    }));
+    const originals=new Map(files.map(f=>[f.hash,f]));
+    const docs=new Map<string,Parsed|null>();
+    for(const [digest,file] of originals){
+      try {docs.set(digest,fields.parse(await extract(Buffer.from(file.bytes))))}
+      catch {docs.set(digest,null)}
+    }
     await identity();
     await db.transaction(async tx=>{
       await bound(tx,s);
-      for(const [i,f] of files.entries()){
+      for(const f of originals.values()){
         await tx.query(`INSERT INTO mg_reception.receipt VALUES($1,$2,$3,$4,$5::jsonb)
-          ON CONFLICT DO NOTHING`,[...scope,f.hash,f.bytes,JSON.stringify(docs[i])]);
-        await tx.query(`INSERT INTO mg_reception.origin(client,box,digest,message,stamp,sender,verified,actor)
-          VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
-          [...scope,f.hash,hash(s.provider+":"+id),fingerprint,proof.sender,proof.verified===true,s.actor]);
+          ON CONFLICT DO NOTHING`,[...scope,f.hash,f.bytes,JSON.stringify(docs.get(f.hash))]);
+      }
+      for(const [i,f] of files.entries()){
+        const repeated=files.some((other,j)=>i!==j && other.hash===f.hash);
+        await tx.query(`INSERT INTO mg_reception.origin(client,box,digest,message,stamp,sender,verified,actor,position_no,repeated)
+          VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10) ON CONFLICT DO NOTHING`,
+          [...scope,f.hash,hash(s.provider+":"+id),fingerprint,proof.sender,proof.verified===true,s.actor,i+1,repeated]);
       }
       current(session,s);
     });

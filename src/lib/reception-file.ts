@@ -6,7 +6,7 @@ import {collectionPreview,type Incoming} from "./supplier-collection-preview";
 export type ReadSql = <T>(sql:TemplateStringsArray,...values:string[])=>Promise<T[]>;
 type Company={id:string;name:string;siren:string};
 type Box={box:string;companies:Company[];contacts:{sender:string;issuer:string}[];enabled:boolean;last:string|null};
-type Receipt={digest:string;doc:Omit<Incoming,"id">|null;verified:boolean;sender:string;
+type Receipt={position_no:number;repeated:boolean;digest:string;doc:Omit<Incoming,"id">|null;verified:boolean;sender:string;
   changed:boolean;message:string;stamp:string;seen:string;society:string|null;
   reason:string|null;actor:string|null;decided:string|null};
 export type Context={user:string;active:string};
@@ -24,13 +24,13 @@ export async function reviewFile(q:ReadSql,{user,active}:Context,decision?:Decis
     AND s.id IN (SELECT x->>'id' FROM jsonb_array_elements(${JSON.stringify(scoped)}::jsonb) x)
     ORDER BY s.id FOR SHARE OF s,u`;
   if(members.length!==scoped.length || scoped.some(c=>!members.some(m=>m.id===c.id && m.name===c.name))) return null;
-  const rows=await q<Receipt>`SELECT r.digest,r.doc,o.sender,o.verified,o.message,o.stamp,o.seen::text AS seen,
+  const rows=await q<Receipt>`SELECT r.digest,r.doc,o.position_no,o.repeated,o.sender,o.verified,o.message,o.stamp,o.seen::text AS seen,
     EXISTS(SELECT 1 FROM mg_reception.origin p WHERE p.client=o.client AND p.box=o.box
        AND p.message=o.message AND p.stamp<>o.stamp) AS changed,
     a.society,a.actor,a.reason,a.decided::text AS decided
     FROM mg_reception.receipt r JOIN mg_reception.origin o USING(client,box,digest)
     LEFT JOIN mg_reception.assignment a USING(client,box,digest)
-    WHERE r.client=${user} AND r.box=${box.box} ORDER BY r.digest,o.message,o.stamp,o.sender,o.verified`;
+    WHERE r.client=${user} AND r.box=${box.box} ORDER BY r.digest,o.message,o.stamp,o.sender,o.verified,o.position_no`;
   const byId=new Map<string,Receipt[]>(),files:Incoming[]=[];
   for(const row of rows){
     if(!byId.has(row.digest)) byId.set(row.digest,[]);
@@ -57,6 +57,7 @@ export async function reviewFile(q:ReadSql,{user,active}:Context,decision?:Decis
       !hint && item.kind==="call" && (!item.lot || !item.building || !item.period)?"Appel incomplet":null;
     return {digest,revision:hash(JSON.stringify([origins,scoped])),reference:item?.reference,
       issuer:item?.issuer,kind:item?.kind,cents:item?.cents,currency:item?.currency,date:item?.date,
+      occurrences:origins.filter(o=>o.repeated).map(o=>o.position_no),
       count:origins.length,reason,suggested:hint?.society??null,assigned:r.society,
       actor:r.actor,decided:r.decided,note:r.reason};
   });
