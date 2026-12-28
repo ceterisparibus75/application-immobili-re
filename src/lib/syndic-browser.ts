@@ -398,12 +398,19 @@ async function labelAdminDownloads(page:Page){
   // Lui donner un libellé de remplacement et conserver le clic normal du navigateur.
   await page.locator(adminIcon).evaluateAll(icons=>{
     for(const icon of icons){
-      if(icon.childNodes.length||icon.closest("[hidden],[inert],[disabled],[aria-disabled=true],.disabled"))continue;
+      if(!(icon instanceof HTMLElement))continue;
+      if(icon.textContent?.trim()||icon.closest("[hidden],[inert],[disabled],[aria-disabled=true],.disabled"))continue;
       const rect=icon.getBoundingClientRect();
       if(rect.width&&rect.height)continue;
       const style=getComputedStyle(icon);
       if(style.display==="none"||style.visibility!=="visible"||style.pointerEvents==="none"||style.opacity==="0")continue;
-      icon.append(document.createTextNode("Télécharger"));
+      if(style.display==="inline")icon.style.display="inline-block";
+      icon.style.minHeight="18px";
+      icon.style.minWidth="18px";
+      const fallback=document.createElement("span");
+      fallback.style.cssText="font:14px sans-serif;display:inline-block";
+      fallback.textContent="Télécharger";
+      icon.append(fallback);
     }
   });
 }
@@ -429,8 +436,22 @@ async function openAdministra(page:Page){
     const list=await panel.count()===1?panel.locator(adminRows):
       name?root.getByRole("region",{name,exact:true}).locator(adminRows):null;
     if(!list)throw new Pause("Administra · Panneau de publication non identifié.");
-    if(await year.getAttribute("aria-expanded")!=="true"&&!await list.first().isVisible())
-      await year.click().catch(()=>{throw new Pause("Administra · Ouverture impossible pour "+label+".")});
+    const expanded=await year.getAttribute("aria-expanded");
+    if(expanded==="false"||(expanded===null&&!await list.first().isVisible())){
+      await year.scrollIntoViewIfNeeded();
+      if(expanded==="false")await year.press("Enter");
+      else await year.click().catch(()=>{throw new Pause("Administra · Ouverture impossible pour "+label+".")});
+    }
+    if(expanded!==null){
+      await year.and(page.locator('[aria-expanded="true"]')).waitFor({timeout:5000}).catch(()=>{});
+      if(await year.getAttribute("aria-expanded")!=="true")
+        throw new Pause("Administra · Panneau "+label+" resté fermé.");
+    }
+    if(await panel.count()===1){
+      const first=panel.locator(".row.mat-mdc-tooltip-trigger").first();
+      await first.waitFor({state:"attached",timeout:5000}).catch(()=>{});
+      if(await first.count())await first.evaluate(e=>e.scrollIntoView({block:"center",behavior:"instant"}));
+    }
     await list.first().waitFor({timeout:2000}).catch(async()=>{
       await (await panel.count()?panel:root).locator(adminIcon).first().waitFor({state:"attached",timeout:9000}).catch(()=>{});
       await labelAdminDownloads(page);
@@ -438,7 +459,14 @@ async function openAdministra(page:Page){
     await list.first().waitFor({timeout:4500}).catch(async()=>{
       const rows=await panel.locator(".row.mat-mdc-tooltip-trigger").count();
       const icons=await panel.locator("i.fa-download").count();
-      throw new Pause("Administra · "+label+" · "+rows+" ligne(s), "+icons+" icône(s), aucune commande visible.");
+      const state=icons?await panel.locator("i.fa-download").first().evaluate(e=>{
+        if(e.closest("[hidden],[inert],[disabled],[aria-disabled=true],.disabled"))return "commande inactive";
+        if(!e.closest(".row")?.getBoundingClientRect().height)return "ligne sans hauteur";
+        if(getComputedStyle(e).visibility!=="visible")return "contenu masqué";
+        if(!e.getBoundingClientRect().width)return "icône sans largeur";
+        return "commande sans surface visible";
+      }):"icône absente";
+      throw new Pause("Administra · "+label+" · "+rows+" ligne(s), "+icons+" icône(s), "+state+".");
     });
     await labelAdminDownloads(page);
     lists.push(list);

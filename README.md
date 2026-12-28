@@ -574,3 +574,4 @@ Les souscriptions utilisent les mêmes taux Stripe exclusifs que les courriers (
 Le test Administra vérifie aussi l’ouverture des années de publication et la présence des commandes de téléchargement, sans importer de fichier.
 Les boutons d’année Administra sont associés au panneau qui les contient, même si seul leur libellé accessible indique l’année.
 Si la police des icônes manque, MyGestia ajoute un libellé temporaire à la commande de téléchargement vide dans la ligne visible, puis utilise le clic normal du navigateur.
+La collecte vérifie l’état déplié de chaque année Administra avant de lire les lignes.
