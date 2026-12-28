@@ -20,3 +20,13 @@ export function resumeAfterSecondFactor(resume: string | null) {
   if (resume === "powens") return "/banque/reprise";
   return null;
 }
+
+// La première sélection de société peut nécessiter un aller-retour HTTP pour
+// poser le cookie. Une navigation complète évite de réutiliser le flux RSC du login.
+export function navigateAfterSecondFactor(
+  redirectTo: string | undefined,
+  location: Pick<Location, "search" | "assign"> = window.location,
+) {
+  const resume = new URLSearchParams(location.search).get("resume");
+  location.assign(resumeAfterSecondFactor(resume) ?? safeCallbackUrl(redirectTo, "/dashboard"));
+}

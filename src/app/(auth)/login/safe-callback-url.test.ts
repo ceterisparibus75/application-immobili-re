@@ -1,5 +1,5 @@
-import { describe, it, expect } from "vitest";
-import { safeCallbackUrl, resumeAfterSecondFactor } from "./safe-callback-url";
+import { describe, it, expect, vi } from "vitest";
+import { safeCallbackUrl, resumeAfterSecondFactor, navigateAfterSecondFactor } from "./safe-callback-url";
 
 describe("safeCallbackUrl", () => {
   it("accepte un chemin interne", () => {
@@ -33,4 +33,17 @@ it("ne reprend que les deux parcours prévus après validation du code", () => {
   expect(resumeAfterSecondFactor("powens")).toBe("/banque/reprise");
   expect(resumeAfterSecondFactor("//example.invalid")).toBeNull();
   expect(resumeAfterSecondFactor(null)).toBeNull();
+});
+
+it.each([
+  ["", "/proprietaire", "/proprietaire"],
+  ["", undefined, "/dashboard"],
+  ["?resume=drive", "/proprietaire", "/documents/drive"],
+  ["?resume=powens", "/proprietaire", "/banque/reprise"],
+  ["?resume=autre", "/proprietaire", "/proprietaire"],
+  ["?resume=%2F%2Fexample.invalid", "//example.invalid", "/dashboard"],
+] as const)("effectue une seule navigation complète après MFA (%s, %s)", (search, redirectTo, target) => {
+  const assign = vi.fn();
+  navigateAfterSecondFactor(redirectTo, { search, assign });
+  expect(assign).toHaveBeenCalledExactlyOnceWith(target);
 });

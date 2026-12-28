@@ -16,3 +16,5 @@ Huit exercices accessibles depuis les écrans habituels selon les accès et le d
 Aucun changement de schéma ni d’habilitation. Les simulations n’enregistrent aucune décision et n’exécutent aucune opération. Avant toute publication, valider la version de départ, ses migrations, les droits et la reprise, actualiser la documentation de la version effectivement retenue et contrôler l’aide après publication.
 
 La page Import accepte une ouverture directe ou depuis le guide. Ces huit simulations ne demandent aucune modification de la base.
+
+Après le second facteur, attendre le chargement de la société active avant de choisir un exercice. Le contrôle automatisé de la clôture attend aussi que le tableau des exercices soit affiché.

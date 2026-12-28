@@ -2058,3 +2058,7 @@ Les boutons d’année Administra sont associés au panneau qui les contient, m�
 Si la police des icônes manque, MyGestia ajoute un libellé temporaire à la commande de téléchargement vide dans la ligne visible, puis utilise le clic normal du navigateur.
 La collecte vérifie l’état déplié de chaque année Administra avant de lire les lignes.
 Après un rafraîchissement Administra, la collecte vérifie le nombre de lignes, le titre original, la date de publication et la position de la pièce avant de continuer.
+
+### Première connexion aux simulations
+
+- Après validation du second facteur, effectuer une seule navigation complète pour que la sélection initiale de société puisse poser son cookie avant le rendu de la page. Conserver les reprises Drive et Powens, puis la destination interne du serveur avec repli vers `/dashboard`. Tester en profil vierge sans cookie de société. Un refus ne déclenche aucune navigation.

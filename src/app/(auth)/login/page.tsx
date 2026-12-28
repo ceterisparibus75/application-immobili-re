@@ -95,7 +95,9 @@ function LoginForm() {
       </div>
 
       <div className="flex justify-end">
-        <Link href="/forgot-password" className="text-xs text-muted-foreground hover:text-primary">
+        {/* Une session 2FA partielle redirige les préchargements de ces deux
+            pages vers des segments absents de la page de vérification. */}
+        <Link prefetch={false} href="/forgot-password" className="text-xs text-muted-foreground hover:text-primary">
           Mot de passe oublié ?
         </Link>
       </div>
@@ -114,7 +116,7 @@ function LoginForm() {
       <div className="mt-4 pt-4 border-t text-center">
         <p className="text-sm text-muted-foreground">
           Pas encore de compte ?{" "}
-          <Link href="/signup" className="text-primary font-medium hover:underline">
+          <Link prefetch={false} href="/signup" className="text-primary font-medium hover:underline">
             Créer un compte
           </Link>
         </p>

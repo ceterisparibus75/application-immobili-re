@@ -62,6 +62,8 @@ export default function SecuritePage() {
           <p>Un QR code s'affiche. Scannez-le avec une application d'authentification (Google Authenticator, Authy, Microsoft Authenticator, etc.).</p>
         </HelpStep>
         <HelpStep number={3} title="Confirmez avec un code">
+          <p>Pour créer un compte ou réinitialiser votre mot de passe, sélectionnez le lien correspondant sur la page de connexion. Le survol du lien ne charge pas la page.</p>
+          <p>Lors de la connexion, la page se recharge après validation du code pour ouvrir votre espace ou reprendre la connexion au service demandé.</p>
           <p>Entrez le code à 6 chiffres affiché par votre application pour confirmer l'activation. Conservez précieusement vos codes de récupération.</p>
         </HelpStep>
         <InfoBox type="warning">

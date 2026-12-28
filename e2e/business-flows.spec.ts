@@ -128,13 +128,16 @@ async function signIn(page: Page, baseURL: string) {
 async function ensureOpenFiscalYear(page: Page) {
   const year = todayISO().slice(0, 4)
 
-  // La liste des exercices est chargée par une action serveur après l'affichage.
-  const loaded = page.waitForResponse(
-    (r) => r.request().method() === "POST" && new URL(r.url()).pathname === "/comptabilite/cloture"
+  // Plusieurs actions partagent cette URL. Une réponse interrompue après les
+  // en-têtes ne garantit pas la fin de la lecture de la liste.
+  const loaded = page.waitForEvent("requestfinished",
+    (r) => r.method() === "POST" && new URL(r.url()).pathname === "/comptabilite/cloture"
   )
   await page.goto("/comptabilite/cloture")
   await expect(page.getByRole("heading", { name: "Exercices et Clôture" })).toBeVisible()
-  await (await loaded).finished()
+  const completed = await loaded
+  expect((await completed.response())?.ok()).toBe(true)
+  await expect(page.getByRole("cell", { name: /^(?:[0-9]{4}|Aucun exercice créé)$/ }).first()).toBeVisible()
 
   const yearRow = page.getByRole("row").filter({ has: page.getByRole("cell", { name: year, exact: true }) })
   // Le premier POST peut précéder la réponse qui remplit le tableau.

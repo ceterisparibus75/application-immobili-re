@@ -580,3 +580,7 @@ Les boutons d’année Administra sont associés au panneau qui les contient, m�
 Si la police des icônes manque, MyGestia ajoute un libellé temporaire à la commande de téléchargement vide dans la ligne visible, puis utilise le clic normal du navigateur.
 La collecte vérifie l’état déplié de chaque année Administra avant de lire les lignes.
 Après un rafraîchissement Administra, la collecte vérifie le nombre de lignes, le titre original, la date de publication et la position de la pièce avant de continuer.
+
+### Première connexion aux simulations
+
+- Après validation du second facteur, la page de destination se charge entièrement pour initialiser la société active dès la première connexion.
