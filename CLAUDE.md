@@ -2068,3 +2068,5 @@ Après un rafraîchissement Administra, la collecte vérifie le nombre de lignes
 Le formulaire dépend de la société active. Le changement de société réinitialise les champs fiscaux et ferme la confirmation locale de changement de formule. Il n’annule aucune opération déjà lancée. Une simple mise à jour de l’écran pour la même société conserve la saisie, hors rechargement complet. Les règles de TVA et de souscription restent inchangées.
 
 [Factures fournisseurs · lire les compteurs et les pièces reçues](docs/reception-boite-dediee.md) · Boîte dédiée uniquement.
+
+[Recette de réception isolée](docs/reception-hors-ligne.md) · lecteur sur réponses fictives uniquement, aucune relève planifiée.
