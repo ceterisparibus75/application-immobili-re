@@ -49,3 +49,34 @@ it("actualise le compteur au retour depuis un écran métier", async () => {
   rerender(<WorkQueueBadge />);
   await screen.findByText("2");
 });
+
+it("communique à la cloche les seules affectations de la société active", async () => {
+  const receive = vi.fn();
+  vi.stubGlobal("fetch", vi.fn()
+    .mockResolvedValueOnce(Response.json({ societyId: "s", count: 8, assigned: 2 }))
+    .mockResolvedValueOnce(Response.json({ societyId: "autre", count: 3, assigned: 3 })));
+  render(<WorkQueueBadge onAssignments={receive} />);
+  await screen.findByText("8");
+  expect(receive).toHaveBeenLastCalledWith({ societyId: "s", assigned: 2 });
+  fireEvent.focus(window);
+  await waitFor(() => expect(receive).toHaveBeenLastCalledWith(null));
+});
+
+it("une veille ne supplante pas un chargement complet et masque un signal indisponible", async () => {
+  vi.useFakeTimers();
+  try {
+    let finish!: (value: Response) => void;
+    const receive = vi.fn();
+    const fetcher = vi.fn().mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }))
+      .mockRejectedValueOnce(new Error("indisponible"));
+    vi.stubGlobal("fetch", fetcher);
+    render(<WorkQueueBadge onAssignments={receive} />);
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => { finish(Response.json({ societyId: "s", assigned: 1, count: 7 })); });
+    expect(screen.getByText("7")).toBeVisible();
+    await act(async () => { await vi.advanceTimersByTimeAsync(60_000); });
+    expect(receive).toHaveBeenLastCalledWith(null);
+    expect(screen.getByText("7")).toBeVisible();
+  } finally { vi.useRealTimers(); }
+});

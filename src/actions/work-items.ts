@@ -12,7 +12,7 @@ import {
 } from "@/lib/action-society";
 import {
   canReadWorkItem,
-  canExecuteWorkItem,
+  canReceiveWorkItem,
   parseItemKey,
   proveWorkItemInSociety,
   WORK_ITEM_TYPE_CONFIG,
@@ -219,8 +219,7 @@ export async function setWorkItemState(
  * sa propre file. Une seule assignation par item (index unique partiel SQL,
  * WQ-15) ; la nouvelle assignation archive l’état personnel du destinataire.
  *
- * Pas de notification à l'assigné en phase 1 (prévue en phase 3, cadrage du
- * 26/12/2026) : l'assigné voit l'item dans sa propre file.
+ * La cloche affiche les affectations encore ouvertes, sans envoi externe.
  */
 export async function assignWorkItem(
   societyId: string,
@@ -254,7 +253,10 @@ export async function assignWorkItem(
           error: "Ce membre n'a pas accès en lecture au module concerné",
         };
       }
-      if (!canExecuteWorkItem(assigneeAccess, proof.type)) {
+      if (!assigneeAccess?.permissions.dashboard?.includes("read")) {
+        return { success: false, error: "Ce membre ne peut pas ouvrir « À traiter » (accès au tableau de bord requis)." };
+      }
+      if (!canReceiveWorkItem(assigneeAccess, proof.type)) {
         return { success: false, error: "Ce membre ne peut pas exécuter cette tâche" };
       }
     }
@@ -262,8 +264,13 @@ export async function assignWorkItem(
     await prisma.$transaction(async (tx) => {
       if (assigneeId) {
         // WQ-5 : membership revérifié dans la transaction (TOCTOU).
-        const stillAssignable = await findAssignableMember(tx, societyId, assigneeId);
-        if (!stillAssignable) throw new AssigneeNotMemberError();
+        const currentAccess = await getEffectivePermissions(assigneeId, societyId, tx);
+        if (!currentAccess || !await tx.user.findFirst({
+          where: { id: assigneeId, isActive: true }, select: { id: true },
+        })) throw new AssigneeNotMemberError();
+        if (!canReceiveWorkItem(currentAccess, proof.type)) {
+          throw new ForbiddenError("Les droits du destinataire ont changé. Actualisez la file.");
+        }
       }
       // Ne pas remplacer une affectation plus récente depuis une page périmée.
       const current = await tx.workItemState.findFirst({

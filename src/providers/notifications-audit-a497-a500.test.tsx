@@ -477,3 +477,14 @@ describe("A500 — flux temps réel", () => {
     expect(mergeStreamNotifications([read], [initial[0]], 20)[0].isRead).toBe(true);
   });
 });
+
+it("la cloche ouvre les tâches affectées et retire le lien quand elles sont terminées", async () => {
+  rows = [];
+  const view = render(<NotificationsProvider><NotificationBell assigned={2} /></NotificationsProvider>);
+  const link = await screen.findByRole("link", { name: /Mes tâches assignées/ });
+  expect(link.getAttribute("href")).toBe("/a-traiter?volet=assignees");
+  expect(link.textContent).toContain("2 tâches vous sont assignées");
+  expect(screen.queryByText("Aucune notification")).toBeNull();
+  view.rerender(<NotificationsProvider><NotificationBell assigned={0} /></NotificationsProvider>);
+  expect(screen.queryByText("Mes tâches assignées")).toBeNull();
+});

@@ -15,7 +15,7 @@ vi.mock("@/lib/action-society", () => ({
 }));
 vi.mock("@/lib/permissions", () => ({
   hasMinRole: () => true,
-  getEffectivePermissions: async () => ({ role: "GESTIONNAIRE", permissions: { locataires: ["read", "write"] } }),
+  getEffectivePermissions: async () => ({ role: "GESTIONNAIRE", permissions: { dashboard: ["read"], locataires: ["read", "write"] } }),
   ForbiddenError: class extends Error {},
 }));
 
@@ -28,6 +28,7 @@ beforeAll(async () => {
   expect(sql).toBe(readFileSync("prisma/migrations/20261227060000_work_item_state/migration.sql", "utf8"));
   await pg.db.exec(sql);
   await pg.prisma.candidate.create({ data: { id: "c", societyId: "s", firstName: "Camille", lastName: "Test" } });
+  await pg.prisma.user.create({ data: { id: "marie", name: "Marie", email: "marie@example.test", passwordHash: "fixture" } });
   await pg.prisma.userSociety.create({ data: { userId: "marie", societyId: "s", role: "GESTIONNAIRE" } });
 }, 240_000);
 afterAll(async () => { await pg?.close(); });

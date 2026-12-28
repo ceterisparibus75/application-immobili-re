@@ -7,10 +7,11 @@ import { CheckSquare, Inbox } from "lucide-react";
 import { prisma } from "@/lib/prisma";
 import { getFullSession } from "@/lib/auth-session";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-import { getEffectivePermissions, hasMinRole } from "@/lib/permissions";
+import { getEffectivePermissions, hasMinRole, resolveModulePermissions } from "@/lib/permissions";
 import {
   fetchWorkItems,
   canExecuteWorkItem,
+  canReceiveWorkItem,
   isWorkItemOpen,
   WORK_ITEM_TYPE_CONFIG,
   type WorkItem,
@@ -103,8 +104,8 @@ export default async function WorkQueuePage({
     fetchWorkItems(societyId, userId),
     getEffectivePermissions(userId, societyId),
     prisma.userSociety.findMany({
-      where: { societyId },
-      select: { userId: true, user: { select: { id: true, name: true, email: true } } },
+      where: { societyId, user: { isActive: true } },
+      select: { userId: true, role: true, modulePermissions: true, user: { select: { id: true, name: true, email: true } } },
     }),
     // WQ-6 : le propriétaire de la société n'a pas de ligne UserSociety —
     // on le récupère pour l'inclure dans les membres assignables.
@@ -115,23 +116,23 @@ export default async function WorkQueuePage({
   ]);
 
   const permissions = effective?.permissions ?? null;
-  const members = memberships.map((m) => ({
+  const owners = new Set([society?.ownerId, society?.proprietaire?.userId].filter((id): id is string => !!id));
+  const members = memberships.map(m => ({
     id: m.userId,
-    name: m.user.name ?? m.user.email ?? "Utilisateur",
+    name: m.user.name || m.user.email || "Utilisateur",
+    access: { role: m.role, permissions: resolveModulePermissions(m.role, m.modulePermissions) },
   }));
-  // WQ-6 / NOUVEAU-1 : le propriétaire de la société n'a pas de ligne
-  // UserSociety — on ajoute ownerId ET proprietaire.userId (les deux peuvent
-  // exister et différer, fetchSocietyAccess traite les deux comme owner).
-  const ownerIds = [...new Set([society?.ownerId, society?.proprietaire?.userId].filter((id): id is string => Boolean(id)))];
-  for (const ownerId of ownerIds) {
-    if (members.some((m) => m.id === ownerId)) continue;
-    const owner = await prisma.user.findUnique({
-      where: { id: ownerId },
-      select: { id: true, name: true, email: true },
-    });
-    if (owner) {
-      members.push({ id: owner.id, name: owner.name ?? owner.email ?? "Propriétaire" });
-    }
+  // Un propriétaire peut aussi avoir une ligne d’adhésion moins permissive.
+  const missing = [...owners].filter(id => !members.some(m => m.id === id));
+  const extraOwners = missing.length ? await prisma.user.findMany({
+    where: { id: { in: missing }, isActive: true }, select: { id: true, name: true, email: true },
+  }) : [];
+  function recipients(item: WorkItem) {
+    return [
+      ...members.filter(m => owners.has(m.id) || canReceiveWorkItem(m.access, item.type))
+        .map(({ id, name }) => ({ id, name })),
+      ...extraOwners.map(o => ({ id: o.id, name: o.name || o.email || "Propriétaire" })),
+    ];
   }
 
   const now = new Date();
@@ -141,9 +142,10 @@ export default async function WorkQueuePage({
     const group = workGroup(item);
     counts.set(group, (counts.get(group) ?? 0) + Number(isWorkItemOpen(item)));
   }
-  const group = params.volet && counts.has(params.volet) ? params.volet : null;
+  const mine = items.filter(item => item.assignedTo?.userId === userId);
+  const group = params.volet && (params.volet === "assignees" || counts.has(params.volet)) ? params.volet : null;
   const suffix = group ? `&volet=${group}` : "";
-  const filtered = group ? items.filter(item => workGroup(item) === group) : items;
+  const filtered = group === "assignees" ? mine : group ? items.filter(item => workGroup(item) === group) : items;
   const open = filtered.filter(isWorkItemOpen);
   const closed = filtered.filter((item) => !isWorkItemOpen(item));
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
@@ -200,17 +202,15 @@ export default async function WorkQueuePage({
         )}
       </div>
 
-      {counts.size > 1 && (
-        <nav aria-label="Filtrer les tâches" className="flex flex-wrap gap-2">
-          {[["", "Toutes"], ...Object.entries(groups).filter(([id]) => counts.has(id))].map(([id, label]) => (
+      <nav aria-label="Filtrer les tâches" className="flex flex-wrap gap-2">
+          {[["", "Toutes"], ["assignees", "Mes tâches assignées"], ...Object.entries(groups).filter(([id]) => counts.has(id))].map(([id, label]) => (
             <Link key={id} href={id ? `/a-traiter?volet=${id}` : "/a-traiter"} prefetch={false}
               aria-current={(group ?? "") === id ? "page" : undefined}
               className="rounded-full border px-3 py-1.5 text-sm hover:bg-muted aria-[current=page]:bg-primary aria-[current=page]:text-primary-foreground">
-              {label} ({id ? counts.get(id) : total})
+              {label} ({id === "assignees" ? mine.filter(isWorkItemOpen).length : id ? counts.get(id) : total})
             </Link>
           ))}
-        </nav>
-      )}
+      </nav>
       {open.length === 0 && !showClosed && (
         <Card className="border-0 shadow-brand bg-card rounded-xl">
           <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
@@ -219,7 +219,7 @@ export default async function WorkQueuePage({
             </div>
             <p className="font-medium">Rien à traiter pour le moment</p>
             <p className="text-sm text-muted-foreground max-w-md">
-              {group ? "Aucune tâche ouverte dans ce volet." : "Les nouvelles tâches apparaîtront ici automatiquement."}
+              {group === "assignees" ? "Aucune tâche ouverte ne vous est assignée." : group ? "Aucune tâche ouverte dans ce volet." : "Les nouvelles tâches apparaîtront ici automatiquement."}
             </p>
           </CardContent>
         </Card>
@@ -254,7 +254,7 @@ export default async function WorkQueuePage({
                   actionHref={actionHref(item)}
                   actionLabel={item.type === "invoice_overdue" && !(canPay && canRemind)
                     ? canPay ? "Enregistrer un paiement" : "Relancer" : undefined}
-                  members={members}
+                  members={recipients(item)}
                 />
               ))}
             </CardContent>
@@ -279,7 +279,7 @@ export default async function WorkQueuePage({
                 societyId={societyId}
                 item={toRowData(item, now, userId)}
                 canAct={canAct(item)}
-                members={members}
+                members={recipients(item)}
               />
             ))}
           </CardContent>

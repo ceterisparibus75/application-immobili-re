@@ -58,7 +58,7 @@ Une refacturation échue et déjà envoyée sans bail peut faire l’objet d’u
 
 Les filtres d’« À traiter » regroupent la facturation, la banque, les charges, les imports en erreur, le RGPD et les tâches de location et de patrimoine selon vos droits. Un échec de livraison passe avant un envoi ou une relance pour la même pièce. Après correction des lignes rejetées, marquez le lot d’import traité. Seuls les rejets consignés avec leur nombre sont visibles.
 
-La carte « À traiter » ouvre `/a-traiter` pour la société active. La page affiche 50 tâches à la fois après tri et filtrage. Le badge et la carte comptent toutes les tâches ouvertes de l’utilisateur. Une affectation rouvre la tâche pour son destinataire et conserve son ancien état en historique. Le tableau multi-sociétés du propriétaire conserve son sélecteur de société.
+La carte « À traiter » ouvre `/a-traiter` pour la société active. La page affiche 50 tâches à la fois après tri et filtrage. Le badge et la carte comptent toutes les tâches ouvertes de l’utilisateur. La cloche indique les tâches ouvertes affectées à la personne connectée et ouvre « Mes tâches assignées ». Le destinataire doit avoir un compte actif, avoir accès au tableau de bord et pouvoir réaliser l’action. Une affectation rouvre la tâche pour son destinataire et conserve son ancien état en historique. Le tableau multi-sociétés du propriétaire conserve son sélecteur de société.
 
 Dans « Location et patrimoine », examinez une révision précise ou enregistrez un renouvellement convenu à loyer inchangé. Le congé et la sortie restent accessibles dans le même panneau.
 

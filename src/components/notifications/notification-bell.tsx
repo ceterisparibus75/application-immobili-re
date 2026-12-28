@@ -95,7 +95,7 @@ const FILTER_OPTIONS: { value: UrgencyLevel | "all"; label: string }[] = [
 /*  Component                                                          */
 /* ------------------------------------------------------------------ */
 
-export function NotificationBell() {
+export function NotificationBell({ assigned = 0 }: { assigned?: number } = {}) {
   // Liste, compteur et flux temps réel partagés avec la page /notifications.
   const {
     notifications: allNotifications,
@@ -126,11 +126,15 @@ export function NotificationBell() {
 
   // Alertes urgentes non lues : compteur du serveur, pas seulement les 20 premières.
   const urgentCount = urgentUnreadCount;
+  const showAssigned = assigned > 0 && (filter === "all" || filter === "action");
+  const assignmentText = assigned === 1 ? "1 tâche vous est assignée" : `${assigned} tâches vous sont assignées`;
 
   return (
     <DropdownMenu open={open} onOpenChange={setOpen}>
       <DropdownMenuTrigger asChild>
         <Button variant="ghost" size="icon" className="relative" aria-label="Notifications">
+          {assigned > 0 && <span aria-hidden="true" className="absolute bottom-1 left-1 size-2 rounded-full bg-primary ring-2 ring-background" />}
+          <span className="sr-only" role="status">{assigned > 0 ? assignmentText : ""}</span>
           <Bell className={cn("h-4 w-4", urgentCount > 0 && "text-destructive")} />
           {unreadCount > 0 && (
             <Badge className={cn(
@@ -202,7 +206,14 @@ export function NotificationBell() {
 
         {/* Notification list */}
         <div className="max-h-96 overflow-y-auto">
-          {filtered.length === 0 ? (
+          {showAssigned && (
+            <Link href="/a-traiter?volet=assignees" prefetch={false} onClick={() => setOpen(false)}
+              className="block border-b bg-primary/5 px-4 py-3 text-sm hover:bg-muted">
+              <strong className="block">{assignmentText}</strong>
+              <span className="text-primary underline underline-offset-2">Mes tâches assignées</span>
+            </Link>
+          )}
+          {filtered.length === 0 && !showAssigned ? (
             <p className="text-sm text-muted-foreground text-center py-8">
               {filter === "all" ? "Aucune notification" : `Aucune notification ${FILTER_OPTIONS.find((o) => o.value === filter)?.label.toLowerCase()}`}
             </p>

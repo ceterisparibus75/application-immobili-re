@@ -277,7 +277,7 @@ export function WorkItemRow({
             onChange={(e) => setAssigneeId(e.target.value)}
             className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-sm"
           >
-            <option value="">Choisir un membre…</option>
+            <option value="">{members.length ? "Choisir un membre…" : "Aucun membre habilité"}</option>
             {members.map((member) => (
               <option key={member.id} value={member.id}>
                 {member.name}
@@ -288,7 +288,7 @@ export function WorkItemRow({
             variant="outline"
             size="sm"
             className="h-8 text-xs"
-            disabled={pending || !assigneeId}
+            disabled={pending || !members.some(member => member.id === assigneeId)}
             onClick={() =>
               run(() => assignWorkItem(societyId, { itemKey: item.itemKey, expectedAssignmentId: item.assignmentId, assigneeId }))
             }

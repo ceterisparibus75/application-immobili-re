@@ -13,7 +13,11 @@ import { useSociety } from "@/providers/society-provider";
  * l'affichage et au focus de la fenêtre ; toute erreur est silencieuse — le
  * badge ne doit jamais casser le header.
  */
-export function WorkQueueBadge() {
+export type AssignmentNotice = { societyId: string; assigned: number };
+
+export function WorkQueueBadge({ onAssignments }: {
+  onAssignments?: (notice: AssignmentNotice | null) => void;
+} = {}) {
   const pathname = usePathname();
   const previous = useRef(pathname);
   useEffect(() => {
@@ -32,18 +36,29 @@ export function WorkQueueBadge() {
     if (!societyId) return;
     const currentId = societyId;
     let version = 0;
+    let pending = false;
 
-    async function load() {
+    async function load(watch = false) {
+      if (watch && pending) return;
+      pending = true;
       const request = ++version;
       try {
-        const res = await fetch("/api/work-queue/count", { cache: "no-store" });
+        const res = await fetch(watch ? "/api/work-queue/count?veille=1" : "/api/work-queue/count", { cache: "no-store" });
         if (!res.ok) throw new Error("Compteur indisponible");
-        const data = (await res.json()) as { count?: unknown; societyId?: unknown };
+        const data = (await res.json()) as { count?: unknown; societyId?: unknown; assigned?: unknown };
         if (request === version) {
+          onAssignments?.(data.societyId === currentId && typeof data.assigned === "number"
+            ? { societyId: currentId, assigned: data.assigned } : null);
+          if (watch && data.societyId === currentId && data.count === undefined) return;
           setResult(data.societyId === currentId && typeof data.count === "number" ? { societyId: currentId, count: data.count } : null);
         }
       } catch {
-        if (request === version) setResult(null);
+        if (request === version) {
+          if (!watch) setResult(null);
+          onAssignments?.(null);
+        }
+      } finally {
+        if (request === version) pending = false;
       }
     }
 
@@ -51,14 +66,18 @@ export function WorkQueueBadge() {
     const onFocus = () => {
       void load();
     };
+    const timer = window.setInterval(() => {
+      if (document.visibilityState === "visible") void load(true);
+    }, 60_000);
     window.addEventListener("focus", onFocus);
     window.addEventListener("work-queue:changed", onFocus);
     return () => {
       version++;
+      window.clearInterval(timer);
       window.removeEventListener("work-queue:changed", onFocus);
       window.removeEventListener("focus", onFocus);
     };
-  }, [societyId]);
+  }, [societyId, onAssignments]);
 
   return (
     <Link

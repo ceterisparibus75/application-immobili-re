@@ -178,6 +178,7 @@ describe("setWorkItemState — chaîne de contrôle", () => {
 
 describe("assignWorkItem — chaîne de contrôle", () => {
   beforeEach(() => {
+    prismaMock.user.findFirst.mockResolvedValue({ id: ASSIGNEE_ID } as never);
     vi.mocked(prismaMock.emailDeliveryProof.groupBy).mockResolvedValue([] as never);
     prismaMock.invoice.findFirst.mockResolvedValue(unpaidInvoiceRow() as never);
   });

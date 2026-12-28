@@ -9,7 +9,7 @@ import { MobileSidebar } from "./mobile-sidebar";
 import { useSociety } from "@/providers/society-provider";
 import { GlobalSearch } from "@/components/global-search";
 import { NotificationBell } from "@/components/notifications/notification-bell";
-import { WorkQueueBadge } from "@/components/layout/work-queue-badge";
+import { WorkQueueBadge, type AssignmentNotice } from "@/components/layout/work-queue-badge";
 import Link from "next/link";
 import { clearAllDrafts } from "@/lib/form-draft";
 import { clearAllSearchHistory } from "@/lib/search-history";
@@ -34,6 +34,7 @@ export function Header({
 }) {
   const { data: session } = useSession();
   const { activeSociety } = useSociety();
+  const [notice, setNotice] = useState<AssignmentNotice | null>(null);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
   const [profileOpen, setProfileOpen] = useState(false);
@@ -74,8 +75,8 @@ export function Header({
             <Search className="h-4 w-4" />
           </Button>
           <ThemeToggle />
-          <WorkQueueBadge />
-          <NotificationBell />
+          <WorkQueueBadge onAssignments={setNotice} />
+          <NotificationBell assigned={notice && notice.societyId === activeSociety?.id ? notice.assigned : 0} />
 
           {session?.user && (
             <div className="relative ml-2 pl-3 border-l border-border/40" ref={profileRef}>

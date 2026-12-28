@@ -95,6 +95,10 @@ export function canExecuteWorkItem(access: Access, type: WorkItemType): boolean 
   return Boolean(access.permissions[sourceModule]?.includes("write") && hasMinRole(access.role, minimum));
 }
 
+export function canReceiveWorkItem(access: Access, type: WorkItemType): boolean {
+  return !!access?.permissions.dashboard?.includes("read") && canExecuteWorkItem(access, type);
+}
+
 export interface WorkItem {
   itemKey: string;
   type: WorkItemType;
@@ -229,6 +233,7 @@ async function scanQueue(
   societyId: string,
   userId: string,
   collect?: WorkItem[],
+  assigned?: { count: number },
 ): Promise<number> {
   const now = new Date();
   const deadlines = deadlineWindow(now);
@@ -259,9 +264,11 @@ async function scanQueue(
       );
       const batch = rows.map(toItem).filter((item): item is WorkItem => item !== null);
       if (batch.length) {
-        const states = await loadStates(societyId, userId, batch, Boolean(collect));
+        const states = await loadStates(societyId, userId, batch, Boolean(collect || assigned));
         mergeWorkItemStates(batch, states, userId, new Map());
-        open += batch.filter(isWorkItemOpen).length;
+        const active = batch.filter(isWorkItemOpen);
+        open += active.length;
+        if (assigned) assigned.count += active.filter(item => item.assignedTo?.userId === userId).length;
         collect?.push(...batch);
       }
       if (rows.length < BATCH_SIZE) return open;
@@ -504,6 +511,39 @@ export async function fetchWorkItems(societyId: string, userId: string): Promise
     if (item.assignedTo) item.assignedTo.name = userNames.get(item.assignedTo.userId) ?? "Utilisateur";
   }
   return items.sort(compareWorkItems);
+}
+
+// Une affectation historique ne doit pas provoquer une lecture de toutes les
+// sources chaque minute. Au-delà du seuil on garde le parcours paginé habituel
+// plutôt que de multiplier les requêtes individuelles ou de tronquer le total.
+export async function watchedAssignments(societyId: string, userId: string): Promise<number> {
+  const limit = 12;
+  const rows = await prisma.workItemState.findMany({
+    where: { societyId, userId, status: "ASSIGNED" },
+    select: { itemKey: true }, take: limit + 1,
+  });
+  if (!rows.length) return 0;
+  if (rows.length > limit) return (await workQueueCounts(societyId, userId)).assigned;
+  const effective = await getEffectivePermissions(userId, societyId);
+  if (!effective?.permissions.dashboard?.includes("read")) return 0;
+  const closed = await prisma.workItemState.findMany({
+    where: { societyId, userId, itemKey: { in: rows.map(r => r.itemKey) }, status: { in: ["DONE", "IGNORED"] } },
+    select: { itemKey: true },
+  });
+  const excluded = new Set(closed.map(r => r.itemKey));
+  const billing = canReadWorkItem(effective, "invoice_send");
+  const open = await Promise.all(rows.map(async ({ itemKey }) => {
+    const key = parseItemKey(itemKey);
+    return key && !excluded.has(itemKey) && canReadWorkItem(effective, key.type)
+      && await proveWorkItemInSociety(societyId, itemKey, billing);
+  }));
+  return open.filter(Boolean).length;
+}
+
+export async function workQueueCounts(societyId: string, userId: string) {
+  const assigned = { count: 0 };
+  const count = await scanQueue(societyId, userId, undefined, assigned);
+  return { count, assigned: assigned.count };
 }
 
 export function countOpenWorkItems(societyId: string, userId: string): Promise<number> {

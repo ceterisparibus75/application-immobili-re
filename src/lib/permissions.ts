@@ -32,7 +32,7 @@ const ROLE_HIERARCHY: Record<UserRole, number> = {
  * Resolves effective module permissions for a UserSociety membership.
  * If modulePermissions JSON is set, use it; otherwise derive from role.
  */
-function resolveModulePermissions(
+export function resolveModulePermissions(
   role: UserRole,
   modulePermissionsJson: unknown
 ): ModulePermissions {
@@ -81,15 +81,18 @@ export async function requireModulePermission(
   }
 }
 
+type AccessReader = Pick<typeof prisma, "society" | "userSociety">;
+
 /**
  * Gets the effective permissions for a user in a society.
  * Returns null if user has no membership (and is not owner).
  */
 export async function getEffectivePermissions(
   userId: string,
-  societyId: string
+  societyId: string,
+  reader: AccessReader = prisma,
 ): Promise<{ role: UserRole; permissions: ModulePermissions } | null> {
-  const access = await fetchSocietyAccess(userId, societyId);
+  const access = await fetchSocietyAccess(userId, societyId, reader);
   if (access.kind === "none") return null;
   if (access.kind === "owner") {
     return { role: "ADMIN_SOCIETE", permissions: getDefaultPermissions("ADMIN_SOCIETE") };
@@ -142,11 +145,11 @@ type SocietyAccessRecord =
   | { kind: "member"; membership: UserSociety }
   | { kind: "none" };
 
-async function fetchSocietyAccess(userId: string, societyId: string): Promise<SocietyAccessRecord> {
+async function fetchSocietyAccess(userId: string, societyId: string, reader: AccessReader = prisma): Promise<SocietyAccessRecord> {
   if (!validId(userId) || !validId(societyId)) return { kind: "none" };
   // Le proprietaire de la societe a toujours acces en tant qu ADMIN_SOCIETE
   // Vérifie ownerId direct OU via Proprietaire entity
-  const society = await prisma.society.findUnique({
+  const society = await reader.society.findUnique({
     where: { id: societyId },
     select: { ownerId: true, proprietaire: { select: { userId: true } } },
   });
@@ -154,7 +157,7 @@ async function fetchSocietyAccess(userId: string, societyId: string): Promise<So
     return { kind: "owner" };
   }
 
-  const membership = await prisma.userSociety.findUnique({
+  const membership = await reader.userSociety.findUnique({
     where: {
       userId_societyId: { userId, societyId },
     },
