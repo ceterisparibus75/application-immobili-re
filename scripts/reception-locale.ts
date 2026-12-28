@@ -3,6 +3,7 @@
 import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
 import { z } from "zod";
+import {reconcile} from "../src/lib/reception-controls";
 import { hash } from "../src/lib/cloud-drive/providers";
 import type { mailbox, Service, Folders } from "../src/lib/mail-provider";
 import { commandFor, partsSchema } from "../src/lib/mail-receipt";
@@ -64,6 +65,19 @@ async function bound(db:Pick<PGlite,"query">,s:Session) {
 function current(session:SessionOf,s:Session) {
   if(JSON.stringify(session())!==JSON.stringify(s)) throw Error("Session modifiée");
 }
+async function refresh(tx:Pick<PGlite,"query">,s:Session,only?:string){
+  const scope=[s.box.client,s.box.mailbox];
+  const {rows}=await tx.query<{digest:string;doc:Omit<Incoming,"id">|null}>(
+    "SELECT digest,doc FROM mg_reception.receipt WHERE client=$1 AND box=$2 AND ($3::text IS NULL OR digest=$3)",
+    [...scope,only??null]);
+  for(const {digest,doc} of rows){
+    const check=reconcile(digest,doc,s.box.companies,s.known);
+    await tx.query(`UPDATE mg_reception.receipt SET controls=controls||jsonb_build_array(
+        jsonb_build_object('result',$4::jsonb,'at',now()))
+      WHERE client=$1 AND box=$2 AND digest=$3 AND (controls->-1->'result') IS DISTINCT FROM $4::jsonb`,
+      [...scope,digest,JSON.stringify(check)]);
+  }
+}
 export async function receive(db:PGlite,session:SessionOf,r:Reader,folders:Folders,
   extract:(bytes:Buffer)=>Promise<Parsed|null>) {
   const s=structuredClone(session());
@@ -76,6 +90,7 @@ export async function receive(db:PGlite,session:SessionOf,r:Reader,folders:Folde
     current(session,s);
   }
   await identity();
+  await db.transaction(async tx=>{await bound(tx,s);await refresh(tx,s);current(session,s)});
   for(const id of await r.list(folders)){
     await identity();
     const {files,place,fingerprint}=await r.read(id,folders,"receipt-occurrences");
@@ -97,8 +112,9 @@ export async function receive(db:PGlite,session:SessionOf,r:Reader,folders:Folde
     await db.transaction(async tx=>{
       await bound(tx,s);
       for(const f of originals.values()){
-        await tx.query(`INSERT INTO mg_reception.receipt VALUES($1,$2,$3,$4,$5::jsonb)
+        await tx.query(`INSERT INTO mg_reception.receipt(client,box,digest,bytes,doc) VALUES($1,$2,$3,$4,$5::jsonb)
           ON CONFLICT DO NOTHING`,[...scope,f.hash,f.bytes,JSON.stringify(docs.get(f.hash))]);
+        await refresh(tx,s,f.hash);
       }
       for(const [i,f] of files.entries()){
         const repeated=files.some((other,j)=>i!==j && other.hash===f.hash);

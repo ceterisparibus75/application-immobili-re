@@ -12,7 +12,7 @@ export async function attribuer(form:FormData){
   let done=false;
   try{
     done=!!await receptionSession((q,c)=>reviewFile(q,c,{digest:get("digest"),revision:get("revision"),
-      society:get("society"),reason:get("reason")}));
+      mode:get("mode"),proof:get("proof"),society:get("society"),reason:get("reason")}));
   }catch{done=false}
   revalidatePath(path);
   revalidatePath("/a-traiter");
@@ -24,7 +24,7 @@ export async function receptionCommune(active:string,compact=false){
     const data=await receptionSession((q,c)=>c.active===active?reviewFile(q,c):Promise.resolve(null));
     if(!data)return null;
     if(compact)return <Link prefetch={false} className="underline text-sm" href={path+"#reception-commune"}>
-      Réception commune · {data.items.filter(r=>!r.assigned||r.reason).length} pièce(s) à examiner</Link>;
+      Réception commune · {data.items.filter(r=>!r.filing && (!r.assigned||r.reason)).length} pièce(s) à examiner</Link>;
     return <FileCommune data={data} submit={attribuer}/>;
   }catch{return <p role="status">Réception commune indisponible. Aucun relevé confirmé.</p>}
 }

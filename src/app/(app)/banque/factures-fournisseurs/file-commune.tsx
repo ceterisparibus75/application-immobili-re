@@ -12,7 +12,16 @@ export function FileCommune({data,submit}:{data:Queue;submit:(form:FormData)=>Pr
       <p>{r.date} {r.cents!=null && (r.cents/100).toLocaleString("fr-FR",{minimumFractionDigits:2})} {r.currency} · {r.count} trace(s) de réception</p>
       {r.occurrences.length>0 && <p>Pièce répétée dans un même courriel · positions {r.occurrences.join(", ")} · un seul original conservé.</p>}
       <a className="underline" href={"/banque/factures-fournisseurs/original?id="+r.digest}>Télécharger l’original</a>
-      {r.reason && <p role="status">Bloquée · {r.reason}</p>}
+      {r.reason && !r.filing && <p role="status">Bloquée · {r.reason}</p>}
+      {r.filing && <p>Classée avec preuve · {r.filing.proof} · {r.filing.decided}</p>}
+      {r.canFile && data.enabled && <form action={submit} className="space-y-2">
+        <p>Correspondance exacte trouvée · {r.target}. Règlement enregistré. Vérifier la preuve avant de classer.</p>
+        <input type="hidden" name="digest" value={r.digest}/><input type="hidden" name="revision" value={r.revision}/>
+        <input type="hidden" name="mode" value="file"/>
+        <label>Référence de la preuve<input required name="proof" minLength={5} maxLength={160} className="block rounded border p-2"/></label>
+        <label>Motif du classement<input required name="reason" minLength={5} maxLength={240} className="block rounded border p-2"/></label>
+        <button type="submit" className="rounded border p-2">Classer sans créer de dette</button>
+      </form>}
       {r.assigned?<p>Attribution enregistrée · {company(r.assigned)} · {r.decided} · {r.note}</p>:
        !r.reason && data.enabled?<form action={submit} className="flex flex-wrap gap-3 items-end">
         <input type="hidden" name="digest" value={r.digest}/><input type="hidden" name="revision" value={r.revision}/>

@@ -13,7 +13,7 @@ CREATE TABLE mg_reception.source_box(
 CREATE TABLE mg_reception.receipt(
  client text,box text,digest text CHECK(digest ~ '^[0-9a-f]{64}$'),
  bytes bytea NOT NULL CHECK(octet_length(bytes) BETWEEN 1 AND 4100000),
- doc jsonb, PRIMARY KEY(client,box,digest),
+ doc jsonb, controls jsonb NOT NULL DEFAULT '[]', PRIMARY KEY(client,box,digest),
  FOREIGN KEY(client,box) REFERENCES mg_reception.source_box(client,box));
 CREATE TABLE mg_reception.origin(
  client text,box text,digest text,message text,stamp text,
@@ -28,6 +28,13 @@ CREATE TABLE mg_reception.assignment(
  actor text NOT NULL CHECK(actor=client), reason text NOT NULL CHECK(length(trim(reason)) BETWEEN 5 AND 240),
  decided timestamptz NOT NULL DEFAULT now(), PRIMARY KEY(client,box,digest),
  FOREIGN KEY(client,box,digest) REFERENCES mg_reception.receipt(client,box,digest));
+CREATE TABLE mg_reception.filing(
+ client text,box text,digest text,revision text,actor text NOT NULL CHECK(actor=client),
+ target text NOT NULL,proof text NOT NULL CHECK(length(trim(proof)) BETWEEN 5 AND 160),
+ reason text NOT NULL CHECK(length(trim(reason)) BETWEEN 5 AND 240),decided timestamptz NOT NULL DEFAULT now(),
+ PRIMARY KEY(client,box,digest,revision),
+ FOREIGN KEY(client,box,digest) REFERENCES mg_reception.receipt(client,box,digest));
+ALTER TABLE mg_reception.filing ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mg_reception.source_box ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mg_reception.receipt ENABLE ROW LEVEL SECURITY;
 ALTER TABLE mg_reception.origin ENABLE ROW LEVEL SECURITY;
