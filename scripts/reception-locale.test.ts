@@ -12,7 +12,7 @@ const a={id:"A",name:"Exemple Nord",siren:"000000001"};
 const b={id:"B",name:"Exemple Sud",siren:"000000002"};
 const folders={drop:"imports",check:"review",done:"done"};
 const session=(client="groupe")=>({
-  actor:"gestionnaire",provider:"google" as const,account:"compte-"+client,drop:folders.drop,
+  actor:client,provider:"google" as const,account:"compte-"+client,drop:folders.drop,
   box:{client,mailbox:"boite",enabled:true,companies:[a,b]},
   access:{client,mailbox:"boite",canReview:true,allowed:["A","B"]},
   known:[],contacts:[{sender:"factures@exemple.invalid",issuer:"Test"}]
@@ -38,6 +38,8 @@ it("relève en lecture seule des PDF, arrêt entre messages, concurrence, réouv
   try{
     await initializeFixture(db);
     const ctx=session(), other=session("autre");
+    other.box.companies=[{...a,id:"C"},{...b,id:"D"}];
+    other.access.allowed=["C","D"];
     await bindFixture(db,ctx);
     await bindFixture(db,other);
     await expect(bindFixture(db,{...session("tiers"),account:ctx.account})).rejects.toThrow();
@@ -71,9 +73,9 @@ it("relève en lecture seule des PDF, arrêt entre messages, concurrence, réouv
     await expect(receive(db,()=>ctx,{...reader,evidence:async id=>({...await reader.evidence(id),fingerprint:"inconnu"})},folders,extract)).rejects.toThrow("concordante");
     expect(plan.central.map(c=>c.reason).sort()).toEqual(["destinataire à vérifier","expéditeur à vérifier","lecture à vérifier"]);
     expect(plan.queues.flatMap(q=>q.rows)).toHaveLength(2);
-    expect((await db.query("SELECT digest FROM receipt")).rows).toHaveLength(5);
-    expect((await db.query("SELECT digest FROM origin")).rows).toHaveLength(6);
-    const {rows}=await db.query<{bytes:Uint8Array;digest:string}>("SELECT bytes,digest FROM receipt");
+    expect((await db.query("SELECT digest FROM mg_reception.receipt")).rows).toHaveLength(5);
+    expect((await db.query("SELECT digest FROM mg_reception.origin")).rows).toHaveLength(6);
+    const {rows}=await db.query<{bytes:Uint8Array;digest:string}>("SELECT bytes,digest FROM mg_reception.receipt");
     expect(rows.every(r=>hash(Buffer.from(r.bytes))===r.digest)).toBe(true);
     expect((await pending(db,()=>other)).queues.flatMap(q=>q.rows)).toHaveLength(0);
     expect((await pending(db,()=>other)).central).toEqual([]);

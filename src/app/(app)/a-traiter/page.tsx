@@ -175,6 +175,7 @@ export default async function WorkQueuePage({
 
   return (
     <div className="space-y-6 max-w-5xl">
+      {process.env.MG_SHARED_RECEIPTS==="1" && await (await import("../banque/factures-fournisseurs/reception-commune")).receptionCommune(societyId,true)}
       {params.action && <WorkPanel key={params.action} title={selected?.title ?? "Tâche sortie de la file"}
         description={selected?.subtitle ?? "Cette tâche ne figure plus dans votre liste ouverte."}
         back={back} compact={!selected || ["invoice_overdue", "lease_expiring", "rent_revision"].includes(selected.type)}>

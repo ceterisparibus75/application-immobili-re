@@ -1,5 +1,6 @@
 // Adaptateur exclusivement local. Le lecteur ne propose ni envoi ni classement.
 // La source et la session sont fournies par le banc, jamais par les pièces.
+import { readFileSync } from "node:fs";
 import type { PGlite } from "@electric-sql/pglite";
 import { z } from "zod";
 import { hash } from "../src/lib/cloud-drive/providers";
@@ -33,19 +34,9 @@ const fields=z.object({
 }).strict();
 
 export async function initializeFixture(db:PGlite) {
-  await db.exec(`
-    CREATE TABLE source_box(client text NOT NULL,box text NOT NULL,provider text NOT NULL,
-      account text NOT NULL,folder text NOT NULL,companies jsonb NOT NULL,actor text NOT NULL,contacts jsonb NOT NULL,
-      PRIMARY KEY(client,box), UNIQUE(provider,account));
-    CREATE TABLE receipt(client text,box text,digest text,bytes bytea NOT NULL,
-      doc jsonb,PRIMARY KEY(client,box,digest),
-      FOREIGN KEY(client,box) REFERENCES source_box(client,box));
-    CREATE TABLE origin(client text,box text,digest text,message text,stamp text,
-      sender text NOT NULL,verified boolean NOT NULL,actor text NOT NULL,
-      seen timestamptz NOT NULL DEFAULT now(),
-      PRIMARY KEY(client,box,digest,message,stamp,sender,verified),
-      FOREIGN KEY(client,box,digest) REFERENCES receipt(client,box,digest));
-  `);
+  await db.exec(`CREATE TABLE "User"(id text PRIMARY KEY,"isActive" boolean DEFAULT true);
+    CREATE TABLE "Society"(id text PRIMARY KEY,name text,"ownerId" text,"isActive" boolean DEFAULT true);`);
+  await db.exec(readFileSync("ops/reception/001.sql","utf8"));
 }
 function check(s:Session) {
   collectionPreview(s.box,s.access,[],s.known);
@@ -56,12 +47,19 @@ function check(s:Session) {
 }
 // Préconfiguration explicite, jamais invoquée par la relève.
 export async function bindFixture(db:PGlite,s:Session) {
-  await db.query("INSERT INTO source_box VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb)",check(s));
+  await db.query('INSERT INTO "User"(id) VALUES($1) ON CONFLICT DO NOTHING',[s.actor]);
+  for(const c of s.box.companies) await db.query('INSERT INTO "Society"(id,name,"ownerId") VALUES ($1,$2,$3) ON CONFLICT DO NOTHING',[c.id,c.name,s.actor]);
+  await db.query("INSERT INTO mg_reception.source_box VALUES ($1,$2,$3,$4,$5,$6::jsonb,$7,$8::jsonb,true)",check(s));
 }
 async function bound(db:Pick<PGlite,"query">,s:Session) {
-  const match=await db.query(`SELECT 1 FROM source_box WHERE client=$1 AND box=$2
-    AND provider=$3 AND account=$4 AND folder=$5 AND companies=$6::jsonb AND actor=$7 AND contacts=$8::jsonb`,check(s));
+  const match=await db.query(`SELECT 1 FROM mg_reception.source_box WHERE enabled AND client=$1 AND box=$2
+    AND provider=$3 AND account=$4 AND folder=$5 AND companies=$6::jsonb AND actor=$7 AND contacts=$8::jsonb FOR UPDATE`,check(s));
   if(!match.rows.length) throw Error("Boîte non rattachée");
+  const checked=await db.query(`SELECT s.id FROM "Society" s JOIN "User" u ON u.id=s."ownerId"
+    WHERE u.id=$1 AND u."isActive" AND s."isActive" AND EXISTS(
+      SELECT 1 FROM jsonb_array_elements($2::jsonb) c WHERE c->>'id'=s.id AND c->>'name'=s.name)
+    ORDER BY s.id FOR SHARE OF s,u`,[s.actor,JSON.stringify(s.box.companies)]);
+  if(checked.rows.length!==s.box.companies.length) throw Error("Périmètre modifié");
 }
 function current(session:SessionOf,s:Session) {
   if(JSON.stringify(session())!==JSON.stringify(s)) throw Error("Session modifiée");
@@ -96,9 +94,9 @@ export async function receive(db:PGlite,session:SessionOf,r:Reader,folders:Folde
     await db.transaction(async tx=>{
       await bound(tx,s);
       for(const [i,f] of files.entries()){
-        await tx.query(`INSERT INTO receipt VALUES($1,$2,$3,$4,$5::jsonb)
+        await tx.query(`INSERT INTO mg_reception.receipt VALUES($1,$2,$3,$4,$5::jsonb)
           ON CONFLICT DO NOTHING`,[...scope,f.hash,f.bytes,JSON.stringify(docs[i])]);
-        await tx.query(`INSERT INTO origin(client,box,digest,message,stamp,sender,verified,actor)
+        await tx.query(`INSERT INTO mg_reception.origin(client,box,digest,message,stamp,sender,verified,actor)
           VALUES($1,$2,$3,$4,$5,$6,$7,$8) ON CONFLICT DO NOTHING`,
           [...scope,f.hash,hash(s.provider+":"+id),fingerprint,proof.sender,proof.verified===true,s.actor]);
       }
@@ -106,6 +104,12 @@ export async function receive(db:PGlite,session:SessionOf,r:Reader,folders:Folde
     });
   }
   current(session,s);
+  await identity();
+  await db.transaction(async tx=>{
+    await bound(tx,s);
+    await tx.query("UPDATE mg_reception.source_box SET last_complete=now() WHERE client=$1 AND box=$2 AND enabled",scope);
+    current(session,s);
+  });
   return pending(db,session);
 }
 export async function pending(db:PGlite,session:SessionOf) {
@@ -114,9 +118,9 @@ export async function pending(db:PGlite,session:SessionOf) {
   const scope=[s.box.client,s.box.mailbox];
   const {rows}=await db.query<{digest:string;doc:Parsed|null;sender:string;verified:boolean;changed:boolean}>(`
     SELECT r.digest,r.doc,o.sender,o.verified,EXISTS(
-      SELECT 1 FROM origin p WHERE p.client=o.client AND p.box=o.box
+      SELECT 1 FROM mg_reception.origin p WHERE p.client=o.client AND p.box=o.box
         AND p.message=o.message AND p.stamp<>o.stamp) AS changed
-    FROM receipt r JOIN origin o USING(client,box,digest)
+    FROM mg_reception.receipt r JOIN mg_reception.origin o USING(client,box,digest)
     WHERE r.client=$1 AND r.box=$2 ORDER BY r.digest`,scope);
   const reasons=new Map<string,string>();
   const files=new Map<string,Incoming>();

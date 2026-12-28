@@ -145,6 +145,8 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
         </Button>
       </div>
 
+      {resolvedParams.attribution==="verifier" && <p role="alert">Attribution non confirmée. Relisez la file avant toute nouvelle action.</p>}
+      {process.env.MG_SHARED_RECEIPTS==="1" && await (await import("./reception-commune")).receptionCommune(societyId)}
       <section aria-label="Réception par courriel" className="space-y-1 rounded-lg border p-4 text-sm">
         <h2 className="font-medium">
           {pendingInbound.length || inboxPage > 1

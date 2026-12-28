@@ -2070,3 +2070,5 @@ Le formulaire dépend de la société active. Le changement de société réinit
 [Factures fournisseurs · lire les compteurs et les pièces reçues](docs/reception-boite-dediee.md) · Boîte dédiée uniquement.
 
 [Recette de réception isolée](docs/reception-hors-ligne.md) · lecteur sur réponses fictives uniquement, aucune relève planifiée.
+
+[Réception commune et attribution humaine](docs/reception-attribution.md) · version locale désactivée par défaut, SQL isolé hors migrations automatiques, sans dette ni règlement.
