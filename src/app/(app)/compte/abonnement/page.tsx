@@ -122,6 +122,10 @@ function readOnlyList(preview: Pick<PlanChangePreview, "readOnlySocieties" | "ot
 
 export default function AbonnementPage() {
   const { activeSociety } = useSociety();
+  return <SocietySubscription key={activeSociety?.id} activeSociety={activeSociety} />;
+}
+
+function SocietySubscription({ activeSociety }: Pick<ReturnType<typeof useSociety>, "activeSociety">) {
   const [subscription, setSubscription] = useState<SubscriptionData | null>(null);
   const [loading, setLoading] = useState(true);
   const [actionLoading, setActionLoading] = useState(false);
@@ -136,9 +140,6 @@ export default function AbonnementPage() {
 
   useEffect(() => {
     if (!activeSociety?.id) return;
-    setPayer("");
-    setSiret("");
-    setConfirmPlan(null);
     const params = new URLSearchParams(window.location.search);
     if (params.get("success") === "true") {
       // Synchroniser automatiquement depuis Stripe après retour du checkout

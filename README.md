@@ -584,3 +584,7 @@ Après un rafraîchissement Administra, la collecte vérifie le nombre de lignes
 ### Première connexion aux simulations
 
 - Après validation du second facteur, la page de destination se charge entièrement pour initialiser la société active dès la première connexion.
+
+### Abonnement et changement de société
+
+Le formulaire dépend de la société active. Le changement de société réinitialise les champs fiscaux et ferme la confirmation locale de changement de formule. Il n’annule aucune opération déjà lancée. Une simple mise à jour de l’écran pour la même société conserve la saisie, hors rechargement complet. Les règles de TVA et de souscription restent inchangées.

@@ -5,7 +5,7 @@
  * appel à Stripe.
  */
 import React from "react";
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const actions = vi.hoisted(() => ({
@@ -20,8 +20,9 @@ const actions = vi.hoisted(() => ({
 }));
 
 vi.mock("@/actions/subscription", () => actions);
+const current = vi.hoisted(() => ({ id: "society-1" }));
 vi.mock("@/providers/society-provider", () => ({
-  useSociety: () => ({ activeSociety: { id: "society-1", name: "SCI Essai" } }),
+  useSociety: () => ({ activeSociety: { id: current.id, name: "SCI Essai" } }),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ replace: vi.fn(), push: vi.fn() }) }));
 vi.mock("sonner", () => ({ toast: { success: vi.fn(), error: vi.fn() } }));
@@ -74,6 +75,7 @@ const proActive = (extra: Record<string, unknown> = {}) =>
   });
 
 beforeEach(() => {
+  current.id = "society-1";
   vi.clearAllMocks();
   confirmMock.mockResolvedValue(true);
   window.history.replaceState(null, "", "/compte/abonnement");
@@ -234,4 +236,39 @@ describe("nouvelle souscription d'une formule trop petite (décision du 16/12/20
     await waitFor(() => expect(actions.changeSubscriptionPlan).toHaveBeenCalled());
     expect(confirmMock).not.toHaveBeenCalled();
   });
+});
+
+it("réinitialise le formulaire fiscal au changement de société uniquement", async () => {
+  actions.getSubscription.mockResolvedValue({ success: true, data: subscriptionData({ status: "CANCELED", trialEnd: null }) });
+  const view = render(<AbonnementPage />);
+  fireEvent.change(await screen.findByLabelText(/Profil fiscal du payeur/), { target: { value: "PRO_FR" } });
+  fireEvent.change(screen.getByPlaceholderText("14 chiffres"), { target: { value: "00000000000000" } });
+  view.rerender(<AbonnementPage />);
+  expect(screen.getByPlaceholderText("14 chiffres")).toHaveValue("00000000000000");
+  for (const id of ["society-2", "society-1"]) {
+    current.id = id;
+    view.rerender(<AbonnementPage />);
+    expect(await screen.findByLabelText(/Profil fiscal du payeur/)).toHaveValue("");
+    expect(screen.getByPlaceholderText("14 chiffres")).toHaveValue("");
+    expect(actions.getSubscription).toHaveBeenLastCalledWith(id);
+  }
+  expect(actions.changeSubscriptionPlan).not.toHaveBeenCalled();
+});
+
+it("ignore un aperçu tardif de la société précédente sans confirmer de changement", async () => {
+  let finish!: () => void;
+  actions.getSubscription.mockResolvedValue({ success: true, data: proActive() });
+  actions.previewPlanChange.mockImplementationOnce(() => new Promise(resolve => {
+    finish = () => resolve({ success: true, data: { blocked: true, messages: ["Ancien aperçu"], readOnlySocieties: [], otherReadOnlyCount: 0 } });
+  }));
+  const view = render(<AbonnementPage />);
+  fireEvent.click(await screen.findByRole("button", { name: /Rétrograder vers Starter/ }));
+  expect(await screen.findByRole("dialog")).toBeInTheDocument();
+  current.id = "society-2";
+  view.rerender(<AbonnementPage />);
+  await screen.findByRole("button", { name: /Rétrograder vers Starter/ });
+  await act(async () => { finish(); });
+  expect(screen.queryByRole("dialog")).not.toBeInTheDocument();
+  expect(screen.queryByText("Ancien aperçu")).not.toBeInTheDocument();
+  expect(actions.changeSubscriptionPlan).not.toHaveBeenCalled();
 });

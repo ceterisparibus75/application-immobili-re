@@ -2062,3 +2062,7 @@ Après un rafraîchissement Administra, la collecte vérifie le nombre de lignes
 ### Première connexion aux simulations
 
 - Après validation du second facteur, effectuer une seule navigation complète pour que la sélection initiale de société puisse poser son cookie avant le rendu de la page. Conserver les reprises Drive et Powens, puis la destination interne du serveur avec repli vers `/dashboard`. Tester en profil vierge sans cookie de société. Un refus ne déclenche aucune navigation.
+
+### Abonnement et changement de société
+
+Le formulaire dépend de la société active. Le changement de société réinitialise les champs fiscaux et ferme la confirmation locale de changement de formule. Il n’annule aucune opération déjà lancée. Une simple mise à jour de l’écran pour la même société conserve la saisie, hors rechargement complet. Les règles de TVA et de souscription restent inchangées.
