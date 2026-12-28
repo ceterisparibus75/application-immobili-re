@@ -406,15 +406,19 @@ async function openAdministra(page:Page){
   const lists=[];
   for(let i=0;i<count;i++){
     const year=years.nth(i);
-    const name=(await year.innerText()).match(/\b20\d\d\b/)?.[0];
-    if(!name)throw new Pause("Administra · Année de publication illisible.");
-    const panel=root.locator("mat-expansion-panel").filter({has:page.getByRole("button",{name,exact:true})});
-    const list=(await panel.count()===1?panel:root.getByRole("region",{name,exact:true})).locator(adminRows);
+    // Le bouton a déjà été identifié par son nom accessible. Pendant
+    // l’animation Material son innerText peut rester vide ou contenir une icône.
+    const panel=year.locator("xpath=ancestor::mat-expansion-panel[1]");
+    const name=(await year.ariaSnapshot()).match(/button "(20\d\d)"/)?.[1];
+    const label=name??"rubrique "+(i+1);
+    const list=await panel.count()===1?panel.locator(adminRows):
+      name?root.getByRole("region",{name,exact:true}).locator(adminRows):null;
+    if(!list)throw new Pause("Administra · Panneau de publication non identifié.");
     if(await year.getAttribute("aria-expanded")!=="true"&&!await list.first().isVisible())
-      await year.click().catch(()=>{throw new Pause("Administra · Ouverture impossible pour "+name+".")});
+      await year.click().catch(()=>{throw new Pause("Administra · Ouverture impossible pour "+label+".")});
     await list.first().waitFor({timeout:15000}).catch(async()=>{
       const rows=await panel.locator(".row.mat-mdc-tooltip-trigger").count();
-      throw new Pause("Administra · "+name+(rows?" · lignes présentes sans bouton de téléchargement visible.":" · aucune ligne de document chargée."));
+      throw new Pause("Administra · "+label+(rows?" · lignes présentes sans bouton de téléchargement visible.":" · aucune ligne de document chargée."));
     });
     lists.push(list);
   }

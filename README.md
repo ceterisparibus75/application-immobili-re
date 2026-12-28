@@ -572,3 +572,4 @@ La collecte Administra utilise le fuseau de Paris. Les mises à jour WSS sont li
 ### TVA des abonnements
 Les souscriptions utilisent les mêmes taux Stripe exclusifs que les courriers (POSTAL_VAT_FR et POSTAL_VAT_RE en production, POSTAL_TEST_VAT_FR et POSTAL_TEST_VAT_RE en test). La déclaration du payeur et la vérification du SIRET via l’API Recherche d’entreprises précèdent Checkout. Les particuliers sans SIRET déclarent leur territoire. Un changement de situation exige un contrôle du contrat Stripe avant renouvellement.
 Le test Administra vérifie aussi l’ouverture des années de publication et la présence des commandes de téléchargement, sans importer de fichier.
+Les boutons d’année Administra sont associés au panneau qui les contient, même si seul leur libellé accessible indique l’année.
