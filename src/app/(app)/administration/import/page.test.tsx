@@ -10,11 +10,11 @@ vi.mock("@/actions/import", () => ({ parseImportFileAction: vi.fn(), importEntit
 
 it("propose les locataires sans présélection", () => {
   render(<ImportPage />);
-  expect(screen.getByRole("combobox")).toHaveValue("tenants");
+  expect(screen.getByRole("combobox", { name: "Type d'entite" })).toHaveValue("tenants");
 });
 
 it.each([["lots", "lots"], ["inconnu", "tenants"]])("importe en masse avec le paramètre %s", async (type, expected) => {
   const params = Promise.resolve({ type });
   await act(async () => { render(<Suspense fallback={null}><BulkImport searchParams={params} /></Suspense>); });
-  expect(await screen.findByRole("combobox")).toHaveValue(expected);
+  expect(await screen.findByRole("combobox", { name: "Type d'entite" })).toHaveValue(expected);
 });
