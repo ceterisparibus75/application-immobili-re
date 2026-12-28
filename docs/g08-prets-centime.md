@@ -23,9 +23,3 @@ La sélection et les suggestions incluent désormais chaque composante à partir
 Après actualisation, si les intérêts sont déjà pointés, ne les rapprochez pas à nouveau. Si un autre débit reste libre, vérifiez sa référence avant toute affectation.
 
 Aucun changement des dates, de la génération des échéances, de la formule des soldes, des comptes utilisés ou des règles de facturation. Une composante de capital de 0,01 € non réglée reste désormais à pointer. Aucun recalcul enregistré, aucune réouverture automatique des anciennes lignes déjà soldées. L’auxiliaire de ventilation G08 reste distinct.
-
-## Recette et retour
-
-Base locale f37523d07ec3cc0e177a72d22849a9130919b4cb. Suite ciblée sur sept fichiers, avec rendu jsdom, requêtes Prisma simulées et vérification des montants préparés en mémoire. Les tests contrôlent notamment le filtre de sélection, la suggestion, les composantes du total, les deux ordres de pointage, le refus du rejeu et le statut partiel. Les contrôles de types et ESLint ciblés passent. Aucun accès bancaire, paiement ou enregistrement. Le protocole complémentaire PostgreSQL du dossier pilote vérifie deux sessions sur données fictives. Navigation authentifiée et reprise des anciennes lignes hors périmètre. Les montants non normalisés à plus de deux décimales sont hors recette.
-
-Rejouer les tests depuis une copie isolée disposant des dépendances et du client Prisma local, avec les fichiers verifier.sh et qual.config.ts du dossier de preuves à la racine et la commande de test.sh. Pour revenir au point de départ, sélectionner une copie distincte de f37523d0. Aucune migration à effectuer. Le pilote reste seul chargé de l’intégration.
