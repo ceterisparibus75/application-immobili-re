@@ -1435,6 +1435,18 @@ describe("reconcileWithLoanLine", () => {
     });
   });
 
+  it("refuse le débit ambigu avant toute écriture", async () => {
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(buildTransaction({ amount: -0.01, journalEntryId: null }) as never);
+    prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({
+      id: LOAN_LINE_ID, principalPayment: 100, interestPayment: 0.01, insurancePayment: 0.01,
+      totalPayment: 100.02, principalPaidAt: null, interestPaidAt: null, insurancePaidAt: null,
+    } as never);
+    const result = await reconcileWithLoanLine(SOCIETY_ID, TX_ID, LOAN_LINE_ID);
+    expect(result).toMatchObject({ success: false, error: expect.stringContaining("justificatif") });
+    expect(prismaMock.$transaction).not.toHaveBeenCalled();
+    expect(prismaMock.journalEntry.create).not.toHaveBeenCalled();
+  });
+
   it.each([
     [0.01, false, false], [100, false, false], [100.01, false, true], [0.01, true, true],
   ] as const)("débit de %s €, capital déjà pointé %s, échéance soldée %s", async (amount, prior, full) => {
@@ -1846,6 +1858,19 @@ describe("getBankReconciliationSuggestions", () => {
       },
     ] as never);
     prismaMock.tenantBalanceAdjustment.findMany.mockResolvedValue([] as never);
+  });
+
+  it("ne suggère pas un centime ambigu", async () => {
+    const dueDate = new Date("2026-05-05");
+    prismaMock.bankTransaction.findMany.mockResolvedValue([buildTransaction({
+      amount: -0.01, reconciliations: [], transactionDate: dueDate,
+    })] as never);
+    prismaMock.loanAmortizationLine.findMany.mockResolvedValue([{
+      id: LOAN_LINE_ID, dueDate, period: 1, loan: { label: "Test" },
+      principalPayment: 0, interestPayment: 0.01, insurancePayment: 0.01, totalPayment: 0.02,
+    }] as never);
+    const [result] = await getBankReconciliationSuggestions(SOCIETY_ID, ACCOUNT_ID);
+    expect(result.candidates).not.toContainEqual(expect.objectContaining({ kind: "loanLine" }));
   });
 
   it("suggère une échéance composée uniquement d’un centime d’intérêts", async () => {

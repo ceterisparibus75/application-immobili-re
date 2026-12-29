@@ -47,10 +47,13 @@ export function amountMatches(actual: number, expected: number): boolean {
   return Math.abs(roundCents(actual) - roundCents(expected)) < 0.005;
 }
 
-export function findLoanComponentMatch(
+export const AMBIGUOUS_LOAN_MESSAGE =
+  "Plusieurs ventilations possibles. Pointage suspendu. Vérifiez le justificatif détaillé du prêteur.";
+
+export function resolveLoanComponentMatch(
   loanLine: LoanLineReconciliationState,
   transactionAmount: number
-): LoanComponentMatch | null {
+): LoanComponentMatch | "ambiguous" | null {
   const requiredComponents = LOAN_PAYMENT_COMPONENTS.filter((component) =>
     isPositiveAccountingAmount(loanLine[component.amountField])
   );
@@ -62,9 +65,10 @@ export function findLoanComponentMatch(
     return { components: requiredComponents.map((component) => component.key), isFullInstallment: true };
   }
 
+  const candidates: LoanComponentMatch[] = [];
   for (const component of requiredComponents) {
     if (!loanLine[component.paidAtField] && amountMatches(transactionAmount, loanLine[component.amountField])) {
-      return { components: [component.key], isFullInstallment: false };
+      candidates.push({ components: [component.key], isFullInstallment: false });
     }
   }
 
@@ -75,10 +79,18 @@ export function findLoanComponentMatch(
   });
   const interestInsuranceAmount = loanLine.interestPayment + loanLine.insurancePayment;
   if (canMatchInterestAndInsurance && amountMatches(transactionAmount, interestInsuranceAmount)) {
-    return { components: interestAndInsurance, isFullInstallment: false };
+    candidates.push({ components: interestAndInsurance, isFullInstallment: false });
   }
 
-  return null;
+  return candidates.length > 1 ? "ambiguous" : candidates[0] ?? null;
+}
+
+export function findLoanComponentMatch(
+  loanLine: LoanLineReconciliationState,
+  transactionAmount: number
+): LoanComponentMatch | null {
+  const match = resolveLoanComponentMatch(loanLine, transactionAmount);
+  return match === "ambiguous" ? null : match;
 }
 
 export function isLoanLineFullyPaidAfterMatch(

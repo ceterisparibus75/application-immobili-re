@@ -23,3 +23,11 @@ La sélection et les suggestions incluent désormais chaque composante à partir
 Après actualisation, si les intérêts sont déjà pointés, ne les rapprochez pas à nouveau. Si un autre débit reste libre, vérifiez sa référence avant toute affectation.
 
 Aucun changement des dates, de la génération des échéances, de la formule des soldes, des comptes utilisés ou des règles de facturation. Une composante de capital de 0,01 € non réglée reste désormais à pointer. Aucun recalcul enregistré, aucune réouverture automatique des anciennes lignes déjà soldées. L’auxiliaire de ventilation G08 reste distinct.
+
+## Correctif local · quand le même montant peut désigner plusieurs parts
+
+Dans Banque → Rapprochement → Prêts, si plusieurs ventilations sont possibles, le bouton de pointage est remplacé par une demande de justificatif. Aucune suggestion pour cette échéance. Le serveur refuse aussi une ancienne demande ambiguë. Garder le débit en attente et consulter le détail du prêteur. Ce correctif ne permet pas de forcer le choix ni de déposer un justificatif.
+
+Exemple pour 100 € de capital, 0,01 € d’intérêts et 0,01 € d’assurance. Un débit isolé de 0,01 € reste en attente. Un prélèvement groupé de 0,02 € peut correspondre aux deux frais. Le total de 100,02 € reste admissible si rien n’a été pointé. Si l’un des frais est déjà justifié et pointé, seul l’autre demeure disponible. Une égalité entre le capital et les deux frais cumulés impose aussi une revue.
+
+Repli avant livraison par retrait du correctif local. En cas de retour à la version précédente, suspendre manuellement tout pointage ambigu. Aucun changement de base ou de droits.

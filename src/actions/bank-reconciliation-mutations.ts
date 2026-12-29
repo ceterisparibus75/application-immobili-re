@@ -34,7 +34,8 @@ import {
   createGroupedReconciliation,
   GROUPED_RECONCILIATION_NOTE,
   createReconciliationRecord,
-  findLoanComponentMatch,
+  resolveLoanComponentMatch,
+  AMBIGUOUS_LOAN_MESSAGE,
   findOwnPaymentJournalEntry,
   resolvePaymentReconciliationJournalEntry,
   reserveSinglePayment,
@@ -1595,7 +1596,8 @@ export async function reconcileWithLoanLine(
       return { success: false, error: "Une échéance de prêt doit être rapprochée avec une transaction bancaire débitrice" };
     }
     const transactionAmount = Math.abs(transaction.amount);
-    const match = findLoanComponentMatch(loanLine, transactionAmount);
+    const match = resolveLoanComponentMatch(loanLine, transactionAmount);
+    if (match === "ambiguous") return { success: false, error: AMBIGUOUS_LOAN_MESSAGE };
     if (!match) {
       return {
         success: false,

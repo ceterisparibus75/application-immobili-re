@@ -56,3 +56,17 @@ it("affiche le conflit et invite à actualiser sans relancer le rapprochement", 
   expect(await screen.findByText(error)).toBeInTheDocument();
   expect(reconcileLoan).toHaveBeenCalledTimes(1);
 });
+
+it("explique le débit ambigu sans proposer de pointage", async () => {
+  const date = new Date("2026-03-05");
+  render(<ReconciliationClient initialId="tx" focused societyId="soc" bankAccountId="bank"
+    transactions={[{ id: "tx", transactionDate: date, amount: -0.01, label: "Test", reference: null, journalEntryId: null }]}
+    payments={[]} pendingInvoices={[]} supplierInvoices={[]} suggestions={[]} balanceAdjustments={[]}
+    loanLines={[{ id: "line", period: 1, dueDate: date, principalPayment: 100, interestPayment: 0.01,
+      insurancePayment: 0.01, totalPayment: 100.02, principalPaidAt: null, interestPaidAt: null, insurancePaidAt: null,
+      principalBankTransactionId: null, interestBankTransactionId: null, insuranceBankTransactionId: null,
+      loan: { id: "loan", label: "Emprunt fictif", lender: "Test" } }]} />);
+  fireEvent.click(screen.getByRole("tab", { name: /Prêts/ }), { button: 0 });
+  expect(await screen.findByText(/justificatif/)).toBeInTheDocument();
+  expect(screen.queryByRole("button", { name: "Rapprocher" })).toBeNull();
+});

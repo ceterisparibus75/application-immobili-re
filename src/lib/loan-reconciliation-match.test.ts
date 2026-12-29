@@ -26,3 +26,21 @@ it("inclut le centime dans le prélèvement intérêts et assurance", () => {
   expect(findLoanComponentMatch(insured, 1.01)?.components).toEqual(["interest", "insurance"]);
   expect(findLoanComponentMatch(insured, 101.01)?.components).toEqual(["principal", "interest", "insurance"]);
 });
+
+const equal = { ...line, insurancePayment: 0.01, totalPayment: 100.02 };
+
+it("suspend deux composantes identiques, même au rejeu", () => {
+  for (let i = 0; i < 2; i++) expect(findLoanComponentMatch(equal, 0.01)).toBeNull();
+  expect(findLoanComponentMatch(equal, 0.02)?.components).toEqual(["interest", "insurance"]);
+  expect(findLoanComponentMatch(equal, 100.02)?.isFullInstallment).toBe(true);
+  expect(findLoanComponentMatch({ ...equal, principalPayment: 0.02, totalPayment: 0.04 }, 0.02)).toBeNull();
+});
+
+it.each([["interestPaidAt", "insurance"], ["insurancePaidAt", "interest"]] as const)(
+  "après %s seule la part restante est proposée", (paid, remaining) => {
+    const next = { ...equal, [paid]: new Date("2026-12-01") };
+    expect(findLoanComponentMatch(next, 0.01)?.components).toEqual([remaining]);
+    expect(findLoanComponentMatch(next, 0.02)).toBeNull();
+    expect(findLoanComponentMatch({ ...next, interestPaidAt: new Date(), insurancePaidAt: new Date() }, 0.01)).toBeNull();
+  },
+);

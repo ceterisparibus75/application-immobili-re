@@ -1,6 +1,6 @@
 "use client";
 
-import { findLoanComponentMatch, isPositiveAccountingAmount } from "@/lib/loan-reconciliation-match";
+import { resolveLoanComponentMatch, AMBIGUOUS_LOAN_MESSAGE, isPositiveAccountingAmount } from "@/lib/loan-reconciliation-match";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -936,35 +936,41 @@ const KIND_LABELS: Record<string, string> = {
                   </p>
                 ) : (
                   <div className="divide-y">
-                    {loanLines.map((line) => (
-                      <div
-                        key={line.id}
-                        className="flex items-start justify-between p-4 hover:bg-muted/50 transition-colors"
-                      >
-                        <div className="min-w-0 flex-1">
-                          <p className="text-sm font-medium">
-                            {line.loan.label}
-                          </p>
-                          <p className="text-xs text-muted-foreground">
-                            {line.loan.lender} · Éch. n°
-                            {line.period} · {formatDate(line.dueDate)}
-                          </p>
-                          <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
-                            <LoanComponentStatus label="Capital" amount={line.principalPayment} paidAt={line.principalPaidAt} />
-                            <LoanComponentStatus label="Intérêts" amount={line.interestPayment} paidAt={line.interestPaidAt} />
-                            <LoanComponentStatus label="Ass." amount={line.insurancePayment} paidAt={line.insurancePaidAt} />
-                          </p>
+                    {loanLines.map((line) => {
+                      const match = remainingCents < 0 && !selectedTx?.isPartiallyAllocated
+                        ? resolveLoanComponentMatch(line, -remainingCents / 100) : null;
+                      return (
+                        <div
+                          key={line.id}
+                          className="flex items-start justify-between p-4 hover:bg-muted/50 transition-colors"
+                        >
+                          <div className="min-w-0 flex-1">
+                            <p className="text-sm font-medium">
+                              {line.loan.label}
+                            </p>
+                            <p className="text-xs text-muted-foreground">
+                              {line.loan.lender} · Éch. n°
+                              {line.period} · {formatDate(line.dueDate)}
+                            </p>
+                            <p className="mt-0.5 flex flex-wrap gap-x-2 text-xs text-muted-foreground">
+                              <LoanComponentStatus label="Capital" amount={line.principalPayment} paidAt={line.principalPaidAt} />
+                              <LoanComponentStatus label="Intérêts" amount={line.interestPayment} paidAt={line.interestPaidAt} />
+                              <LoanComponentStatus label="Ass." amount={line.insurancePayment} paidAt={line.insurancePaidAt} />
+                            </p>
+                          </div>
+                          <div className="flex items-center gap-3 ml-2 shrink-0">
+                            <span className="text-sm font-medium tabular-nums text-warning">
+                              {formatCurrency(line.totalPayment)}
+                            </span>
+                            {remainingCents < 0 && (match === "ambiguous"
+                              ? <span className="max-w-48 text-xs text-warning">{AMBIGUOUS_LOAN_MESSAGE}</span>
+                              : match
+                              ? reconcileBtn("loanLine", line.id)
+                              : <span className="text-xs text-muted-foreground">Débit incompatible avec l’échéance ou ses composantes disponibles.</span>)}
+                          </div>
                         </div>
-                        <div className="flex items-center gap-3 ml-2 shrink-0">
-                          <span className="text-sm font-medium tabular-nums text-warning">
-                            {formatCurrency(line.totalPayment)}
-                          </span>
-                          {remainingCents < 0 && (!selectedTx?.isPartiallyAllocated && findLoanComponentMatch(line, -remainingCents / 100)
-                            ? reconcileBtn("loanLine", line.id)
-                            : <span className="text-xs text-muted-foreground">Débit incompatible avec l’échéance ou ses composantes disponibles.</span>)}
-                        </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </TabsContent>
