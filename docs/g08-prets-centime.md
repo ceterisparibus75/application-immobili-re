@@ -31,3 +31,9 @@ Dans Banque → Rapprochement → Prêts, si plusieurs ventilations sont possibl
 Exemple pour 100 € de capital, 0,01 € d’intérêts et 0,01 € d’assurance. Un débit isolé de 0,01 € reste en attente. Un prélèvement groupé de 0,02 € peut correspondre aux deux frais. Le total de 100,02 € reste admissible si rien n’a été pointé. Si l’un des frais est déjà justifié et pointé, seul l’autre demeure disponible. Une égalité entre le capital et les deux frais cumulés impose aussi une revue.
 
 Repli avant livraison par retrait du correctif local. En cas de retour à la version précédente, suspendre manuellement tout pointage ambigu. Aucun changement de base ou de droits.
+
+## Livraison sans migration
+
+La commande Vercel conserve le contrôle postal conditionnel. Elle compare les 89 migrations au journal en lecture seule, puis impose le contrôle habituel de séparation des sociétés sur six tables. Un écart, une absence de droit de lecture ou un échec arrête la livraison. Aucune réparation automatique. Les tentatives annulées n’entrent pas dans le décompte. Les accès de construction à la base sont remplacés par une cible locale inactive avant la génération des pages. Aucun changement de réglage du site en service.
+
+Pour un retour arrière, rétablir la livraison déjà construite et vérifiée de 31e7b527, sans la reconstruire. Le chemin Vercel reste fermé aux migrations tant que cette configuration est présente. Avant toute future évolution de schéma, prévoir une procédure distincte et validée. La commande npm run build historique ne doit pas servir de repli sur une base réelle.
