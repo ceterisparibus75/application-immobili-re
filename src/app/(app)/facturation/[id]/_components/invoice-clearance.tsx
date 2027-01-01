@@ -46,7 +46,8 @@ export function InvoiceClearance({societyId,id,version,canWrite,identified,appro
             <option value="">Autre ou inconnue, rester en attente</option><option value="excluded">Pénalités et forfait sans objet</option>
             <option value="standard">Mention standard conforme au contrat</option>
           </select></label>
-          <label>Référence du justificatif, sans donnée personnelle <input name="evidence" required minLength={3} maxLength={64}/></label>
+          <label>Référence du justificatif, sans donnée personnelle <input name="evidence" aria-describedby="evidence-format" required minLength={3} maxLength={64}/></label>
+          <p id="evidence-format">De 3 à 64 caractères. Utilisez uniquement des lettres, des chiffres, des espaces, des points, des tirets, des barres obliques (/) et des tirets bas (_).</p>
           <label><input type="checkbox" required name="verified"/> J’ai vérifié ces trois points sur le justificatif de cette facture.</label>
           <button type="submit">Valider sans envoyer</button>
         </fieldset>

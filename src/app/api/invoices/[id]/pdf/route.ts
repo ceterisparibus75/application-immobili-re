@@ -1,6 +1,6 @@
 import { readInvoiceOriginal } from "@/lib/invoice-original";
 import { getTenantDisplayName } from "@/lib/tenant-format";
-import { emissionClearance, inspectClearance, HOLD } from "@/lib/invoice-clearance";
+import { emissionClearance, HOLD } from "@/lib/invoice-clearance";
 import { archivePdf, PdfReservationConflict } from "@/lib/pdf-archive";
 import { resolveLogoStoragePath } from "@/lib/logo-path";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
@@ -257,10 +257,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     );
     if (clearance && !await emissionClearance(context.societyId,id,clearance.version)) return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
     const pdfBuffer = isPreview ? await render() :
-      (await archivePdf(supabase, bucket, invoice, async tx => {
+      (await archivePdf(supabase, bucket, invoice, async () => {
         const bytes=await render();
-        const state=await inspectClearance(context.societyId,id,tx);
-        if (!state?.mode || state.version!==clearance?.version) throw new PdfReservationConflict();
+        // Le rédacteur PDF garde le verrou. Seul le compte applicatif peut relire le dossier.
+        if (!clearance || !await emissionClearance(context.societyId, id, clearance.version)) {
+          throw new PdfReservationConflict();
+        }
         return bytes;
       }, pdfFileName, "generation")).bytes;
     if (isPreview && clearance && !await emissionClearance(context.societyId,id,clearance.version)) {

@@ -16,7 +16,7 @@ const depositProof=z.object({
 export class PdfReservationConflict extends Error {}
 
 export async function archivePdf(storage: SupabaseClient | null, bucket: string, invoice: Subject,
-  source: Buffer | ((tx: Prisma.TransactionClient)=>Promise<Buffer>), name: string, purpose: "generation" | "envoi") {
+  source: Buffer | (() => Promise<Buffer>), name: string, purpose: "generation" | "envoi") {
   if (!storage) throw new Error("Archivage indisponible");
   const { id, societyId, tenantId, leaseId } = invoice;
   const receipt = invoice.invoiceType === "QUITTANCE";
@@ -110,7 +110,7 @@ export async function archivePdf(storage: SupabaseClient | null, bucket: string,
         throw new PdfReservationConflict("Dépôt à rapprocher");
     }
     if (purpose==="generation" && versions.length) throw new PdfReservationConflict();
-    const bytes=typeof source==="function" ? await source(tx) : source;
+    const bytes=typeof source==="function" ? await source() : source;
     const sha256=createHash("sha256").update(bytes).digest("hex");
     const details={purpose,storagePath:path,sha256,tenantId,leaseId,bucket,
       previous:invoice.fileUrl?.startsWith("http") ? null : invoice.fileUrl};
