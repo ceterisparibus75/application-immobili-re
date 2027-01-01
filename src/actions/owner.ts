@@ -1,5 +1,6 @@
 "use server";
 
+import { readInScope } from "@/lib/reprise-scope";
 import {
   getOptionalAuthenticatedActionContext,
   requireAuthenticatedActionContext,
@@ -232,14 +233,14 @@ const _fetchOwnerAnalyticsData = async (userId: string, proprietaireId: string |
         where: { societyId: { in: ids }, ...getOccupyingLeaseWhere(now) },
         select: { status: true, startDate: true, endDate: true, exitDate: true, deletedAt: true, societyId: true, currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
       }),
-      prisma.charge.findMany({
+      readInScope(ids, (db) => db.charge.findMany({
         where: {
           societyId: { in: ids },
           date: { gte: new Date(now.getFullYear() - 1, now.getMonth(), 1) },
           category: { nature: { in: ["RECUPERABLE", "MIXTE"] } },
         },
         select: { amount: true },
-      }),
+      })),
       // Lignes d'amortissement échues à ce jour (mois + YTD).
       // On borne à `now` et pas à `monthEnd` : sinon une échéance prévue plus
       // tard dans le mois serait déjà comptée en début de mois, et le KPI

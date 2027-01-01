@@ -12,6 +12,7 @@
  */
 
 import { imputationForCategory } from "@/lib/cashflow-imputation";
+import { readInScope } from "@/lib/reprise-scope";
 import { prisma } from "@/lib/prisma";
 import {
   allocateAmount,
@@ -41,12 +42,14 @@ async function loadOwnershipsForLot(societyId: string, lotId: string): Promise<{
   ownerships: OwnershipShare[];
   proprietaires: Map<string, ProprietaireSummary>;
 }> {
-  const rows = await prisma.lotOwnership.findMany({
+  const rows = await readInScope(societyId, (db) => db.lotOwnership.findMany({
     where: { societyId, lotId },
-    include: {
+    select: {
+      proprietaireId: true, type: true, share: true, startDate: true, endDate: true,
+      isViager: true, usufruitierBirthDate: true,
       proprietaire: { select: { id: true, label: true } },
     },
-  });
+  }));
 
   const proprietaires = new Map<string, ProprietaireSummary>();
   for (const row of rows) {

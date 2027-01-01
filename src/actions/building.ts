@@ -1,5 +1,6 @@
 "use server";
 
+import { readInScope } from "@/lib/reprise-scope";
 import { bankSelection, isBankDocument } from "@/lib/bank-document";
 import { protectedFileLink } from "@/lib/society-storage";
 
@@ -427,7 +428,7 @@ export async function getBuildingById(societyId: string, buildingId: string) {
     module: "patrimoine", permission: "read", minRole: "COMPTABLE",
   });
   const canReadAnalysis = analyst?.userId === context.userId;
-  const building = await prisma.building.findFirst({
+  const building = await readInScope(societyId, (db) => db.building.findFirst({
     where: { id: buildingId, societyId },
     include: {
       society: { select: { id: true, name: true, legalForm: true } },
@@ -492,7 +493,7 @@ export async function getBuildingById(societyId: string, buildingId: string) {
         },
       },
     },
-  });
+  }));
   if (!building) return null;
   const admin = building.documents?.some(isBankDocument)
     ? await getOptionalSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "patrimoine", permission: "read" }) : null;

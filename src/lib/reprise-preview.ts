@@ -4,6 +4,7 @@ export function preview92() {
 }
 
 export function previewRoute(method: string, path: string) {
+  if (path === "/api/society/bootstrap") return method === "GET";
   const auth = /^\/(login(\/two-factor)?|api\/auth\/(csrf|providers|session|signin|signout|callback\/credentials|error))\/?$/.test(path);
   if (method === "POST") return auth;
   if (method !== "GET" && method !== "HEAD") return false;

@@ -1,5 +1,6 @@
 "use server";
 
+import { readInScope } from "@/lib/reprise-scope";
 import { invoicesToSendWhere } from "@/lib/invoice-queue-filters";
 import { prisma } from "@/lib/prisma";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
@@ -224,7 +225,7 @@ export async function getInvoiceById(societyId: string, invoiceId: string) {
   const context = await getOptionalSocietyActionContext(societyId, { module: "facturation", permission: "read" });
   if (!context) return null;
 
-  return prisma.invoice.findFirst({
+  return readInScope(societyId, (db) => db.invoice.findFirst({
     where: { id: invoiceId, societyId },
     include: {
       tenant: {
@@ -287,7 +288,7 @@ export async function getInvoiceById(societyId: string, invoiceId: string) {
       creditNoteFor: { select: { id: true, invoiceNumber: true } },
       creditNotes: { select: { id: true, invoiceNumber: true, totalTTC: true, status: true, invoiceType: true } },
     },
-  });
+  }));
 }
 
 /**

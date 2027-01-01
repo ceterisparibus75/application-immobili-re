@@ -1,5 +1,6 @@
 "use server";
 
+import { readInScope } from "@/lib/reprise-scope";
 import { getOptionalAuthenticatedActionContext } from "@/lib/action-auth";
 import { getOptionalSocietyActionContext } from "@/lib/action-society";
 import { prisma } from "@/lib/prisma";
@@ -164,14 +165,14 @@ async function fetchAnalyticsCore(societyIds: string[], options: AnalyticsCoreOp
     where: { societyId: { in: societyIds }, ...occupyingWhere },
     select: { ...LEASE_OCCUPANCY_FIELDS, currentRentHT: true, paymentFrequency: true, rentRevisions: rentRevisionsInForceSelect, amendments: rentAmendmentsInForceSelect },
   });
-  const recoverableChargesAggPromise = prisma.charge.aggregate({
+  const recoverableChargesAggPromise = readInScope(societyIds, (db) => db.charge.aggregate({
     where: {
       societyId: { in: societyIds },
       date: { gte: twelveMonthsAgo },
       category: { nature: { in: ["RECUPERABLE", "MIXTE"] } },
     },
     _sum: { amount: true },
-  });
+  }));
   const activeLoansForDebtPromise = prisma.loan.findMany({
     where: { societyId: { in: societyIds }, status: "EN_COURS" },
     select: {
