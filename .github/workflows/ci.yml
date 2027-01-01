@@ -137,6 +137,8 @@ jobs:
           }
           console.log(tests.length + " scénarios validés.");
           NODE
+      - name: Contrôles fournisseur avec Node
+        run: node --test src/lib/supplier-workbench/*/controle.test.mjs
       - run: npm run test:coverage
         env:
           NEXT_PUBLIC_SUPABASE_URL: https://example.invalid

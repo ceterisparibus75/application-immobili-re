@@ -36,3 +36,18 @@ it("refuse une autre société et un rôle insuffisant", async () => {
   expect(await portalShare("A","D","D","revoke")).toBeNull();
   expect(db.portalDocumentGrant.updateMany).not.toHaveBeenCalled();
 });
+
+it("exige un nouveau partage pour la nouvelle version et la nouvelle adresse habilitée", async () => {
+  db.document.findFirst.mockResolvedValue({ ...doc, versions: [
+    { ...doc, id: "V2", versionNumber: 2, storagePath: "documents/A/v2.pdf" },
+  ] } as never);
+  db.portalDocumentGrant.findMany.mockResolvedValue([{ versionId: "D", email: "a@example.test" }] as never);
+  expect(await portalShare("A","D","V2","status")).toMatchObject({ count: 1 });
+  expect(db.portalDocumentGrant.upsert).not.toHaveBeenCalled();
+  expect(await portalShare("A","D","V2","share","T")).toMatchObject({ count: 2 });
+  expect(db.portalDocumentGrant.updateMany).toHaveBeenCalledBefore(db.portalDocumentGrant.upsert);
+  expect(db.portalDocumentGrant.upsert).toHaveBeenCalledWith(expect.objectContaining({
+    create: expect.objectContaining({ email: "b@example.test", versionId: "V2", tenantId: "T" }),
+    update: expect.objectContaining({ versionId: "V2" }),
+  }));
+});

@@ -23,3 +23,9 @@ Le processus serveur lit PDF_WRITER_PROFILES lors des trois phases de archivePdf
 Le témoin essai-profils.mjs est réservé au banc PostgreSQL fictif sur socket local. Il exige un répertoire privé, six sociétés A à F, des mots de passe éphémères et deux instances distinctes. Les scripts du banc et les relevés anonymes sont dans la remise du pilote, dossier decision19/cible/activite/accuses. Le service de stockage y est remplacé par des fichiers locaux. Aucun envoi. Les identifiants locaux sont renouvelés à la reprise et ne doivent jamais être réutilisés chez l’hébergeur.
 
 Avant réouverture, rapprocher les deux registres et le stockage. Un dépôt sans accusé peut avoir créé un fichier. Ne jamais supprimer la réservation ni réessayer automatiquement. Exiger une correspondance de société, facture, chemin et empreinte, puis une décision de rapprochement justifiée. Le simple retour à une version applicative antérieure ne restaure aucune donnée.
+
+Une adresse habilitée ajoutée après un partage ne reçoit pas les anciens documents automatiquement. Un gestionnaire doit repartager la version courante. Une adresse qui perd son habilitation doit rester exclue même si une ancienne ligne existe.
+
+Le test envoi.test.mjs construit deux sociétés fictives sous PostgreSQL embarqué. Il applique les scripts de l’installateur, sélectionne les rôles en transaction et teste les originaux et la perte d’accusé. Le stockage et la remise au destinataire sont simulés en mémoire. Ce test ne valide aucune émission externe.
+
+Voir le [plan de bascule et de retour](BASCULE.md). Aucune opération de publication n’est déclenchée par ce plan.
