@@ -7,7 +7,7 @@ export function previewRoute(method: string, path: string) {
   const auth = /^\/(login(\/two-factor)?|api\/auth\/(csrf|providers|session|signin|signout|callback\/credentials|error))\/?$/.test(path);
   if (method === "POST") return auth;
   if (method !== "GET" && method !== "HEAD") return false;
-  return auth || path === "/" || /^\/(documents|proprietaire|compte|dashboard|societes|parametres|locataires|immeubles|baux|banque|notifications|settings\/security)(\/[a-zA-Z0-9_-]+)*\/?$/.test(path) || path === "/api/storage/view";
+  return auth || path === "/" || /^\/(documents|proprietaire|compte|dashboard|societes|parametres|locataires|patrimoine|facturation|baux|banque|notifications|settings\/security)(\/[a-zA-Z0-9_-]+)*\/?$/.test(path) || path === "/api/storage/view";
 }
 
 export function previewRead(method: string, url: URL) {

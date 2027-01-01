@@ -6,6 +6,14 @@ describe("Recette privée",()=>{
   for (const p of ["/api/cron/run","/api/webhooks/stripe","/api/auth/forgot-password","/api/storage/tus-patch","/api/bank","/api/invoices","/api/sign","/api/send","/api/postal","/api/pdp"]) {
     it(p,()=>{for(const m of ["GET","POST","PUT","DELETE","PATCH"]) expect(previewRoute(m,p)).toBe(false);});
   }
+  it("parcours de connexion, double facteur et consultation",()=>{
+    for (const p of ["/login", "/login/two-factor", "/api/auth/callback/credentials", "/api/auth/session", "/api/auth/signout"]) expect(previewRoute("POST",p)).toBe(true);
+    for (const p of ["/patrimoine", "/patrimoine/immeubles", "/facturation", "/dashboard", "/proprietaire", "/documents"]) {
+      expect(previewRoute("GET",p)).toBe(true);
+      expect(previewRoute("POST",p)).toBe(false);
+    }
+    for (const p of ["/api/invoices","/api/invoices/test/pdf","/immeubles"]) expect(previewRoute("GET",p)).toBe(false);
+  });
   it("lecture sans mutation",()=>{
     expect(previewRoute("POST","/documents")).toBe(false);
     expect(previewRoute("GET","/documents")).toBe(true);

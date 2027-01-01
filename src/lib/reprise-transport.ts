@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import * as tls from "node:tls";
 import { previewRead } from "./reprise-preview";
 import { Socket } from "node:net";
@@ -13,11 +14,12 @@ export function restrictPreviewTransport() {
     setDefaultCACertificates(certs: string[]): void;
   };
   runtime.setDefaultCACertificates([...runtime.getCACertificates("default"), ...roots]);
+  const storageRead = new AsyncLocalStorage<boolean>();
   const original = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const req = new Request(input, init);
     if (!previewRead(req.method, new URL(req.url))) throw Error("Sortie de recette refusée");
-    return original(req, { redirect: "error" });
+    return storageRead.run(true, () => original(req, { redirect: "error" }));
   };
   const connect = Socket.prototype.connect;
   Socket.prototype.connect = new Proxy(connect, {
@@ -25,6 +27,9 @@ export function restrictPreviewTransport() {
       const first = Array.isArray(args[0]) ? args[0][0] : args[0];
       const host = typeof first === "object" ? first?.host : args[1];
       const port = Number(typeof first === "object" ? first?.port : first);
+      if (storageRead.getStore() === true && port === 443 && host === "ffuhhujwysopwtynddgw.supabase.co") {
+        return Reflect.apply(fn, socket, args);
+      }
       if (host !== "aws-1-eu-west-1.pooler.supabase.com" || ![5432,6543].includes(port)) {
         throw Error("Transport de recette refusé");
       }

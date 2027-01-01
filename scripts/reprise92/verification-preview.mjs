@@ -10,14 +10,13 @@ for (const [key,port] of [["DATABASE_URL","6543"],["DIRECT_URL","5432"]]){
   const u=new URL(env[key]);
   requireSafe(u.hostname===host && u.username==="mg92_preview_lecture."+ref && u.port===port && u.searchParams.get("sslmode")==="verify-full");
 }
-for (const key of ["PDF_WRITER","PDF_EVIDENCE"]){
-  const pool=env[key+"_POOL"];
-  const profiles=JSON.parse(env[key+"_PROFILES"]);
-  requireSafe(pool.includes(ref)&&pool.includes(host)&&profiles.length===6&&profiles.every(({url})=>new URL(url).hostname===host));
-}
+// Les PDF sont ouverts par Documents en lecture, sans profils d'archivage.
+requireSafe(!Object.keys(env).some(k => /^PDF_(WRITER|EVIDENCE)_/i.test(k)));
+requireSafe(env.SUPABASE_SERVICE_ROLE_KEY?.startsWith("sb_secret_"));
+requireSafe(env.SUPABASE_STORAGE_BUCKET==="documents");
 requireSafe(env.RESEND_API_KEY==="disabled" && env.RESEND_BASE_URL==="https://disabled.invalid");
 for(const k of Object.keys(env)) requireSafe(!/^(STRIPE_|POWENS_|CRON_SECRET|Yousign|SUPER_PDP|PDP_|POSTAL_|SMTP_|WEBHOOK_|GANDI_|DOCUSIGN_|UPSTASH_|RESEND_WEBHOOK)/i.test(k));
 const material=JSON.stringify([env.AUTH_SECRET,env.ENCRYPTION_KEY,env.MG92_POOL_CA]);
 requireSafe(env.AUTH_SECRET?.length>=32 && env.ENCRYPTION_KEY?.length>=32 && createHash("sha256").update(material).digest("hex")===env.MG92_SEAL);
 assert.ok(Number(process.versions.node.split(".")[0])>=24);
-console.log("Reprise 92 Preview : connexions, profils et empreinte de configuration conformes.");
+console.log("Reprise 92 Preview : connexions, absence de profils PDF et empreinte de configuration conformes.");
