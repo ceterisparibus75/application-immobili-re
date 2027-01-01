@@ -14,18 +14,23 @@ for (const dir of readdirSync(root, { withFileTypes: true })) {
   expected.set(dir.name, createHash("sha256").update(sql).digest("hex"));
 }
 // Empreinte complète des 92 scripts, en plus des contrôles historiques ci-dessous.
-const fullManifest = [...expected].map(([name, hash]) => name + "=" + hash).sort().join("\n");
-if (expected.size !== 92 || createHash("sha256").update(fullManifest).digest("hex") !==
+const guard = "20270101151500_transfer_admission_guard";
+const all = [...expected].map(([name, hash]) => name + "=" + hash).sort().join("\n");
+if (expected.size !== 93 || createHash("sha256").update(all).digest("hex") !==
+    "0c5d3cfa2c673de12a24f071212c318f0abad4f58fcd57f1371e83890edaf9b3") throw Error("Manifeste des 93 migrations non conforme.");
+const historic = [...expected].filter(([name]) => name !== guard);
+const fullManifest = historic.map(([name, hash]) => name + "=" + hash).sort().join("\n");
+if (historic.length !== 92 || createHash("sha256").update(fullManifest).digest("hex") !==
     "a74919ebaed06e6a38b4b021cf5686c3b1346d627275f490eeb88d8a022e4e20") throw Error("Manifeste des 92 migrations non conforme.");
 const recipient = "20261230163000_recipient_scope";
-if (expected.size !== 92 || expected.get(recipient) !== "5c9ac5029f21599f3bbf06b9e0c85f4e558edb6b49c611f2f64365a0f5327b55") throw Error("Portail non conforme");
-const manifest = [...expected].filter(([name]) => name !== recipient && name !== "20261230124200_deposit_reservation").map(([name, hash]) => name + "|" + hash + "|t").sort().join("\n") + "\n";
-if (expected.size !== 92 || createHash("sha256").update(manifest).digest("hex") !== "3fc4e11769323062563857bc20ab4b5e494ed8e20b8aa77dde47e6d7ee97c067") throw Error("Périmètre de livraison modifié. Revue requise.");
+if (historic.length !== 92 || expected.get(recipient) !== "5c9ac5029f21599f3bbf06b9e0c85f4e558edb6b49c611f2f64365a0f5327b55") throw Error("Portail non conforme");
+const manifest = historic.filter(([name]) => name !== recipient && name !== "20261230124200_deposit_reservation").map(([name, hash]) => name + "|" + hash + "|t").sort().join("\n") + "\n";
+if (historic.length !== 92 || createHash("sha256").update(manifest).digest("hex") !== "3fc4e11769323062563857bc20ab4b5e494ed8e20b8aa77dde47e6d7ee97c067") throw Error("Périmètre de livraison modifié. Revue requise.");
 // Les 89 fichiers de 3938df1b sont figés, indépendamment de la nouvelle migration.
 const addition = "20261230124200_deposit_reservation";
-const original = [...expected].filter(([name]) => name !== recipient && name !== addition && name !== "20261229225300_work_item_assigned")
+const original = historic.filter(([name]) => name !== recipient && name !== addition && name !== "20261229225300_work_item_assigned")
   .map(([name, hash]) => name + "=" + hash).sort().join("\n");
-if (expected.size !== 92 ||
+if (historic.length !== 92 ||
     expected.get(addition) !== "0d5f235c8d1653dce52b14288296768791688387bb036f34bbdc23c4d0c43ee0" ||
     createHash("sha256").update(original).digest("hex") !== "e18675037cd5401c61f9d1de3e18eabf96b13cd722c09f8ec2e7c5e96b2643ef") throw Error("Périmètre de livraison modifié. Revue requise.");
 const connectionString = process.env.DIRECT_URL || process.env.DATABASE_URL;
@@ -40,6 +45,16 @@ try {
     SELECT migration_name, checksum, finished_at IS NOT NULL AS finished
     FROM public._prisma_migrations WHERE rolled_back_at IS NULL
   `);
+  step = "contrainte de dépôt TransferFile";
+  const guardCheck = await client.query(`
+    SELECT 1 FROM pg_catalog.pg_constraint
+    WHERE conrelid = 'public."TransferFile"'::regclass
+      AND conname = 'mg92_admissions_fermees' AND contype = 'c'
+      AND convalidated AND NOT connoinherit
+      AND pg_catalog.pg_get_expr(conbin, conrelid) =
+        $expr$((COALESCE("documentId", ''::text) <> ''::text) AND (COALESCE("sourceRevision", ''::text) <> ''::text))$expr$
+  `);
+  if (guardCheck.rowCount !== 1) throw Error();
   step = "structure de réservation";
   const shape = await client.query(`
     SELECT c.relrowsecurity AND NOT EXISTS (SELECT FROM pg_policy WHERE polrelid=c.oid)
@@ -117,7 +132,7 @@ try {
   `);
   if (catalog.rowCount !== 1) throw Error();
   await client.query("ROLLBACK");
-  console.log("92 migrations, réservation et registres des destinataires concordants, type et index vérifiés en lecture seule.");
+  console.log("93 migrations, contrainte de dépôt, réservation et registres des destinataires concordants, type et index vérifiés en lecture seule.");
 } catch {
   console.error("Livraison suspendue sans correction automatique — " + step);
   process.exitCode = 1;
