@@ -3,7 +3,6 @@ import config from "../../../../vercel.json";
 
 const expectedBusinessCrons = new Map([
   ["/api/cron/postal-proofs", "*/10 * * * *"],
-  ["/api/cron/mail-followup", "*/5 9,20-22 2,26 1,12 *"],
   ["/api/cron/treasury-watch", "45 7,14,18 * * *"],
   ["/api/cron/syndic-collect", "*/5 * * * *"],
   ["/api/cron/document-monitor", "*/5 * * * *"],
@@ -35,6 +34,10 @@ const expectedBusinessCrons = new Map([
 ]);
 
 describe("vercel cron configuration", () => {
+  it("ne planifie plus la relance mail-followup", () => {
+    expect(config.crons.some((cron) => cron.path === "/api/cron/mail-followup")).toBe(false);
+  });
+
   it("déclare tous les jobs cron métier avec leur cadence dédiée", () => {
     const configuredCrons = new Map(config.crons.map((cron) => [cron.path, cron.schedule]));
 

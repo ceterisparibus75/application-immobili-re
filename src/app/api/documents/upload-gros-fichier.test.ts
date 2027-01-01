@@ -93,7 +93,7 @@ function chunkRequest(offset: number, size: number): NextRequest {
 describe("Upload fichier 12 Mo dans la GED", () => {
   beforeEach(() => {
     process.env.NEXT_PUBLIC_SUPABASE_URL = "https://test.supabase.co"
-    process.env.SUPABASE_SERVICE_ROLE_KEY = "x".repeat(120)
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "sb_secret_" + "x".repeat(31)
     process.env.AUTH_SECRET ??= "test-auth-secret-0123456789abcdef0123456789"
     process.env.SUPABASE_STORAGE_BUCKET = "documents"
     process.env.AUTH_URL = "http://localhost:3000"

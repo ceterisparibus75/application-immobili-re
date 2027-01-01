@@ -1,3 +1,4 @@
+import { storageServiceHeaders } from "@/lib/storage-headers.server";
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
 import { isDangerousFileContent } from "@/lib/document-upload-security";
@@ -11,8 +12,8 @@ function resolveSupabaseTusUrl(rawTusUrl: string, supabaseUrl: string): string |
     const target = new URL(rawTusUrl);
     const supabase = new URL(supabaseUrl);
 
-    if (target.origin !== supabase.origin) return null;
-    if (!target.pathname.startsWith("/storage/v1/upload/resumable")) return null;
+    if (target.username || target.password || target.origin !== supabase.origin) return null;
+    if (!target.pathname.startsWith("/storage/v1/upload/resumable/")) return null;
 
     return target.toString();
   } catch {
@@ -34,14 +35,13 @@ export async function POST(req: NextRequest) {
     }
 
     const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL;
-    const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY;
-    if (!supabaseUrl || !serviceKey) {
-      return NextResponse.json({ error: "Stockage non configuré" }, { status: 503 });
+    const authHeaders = storageServiceHeaders(env.SUPABASE_SERVICE_ROLE_KEY);
+    if (!supabaseUrl || !authHeaders) {
+      return NextResponse.json({ error: "Configuration du stockage indisponible" }, { status: 503 });
     }
 
     const safeTusUrl = resolveSupabaseTusUrl(tusUrl, supabaseUrl);
     if (!safeTusUrl) {
-      console.error("[tus-patch] URL TUS rejetée", { tusUrl });
       return NextResponse.json({ error: "URL TUS non autorisée" }, { status: 400 });
     }
 
@@ -63,8 +63,9 @@ export async function POST(req: NextRequest) {
 
     const patchRes = await fetch(safeTusUrl, {
       method: "PATCH",
+      redirect: "error",
       headers: {
-        Authorization: `Bearer ${serviceKey}`,
+        ...authHeaders,
         "Content-Type": "application/offset+octet-stream",
         "Content-Length": String(chunkData.byteLength),
         "Upload-Offset": uploadOffset,
@@ -74,15 +75,17 @@ export async function POST(req: NextRequest) {
     });
 
     if (!patchRes.ok) {
-      const msg = await patchRes.text();
-      console.error("[tus-patch] Supabase error", patchRes.status, msg);
-      return NextResponse.json({ error: `TUS patch ${patchRes.status}: ${msg}` }, { status: 500 });
+      console.error("[tus-patch] refus du stockage", patchRes.status);
+      return NextResponse.json({ error: "Erreur de stockage (" + patchRes.status + ")" }, { status: 500 });
     }
 
     const newOffset = patchRes.headers.get("Upload-Offset");
+    if (newOffset !== String(Number(uploadOffset) + chunkData.byteLength)) {
+      return NextResponse.json({ error: "Position de dépôt invalide" }, { status: 502 });
+    }
     return NextResponse.json({ offset: newOffset });
-  } catch (error) {
-    console.error("[tus-patch]", error);
+  } catch {
+    console.error("[tus-patch] échec de la requête");
     return NextResponse.json({ error: "Erreur serveur" }, { status: 500 });
   }
 }
