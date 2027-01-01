@@ -1,3 +1,4 @@
+import { postgresOptions } from "./postgres-tls.mjs";
 // Messages Zod en français pour tout le code serveur (actions, routes, pages) :
 // prisma.ts est importé par chacun d'eux.
 import "@/lib/zod-fr";
@@ -15,7 +16,7 @@ export const prisma =
   globalForPrisma.prisma ??
   new PrismaClient({
     adapter: new PrismaPg({
-      connectionString: process.env.DATABASE_URL!,
+      ...postgresOptions(process.env.DATABASE_URL),
       max: process.env.NODE_ENV === "production" ? 5 : 10,
       idleTimeoutMillis: 30_000,
       connectionTimeoutMillis: 5_000,

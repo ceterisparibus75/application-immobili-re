@@ -24,7 +24,7 @@ La vérification reconstruit un contexte temporaire limité aux sources nécessa
 
 ## Préparation en recette
 
-Le contexte inclut le [certificat racine public Supabase](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt), à renouveler avant le 26 mai 2031. Fly le monte dans /etc/mygestia-ca.crt. Configurer le pooler avec sslmode=verify-full et sslrootcert=/etc/mygestia-ca.crt. Au premier lancement, si le volume manque, exécuter `flyctl volumes create clamav_db --app "$SCAN_APP" --region fra --size 1 --count 1 --scheduled-snapshots=false`. Vérifier ensuite que les instantanés sont désactivés.
+Le contexte inclut le [certificat racine public Supabase](https://supabase-downloads.s3-ap-southeast-1.amazonaws.com/prod/ssl/prod-ca-2021.crt), à renouveler avant le 26 mai 2031. Fly le monte dans /etc/mygestia-ca.crt. Configurer le pooler avec sslmode=verify-full uniquement. Le client Prisma utilise la racine intégrée au module PostgreSQL. Au premier lancement, si le volume manque, exécuter `flyctl volumes create clamav_db --app "$SCAN_APP" --region fra --size 1 --count 1 --scheduled-snapshots=false`. Vérifier ensuite que les instantanés sont désactivés.
 
 Utiliser une application Fly dédiée, sans IP publique, distincte de l’application web et de la production. Vérifier l’organisation, la région et les coûts avant toute création de ressource. Un compte connecté est nécessaire. Le nom de l’application n’est jamais déduit du dépôt.
 
@@ -65,3 +65,7 @@ flyctl logs --app "$SCAN_APP"
 ## Hébergement alternatif
 
 Un Linux administré déjà disponible peut prendre le relais avec les [unités systemd](../../scripts/systemd/) et les instructions du [lot 13](../../docs/dataroom-lot-13.md). Installer Node, le client Prisma et ClamAV, activer les mises à jour freshclam puis vérifier la configuration et le minuteur sous un utilisateur dédié. Arrêter la machine Fly lors du basculement pour éviter le coût et le traitement simultané. L’arrêt d’une machine ne supprime pas la facturation du volume.
+
+### Reprise 92 — à exécuter au temps 2 seulement
+
+Avant toute réouverture, maintenir le service arrêté et remplacer son secret DATABASE_URL indépendamment de Vercel. Utiliser uniquement le pooler de Reprise 92, le compte applicatif autorisé et sslmode=verify-full, sans option sslrootcert. Le module postgres-tls.mjs est embarqué dans le contexte du service. Vérifier également l’origine et la clé Storage de la cible, la configuration antivirus et l’absence de référence source. Sans afficher de valeurs, vérifier le projet, le compte effectif, TLS et la lecture d’un témoin autorisé. En cas d’écart, conserver l’arrêt. Ne rouvrir qu’après accord du propriétaire et preuve de traitement sur la seule cible.

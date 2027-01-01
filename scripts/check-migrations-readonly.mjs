@@ -1,3 +1,4 @@
+import { postgresOptions } from "../src/lib/postgres-tls.mjs";
 // Historique et catalogue PostgreSQL en lecture seule. Aucune résolution automatique des écarts.
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { createHash } from "node:crypto";
@@ -30,7 +31,7 @@ if (expected.size !== 92 ||
     createHash("sha256").update(original).digest("hex") !== "e18675037cd5401c61f9d1de3e18eabf96b13cd722c09f8ec2e7c5e96b2643ef") throw Error("Périmètre de livraison modifié. Revue requise.");
 const connectionString = process.env.DIRECT_URL || process.env.DATABASE_URL;
 if (!connectionString) throw Error("Connexion de contrôle absente.");
-const client = new pg.Client({ connectionString, connectionTimeoutMillis: 10000, query_timeout: 15000 });
+const client = new pg.Client({ ...postgresOptions(connectionString), connectionTimeoutMillis: 10000, query_timeout: 15000 });
 let step = "connexion";
 try {
   await client.connect();
@@ -40,8 +41,8 @@ try {
     SELECT migration_name, checksum, finished_at IS NOT NULL AS finished
     FROM public._prisma_migrations WHERE rolled_back_at IS NULL
   `);
-  // Deux états complets seulement. Sur base neuve, aucune délégation.
-  // Avec sauvegarde, une règle de lecture exacte par table et aucun autre accès.
+  // Base neuve, sauvegarde seule, ou sauvegarde et compte serveur strict.
+  // Vérifier ensemble les trois ACL, sans dérogation par table.
   step = "isolement et lecture de sauvegarde";
   const policies = await client.query(`
     WITH protected AS (
@@ -49,6 +50,18 @@ try {
       WHERE oid IN ('public."DepositReservation"'::regclass,
         'public."PortalDocumentGrant"'::regclass,'public."TenantPurposeDecision"'::regclass)
         AND relkind='r' AND relrowsecurity
+    ), app AS (
+      SELECT r.oid FROM pg_catalog.pg_roles r
+      WHERE r.rolname='mygestia_app_server' AND r.rolcanlogin AND r.rolbypassrls
+        AND NOT (r.rolsuper OR r.rolinherit OR r.rolcreatedb OR r.rolcreaterole OR r.rolreplication)
+        AND NOT has_schema_privilege(r.oid,'public','CREATE')
+        AND NOT has_schema_privilege(r.oid,to_regnamespace('lct_private'),'USAGE')
+        AND (SELECT count(*) FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid)=2
+        AND (SELECT count(*) FROM pg_catalog.pg_auth_members m WHERE m.member=r.oid
+             AND m.roleid::regrole::text IN ('mygestia_api_tenant','mg_inbox_view')
+             AND m.set_option AND NOT (m.admin_option OR m.inherit_option))=2
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members m WHERE m.roleid=r.oid
+          AND NOT (m.member::regrole::text='postgres' AND m.admin_option AND NOT m.inherit_option AND NOT m.set_option))
     ), reader AS (
       SELECT oid FROM pg_catalog.pg_roles r WHERE rolname='mygestia_pra_reader'
         AND rolcanlogin AND NOT (rolsuper OR rolinherit OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
@@ -65,6 +78,10 @@ try {
         OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) AS restricted,
       (SELECT count(*) FROM pg_catalog.pg_policy p WHERE p.polrelid=c.oid)::int AS rules,
       (SELECT count(*) FROM aclexplode(c.relacl) WHERE grantee<>c.relowner)::int AS grants,
+      (SELECT count(*)=4 FROM aclexplode(c.relacl) acl JOIN app a ON a.oid=acl.grantee
+         WHERE acl.grantor=c.relowner AND NOT acl.is_grantable
+           AND acl.privilege_type IN ('SELECT','INSERT','UPDATE','DELETE')) AS server_acl,
+      EXISTS (SELECT FROM pg_catalog.pg_roles WHERE rolname='mygestia_app_server') AS server_present,
       EXISTS (SELECT FROM pg_catalog.pg_policy p JOIN reader r ON p.polroles=ARRAY[r.oid]
         WHERE p.polrelid=c.oid AND p.polname='pra_snapshot' AND p.polcmd='r'
           AND p.polpermissive AND p.polwithcheck IS NULL AND pg_get_expr(p.polqual,p.polrelid)='true'
@@ -72,10 +89,11 @@ try {
           AND EXISTS (SELECT FROM aclexplode(c.relacl) WHERE grantee=r.oid AND grantor=c.relowner
             AND privilege_type='SELECT' AND NOT is_grantable)) AS snapshot
     FROM protected c`);
-  const isolated = policies.rows.every(p => p.rules === 0 && p.grants === 0);
-  const backedUp = policies.rows.every(p => p.rules === 1 && p.grants === 1 && p.snapshot === true);
+  const isolated = policies.rows.every(p => !p.server_present && p.rules === 0 && p.grants === 0);
+  const backedUp = policies.rows.every(p => !p.server_present && p.rules === 1 && p.grants === 1 && p.snapshot === true);
+  const withServer = policies.rows.every(p => p.rules === 1 && p.grants === 5 && p.snapshot === true && p.server_acl === true);
   if (policies.rowCount !== 3 || !policies.rows.every(p => p.restricted === true) ||
-      !(isolated || backedUp)) throw Error();
+      !(isolated || backedUp || withServer)) throw Error();
   step = "structure de réservation";
   const shape = await client.query(`
     SELECT c.relrowsecurity

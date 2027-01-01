@@ -7,6 +7,7 @@ stage=$(mktemp -d "${TMPDIR:-/tmp}/mygestia-worker.XXXXXXXX")
 mkdir -p "$stage/prisma" "$stage/src/lib" "$stage/ops/transfers"
 cp package.json package-lock.json prisma.config.ts tsconfig.json "$stage/"
 cp prisma/schema.prisma "$stage/prisma/"
+cp src/lib/postgres-tls.mjs "$stage/src/lib/"
 cp ops/transfers/mg-supa-ca.crt ops/transfers/fly.toml ops/transfers/Dockerfile "$stage/"
 cp ops/transfers/start.sh ops/transfers/worker.ts "$stage/ops/transfers/"
 for module in dataroom-health transfer-scan prisma zod-fr number-input env transfer transfer-plans \

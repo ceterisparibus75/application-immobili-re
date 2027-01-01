@@ -1,9 +1,10 @@
+import { postgresOptions } from "../src/lib/postgres-tls.mjs";
 // Exécuté après les migrations avec l'identité applicative, y compris via le pool.
 import pg from "pg";
 
 const url = process.env.DATABASE_URL;
 if (!url) throw new Error("DATABASE_URL requise pour le contrôle RLS de l’API");
-const client = new pg.Client({ connectionString: url, connectionTimeoutMillis: 10000, query_timeout: 15000 });
+const client = new pg.Client({ ...postgresOptions(url), connectionTimeoutMillis: 10000, query_timeout: 15000 });
 let step = "connexion DATABASE_URL";
 try {
   await client.connect();

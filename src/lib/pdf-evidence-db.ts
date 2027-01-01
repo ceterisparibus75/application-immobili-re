@@ -1,3 +1,4 @@
+import { postgresOptions } from "./postgres-tls.mjs";
 import { PrismaClient, type Prisma } from "@/generated/prisma/client";
 import { PrismaPg } from "@prisma/adapter-pg";
 
@@ -81,7 +82,7 @@ export async function withPdfEvidence<T>(
     if (!profile) return null;
     const { url, role } = profile;
     client = new PrismaClient({adapter: new PrismaPg({
-      connectionString: url, max: 1, connectionTimeoutMillis: 3000, idleTimeoutMillis: 5000,
+      ...postgresOptions(url), max: 1, connectionTimeoutMillis: 3000, idleTimeoutMillis: 5000,
     })});
     return await client.$transaction(async tx => {
       await tx.$executeRaw`SET TRANSACTION READ ONLY`;
@@ -134,7 +135,7 @@ export async function withPdfWriter<T>(
     const profile = selectProfile(society, true);
     if (!profile) throw denied();
     const {role,url} = profile;
-    client = new PrismaClient({adapter:new PrismaPg({connectionString:url,max:1,connectionTimeoutMillis:3000})});
+    client = new PrismaClient({adapter:new PrismaPg({...postgresOptions(url),max:1,connectionTimeoutMillis:3000})});
     return await client.$transaction(async tx=>{
       await tx.$queryRaw`SELECT set_config('app.current_society_id',${society},true)`;
       const [gate] = await tx.$queryRaw<{ok:boolean}[]>`
