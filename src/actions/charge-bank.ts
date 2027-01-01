@@ -115,8 +115,8 @@ async function canMatch(db:Prisma.TransactionClient,userId:string,societyId:stri
 
 export async function searchChargeBank(societyId:string,id:string) {
   const {userId}=await requireSocietyActionContext(societyId,{ minRole: "COMPTABLE", module: "charges", permission: "read" });
-  for(const module of ["banque","comptabilite"] as const)
-    await requireSocietyActionContext(societyId,{minRole:"COMPTABLE",module,permission:"read"});
+  for(const domain of ["banque","comptabilite"] as const)
+    await requireSocietyActionContext(societyId,{minRole:"COMPTABLE",module:domain,permission:"read"});
   const allowed=await canMatch(prisma,userId,societyId);
   const g=await group(prisma,societyId,id);
   if (!g) throw Error("Charge introuvable");
