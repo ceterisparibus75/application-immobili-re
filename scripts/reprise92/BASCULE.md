@@ -6,7 +6,11 @@ Le pilote maintient les saisies, les trois voies de dépôt, les transferts dire
 
 Avant toute promotion, Qualité doit avoir validé le couple exact de versions privées après activité, sous les droits qui seront utilisés, sur une copie isolée. Inclure les deux registres PDF non vides et les trois tables ajoutées, la restauration des objets avec leurs politiques, les identités, les consentements et les révocations. Exiger une sauvegarde récupérable et une procédure de reprise des écarts déjà essayée. Vérifier les 92 empreintes, les règles de sauvegarde et les cinq protections. Ne jamais réinstaller le schéma PDF ou réappliquer les droits historiques du portail sur une cible initialisée.
 
-Bloquer la promotion tant que le contrôle HTTP refuse la surveillance. Le propriétaire de l’extension doit fermer l’exécution publique, ou un dispositif indépendant doit être approuvé et qualifié avec des contrôles équivalents, sans abaisser les protections SQL. Vérifier les refus directs pour les rôles publics. Garder la tâche indépendante de la cible inactive.
+**DECISION-PROPRIETAIRE-20270101-SURVEILLANCE** remplace l’exigence de fermeture par le propriétaire de l’extension. Sur Reprise 92 uniquement, conserver http dans extensions. Le script surveillance.sql est à usage unique. Ne pas le réappliquer sur une cible équipée. check_health doit refuser tout envoi si une fonction exposée dans public ou graphql_public appelle HTTP ou si anon ou authenticated a USAGE sur mygestia_monitor. Vérifier le motif, la dernière date et le compteur dans mygestia_monitor.guard_refusal, ainsi que l’avertissement et le statut zéro. Examiner aussi tout appel dynamique lors des changements de fonctions, le catalogue et le texte SQL ne permettent pas de résoudre tout code dynamique.
+
+Avant promotion, lancer hors base `node scripts/reprise92/sonde-http.mjs` avec NEXT_PUBLIC_SUPABASE_ANON_KEY de la cible. Exiger 406 PGRST106 pour extensions et exactement public et graphql_public exposés. Toute autre réponse ou panne déclenche une annotation d’alerte et un code de sortie non nul. Bloquer alors la bascule. Raccorder ce signal au superviseur externe à la reprise autorisée. Garder mygestia-independent-watch inactive et ne faire aucun envoi avant le redémarrage autorisé des crons. À ce moment seulement, contrôler un essai avec status_code 200 et accepted_at renseigné.
+
+Contrôle isolé sans envoi avec `node --test scripts/reprise92/{surveillance,sonde-http}.node.mjs` depuis la racine du dépôt sous Bash.
 
 ## 2. Variables et publication fermée
 
