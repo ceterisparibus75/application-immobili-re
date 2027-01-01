@@ -42,13 +42,13 @@ export function Scenarios({total}:{total:number}){
 }
 
 export function DepositScenario({balance}:{balance:number}){
-  const [proposal,set]=useState(""),[dispute,contest]=useState(""),[proof,confirm]=useState(false);
+  const [proposal,set]=useState(""),[dispute,contest]=useState(""),[proof,setProof]=useState(false);
   const parse=(v:string)=>/^\d{1,9}([,.]\d{1,2})?$/.test(v)?Math.round(Number(v.replace(",","."))*100):NaN;
   const amount=parse(proposal),held=parse(dispute||"0");
   return <details className="space-y-2"><summary>Tester une retenue supplémentaire · sans enregistrement</summary>
-    <label className="block">Proposée (€) <input value={proposal} onChange={e=>{set(e.target.value);confirm(false);}}/></label>
+    <label className="block">Proposée (€) <input value={proposal} onChange={e=>{set(e.target.value);setProof(false);}}/></label>
     <label className="block">Dont contestée (€) <input value={dispute} onChange={e=>contest(e.target.value)}/></label>
-    <label><input type="checkbox" checked={proof} onChange={e=>confirm(e.target.checked)}/> Justificatif vérifié manuellement</label>
+    <label><input type="checkbox" checked={proof} onChange={e=>setProof(e.target.checked)}/> Justificatif vérifié manuellement</label>
     <p role="status">{!(held<=amount)?"Indiquez les montants et vérifiez la part contestée.":!proof?"Pièce non vérifiée · aucun montant déduit.":
       "Solde théorique après la seule part non contestée · "+euro(Math.round(balance*100)-amount+held)+" · en attente "+euro(held)+" (solde négatif à recevoir)"}</p>
   </details>;

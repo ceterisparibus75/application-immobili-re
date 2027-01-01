@@ -1,4 +1,5 @@
 "use client";
+import { useConfirm } from "@/components/ui/confirm-dialog";
 
 import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
@@ -171,8 +172,9 @@ function Forecast({ initial, userId, sourceId, resumeKey, today, deals = [] }: B
     setOrder("date");
     setMinimum("");
   }
-  function discard() {
-    if (!entity || !window.confirm("Abandonner les hypothèses locales de " + entity.name + " et revenir au dernier plan chargé ou enregistré ?")) return;
+  const askDiscard = useConfirm();
+  async function discard() {
+    if (!entity || !await askDiscard({ title: "Abandonner ce brouillon ?", description: "Abandonner les hypothèses locales de " + entity.name + " et revenir au dernier plan chargé ou enregistré ?" })) return;
     setEntities(list => list.map(e => e.id === entity.id ? baseline.find(b => b.id === e.id)! : e));
     setDirty(ids => { const next = new Set(ids); next.delete(entity.id); return next; });
     setRevision(n => n + 1);

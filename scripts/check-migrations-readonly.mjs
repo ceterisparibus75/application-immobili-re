@@ -40,9 +40,45 @@ try {
     SELECT migration_name, checksum, finished_at IS NOT NULL AS finished
     FROM public._prisma_migrations WHERE rolled_back_at IS NULL
   `);
+  // Deux états complets seulement. Sur base neuve, aucune délégation.
+  // Avec sauvegarde, une règle de lecture exacte par table et aucun autre accès.
+  step = "isolement et lecture de sauvegarde";
+  const policies = await client.query(`
+    WITH protected AS (
+      SELECT oid,relowner,relacl FROM pg_catalog.pg_class
+      WHERE oid IN ('public."DepositReservation"'::regclass,
+        'public."PortalDocumentGrant"'::regclass,'public."TenantPurposeDecision"'::regclass)
+        AND relkind='r' AND relrowsecurity
+    ), reader AS (
+      SELECT oid FROM pg_catalog.pg_roles r WHERE rolname='mygestia_pra_reader'
+        AND rolcanlogin AND NOT (rolsuper OR rolinherit OR rolcreaterole OR rolcreatedb OR rolreplication OR rolbypassrls)
+        AND 'default_transaction_read_only=on'=ANY(rolconfig)
+        AND NOT EXISTS (SELECT FROM pg_catalog.pg_auth_members m
+          WHERE m.member=r.oid OR (m.roleid=r.oid AND NOT
+            (m.member::regrole::text='postgres' AND m.admin_option AND NOT m.inherit_option AND NOT m.set_option)))
+    )
+    SELECT
+      NOT EXISTS (SELECT FROM pg_catalog.pg_attribute a CROSS JOIN LATERAL aclexplode(a.attacl) perm
+        WHERE a.attrelid=c.oid AND perm.grantee<>c.relowner)
+      AND NOT EXISTS (SELECT FROM pg_catalog.pg_roles r WHERE rolname IN ('anon','authenticated')
+        AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')
+        OR has_any_column_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,REFERENCES'))) AS restricted,
+      (SELECT count(*) FROM pg_catalog.pg_policy p WHERE p.polrelid=c.oid)::int AS rules,
+      (SELECT count(*) FROM aclexplode(c.relacl) WHERE grantee<>c.relowner)::int AS grants,
+      EXISTS (SELECT FROM pg_catalog.pg_policy p JOIN reader r ON p.polroles=ARRAY[r.oid]
+        WHERE p.polrelid=c.oid AND p.polname='pra_snapshot' AND p.polcmd='r'
+          AND p.polpermissive AND p.polwithcheck IS NULL AND pg_get_expr(p.polqual,p.polrelid)='true'
+          AND has_schema_privilege(r.oid,'public','USAGE')
+          AND EXISTS (SELECT FROM aclexplode(c.relacl) WHERE grantee=r.oid AND grantor=c.relowner
+            AND privilege_type='SELECT' AND NOT is_grantable)) AS snapshot
+    FROM protected c`);
+  const isolated = policies.rows.every(p => p.rules === 0 && p.grants === 0);
+  const backedUp = policies.rows.every(p => p.rules === 1 && p.grants === 1 && p.snapshot === true);
+  if (policies.rowCount !== 3 || !policies.rows.every(p => p.restricted === true) ||
+      !(isolated || backedUp)) throw Error();
   step = "structure de réservation";
   const shape = await client.query(`
-    SELECT c.relrowsecurity AND NOT EXISTS (SELECT FROM pg_policy WHERE polrelid=c.oid)
+    SELECT c.relrowsecurity
       AND EXISTS (SELECT FROM pg_index i WHERE i.indrelid=c.oid AND i.indisprimary
         AND i.indisvalid AND pg_get_indexdef(i.indexrelid,1,true)='"invoiceId"' AND i.indnkeyatts=1)
       AND EXISTS (SELECT FROM pg_index i WHERE i.indrelid=c.oid AND i.indisunique AND i.indisvalid
@@ -67,7 +103,6 @@ try {
     const pk = table === "PortalDocumentGrant" ? ids.slice(0, 4) : ids;
     const result = await client.query(`
       SELECT c.relkind='r' AND c.relrowsecurity
-        AND NOT EXISTS (SELECT FROM pg_policy WHERE polrelid=c.oid)
         AND NOT EXISTS (SELECT FROM aclexplode(c.relacl) WHERE grantee=0)
         AND NOT EXISTS (SELECT FROM pg_roles r WHERE rolname IN ('anon','authenticated')
           AND (has_table_privilege(r.oid,c.oid,'SELECT,INSERT,UPDATE,DELETE,TRUNCATE,REFERENCES,TRIGGER')

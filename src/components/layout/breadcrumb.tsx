@@ -6,6 +6,7 @@ import { ChevronRight } from "lucide-react";
 import { useEffect, useState, useRef } from "react";
 
 export const BREADCRUMB_LABELS: Record<string, string> = {
+  revue: "Revue", affectations: "Affectations",
   dashboard: "Tableau de bord", "a-traiter": "À traiter", patrimoine: "Patrimoine", immeubles: "Immeubles",
   lots: "Lots", baux: "Baux", locataires: "Locataires", facturation: "Facturation", facturier: "Facturier",
   "suivi-annuel": "Suivi annuel",

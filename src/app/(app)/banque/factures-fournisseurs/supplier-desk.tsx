@@ -38,7 +38,7 @@ export function SupplierDesk({groups,examples,purchases,inbox,shared,inboxPage=1
   return <section aria-label="Contrôles fournisseurs" className="min-w-0 space-y-3 rounded-xl border p-4 text-sm">
     <h2 className="font-semibold">Contrôles fournisseurs</h2>
     <div className="flex flex-wrap gap-2">{labels.map((label,i)=><button type="button" key={label} aria-pressed={i===view}
-      className="rounded-lg border px-3 py-2 aria-pressed:bg-slate-900 aria-pressed:text-white" onClick={()=>{reset();setView(i)}}>{label}</button>)}</div>
+      className="rounded-lg border px-3 py-2 aria-pressed:bg-primary aria-pressed:text-primary-foreground" onClick={()=>{reset();setView(i)}}>{label}</button>)}</div>
     <p>{guides[view]}</p>
     {view>=2&&<button type="button" className="underline" onClick={()=>{reset();simulate(!demo)}}>{demo?"Revenir à la page":"Tester sur des exemples fictifs"}</button>}
     <p className="font-medium">{demo?"Simulation · exemples fictifs uniquement":"Page affichée uniquement · contrôle humain, sans enregistrement"}</p>

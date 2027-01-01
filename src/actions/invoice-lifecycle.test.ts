@@ -1,5 +1,18 @@
 import { describe, it, expect, vi, beforeEach } from "vitest";
 
+vi.mock("@/lib/pdf-evidence-db", () => ({
+  withPdfWriter: async (_society: string, id: string, run: (tx: typeof prismaMock) => Promise<unknown>) =>
+    run({
+      document: prismaMock.document,
+      auditLog: { findMany: async () => [], create: prismaMock.auditLog.create },
+      invoice: { updateMany: prismaMock.invoice.updateMany, findFirst: async () => ({ id }) },
+      $queryRaw: async ([sql]: TemplateStringsArray) =>
+        sql.includes("AS confirmed") ? [{ confirmed: true }] :
+        sql.includes("AS visible") ? [{ visible: true }] : [],
+      $executeRaw: async () => 1,
+    } as unknown as typeof prismaMock),
+}));
+
 const sendReceiptEmailMock = vi.hoisted(() => vi.fn().mockResolvedValue(undefined));
 const renderToBufferMock = vi.hoisted(() => vi.fn().mockResolvedValue(Buffer.from("pdf-buffer")));
 const getAllEmailCopyBccMock = vi.hoisted(() => vi.fn().mockResolvedValue([]));
@@ -471,7 +484,7 @@ describe("validateInvoice", () => {
     // Transition conditionnée au statut BROUILLON (le perdant d'une validation simultanée n'écrit rien).
     expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith({
       where: { id: INVOICE_ID, societyId: SOCIETY_ID, status: "BROUILLON" },
-      data: expect.objectContaining({ status: "VALIDEE", invoiceNumber: "FAC-2026-0001" }),
+      data: expect.objectContaining({ status: "VALIDEE", invoiceNumber: `FAC-${new Date().getFullYear()}-0001` }),
     });
   });
 

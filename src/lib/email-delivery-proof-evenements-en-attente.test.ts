@@ -119,6 +119,15 @@ describe("A230 — événement reçu avant la création tardive de la preuve", (
     installMemoryDb();
   });
 
+  it("suspend une facture sans preuve avant tout appel au transport", async () => {
+    prismaMock.emailDeliveryProof.create.mockRejectedValueOnce(new Error("base indisponible"));
+    const result = await sendMail("locataire@bailleur.fr", "Facture", "<p>x</p>", undefined, undefined, undefined,
+      { societyId: "soc-1", entityType: "INVOICE", invoiceId: "inv-1" });
+    expect(result.success).toBe(false);
+    expect(result.error).toMatch(/suspendu/);
+    expect(mockEmailsSend).not.toHaveBeenCalled();
+  });
+
   it("l'échec immédiat est conservé puis rejoué : la preuve créée après l'envoi est en échec, pas SENT", async () => {
     // La création avant l'envoi échoue (base indisponible un instant).
     prismaMock.emailDeliveryProof.create.mockRejectedValueOnce(new Error("base indisponible"));
@@ -131,8 +140,8 @@ describe("A230 — événement reçu avant la création tardive de la preuve", (
 
     const result = await sendMail("locataire@bailleur.fr", "Facture", "<p>x</p>", undefined, undefined, undefined, {
       societyId: "soc-1",
-      entityType: "INVOICE",
-      invoiceId: "inv-1",
+      entityType: "NOTICE",
+      entityId: "notice-1",
     });
 
     expect(mockEmailsSend).toHaveBeenCalledWith(

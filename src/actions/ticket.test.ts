@@ -133,12 +133,12 @@ describe("createTicketFromPortal", () => {
     const r = await createTicketFromPortal(TENANT_ID, SOCIETY_ID, validCreateInput);
 
     expect(r.success).toBe(true);
-    expect(r.data).toEqual({ id: TICKET_ID, ticketNumber: "TK-2026-0001" });
+    expect(r.data).toEqual({ id: TICKET_ID, ticketNumber: `TK-${new Date().getFullYear()}-0001` });
     expect(prismaMock.ticket.create).toHaveBeenCalledWith({
       data: expect.objectContaining({
         societyId: SOCIETY_ID,
         tenantId: TENANT_ID,
-        ticketNumber: "TK-2026-0001",
+        ticketNumber: `TK-${new Date().getFullYear()}-0001`,
       }),
     });
     expect(prismaMock.ticketMessage.create).toHaveBeenCalledWith({

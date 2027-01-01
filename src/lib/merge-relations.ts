@@ -91,6 +91,8 @@ export const LOT_MERGE_RELATIONS: MergeRelationMap = {
 };
 
 export const TENANT_MERGE_RELATIONS: MergeRelationMap = {
+  "PortalDocumentGrant.tenantId": { action: "exclu", libelle: "autorisations documentaires", regle: "Les autorisations et retraits restent liés au titulaire initial." },
+  "TenantPurposeDecision.tenantId": { action: "exclu", libelle: "décisions de consentement", regle: "Une fusion ne transmet ni le consentement ni son retrait." },
   "Lease.tenantId": { action: "transfert", libelle: "baux" },
   "LeaseTenantHistory.tenantId": { action: "transfert", libelle: "historique des titulaires de bail" },
   "Invoice.tenantId": { action: "transfert", libelle: "factures, avoirs et quittances" },

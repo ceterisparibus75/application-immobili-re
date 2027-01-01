@@ -560,7 +560,7 @@ export default function ImportStatement({
             <p className="text-sm">Lignes déjà comptées, exclues du total à importer · {review.skipped.map(i=>parsedRows[i].line ?? i+1).join(", ")}</p>
           )}
           {review && !review.error && review.pairs.map((pair,i)=>(
-            <div key={i} className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950 space-y-2 break-words">
+            <div key={i} className="rounded-lg border border-warning-border bg-warning-soft p-3 text-sm text-warning space-y-2 break-words">
               <strong>Doublon possible · {pair.lines.length===1?"ligne":"lignes"} {pair.lines.join(" et ")}</strong>
               <p>{pair.date.split("-").reverse().join("/")} · {pair.label} · {(pair.cents/100).toLocaleString("fr-FR",{style:"currency",currency:"EUR"})} par débit</p>
               {pair.present===1 && <p>Si vous reprenez un import interrompu, vérifiez qu’il existe bien un second débit sur le relevé.</p>}

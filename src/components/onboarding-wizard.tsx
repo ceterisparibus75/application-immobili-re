@@ -343,7 +343,7 @@ function ReferencePanel({ societyId, sender, duringSetup }: {
               }}>{pins.includes(current.id) ? "Retirer des favoris" : "Ajouter aux favoris"}</Button>
             <p>{current.description}</p>
             <ul className="list-disc space-y-1 pl-4">{current.tips.map(tip => <li key={tip}>{words.some(word => searchable(tip).includes(word)) ?
-              <mark className="bg-amber-100 text-slate-950">{tip}</mark> : tip}</li>)}</ul>
+              <mark className="bg-warning-soft text-warning">{tip}</mark> : tip}</li>)}</ul>
             <Link prefetch={false} href={current.href} className="block min-h-11 py-3 underline">
               Voir les {current.title.toLowerCase()}
             </Link>

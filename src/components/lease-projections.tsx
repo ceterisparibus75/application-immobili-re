@@ -42,7 +42,7 @@ export function LotTimeline({lots,start,end}:{lots:{id:string;number:string}[];s
           <input type="date" className={style} value={pair[i]} onChange={e=>set({...dates,[id]:pair.map((v,j)=>i===j?e.target.value:v)})}/></label>)}
         {lengths ? <>
           <div aria-hidden className="flex h-3 overflow-hidden rounded bg-muted">
-            {lengths.map((n,i)=><span key={i} style={{flex:n}} className={i===1?"bg-primary":"bg-amber-300"}/>)}
+            {lengths.map((n,i)=><span key={i} style={{flex:n}} className={i===1?"bg-primary":"bg-warning"}/>)}
           </div>
           <p>Vacance avant · {lengths[0]} j · Occupation · {lengths[1]} j · Vacance après · {lengths[2]} j</p>
         </> : <p>Vérifiez les dates du lot dans la projection.</p>}

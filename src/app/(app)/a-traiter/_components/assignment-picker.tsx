@@ -11,7 +11,7 @@ function normalize(text: string) {
     .replace(/œ/g, "oe").replace(/[-’']/g, " ").trim();
 }
 
-export function AssignmentPicker({ members, previous, pending, cancel, confirm }: {
+export function AssignmentPicker({ members, previous, pending, cancel, confirm: confirmAssignment }: {
   members: Member[];
   previous: string | null;
   pending: boolean;
@@ -59,7 +59,7 @@ export function AssignmentPicker({ members, previous, pending, cancel, confirm }
     </div>}
     <div className="flex flex-wrap gap-2">
       <Button type="button" variant="outline" disabled={pending || !selected}
-        onClick={() => selected && confirm(selected.id)}>Confirmer</Button>
+        onClick={() => selected && confirmAssignment(selected.id)}>Confirmer</Button>
       <Button type="button" variant="ghost" disabled={pending} onClick={cancel}>Annuler</Button>
     </div>
   </div>;
