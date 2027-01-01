@@ -1,9 +1,18 @@
+import * as tls from "node:tls";
 import { previewRead } from "./reprise-preview";
 import { Socket } from "node:net";
 
 // En recette privée, le seul service TCP sortant autorisé à l'application
 // est le pool PostgreSQL. Les téléchargements Storage passent par fetch.
 export function restrictPreviewTransport() {
+  const roots = Buffer.from(process.env.MG92_POOL_CA ?? "", "base64").toString("ascii")
+    .match(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g);
+  if (!roots?.length) throw Error("Certificat de recette absent");
+  const runtime = tls as typeof tls & {
+    getCACertificates(kind: "default"): string[];
+    setDefaultCACertificates(certs: string[]): void;
+  };
+  runtime.setDefaultCACertificates([...runtime.getCACertificates("default"), ...roots]);
   const original = globalThis.fetch;
   globalThis.fetch = async (input, init) => {
     const req = new Request(input, init);
