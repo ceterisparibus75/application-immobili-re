@@ -15,7 +15,7 @@
     "db:seed": "tsx prisma/seed.ts",
     "db:seed:staging": "tsx prisma/seed.ts",
     "db:studio": "prisma studio",
-    "test": "vitest run",
+    "test": "node --test src/lib/supplier-workbench/*/controle.test.mjs && vitest run",
     "test:watch": "vitest",
     "test:interfaces": "COVERAGE_INTERFACES=1 vitest run --coverage",
     "test:coverage": "vitest run --coverage",

@@ -29,6 +29,7 @@ import {
 import { DOCUMENT_CATEGORIES, DOCUMENT_CATEGORY_GROUPS, TENANT_INSURANCE_HINT } from "@/lib/document-categories";
 import { reloadDocuments, updateDocument, deleteDocument, bulkUpdateCategory } from "@/actions/document";
 import { addDocumentToDataroom, addDocumentsToDataroom } from "@/actions/dataroom";
+import { PortalShare } from "./portal-share";
 import { toast } from "sonner";
 import { Badge } from "@/components/ui/badge";
 import { AiBadge } from "./ai-badge";
@@ -1185,6 +1186,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
         )}
         {tab === "info" && (
           <div className="p-4 space-y-2 text-sm">
+            <PortalShare key={JSON.stringify([societyId, doc.id, analyzedFile.id])} societyId={societyId} documentId={doc.id} versionId={analyzedFile.id} />
             <InfoRow label="Catégorie" value={getCategoryLabel(doc.category)} />
             <InfoRow label="Immeuble" value={doc.building?.name ?? "—"} />
             <InfoRow label="Lot" value={doc.lot?.number ?? "—"} />

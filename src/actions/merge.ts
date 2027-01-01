@@ -474,6 +474,11 @@ export async function mergeTenants(
         contactOutcome = { kind: "fusionnee", sourceName: sourceContact.name, targetName: targetContact.name, moved, plan };
       }
 
+      // Ne transférer ni habilitations ni consentements au titulaire conservé.
+      const withdrawn = { where: { societyId, tenantId: sourceId, revokedAt: null }, data: { revokedAt: now } };
+      await tx.portalDocumentGrant.updateMany(withdrawn);
+      await tx.tenantPurposeDecision.updateMany(withdrawn);
+
       // En dernier : archivage du locataire source (RGPD + piste d'audit).
       await tx.tenant.update({
         where: { id: sourceId },

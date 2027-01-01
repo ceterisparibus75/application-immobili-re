@@ -112,7 +112,8 @@ export async function POST(request: NextRequest) {
       take: 2,
     });
     const lease = leases.length === 1 ? leases[0] : null;
-    const doc = await prisma.document.create({
+    documentId = await prisma.$transaction(async tx => {
+    const doc = await tx.document.create({
       data: {
         societyId,
         tenantId,
@@ -130,7 +131,16 @@ export async function POST(request: NextRequest) {
       },
       select: { id: true },
     });
-    documentId = doc.id;
+    const email = portal.email.trim().toLowerCase();
+    if (!email) throw new Error("Session portail incomplète");
+    await tx.portalDocumentGrant.create({ data: {
+      societyId, tenantId, email, documentId: doc.id, versionId: doc.id,
+      grantedAt: new Date(), evidenceId: "PORTAL_UPLOAD:" + doc.id,
+    } });
+    await tx.auditLog.create({ data: { societyId, action: "CREATE", entity: "PortalDocumentGrant",
+      entityId: doc.id, details: { tenantId, reason: "PORTAL_UPLOAD", versionId: doc.id } } });
+    return doc.id;
+    });
   } catch (error) {
     reportError("portal/upload-document.save", error, { tenantId });
     // Aucune fiche : le fichier ne doit pas rester orphelin dans le stockage.

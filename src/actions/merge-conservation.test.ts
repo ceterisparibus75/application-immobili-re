@@ -185,6 +185,10 @@ describe("fusions — conservation des données (audit A100-A103)", () => {
     expect(before.get(SOURCE)).toBe(600);
 
     expect(await mergeTenants(SOCIETY_ID, SOURCE, TARGET)).toEqual({ success: true });
+    for (const model of [prismaMock.portalDocumentGrant, prismaMock.tenantPurposeDecision]) {
+      expect(model.updateMany).toHaveBeenCalledWith({ where: { societyId: SOCIETY_ID, tenantId: SOURCE, revokedAt: null },
+        data: { revokedAt: expect.any(Date) } });
+    }
 
     const after = await computeTenantBalances(SOCIETY_ID, [TARGET]);
     expect(after.get(TARGET)).toBe(600);

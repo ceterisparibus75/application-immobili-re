@@ -15,7 +15,7 @@ export default defineConfig({
     environment: "jsdom",
     testTimeout: 60_000,
     setupFiles: ["./src/test/setup.ts"],
-    exclude: ["**/node_modules/**", "**/dist/**", "**/.claude/**", "**/e2e/**"],
+    exclude: ["src/lib/supplier-workbench/[1-4]/controle.test.mjs", "**/node_modules/**", "**/dist/**", "**/.claude/**", "**/e2e/**"],
     coverage: {
       provider: "v8",
       reportsDirectory: interfaces ? "coverage-interfaces" : "coverage",

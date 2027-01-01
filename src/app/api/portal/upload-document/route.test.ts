@@ -97,6 +97,9 @@ describe("POST /api/portal/upload-document", () => {
 
     expect(response.status).toBe(201);
     expect(body.data.document.id).toBe("doc-1");
+    expect(prismaMock.portalDocumentGrant.create).toHaveBeenCalledWith({ data: expect.objectContaining({
+      tenantId: "tenant-1", societyId: "soc-1", email: "tenant@test.fr", documentId: "doc-1", versionId: "doc-1",
+    }) });
 
     const created = prismaMock.document.create.mock.calls[0][0];
     expect(created.data).toMatchObject({

@@ -1,4 +1,4 @@
-const { test } = process.env.VITEST ? await import("vitest") : await import("node:test")
+import {test} from 'node:test'
 import a from 'node:assert/strict'
 import {diagnostic} from './diagnostic.mjs'
 import {base,t} from './exemples.mjs'
