@@ -1,3 +1,4 @@
+import { preview92, previewRoute } from "@/lib/reprise-preview";
 import { trustedIp } from "@/lib/trusted-ip";
 import { auth } from "@/lib/auth";
 import { isHalfLoggedSession } from "@/lib/auth-jwt";
@@ -30,6 +31,9 @@ function tooManyRequests(reset: number): Response {
 
 export default auth(async (req) => {
   const { pathname } = req.nextUrl;
+  if (preview92() && !previewRoute(req.method, pathname)) {
+    return new Response(null, { status: 403, headers: { "Cache-Control": "no-store" } });
+  }
   const cleanHeaders = new Headers(req.headers);
   for (const header of ["x-society-id", "x-nonce", "x-pathname", "content-security-policy"]) cleanHeaders.delete(header);
   function noncePage() {

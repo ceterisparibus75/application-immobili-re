@@ -27,3 +27,18 @@ jobs:
             echo "::error::Vérifier le traitement bancaire et les alertes dans MyGestia."
             exit 1
           fi
+
+  exposition-http:
+    if: github.ref == 'refs/heads/main' && vars.REPRISE92_CRONS_ACTIFS == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 2
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Alerter si les schémas exposés par Reprise 92 changent
+        env:
+          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.REPRISE92_ANON_KEY }}
+        run: node scripts/reprise92/sonde-http.mjs

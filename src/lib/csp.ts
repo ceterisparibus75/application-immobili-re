@@ -1,3 +1,4 @@
+import { preview92 } from "./reprise-preview";
 /**
  * Content-Security-Policy appliquées par `src/proxy.ts`.
  *
@@ -37,7 +38,7 @@ export function buildNonceCsp(nonce: string, storageUrl?: string): string {
     `script-src 'self' 'nonce-${nonce}' 'wasm-unsafe-eval' 'strict-dynamic' ${ZENDESK_SCRIPT_SOURCES}`,
     ...COMMON_DIRECTIVES.map(value => project && value.startsWith("connect-src ")
       ? value + " https://" + project + ".storage.supabase.co" : value),
-  ].join("; ");
+  ].map(item => preview92() ? item.replace(/ (?:https:|wss:)[^ ]*/g, "") : item).join("; ");
 }
 
 /** Politique des pages publiques (compatible avec les pages pré-rendues). */
@@ -46,7 +47,7 @@ export function buildPublicCsp(): string {
     "default-src 'self'",
     `script-src 'self' 'unsafe-inline' ${ZENDESK_SCRIPT_SOURCES}`,
     ...COMMON_DIRECTIVES,
-  ].join("; ");
+  ].map(item => preview92() ? item.replace(/ (?:https:|wss:)[^ ]*/g, "") : item).join("; ");
 }
 
 /** Réponse d'une page (et non d'une route API, d'un script ou d'un fichier) ? */
