@@ -62,7 +62,7 @@ async function firstInvoice(now: Date) {
     FROM "AuditLog" a JOIN "Society" s ON s.id=a."societyId"
     LEFT JOIN "Invoice" i ON i.id=a."entityId" AND i."societyId"=a."societyId"
     WHERE NOT s."isDemo" AND a.action='GENERATE_PDF' AND a.entity='Invoice'
-      AND a.details->>'format'='facturx-basic' AND a.details ? 'storagePath'
+      AND a.details->>'format' IN ('facturx-basic','facturx-en16931') AND a.details ? 'storagePath'
       AND a."createdAt" >= TIMESTAMP '2026-12-22 16:00:00'
       AND (${pinned ?? null}::text IS NULL OR a.id=${pinned ?? null})
     ORDER BY a."createdAt",a.id LIMIT 1`;
@@ -160,7 +160,7 @@ async function inventory(now: Date) {
       UNION ALL SELECT jsonb_array_elements_text(jsonb_path_query_array("documents", '$.** ? (@.type() == "string")')) FROM "Candidate"
       UNION ALL SELECT unnest(ARRAY["storagePath"]) AS ref FROM "SupplierInboundAttachment"
       UNION ALL SELECT unnest(ARRAY["fileUrl", "storagePath", "sepaXmlUrl", "sepaXmlStoragePath", "xmlStoragePath"]) AS ref FROM "SupplierInvoice"
-      UNION ALL SELECT details->>'storagePath' FROM "AuditLog" WHERE action='GENERATE_PDF' AND entity='Invoice' AND details->>'format' IN ('facturx-basic','pdf-version')
+      UNION ALL SELECT details->>'storagePath' FROM "AuditLog" WHERE action='GENERATE_PDF' AND entity='Invoice' AND details->>'format' IN ('facturx-basic','facturx-en16931','pdf-version')
     ) AS paths WHERE ref IS NOT NULL AND ref<>'' LIMIT 100001`;
   if (!refs.length || refs.length > 100000) throw new Error("références");
   const report = review(objects, refs.map(row => row.ref), now);

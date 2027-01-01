@@ -4,7 +4,7 @@ import { prisma } from "@/lib/prisma";
  * Diagnostic de santé de la synchronisation bancaire.
  * Distingue trois signaux :
  *  - consentement PSD2 arrivant à expiration ou déjà expiré (Powens : 90 j)
- *  - dernière tentative de sync trop ancienne (cron muet ou en erreur)
+ *  - dernière réussite absente, ancienne ou import incomplet
  *  - erreur remontée par l'API bancaire au dernier passage
  */
 export type BankSyncHealthAlert = {
@@ -20,10 +20,11 @@ export type BankSyncHealthAlert = {
   lastSyncAt: Date | null;
   lastSyncAttemptAt: Date | null;
   expiresAt: Date | null;
+  freshness?: string | null;
 };
 
 const EXPIRY_WARNING_DAYS = 15;
-const STALE_ATTEMPT_HOURS = 48;
+const STALE_HOURS = 48;
 
 function providerFrom(value: string | null | undefined): BankSyncHealthAlert["provider"] {
   if (value === "POWENS") return "POWENS";
@@ -49,6 +50,7 @@ export async function getBankSyncHealthAlerts(societyId: string): Promise<BankSy
       lastSyncAt: true,
       lastSyncAttemptAt: true,
       lastSyncError: true,
+      syncResumeOffset: true,
       connectionId: true,
       connection: {
         select: { provider: true, status: true, expiresAt: true },
@@ -66,7 +68,18 @@ export async function getBankSyncHealthAlerts(societyId: string): Promise<BankSy
     const provider = providerFrom(connection.provider);
     if (provider === "OTHER") continue;
 
+    // Une tentative récente ne rajeunit pas le dernier import. Conserver
+    // le diagnostic même si un avis de consentement est aussi présent.
+    const last = account.lastSyncAt;
+    let freshness: string | null = null;
+    if (account.syncResumeOffset != null) freshness = "Import incomplet";
+    else if (!last) freshness = "Aucune synchronisation réussie renseignée";
+    else if (last > now) freshness = "Date de synchronisation à vérifier";
+    else if (now.getTime() - last.getTime() >= STALE_HOURS * 3_600_000)
+      freshness = `Dernière synchronisation réussie il y a ${humanDelay(last, now)}`;
+
     const base = {
+      freshness,
       bankAccountId: account.id,
       connectionId: account.connectionId,
       accountName: account.accountName,
@@ -98,7 +111,7 @@ export async function getBankSyncHealthAlerts(societyId: string): Promise<BankSy
           severity: "danger",
           kind: "expired",
           message: "Consentement bancaire expiré",
-          detail: `Renouvellement requis pour reprendre la synchronisation (mandat PSD2 expiré le ${expiresAt.toLocaleDateString("fr-FR")}).`,
+          detail: `Renouvellement requis pour reprendre la synchronisation (mandat PSD2 expiré le ${expiresAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}).`,
         });
         continue;
       }
@@ -109,27 +122,19 @@ export async function getBankSyncHealthAlerts(societyId: string): Promise<BankSy
           severity: "warning",
           kind: "expiring",
           message: `Consentement à renouveler dans ${daysUntil} jour${daysUntil > 1 ? "s" : ""}`,
-          detail: `Après le ${expiresAt.toLocaleDateString("fr-FR")}, la synchronisation Powens sera bloquée sans nouveau consentement PSD2.`,
+          detail: `Après le ${expiresAt.toLocaleDateString("fr-FR", { timeZone: "Europe/Paris" })}, la synchronisation risque de s’interrompre. Vérifiez l’avis avec le titulaire.`,
         });
         continue;
       }
     }
 
-    // 3. Sync silencieuse — le cron n'a pas tenté depuis > 48h
-    //    (ou n'a jamais tenté depuis l'ajout du champ)
-    if (!account.lastSyncAttemptAt) {
-      // On ne veut pas alerter tant que le champ n'a jamais été rempli
-      // sur des comptes existants : attendre la première tentative.
-      continue;
-    }
-    const hoursSinceAttempt = (now.getTime() - account.lastSyncAttemptAt.getTime()) / 3_600_000;
-    if (hoursSinceAttempt >= STALE_ATTEMPT_HOURS) {
+    if (freshness) {
       alerts.push({
         ...base,
         severity: "warning",
         kind: "stale",
-        message: `Aucune tentative de sync depuis ${humanDelay(account.lastSyncAttemptAt, now)}`,
-        detail: "Le cron quotidien n'a rien remonté récemment — vérifier l'état de la connexion et lancer un sync manuel.",
+        message: freshness,
+        detail: "Comparez le solde et les dernières opérations avec le relevé avant de vous fier au disponible.",
       });
     }
   }

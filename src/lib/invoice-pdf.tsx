@@ -1,12 +1,17 @@
+import { invoiceAdvance } from "./invoice-advance";
+import { roundCents } from "./invoice-rounding";
+import { registerFacturXFonts } from "./facturx-fonts";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
-import { Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
+import { Font, Document, Page, View, Text, Image, StyleSheet } from "@react-pdf/renderer";
 import React from "react";
 import { LEGAL_FORM_LABELS } from "@/lib/constants";
-import { LATE_PAYMENT_MENTION, shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
+import { paymentText, shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
 import { buildInvoiceLegalMentions } from "@/lib/invoice-legal-mentions";
 import { computeAccountSituation, formatEuro, formatQuantity, formatVatRate, issueDateLabel, lineQuantityAndUnitPrice, sanitizeSpaces, vatBreakdown } from "@/lib/invoice-pdf-format";
 
 export type InvoicePdfData = {
+  /** Lieu effectif justifié pour cette opération, jamais déduit de l’adresse de facturation. */
+  verifiedServiceLocation?: { line1: string; postCode: string; city: string; countryCode: "FR" };
   invoiceNumber: string; invoiceType: string; issueDate: string; dueDate: string;
   periodStart?: string | null; periodEnd?: string | null;
   totalHT: number; totalVAT: number; totalTTC: number;
@@ -32,6 +37,7 @@ export type InvoicePdfData = {
   vatOnDebits?: boolean | null;
   note?: string | null;
   /** Type du bail (LeaseType) : conditionne les mentions de pénalités de retard. */
+  reviewedPayment?: "professional" | "none" | "excluded";
   leaseType?: string | null;
 };
 
@@ -59,17 +65,17 @@ const DARK = "#111827";
 const BORDER = "#e5e7eb";
 const LIGHT_BG = "#f9fafb";
 
-const s = StyleSheet.create({
-  page: { fontFamily: "Helvetica", fontSize: 10, color: DARK, paddingTop: 50, paddingBottom: 70, paddingHorizontal: 50 },
+const invoiceStyles = (regular: string, bold: string) => StyleSheet.create({
+  page: { fontFamily: regular, fontSize: 10, color: DARK, paddingTop: 50, paddingBottom: 70, paddingHorizontal: 50 },
   logoContainer: { alignItems: "center", marginBottom: 12 },
   logo: { maxHeight: 96, maxWidth: 240 },
   headerRow: { flexDirection: "row", marginBottom: 24 },
   emitter: { flex: 1, paddingRight: 16 },
   recipientBox: { width: 180, padding: 12, position: "relative" },
   recipientCorner: { position: "absolute", fontSize: 10, color: "#d1d5db" },
-  companyName: { fontSize: 12, fontFamily: "Helvetica-Bold", marginBottom: 2 },
+  companyName: { fontSize: 12, fontFamily: bold, marginBottom: 2 },
   smallText: { fontSize: 8, color: GRAY, marginBottom: 1 },
-  title: { fontSize: 15, fontFamily: "Helvetica-Bold", marginBottom: 4 },
+  title: { fontSize: 15, fontFamily: bold, marginBottom: 4 },
   infoRow: { fontSize: 8.5, marginBottom: 2 },
   tableHeader: { flexDirection: "row", backgroundColor: LIGHT_BG, borderTopWidth: 1, borderBottomWidth: 1, borderColor: BORDER },
   tableRow: { flexDirection: "row", borderBottomWidth: 1, borderColor: BORDER },
@@ -80,21 +86,21 @@ const s = StyleSheet.create({
   colHT: { width: 70, padding: 5, textAlign: "right" },
   colTVA: { width: 50, padding: 5, textAlign: "right" },
   colTTC: { width: 70, padding: 5, textAlign: "right" },
-  thText: { fontSize: 8, fontFamily: "Helvetica-Bold" },
+  thText: { fontSize: 8, fontFamily: bold },
   tdText: { fontSize: 8.5 },
   tdSubText: { fontSize: 7, color: GRAY },
   totalRow: { flexDirection: "row", justifyContent: "flex-end", marginTop: 1 },
   totalLabel: { width: 180, textAlign: "right", fontSize: 8.5, color: GRAY, paddingRight: 8 },
   totalValue: { width: 80, textAlign: "right", fontSize: 8.5 },
-  totalLabelBold: { width: 100, textAlign: "right", fontSize: 9, fontFamily: "Helvetica-Bold", paddingRight: 8, paddingTop: 3, borderTopWidth: 1, borderColor: DARK },
-  totalValueBold: { width: 80, textAlign: "right", fontSize: 9, fontFamily: "Helvetica-Bold", paddingTop: 3, borderTopWidth: 1, borderColor: DARK },
+  totalLabelBold: { width: 100, textAlign: "right", fontSize: 9, fontFamily: bold, paddingRight: 8, paddingTop: 3, borderTopWidth: 1, borderColor: DARK },
+  totalValueBold: { width: 80, textAlign: "right", fontSize: 9, fontFamily: bold, paddingTop: 3, borderTopWidth: 1, borderColor: DARK },
   paymentText: { fontSize: 8.5, color: "#059669" },
   accountRow: { flexDirection: "row", borderWidth: 1, borderColor: BORDER, marginTop: -1 },
   accountCellLeft: { flex: 1, padding: 6, fontSize: 8.5, borderRightWidth: 1, borderColor: BORDER },
   accountCellRight: { width: 100, padding: 6, fontSize: 8.5, textAlign: "right" },
   legal: { fontSize: 7, color: GRAY, marginTop: 12, lineHeight: 1.4 },
   bankSection: { marginTop: 8, fontSize: 8.5 },
-  bankTitle: { fontFamily: "Helvetica-Bold", marginBottom: 2 },
+  bankTitle: { fontFamily: bold, marginBottom: 2 },
   footer: { position: "absolute", bottom: 0, left: 40, right: 40, paddingTop: 5, paddingBottom: 10, borderTopWidth: 1, borderColor: BORDER },
   footerInfo: { fontSize: 7, color: GRAY, textAlign: "center", marginBottom: 3 },
   footerPage: { fontSize: 7, color: GRAY, textAlign: "center" },
@@ -102,6 +108,13 @@ const s = StyleSheet.create({
 
 // Formats français partagés (invoice-pdf-format.ts) : espaces insécables normalisées pour Helvetica.
 const fmt = formatEuro;
+// Conserver le prix et la quantité de calcul y compris pour un prix au millième.
+const detailFormat = new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 6 });
+const unitFormat = new Intl.NumberFormat("fr-FR", { minimumFractionDigits: 2, maximumFractionDigits: 6 });
+function facturXDetail(line:InvoicePdfData["lines"][number], price:boolean) {
+  const {quantity,unitPrice} = lineQuantityAndUnitPrice(line);
+  return price ? sanitizeSpaces(unitFormat.format(unitPrice)) + " €" : sanitizeSpaces(detailFormat.format(quantity));
+}
 function fmtNum(v: number) { return sanitizeSpaces(new Intl.NumberFormat("fr-FR", { maximumFractionDigits: 0 }).format(v)); }
 function fmtDate(iso: string) { return new Date(iso).toLocaleDateString("fr-FR"); }
 
@@ -126,9 +139,13 @@ function TenantAddress({ address }: { address: string }) {
   );
 }
 
-export function InvoicePdf({ data }: { data: InvoicePdfData }) {
+export function InvoicePdf({ data, facturX = false }: { data: InvoicePdfData; facturX?: boolean }) {
+  const { regular, bold } = facturX ? registerFacturXFonts(Font) : { regular: "Helvetica", bold: "Helvetica-Bold" };
+  const s = invoiceStyles(regular, bold);
+  const payment = paymentText(data);
   if (unsafeInvoiceText(data)) throw new Error(BANK_TEXT_ERROR);
   const soc = data.society;
+  const advance = facturX ? invoiceAdvance(data) : 0;
   const paid = data.payments.reduce((sum, p) => sum + p.amount, 0);
   // Un avoir se SOUSTRAIT du solde du compte locataire, il ne s'y ajoute pas.
   // On force le signe à partir d'isAvoir — la BDD stocke parfois totalTTC
@@ -184,7 +201,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
             <Text style={[s.recipientCorner, { top: 2, right: 2 }]}>+</Text>
             <Text style={[s.recipientCorner, { bottom: 2, left: 2 }]}>+</Text>
             <Text style={[s.recipientCorner, { bottom: 2, right: 2 }]}>+</Text>
-            <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginBottom: 3 }}>{data.tenant.name}</Text>
+            <Text style={{ fontSize: 9, fontFamily: bold, marginBottom: 3 }}>{data.tenant.name}</Text>
             {data.tenant.address
               ? <TenantAddress address={data.tenant.address} />
               : <Text style={{ fontSize: 8, color: "#9ca3af" }}>{data.tenant.email ?? "Adresse non renseignée"}</Text>
@@ -196,6 +213,7 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
         <Text style={s.title}>{typeTitle(data.invoiceType, data.isAvoir)}</Text>
         <Text style={s.infoRow}>{data.isAvoir ? "Avoir" : "Facture"} n° {data.invoiceNumber}   {issueDateLabel(data.isAvoir)} : {fmtDate(data.issueDate)}</Text>
         {data.isAvoir ? null : <Text style={s.infoRow}>{"Date d'échéance : "}{fmtDate(data.dueDate)}</Text>}
+        {data.verifiedServiceLocation ? <Text style={s.infoRow}>Lieu de prestation : {data.verifiedServiceLocation.line1}, {data.verifiedServiceLocation.postCode} {data.verifiedServiceLocation.city} ({data.verifiedServiceLocation.countryCode})</Text> : null}
         {data.periodStart && data.periodEnd
           ? <Text style={s.infoRow}>
               {operationPeriodBeforeIssue(data.periodEnd, data.issueDate)
@@ -222,8 +240,8 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
               <View style={s.colLabel}>
                 <Text style={s.tdText}>{line.label}</Text>
               </View>
-              <Text style={[s.colQty, s.tdText]}>{formatQuantity(lineQuantityAndUnitPrice(line).quantity)}</Text>
-              <Text style={[s.colPU, s.tdText]}>{fmt(lineQuantityAndUnitPrice(line).unitPrice)}</Text>
+              <Text style={[s.colQty, s.tdText]}>{facturX ? facturXDetail(line,false) : formatQuantity(lineQuantityAndUnitPrice(line).quantity)}</Text>
+              <Text style={[s.colPU, s.tdText]}>{facturX ? facturXDetail(line,true) : fmt(lineQuantityAndUnitPrice(line).unitPrice)}</Text>
               <Text style={[s.colHT, s.tdText]}>{fmt(line.totalHT)}</Text>
               <Text style={[s.colTVA, s.tdText, { color: GRAY }]}>{formatVatRate(line.vatRate)}</Text>
               <Text style={[s.colTTC, s.tdText]}>{fmt(line.totalTTC)}</Text>
@@ -244,7 +262,20 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
           <View style={s.totalRow}><Text style={s.totalLabelBold}>TOTAL TTC</Text><Text style={s.totalValueBold}>{fmt(data.totalTTC)}</Text></View>
         </View>
 
-        {paid > 0.001 ? (
+        {facturX && !data.isAvoir && advance > 0 && (
+          <View style={s.totalRow}>
+            <Text style={s.totalLabel}>Déjà réglé à l’émission</Text>
+            <Text style={s.totalValue}>{fmt(advance)}</Text>
+          </View>
+        )}
+        {facturX && !data.isAvoir && (
+          <View style={s.totalRow}>
+            <Text style={s.totalLabel}>Net de cette facture à l’émission</Text>
+            <Text style={s.totalValue}>{fmt(roundCents(data.totalTTC - advance))}</Text>
+          </View>
+        )}
+
+        {!facturX && paid > 0.001 ? (
           <View style={{ marginBottom: 8 }}>
             {data.payments.map((p, i) => (
               <View key={i} style={{ flexDirection: "row", justifyContent: "space-between", marginBottom: 2 }}>
@@ -255,20 +286,20 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
           </View>
         ) : null}
 
-        {data.invoiceType !== "QUITTANCE" && (
+        {!facturX && data.invoiceType !== "QUITTANCE" && (
           <View>
-            <Text style={{ fontSize: 9, fontFamily: "Helvetica-Bold", marginTop: 12, marginBottom: 4 }}>Situation de compte</Text>
+            <Text style={{ fontSize: 9, fontFamily: bold, marginTop: 12, marginBottom: 4 }}>Situation de compte</Text>
             <Text style={{ fontSize: 8, color: GRAY, marginBottom: 6 }}>
               {situation.explanation}
             </Text>
             <View style={{ marginBottom: 12 }}>
               <View style={s.accountRow}><Text style={s.accountCellLeft}>Solde précédent</Text><Text style={s.accountCellRight}>{fmt(data.previousBalance)}</Text></View>
               <View style={s.accountRow}>
-                <Text style={[s.accountCellLeft, { fontFamily: "Helvetica-Bold" }]}>
+                <Text style={[s.accountCellLeft, { fontFamily: bold }]}>
                   {situation.label}
                   {situation.showDueDate ? " " + fmtDate(data.dueDate) : ""}
                 </Text>
-                <Text style={[s.accountCellRight, { fontFamily: "Helvetica-Bold" }]}>{fmt(situation.displayAmount)}</Text>
+                <Text style={[s.accountCellRight, { fontFamily: bold }]}>{fmt(situation.displayAmount)}</Text>
               </View>
             </View>
           </View>
@@ -276,15 +307,15 @@ export function InvoicePdf({ data }: { data: InvoicePdfData }) {
 
         {data.note ? (
           <View style={{ marginTop: 10, marginBottom: 8, padding: 8, borderWidth: 1, borderColor: BORDER, borderRadius: 3 }}>
-            <Text style={{ fontSize: 8, fontFamily: "Helvetica-Bold", color: GRAY, marginBottom: 3 }}>Note</Text>
+            <Text style={{ fontSize: 8, fontFamily: bold, color: GRAY, marginBottom: 3 }}>Note</Text>
             <Text style={{ fontSize: 8.5, lineHeight: 1.4 }}>{data.note}</Text>
           </View>
         ) : null}
 
         <View style={s.legal}>
-          {soc?.vatRegime === "FRANCHISE" ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>TVA non applicable - art. 293 B du CGI</Text> : null}
-          {mentions.exemption ? <Text style={{ fontFamily: "Helvetica-Bold", marginBottom: 2 }}>{mentions.exemption}</Text> : null}
-          {shouldPrintLatePaymentPenalties(data) ? <Text>{LATE_PAYMENT_MENTION}</Text> : null}
+          {soc?.vatRegime === "FRANCHISE" ? <Text style={{ fontFamily: bold, marginBottom: 2 }}>TVA non applicable - art. 293 B du CGI</Text> : null}
+          {mentions.exemption ? <Text style={{ fontFamily: bold, marginBottom: 2 }}>{mentions.exemption}</Text> : null}
+          {payment ? <Text>{payment}</Text> : null}
           {soc?.legalMentions ? <Text style={{ marginTop: 3 }}>{soc.legalMentions}</Text> : null}
         </View>
 

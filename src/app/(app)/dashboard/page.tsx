@@ -4,7 +4,7 @@ import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/com
 import { Landmark } from "lucide-react";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
-import { OnboardingChecklist } from "./_components/onboarding-checklist";
+import { DashboardOnboarding } from "./_components/onboarding-checklist";
 import { RevenueChart } from "@/components/dashboard/revenue-chart";
 import { OccupancyChart } from "@/components/dashboard/occupancy-chart";
 import { OverdueChart } from "@/components/dashboard/overdue-chart";
@@ -64,9 +64,9 @@ export default async function DashboardPage() {
         <ExportPdfButton />
       </div>
 
-      {/* ── Prise en main (masquée quand 100 %) ── */}
-      {onboarding.success && onboarding.data && onboarding.data.percent < 100 && (
-        <OnboardingChecklist progress={onboarding.data} societyId={societyId} />
+      {/* ── Prise en main et aide après configuration ── */}
+      {onboarding.success && onboarding.data && (
+        <DashboardOnboarding progress={onboarding.data} societyId={societyId} />
       )}
 
       {/* ── KPI Cards ── */}

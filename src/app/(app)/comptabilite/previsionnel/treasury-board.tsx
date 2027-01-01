@@ -1,8 +1,14 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState, useSyncExternalStore } from "react";
 import Link from "next/link";
+import { ChevronDown } from "lucide-react";
 import { LineChart, Line, CartesianGrid, XAxis, YAxis, ResponsiveContainer, Tooltip, Legend } from "recharts";
+import { Outlook } from "./outlook";
+import { CashTest } from "./cash-test";
+import { dayTotals, minimumCents, orderDue, filterDue, scenarioGap, totals } from "./daily";
+import { clearVisit, clearView, reloadView, rememberForecast, resumeForecast, storeView } from "./loan-return";
+import { SocietySwitchLink } from "../../proprietaire/_components/society-switch-link";
 import { Button } from "@/components/ui/button";
 import { formatCurrency } from "@/lib/utils";
 import { calculate, shift, types, type Entity, type Scope, type Plan } from "@/lib/treasury/model";
@@ -20,27 +26,83 @@ const stamp = (s: string | null) =>
         timeStyle: "short",
       })
     : "Non renseignée";
-const field = "max-w-full rounded-md border bg-background px-3 py-2 text-sm";
+const field = "max-sm:h-11 max-sm:appearance-none max-sm:pr-8 max-sm:text-base max-sm:truncate max-w-full rounded-md border bg-background px-3 py-2 text-sm";
+// Le sélecteur natif WebKit ignore la hauteur minimale en mode tactile.
+function Filter(props: React.ComponentPropsWithoutRef<"select">) {
+  return (
+    <div className="relative min-w-0 max-w-full sm:contents">
+      <select {...props} />
+      <ChevronDown aria-hidden="true" className="pointer-events-none absolute right-2 top-1/2 size-4 -translate-y-1/2 sm:hidden" />
+    </div>
+  );
+}
+
 const panel = "rounded-xl border bg-card p-4 space-y-3";
 const table =
   "w-full whitespace-nowrap text-sm text-right [&_td]:px-3 [&_td]:py-2 [&_th]:px-3 [&_th]:py-2 [&_tr]:border-b [&_td:first-child]:text-left [&_th:first-child]:text-left";
 
-export function TreasuryBoard({
-  initial,
-  today,
-  deals = [],
-}: {
+type BoardProps = {
   initial: Entity[];
+  userId: string;
+  sourceId: string;
+  resumeKey?: string;
   today: string;
   deals?: Deals;
-}) {
-  const [entities, setEntities] = useState(initial);
-  const [scope, setScope] = useState<Scope>({});
-  const [weekly, setWeekly] = useState(true);
-  const [stress, setStress] = useState(false);
-  const [deadlineFilter, setDeadlineFilter] = useState("all");
-  const [limit, setLimit] = useState(40);
-  const [notice, setNotice] = useState("");
+};
+
+const subscribe = () => () => {};
+const client = () => true;
+const server = () => false;
+
+export function TreasuryBoard(props: BoardProps) {
+  // Le premier rendu doit rester identique au HTML du serveur.
+  const ready = useSyncExternalStore(subscribe, client, server);
+  if (!ready) return <p role="status">Chargement du prévisionnel…</p>;
+  return <Forecast {...props} />;
+}
+
+function Forecast({ initial, userId, sourceId, resumeKey, today, deals = [] }: BoardProps) {
+  const [replay] = useState(() => {
+    const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+    if (navigation?.type === "reload") {
+      const reloaded = reloadView(initial, userId, sourceId, resumeKey);
+      if (reloaded) return reloaded;
+    }
+    return resumeForecast(initial, userId, sourceId, resumeKey);
+  });
+  const [entities, setEntities] = useState(replay?.entities ?? initial);
+  const [scope, setScope] = useState<Scope>(replay?.scope ?? {});
+  const [weekly, setWeekly] = useState(replay?.weekly ?? true);
+  const [stress, setStress] = useState(replay?.stress ?? false);
+  const [deadlineFilter, setDeadlineFilter] = useState(replay?.deadlineFilter ?? "all");
+  const [direction, setDirection] = useState(replay?.direction ?? "all");
+  const [nature, setNature] = useState(replay?.nature ?? "all");
+  const [search, setSearch] = useState(replay?.search ?? "");
+  const [minimum, setMinimum] = useState(replay?.minimum ?? "");
+  const [order, setOrder] = useState(replay?.order ?? "date");
+  const [baseline, setBaseline] = useState(initial);
+  const [revision, setRevision] = useState(0);
+  const [limit, setLimit] = useState(replay?.limit ?? 40);
+  const [notice, setNotice] = useState(replay?.notice ?? (resumeKey ? "Vue précédente indisponible. Prévision rechargée." : ""));
+  const [dirty, setDirty] = useState(() => new Set(
+    entities.filter((e, i) => e.plan !== initial[i].plan).map(e => e.id)
+  ));
+  const [storageFailed, setStorageFailed] = useState(false);
+  const view = useMemo(() => ({
+    userId, sourceId, scope, weekly, stress, deadlineFilter, direction, nature, search, minimum, order, limit,
+    drafts: entities.filter(e => dirty.has(e.id)).map(({ id, version, plan }) => ({ id, version, plan })),
+  }), [userId, sourceId, scope, weekly, stress, deadlineFilter, direction, nature, search, minimum, order, limit, entities, dirty]);
+
+  useEffect(() => {
+    clearVisit();
+    const stored = storeView(view, resumeKey);
+    queueMicrotask(() => setStorageFailed(!stored));
+    return clearView;
+  }, [view, resumeKey]);
+
+  function remember(loanId: string) {
+    rememberForecast({ ...view, loanId });
+  }
   const selected = entities.filter((e) => !scope.entity || e.id === scope.entity);
   const entity = scope.entity ? selected[0] : undefined;
   const report = useMemo(
@@ -89,15 +151,45 @@ export function TreasuryBoard({
         }),
     [entities, today, stress, weekly, scope.entity, scope.bank, scope.account],
   );
-  const due = report.deadlines.filter(
-    (r) =>
-      deadlineFilter === "all" ||
-      (deadlineFilter === "overdue" ? r.day < today : r.day >= today && r.day <= shift(today, 7)),
-  );
+  const threshold = minimumCents(minimum);
+  const due = orderDue(filterDue(report.deadlines, today, deadlineFilter, direction, nature, search,
+    r => [company(r.company), account(r.account), building(r.building)].join(" ")), threshold, order);
+  const grouped = dayTotals(due);
+  const amounts = totals(due);
+  const baseEnd = (stress ? alt : report).projection.at(-1)!.balance;
+  const stressEnd = (stress ? report : alt).projection.at(-1)!.balance;
+  function resetFilters() {
+    setScope({});
+    resetList();
+    setLimit(40);
+  }
+  function resetList() {
+    setDeadlineFilter("all");
+    setDirection("all");
+    setNature("all");
+    setSearch("");
+    setOrder("date");
+    setMinimum("");
+  }
+  function discard() {
+    if (!entity || !window.confirm("Abandonner les hypothèses locales de " + entity.name + " et revenir au dernier plan chargé ou enregistré ?")) return;
+    setEntities(list => list.map(e => e.id === entity.id ? baseline.find(b => b.id === e.id)! : e));
+    setDirty(ids => { const next = new Set(ids); next.delete(entity.id); return next; });
+    setRevision(n => n + 1);
+    setNotice("Brouillon abandonné pour " + entity.name + ".");
+  }
   const overdue = report.deadlines.filter((r) => r.day < today);
   const upcoming = report.deadlines.filter((r) => r.day >= today && r.day <= shift(today, 7));
   const details = [...report.details].sort((a, b) => b.day.localeCompare(a.day));
+  const low = report.cash.low;
+  const lowFlows = low ? report.future.filter((r) => r.day === low.day) : [];
+  const lowNet = lowFlows.reduce((sum, r) => sum + r.amount, 0);
   const alert = report.alerts[0];
+  const uncertain = report.accounts.filter((a) => a.warning);
+  // Ne pas masquer un compte débiteur derrière le total des sociétés.
+  const exposed = scope.account || scope.building ? [] : drill
+    .filter(({ subtotal, r }) => !subtotal && r.cash.firstNegative)
+    .sort((a, b) => a.r.cash.firstNegative!.day.localeCompare(b.r.cash.firstNegative!.day));
   const localRisk =
     scope.building || scope.account
       ? undefined
@@ -168,7 +260,7 @@ export function TreasuryBoard({
         </div>
       </div>
       <div className="flex flex-wrap gap-2">
-        <select
+        <Filter
           className={field}
           aria-label="Société"
           value={scope.entity ?? ""}
@@ -180,8 +272,8 @@ export function TreasuryBoard({
               {e.name}
             </option>
           ))}
-        </select>
-        <select
+        </Filter>
+        <Filter
           className={field}
           aria-label="Banque"
           value={scope.bank ?? ""}
@@ -191,8 +283,8 @@ export function TreasuryBoard({
           {[...new Set(selected.flatMap((e) => e.accounts.map((a) => a.bank)))].map((b) => (
             <option key={b}>{b}</option>
           ))}
-        </select>
-        <select
+        </Filter>
+        <Filter
           className={field}
           aria-label="Compte"
           value={scope.account ?? ""}
@@ -204,12 +296,12 @@ export function TreasuryBoard({
               .filter((a) => !scope.bank || a.bank === scope.bank)
               .map((a) => (
                 <option key={a.id} value={a.id}>
-                  {e.name} · {a.name}
+                  {scope.entity ? a.name : e.name + " · " + a.name}
                 </option>
               )),
           )}
-        </select>
-        <select
+        </Filter>
+        <Filter
           className={field}
           aria-label="Immeuble"
           value={scope.building ?? ""}
@@ -223,8 +315,8 @@ export function TreasuryBoard({
               </option>
             )),
           )}
-        </select>
-        <select
+        </Filter>
+        <Filter
           className={field}
           aria-label="Horizon"
           value={weekly ? "w" : "m"}
@@ -232,8 +324,8 @@ export function TreasuryBoard({
         >
           <option value="w">13 semaines</option>
           <option value="m">12 mois</option>
-        </select>
-        <select
+        </Filter>
+        <Filter
           className={field}
           aria-label="Scénario"
           value={stress ? "s" : "b"}
@@ -241,9 +333,51 @@ export function TreasuryBoard({
         >
           <option value="b">Base</option>
           <option value="s">Dégradé</option>
-        </select>
+        </Filter>
       </div>
+      <div className="flex flex-wrap gap-2">
+        <Button variant="outline" className="min-h-11" onClick={resetFilters}>Effacer les filtres</Button>
+        {entity && dirty.has(entity.id) && (
+          <Button variant="outline" className="min-h-11" onClick={discard}>Abandonner ce brouillon</Button>
+        )}
+      </div>
+      {scope.account && report.accounts.map((a) => (
+        <p key={a.id} className="text-sm font-medium [overflow-wrap:anywhere] sm:hidden">
+          {company(a.company)} · {a.bank} · {a.name}
+        </p>
+      ))}
       {notice && <p role="status">{notice}</p>}
+      {storageFailed && <p role="status">Stockage temporaire indisponible. Actualiser effacera la simulation locale.</p>}
+      {selected.some((e) => e.scheduleIssues?.length) && (
+        <section className="space-y-2 rounded-lg border border-warning-border p-3 text-sm [overflow-wrap:anywhere]">
+          <h3 className="font-semibold">Prévision provisoire · échéanciers à vérifier</h3>
+          <p>Une échéance manquante peut minorer les sorties, un doublon les majorer.
+            Ouvrir une fiche sélectionne la société indiquée. Utilisez « Retour au prévisionnel » pour retrouver votre simulation.</p>
+          <ul className="max-h-80 divide-y overflow-y-auto">
+            {selected.flatMap((e) => (e.scheduleIssues ?? []).map((issue) => (
+              <li key={e.id + ":" + issue.loanId} onClickCapture={() => remember(issue.loanId)}>
+                <SocietySwitchLink
+                  societyId={e.id}
+                  href={"/emprunts/" + encodeURIComponent(issue.loanId) + "?depuis=previsionnel"}
+                  className="flex min-h-11 flex-wrap items-center justify-between gap-x-4 gap-y-1 rounded px-1 py-2 hover:bg-muted/50 focus-visible:outline-offset-[-2px]"
+                >
+                  <span className="min-w-0 flex-1 basis-64">
+                    <span className="block font-medium">{e.name} · {issue.label}{issue.lender && " · " + issue.lender}</span>
+                    <span className="block">{issue.message}</span>
+                  </span>
+                  <span className="text-primary underline">Ouvrir la fiche</span>
+                </SocietySwitchLink>
+              </li>
+            )))}
+          </ul>
+        </section>
+      )}
+      {uncertain.length > 0 && (
+        <p className="rounded-lg border border-warning-border p-3 text-sm [overflow-wrap:anywhere]">
+          Prévision provisoire. Vérifiez les soldes, imports ou réservations de{" "}
+          {uncertain.map((a) => company(a.company) + " · " + a.bank + " · " + a.name).join(", ")}.
+        </p>
+      )}
       <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-4">
         {[
           ["Disponible initial", euros(report.initial)],
@@ -257,7 +391,7 @@ export function TreasuryBoard({
                 ? day(alert.day)
                 : report.initial === null
                   ? "Indéterminée"
-                  : "Aucune détectée",
+                  : uncertain.length ? "À confirmer" : "Aucune détectée",
           ],
         ].map(([label, value]) => (
           <div className={panel} key={label}>
@@ -266,6 +400,56 @@ export function TreasuryBoard({
           </div>
         ))}
       </div>
+      <p className="text-sm [overflow-wrap:anywhere]">
+        Fin de période · Base {euros(baseEnd)} · Dégradé {euros(stressEnd)} · Écart dégradé − base {euros(scenarioGap(baseEnd, stressEnd))}
+      </p>
+      <Outlook today={today} report={report} alt={alt} stress={stress} company={company} account={account} />
+      <CashTest key={JSON.stringify([today, scope.entity, scope.bank, scope.account, scope.building])} today={today} report={report} alt={alt} stress={stress} />
+      {exposed.length > 0 && (
+        <div className="space-y-1 rounded-lg border border-warning-border p-3 text-sm">
+          <h3 className="font-semibold">Comptes avec un solde négatif prévu</h3>
+          {exposed.map(({ e, s, r }) => (
+            <button type="button" key={s.account} className="block min-h-11 text-left text-primary underline [overflow-wrap:anywhere]"
+              onClick={() => setScope(s)}>
+              {e.name} · {r.accounts[0].bank} · {r.accounts[0].name} · dès le {day(r.cash.firstNegative!.day)}
+              {" "}· minimum {euros(r.cash.low!.balance)} le {day(r.cash.low!.day)}
+            </button>
+          ))}
+        </div>
+      )}
+      {report.cash.low && (
+        <div className="rounded-lg border p-3 text-sm space-y-1">
+          {report.cash.firstNegative && (
+            <p className="font-semibold text-destructive">
+              Premier solde négatif le {day(report.cash.firstNegative.day)} ({euros(report.cash.firstNegative.balance)}).
+            </p>
+          )}
+          <p>Solde de fin de journée le plus bas sur {weekly ? "13 semaines" : "12 mois"}{" "}
+            <strong>{euros(report.cash.low.balance)} le {day(report.cash.low.day)}</strong>.
+            {" "}La réserve cible est suivie séparément.</p>
+          {low && low.balance < 0 && (
+            <details className="min-w-0 [overflow-wrap:anywhere]">
+              <summary className="cursor-pointer py-3 font-medium text-primary">
+                Comprendre le manque de {euros(-low.balance)} le {day(low.day)}
+              </summary>
+              <p>Disponible avant les mouvements du jour · {euros(low.balance - lowNet)}</p>
+              {lowFlows.length ? (
+                <ul className="my-2 max-h-64 divide-y overflow-y-auto">
+                  {lowFlows.map((r, i) => (
+                    <li key={r.company + ":" + r.id + ":" + i} className="flex flex-wrap justify-between gap-x-3 py-2">
+                      <span className="min-w-0">{types[r.kind]} · {r.label}
+                        <span className="block text-xs text-muted-foreground">{company(r.company)} · {account(r.account)}</span>
+                      </span>
+                      <span className="tabular-nums">{r.amount > 0 ? "+" : ""}{euros(r.amount)}</span>
+                    </li>
+                  ))}
+                </ul>
+              ) : <p>Aucun mouvement prévu ce jour. Le solde est déjà négatif.</p>}
+              <p className="font-medium">Solde prévu en fin de journée · {euros(low.balance)}</p>
+            </details>
+          )}
+        </div>
+      )}
       {alert && (
         <p className="rounded-lg border border-warning-border p-3 text-sm">
           Déficit de réserve de {euros(alert.gap)} le {day(alert.day)} · {alert.cause}
@@ -318,7 +502,7 @@ export function TreasuryBoard({
       {selected.map(
         (e) =>
           e.warnings.length > 0 && (
-            <p key={e.id} className="text-sm text-warning">
+            <p key={e.id} className="text-sm text-warning [overflow-wrap:anywhere]">
               {e.name} · {e.warnings.join(" ")}
             </p>
           ),
@@ -419,7 +603,7 @@ export function TreasuryBoard({
                 const a = subtotal ? null : r.accounts[0];
                 const risk = r.alerts[0];
                 return (
-                  <tr key={a?.id ?? e.id} className={a ? "" : "bg-muted/50 font-semibold"}>
+                  <tr key={a ? "account:" + a.id : "company:" + e.id} className={a ? "" : "bg-muted/50 font-semibold"}>
                     <td>
                       <button className="text-primary underline" onClick={() => setScope(s)}>
                         {a ? a.bank + " · " + a.name : e.name}
@@ -500,12 +684,20 @@ export function TreasuryBoard({
       />
       {entity && (
         <PlanEditor
-          key={entity.id}
+          key={entity.id + ":" + revision}
           entity={entity}
           today={today}
-          update={(plan: Plan, version = entity.version) =>
-            setEntities((list) => list.map((e) => (e.id === entity.id ? { ...e, plan, version } : e)))
-          }
+          update={(plan: Plan, savedVersion) => {
+            if (savedVersion !== undefined) setBaseline(list => list.map(e =>
+              e.id === entity.id ? { ...e, plan, version: savedVersion } : e));
+            setDirty(ids => {
+              const next = new Set(ids);
+              if (savedVersion === undefined) next.add(entity.id);
+              else next.delete(entity.id);
+              return next;
+            });
+            setEntities(list => list.map(e => e.id === entity.id ? { ...e, plan, version: savedVersion ?? e.version } : e));
+          }}
         />
       )}
       <details className={panel}>
@@ -570,7 +762,7 @@ export function TreasuryBoard({
       <section className={panel}>
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 className="font-semibold">Suivi des échéances</h2>
-          <select
+          <Filter
             className={field}
             aria-label="Filtrer les échéances"
             value={deadlineFilter}
@@ -578,16 +770,78 @@ export function TreasuryBoard({
           >
             <option value="all">Toutes ({report.deadlines.length})</option>
             <option value="overdue">En retard ({overdue.length})</option>
+            <option value="today">Aujourd’hui uniquement</option>
+            <option value="month">30 jours, aujourd’hui inclus</option>
             <option value="week">Aujourd’hui et 7 prochains jours ({upcoming.length})</option>
-          </select>
+          </Filter>
         </div>
         <p className="text-sm">
           {overdue.length} en retard · {upcoming.length} sous 7 jours. Dates d’origine avant décalage du
           scénario. Les réservations sont déjà déduites du disponible.
         </p>
+        <div className="flex flex-wrap gap-2">
+          <Filter className={field} aria-label="Sens des échéances" value={direction} onChange={e => setDirection(e.target.value)}>
+            <option value="all">Entrées et sorties</option>
+            <option value="in">À encaisser</option>
+            <option value="out">À décaisser</option>
+          </Filter>
+          <Filter className={field} aria-label="Nature des échéances" value={nature} onChange={e => setNature(e.target.value)}>
+            <option value="all">Toutes les natures</option>
+            <option value="loan">Emprunts</option>
+            <option value="principal">Capital du prêt</option>
+            <option value="interest">Intérêts du prêt</option>
+            <option value="insurance">Assurance du prêt</option>
+            <option value="rent">Loyers</option>
+            <option value="charge">Charges</option>
+            <option value="works">Travaux</option>
+            <option value="tax">Taxe foncière</option>
+          </Filter>
+          <Filter className={field} aria-label="Ordre des échéances" value={order} onChange={e => setOrder(e.target.value)}>
+            <option value="date">Dates croissantes</option>
+            <option value="latest">Dates décroissantes</option>
+            <option value="amount">Plus gros montants</option>
+          </Filter>
+          <label className="flex min-w-0 flex-wrap items-center gap-2 text-sm">
+            Minimum (€)
+            <input inputMode="decimal" maxLength={14} placeholder="0,00" aria-invalid={threshold === null}
+              className="min-h-11 w-32 max-w-full rounded-md border bg-background px-3 text-base"
+              value={minimum} onChange={e => setMinimum(e.target.value)} />
+          </label>
+          <input type="search" className="min-h-11 min-w-0 max-w-full rounded-md border bg-background px-3 text-base"
+            aria-label="Rechercher une échéance" placeholder="Libellé, société, compte…" maxLength={120}
+            value={search} onChange={e => setSearch(e.target.value)} />
+          <Button variant="outline" className="min-h-11 max-w-full" onClick={resetList}>Réinitialiser la liste</Button>
+        </div>
+        {threshold === null ? <p role="alert">Saisissez un montant positif ou nul avec deux décimales au maximum.</p> : <>
+        <p className="text-sm font-medium [overflow-wrap:anywhere]" aria-live="polite">
+          {due.length} résultat(s) · À encaisser {euros(amounts.income)} · À décaisser {euros(amounts.expense)} · Net {euros(amounts.net)}
+        </p>
+        {grouped.length > 0 && (
+          <details className="rounded-lg border px-3 text-sm">
+            <summary className="cursor-pointer py-3 font-medium">Totaux par jour ({grouped.length})</summary>
+            <ol className="max-h-72 divide-y overflow-auto [overflow-wrap:anywhere]">
+              {grouped.map(([date, group]) => (
+                <li className="grid gap-1 py-2 sm:grid-cols-4" key={date}>
+                  <strong>{day(date)}</strong>
+                  <span>Entrées {euros(group.income)}</span>
+                  <span>Sorties {euros(group.expense)}</span>
+                  <strong>Net {euros(group.net)}</strong>
+                </li>
+              ))}
+            </ol>
+          </details>
+        )}
         {due.length ? (
           <div className="max-h-96 overflow-auto">
-            <table className={table}>
+            <ul className="divide-y text-sm [overflow-wrap:anywhere] sm:hidden" aria-label="Échéances par date">
+              {due.map(r => <li key={r.company + ":" + r.id} className="space-y-1 py-3">
+                <div className="flex flex-wrap justify-between gap-1"><strong>{day(r.day)}</strong><strong>{euros(r.remaining)}</strong></div>
+                <p>{types[r.kind]} · {r.label}</p>
+                <p>{company(r.company)} · {account(r.account)}</p>
+                <p className={r.day < today ? "text-warning" : ""}>{r.status}{r.reserved ? " · réservé" : ""}</p>
+              </li>)}
+            </ul>
+            <table className={"hidden sm:table " + table}>
               <thead>
                 <tr>
                   {["Échéance", "Société", "Compte", "Nature", "Statut", "Reste signé"].map((t) => (
@@ -617,6 +871,7 @@ export function TreasuryBoard({
         ) : (
           <p>Aucune échéance pour ce filtre.</p>
         )}
+        </>}
       </section>
       <details className={panel}>
         <summary className="cursor-pointer font-semibold">

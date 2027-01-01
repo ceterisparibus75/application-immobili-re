@@ -27,8 +27,12 @@ import Link from "next/link";
 import { AmortizationTableClient } from "./amortization-table-client";
 import { LoanActionsClient, type LoanEditData } from "./loan-actions-client";
 import { MovementsClient } from "./movements-client";
+import { loanAgenda } from "@/lib/loan-agenda";
+import { checkLoanSchedule } from "@/lib/loan-schedule-check";
+import { toCents } from "@/lib/money-cents";
 import { calculateLoanRepaymentMetrics } from "@/lib/loan-metrics";
-import { requirePageSocietyAccess } from "@/lib/active-society";
+import { ForecastReturn } from "../../comptabilite/previsionnel/loan-return";
+import { requirePageSocietyContext } from "@/lib/active-society";
 
 const TYPE_LABELS: Record<string, string> = {
   AMORTISSABLE: "Amortissable",
@@ -46,13 +50,14 @@ const COUPON_FREQ_LABELS: Record<string, string> = {
 };
 
 export default async function EmpruntDetailPage({
-  params,
+  params, searchParams,
 }: {
+  searchParams?: Promise<{ depuis?: string }>;
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
   const h = await headers();
-  const societyId = await requirePageSocietyAccess(h.get("x-society-id"));
+  const { societyId, userId } = await requirePageSocietyContext(h.get("x-society-id"));
   if (!societyId) return notFound();
 
   const loan = await getLoanById(societyId, id);
@@ -78,9 +83,14 @@ export default async function EmpruntDetailPage({
     ? (loan.currentBalance ?? 0)
     : (loanMetrics?.reconciledRemainingBalance ?? loan.amount);
   const theoreticalRemainingBalance = loanMetrics?.theoreticalRemainingBalance ?? remainingBalance;
-  const totalInterest = loan.amortizationLines.reduce((s, l) => s + l.interestPayment, 0);
-  const totalInsurance = loan.amortizationLines.reduce((s, l) => s + l.insurancePayment, 0);
-  const totalCost = loan.amount + totalInterest + totalInsurance;
+  const issues = checkLoanSchedule(loan);
+  const agenda = !isCC && loan.amortizationLines.length ? loanAgenda(loan.amortizationLines, today) : null;
+  const dateLabel = (iso: string) => iso.split("-").reverse().join("/");
+  const totalInterest = loan.amortizationLines.reduce((s, l) => s + toCents(l.interestPayment), 0);
+  const totalInsurance = loan.amortizationLines.reduce((s, l) => s + toCents(l.insurancePayment), 0);
+  const charges = totalInterest + totalInsurance;
+  const reliable = agenda && !agenda.invalid && !issues.length;
+
 
   // Mouvements (compte courant)
   const movements = loan.movements ?? [];
@@ -99,14 +109,15 @@ export default async function EmpruntDetailPage({
 
   return (
     <div className="space-y-6 max-w-4xl">
+      {(await searchParams)?.depuis === "previsionnel" && <ForecastReturn userId={userId} loanId={id} />}
       {/* En-tête */}
-      <div className="flex items-center gap-4">
+      <div className="flex flex-wrap items-center gap-3">
         <Button asChild aria-label="Retour" variant="ghost" size="icon">
           <Link href="/emprunts">
             <ArrowLeft className="h-4 w-4" />
           </Link>
         </Button>
-        <div className="flex-1">
+        <div className="min-w-0 flex-1 basis-[calc(100%-3.5rem)] [overflow-wrap:anywhere] sm:basis-48">
           <h1 className="text-2xl font-bold tracking-tight">{loan.label}</h1>
           <p className="text-muted-foreground">{loan.lender}</p>
         </div>
@@ -139,6 +150,42 @@ export default async function EmpruntDetailPage({
           } satisfies LoanEditData}
         />
       </div>
+
+      {!isCC && (
+        <section aria-label="Suivi du prêt" className="space-y-3 rounded-xl border p-4 text-sm [overflow-wrap:anywhere]">
+          <h2 className="font-semibold">Suivi du prêt</h2>
+          {issues.length > 0 && (
+            <div className="rounded-md border border-warning-border bg-warning-soft/60 p-3">
+              <p className="font-medium">Échéancier à vérifier auprès du prêteur</p>
+              <ul className="list-inside list-disc">{issues.map(issue => <li key={issue}>{issue}</li>)}</ul>
+              <p>{agenda ? "Montants provisoires sur les seules lignes disponibles." : "Prévision impossible sans les dates et les montants."}</p>
+            </div>
+          )}
+          {agenda && (agenda.invalid ? <p>Ventilation incohérente. Totaux à vérifier avant toute estimation.</p> :
+            <div className="grid gap-4 sm:grid-cols-3">
+              <div>
+                <h3 className="font-medium">Prochain reste à pointer</h3>
+                {agenda.next ? <>
+                  <p>{dateLabel(agenda.next.day)} · <strong>{fmt(agenda.next.cents / 100)}</strong></p>
+                  {agenda.next.partial && <p>Déjà pointé en partie</p>}
+                  <p>Capital {fmt(agenda.next.principal / 100)} · Intérêts {fmt(agenda.next.interest / 100)} · Assurance {fmt(agenda.next.insurance / 100)}</p>
+                </> : <p>Aucune ligne à venir non pointée dans le tableau.</p>}
+              </div>
+              <div>
+                <h3 className="font-medium">À prévoir sur 30 jours</h3>
+                <strong>{!reliable && !agenda.upcoming ? "À confirmer" : fmt(agenda.upcoming / 100)}</strong>
+                <p>Aujourd’hui inclus, hors échéances passées.</p>
+              </div>
+              <div>
+                <h3 className="font-medium">Dates passées à vérifier</h3>
+                {agenda.oldest ? <>
+                  <p>{agenda.count} ligne(s) · <strong>{fmt(agenda.past / 100)}</strong></p>
+                  <p>Depuis le {dateLabel(agenda.oldest)}. Vérifier les débits avant de conclure à un impayé.</p>
+                </> : <p>Aucune ligne passée en attente dans le tableau.</p>}
+              </div>
+            </div>)}
+        </section>
+      )}
 
       {/* Résumé */}
       {isCC ? (
@@ -216,13 +263,14 @@ export default async function EmpruntDetailPage({
             <CardContent className="pt-4">
               <div className="flex items-center gap-2 mb-1">
                 <BarChart3 className="h-4 w-4 text-muted-foreground" />
-                <p className="text-xs text-muted-foreground">Coût total du crédit</p>
+                <p className="text-xs text-muted-foreground">Intérêts et assurance</p>
               </div>
-              <p className="text-xl font-bold">{fmt(totalCost)}</p>
-              <p className="text-xs text-muted-foreground">
-                dont {fmt(totalInterest)} d&apos;intérêts
-                {totalInsurance > 0 && ` + ${fmt(totalInsurance)} assurance`}
-              </p>
+              {reliable ? <>
+                <p className="text-xl font-bold">{fmt(charges / 100)}</p>
+                <p className="text-xs text-muted-foreground">
+                  Intérêts {fmt(totalInterest / 100)} · Assurance {fmt(totalInsurance / 100)} · Total avec capital {fmt((toCents(loan.amount) + charges) / 100)}
+                </p>
+              </> : <p className="text-sm">Coût à confirmer avec un échéancier complet.</p>}
             </CardContent>
           </Card>
           {netValue !== null ? (

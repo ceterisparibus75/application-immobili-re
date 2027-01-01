@@ -14,6 +14,7 @@ import type { NotificationType } from "@/generated/prisma/client";
 export type NotificationUrgency = "urgent" | "action" | "info";
 
 export const NOTIFICATION_URGENCY: Record<NotificationType, NotificationUrgency> = {
+  WORK_ITEM_ASSIGNED: "action",
   INVOICE_OVERDUE: "urgent",
   SEPA_PAYMENT_FAILED: "urgent",
   BAIL_EXPIRING: "action",

@@ -37,7 +37,8 @@ export async function generateAndSendQuittance(
    * `User.id` ou rien : l'ancien `"system"` violait `AuditLog_userId_fkey` et
    * l'envoi automatique n'était jamais journalisé (rapprochement, 15/12/2026).
    */
-  actorUserId?: string
+  actorUserId?: string,
+  archiveTargetId?: string
 ): Promise<ActionResult<{ quittanceId: string }>> {
   try {
     const paidInvoice = await prisma.invoice.findFirst({
@@ -62,23 +63,6 @@ export async function generateAndSendQuittance(
       return { success: false, error: AGENCY_QUITTANCE_REFUSAL };
     }
 
-    const existingQuittance = await prisma.invoice.findFirst({
-      where: {
-        societyId,
-        leaseId: paidInvoice.leaseId ?? null,
-        status: { notIn: ["BROUILLON", "ANNULEE"] },
-        tenantId: paidInvoice.tenantId,
-        invoiceType: "QUITTANCE",
-        periodStart: paidInvoice.periodStart,
-        periodEnd: paidInvoice.periodEnd,
-      },
-    });
-    if (existingQuittance) {
-      if (existingQuittance.fileUrl === null && !existingQuittance.sentAt)
-        await generateQuittancePdfAndSend(societyId, existingQuittance.id, actorUserId, true);
-      return { success: true, data: { quittanceId: existingQuittance.id } };
-    }
-
     // Lignes reprises de l'appel de loyer, arrondies au centime ; totaux = somme
     // des lignes (règle unique A287) : la quittance porte 929,03 €, jamais 929,028 €.
     const receiptAmounts = roundInvoiceLines(paidInvoice.lines.map((l) => ({
@@ -94,9 +78,54 @@ export async function generateAndSendQuittance(
       ? receiptAmounts.totals
       : { totalHT: roundCents(paidInvoice.totalHT), totalVAT: roundCents(paidInvoice.totalVAT), totalTTC: roundCents(paidInvoice.totalTTC) };
 
+    // Même clé que la recherche, y compris pour un bail ou des dates absents.
+    // Le verrou PostgreSQL est partagé entre processus et libéré au commit.
+    const { leaseId, tenantId, periodStart, periodEnd } = paidInvoice;
+    const key = JSON.stringify(["QUITTANCE", societyId, leaseId, tenantId, periodStart, periodEnd]);
     const quittance = await prisma.$transaction(async (tx) => {
+      await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`;
+      const existing = await tx.invoice.findFirst({
+        where: {
+          societyId, leaseId: leaseId ?? null, tenantId, periodStart, periodEnd,
+          invoiceType: "QUITTANCE", status: { notIn: ["BROUILLON", "ANNULEE"] },
+        },
+        select: { id: true, fileUrl: true, sentAt: true, updatedAt: true },
+      });
+      // Une reprise ciblée ne bascule jamais sur la création ou l’envoi.
+      if (archiveTargetId !== undefined) {
+        const scope = { societyId, leaseId, tenantId, periodStart, periodEnd };
+        if (!leaseId || !periodStart || !periodEnd || !existing || existing.id !== archiveTargetId ||
+            await tx.invoice.count({ where: { ...scope, invoiceType: "QUITTANCE",
+              status: { notIn: ["BROUILLON", "ANNULEE"] } } }) !== 1 ||
+            await tx.invoice.count({ where: { ...scope, invoiceType: "APPEL_LOYER", status: "PAYE" } }) !== 1 ||
+            !await tx.invoice.findFirst({ where: { ...scope, id: paidInvoiceId, invoiceType: "APPEL_LOYER",
+              status: "PAYE", updatedAt: paidInvoice.updatedAt, payments: {
+                some: { amount: { gt: 0 } }, none: { collectedByAgency: true },
+              } }, select: { id: true } }) ||
+            await tx.emailDeliveryProof.findFirst({ where: { societyId, invoiceId: archiveTargetId }, select: { id: true } })
+        ) return null;
+      }
+      if (existing) {
+        // Laisser finir le dépôt en cours. Après interruption, une seule
+        // reprise peut réserver le PDF manquant, sans relancer le courriel.
+        const staleBefore = new Date(Date.now() - 15 * 60_000);
+        if (existing.fileUrl === null && !existing.sentAt && existing.updatedAt < staleBefore) {
+          const claim = await tx.invoice.updateMany({
+            where: {
+              societyId, id: existing.id, invoiceType: "QUITTANCE",
+              status: { notIn: ["BROUILLON", "ANNULEE"] },
+              fileUrl: null, sentAt: null, updatedAt: existing.updatedAt,
+              ...(archiveTargetId !== undefined && { status: "PAYE" as const, resendEmailId: null,
+                totalTTC: receiptTotals.totalTTC, leaseId, tenantId, periodStart, periodEnd }),
+            },
+            data: { updatedAt: new Date() },
+          });
+          if (claim.count === 1) return { id: existing.id, mode: "archive" as const };
+        }
+        return { id: existing.id, mode: "reuse" as const };
+      }
       const invoiceNumber = await getNextReceiptNumber(societyId, tx);
-      return tx.invoice.create({
+      const created = await tx.invoice.create({
         data: {
           societyId,
           tenantId: paidInvoice.tenantId,
@@ -116,7 +145,13 @@ export async function generateAndSendQuittance(
           lines: { create: receiptAmounts.lines },
         },
       });
-    });
+      return { id: created.id, mode: "send" as const };
+    }, { isolationLevel: "ReadCommitted" });
+
+    if (!quittance || (archiveTargetId !== undefined && quittance.mode !== "archive")) {
+      return { success: false, error: "Reprise suspendue, contrôlez la quittance et les envois." };
+    }
+    if (quittance.mode === "reuse") return { success: true, data: { quittanceId: quittance.id } };
 
     // Aucune écriture comptable pour une quittance : c'est un reçu. Le produit
     // est constaté à la validation de l'appel de loyer (audit du 14/12/2026, B1).
@@ -124,8 +159,11 @@ export async function generateAndSendQuittance(
     // Attendu (et non plus lancé sans await) : sur Vercel, une promesse
     // orpheline est gelée dès la fin de la requête et l'email ne part jamais.
     // Les appelants planifient cette fonction via runAfterResponse().
-    await generateQuittancePdfAndSend(societyId, quittance.id, actorUserId);
+    await generateQuittancePdfAndSend(societyId, quittance.id, actorUserId, quittance.mode === "archive");
 
+    if (archiveTargetId !== undefined && !await prisma.invoice.findFirst({
+      where: { societyId, id: archiveTargetId, invoiceType: "QUITTANCE", fileUrl: { not: null } }, select: { id: true },
+    })) return { success: false, error: "Dépôt du PDF non confirmé" };
     revalidatePath("/facturation");
     revalidatePath("/locataires");
     revalidateSocietyAnalytics(societyId);

@@ -1,11 +1,10 @@
-import { isBankDocument, bankSelection } from "@/lib/bank-document";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import { redirect } from "next/navigation";
 import Link from "next/link";
 import { ChevronLeft } from "lucide-react";
-import { leaseHasFile, portalDocumentFileHref, portalLeaseFileHref } from "@/lib/portal-files";
+import { recipientSummary, leaseHasFile, portalDocumentFileHref, portalLeaseFileHref } from "@/lib/portal-files";
 import DocumentsTabs, { type DocumentsTab } from "./_components/documents-tabs";
 import { portalUnpaidInvoiceWhere } from "@/lib/portal-amount-due";
 import {
@@ -58,29 +57,7 @@ export default async function PortalDocumentsPage({
     orderBy: { startDate: "desc" },
   });
 
-  const ownLeaseIds = leases.map((l) => l.id);
-
-  // Documents GED : société du locataire uniquement, hors corbeille (deletedAt).
-  const candidates = await prisma.document.findMany({
-    where: {
-      societyId: portal.societyId,
-      deletedAt: null,
-      // Documents originaux : la route du portail sert leur dernière version (A221).
-      versionOf: null,
-      AND: [{ OR: [{ storagePath: null }, { storagePath: { not: { contains: "/reprise-interne-" } } }] }],
-      OR: [
-        { tenantId: { in: tenantIds } },
-        ...(ownLeaseIds.length > 0 ? [{ leaseId: { in: ownLeaseIds } }] : []),
-      ],
-    },
-    select: {
-      id: true, ...bankSelection,
-      description: true, createdAt: true, leaseId: true,
-    },
-    orderBy: { createdAt: "desc" },
-  });
-
-  const gedDocuments = candidates.filter(doc => !isBankDocument(doc));
+  const gedDocuments = await recipientSummary(portal);
 
   // Factures et avoirs (A219) : toutes les factures dues (même règle que le « Montant dû »
   // du tableau de bord) + l'historique récent des autres documents, quittances à part.

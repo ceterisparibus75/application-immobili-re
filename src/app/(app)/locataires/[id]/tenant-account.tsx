@@ -47,7 +47,9 @@ import {
   Upload,
   Wallet,
 } from "lucide-react";
-import { useState, useTransition } from "react";
+import { readActiveSocietyCookie } from "@/lib/active-society-cookie";
+import { canReleaseStatement, confirmStatementViewer } from "./statement-access";
+import { useEffect, useRef, useState, useTransition } from "react";
 import {
   cancelTenantLedgerImport,
   createTenantBalanceAdjustment,
@@ -173,6 +175,7 @@ interface ExcludedPayment extends ManualPayment {
 }
 
 interface TenantAccountProps {
+  viewer: string;
   tenantId: string;
   societyId: string;
   invoices: AccountInvoice[];
@@ -425,6 +428,7 @@ function batchAnchor(batchId: string): string {
 }
 
 export function TenantAccount({
+  viewer,
   tenantId,
   societyId,
   invoices,
@@ -654,7 +658,7 @@ export function TenantAccount({
   }
 
   // Export CSV du relevé
-  function exportCsv() {
+  function csvBlob() {
     const header = "Date;Libellé;Débit;Crédit;Solde\n";
     const rows = movements.map((m) =>
       [
@@ -666,14 +670,70 @@ export function TenantAccount({
       ].join(";")
     );
     const csv = "\uFEFF" + header + rows.join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement("a");
-    a.href = url;
-    const dateStr = new Date().toLocaleDateString("fr-FR").replace(/\//g, "-");
-    a.download = `releve-locatif-${tenantName.replace(/\s+/g, "-").toLowerCase()}-${dateStr}.csv`;
-    a.click();
-    URL.revokeObjectURL(url);
+    return new Blob([csv], { type: "text/csv;charset=utf-8;" });
+  }
+
+  const pendingExport = useRef<AbortController | null>(null);
+  useEffect(() => {
+    const cancel = () => {
+      pendingExport.current?.abort();
+      pendingExport.current = null;
+    };
+    document.addEventListener("visibilitychange", cancel);
+    window.addEventListener("pagehide", cancel);
+    window.addEventListener("pageshow", cancel);
+    return () => {
+      cancel();
+      document.removeEventListener("visibilitychange", cancel);
+      window.removeEventListener("pagehide", cancel);
+      window.removeEventListener("pageshow", cancel);
+    };
+  }, [societyId, tenantId, viewer]);
+
+  async function exportStatement(format: "csv" | "pdf") {
+    if (pendingExport.current) return;
+    const controller = new AbortController();
+    pendingExport.current = controller;
+    const current = () => !controller.signal.aborted && !document.hidden &&
+      readActiveSocietyCookie(document.cookie) === societyId;
+    const denied = () => toast.error("Export interrompu. Rouvrez la fiche dans la société active.");
+    try {
+      if (!current()) return denied();
+      let blob: Blob;
+      if (format === "pdf") {
+        // La requête PDF conserve son cookie initial. Contrôler à nouveau
+        // depuis le navigateur avant et après la lecture des octets.
+        if (!await canReleaseStatement(societyId, tenantId, viewer, format) || !current()) return denied();
+        const response = await fetch(`/api/tenants/${encodeURIComponent(tenantId)}/statement-pdf`, {
+          signal: controller.signal, cache: "no-store", redirect: "error",
+        });
+        if (!current() || !response.ok ||
+            response.headers.get("content-type")?.split(";")[0] !== "application/pdf") return denied();
+        blob = await response.blob();
+        if (!current()) return denied();
+      } else {
+        blob = csvBlob();
+      }
+      const allowed = await canReleaseStatement(societyId, tenantId, viewer, format);
+      if (!allowed || !current()) return denied();
+      // Le compte peut avoir changé dans un autre onglet, à société constante.
+      const sameViewer = await confirmStatementViewer(societyId, viewer, format);
+      if (!sameViewer || !current()) return denied();
+      const url = URL.createObjectURL(blob);
+      try {
+        const a = document.createElement("a");
+        a.href = url;
+        const day = new Date().toLocaleDateString("fr-FR").replaceAll("/", "-");
+        a.download = `releve-locatif-${tenantName.replace(/\s+/g, "-").toLowerCase()}-${day}.${format}`;
+        a.click();
+      } finally {
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      if (!controller.signal.aborted) denied();
+    } finally {
+      if (pendingExport.current === controller) pendingExport.current = null;
+    }
   }
 
   return (
@@ -861,19 +921,13 @@ export function TenantAccount({
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <Button variant="outline" size="sm" onClick={exportCsv}>
+                  <Button variant="outline" size="sm" onClick={() => exportStatement("csv")}>
                     <Download className="h-4 w-4" />
                     Relevé CSV
                   </Button>
-                  <Button variant="outline" size="sm" asChild>
-                    <a
-                    href={`/api/tenants/${tenantId}/statement-pdf`}
-                    target="_blank"
-                    rel="noopener noreferrer"
-                  >
-                      <Download className="h-4 w-4" />
-                      Décompte PDF
-                    </a>
+                  <Button variant="outline" size="sm" onClick={() => exportStatement("pdf")}>
+                    <Download className="h-4 w-4" />
+                    Décompte PDF
                   </Button>
                   <Dialog
                     open={showLedgerImportDialog}

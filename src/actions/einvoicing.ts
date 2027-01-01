@@ -1,4 +1,7 @@
 "use server";
+import { finishPA, reservePA, VERIFY_PA } from "@/lib/pa-attempt";
+import { rentalLocation } from "@/lib/rental-location";
+import { emissionClearance, HOLD } from "@/lib/invoice-clearance";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 
 
@@ -26,7 +29,7 @@ import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { getPAClient, PAClientError, isEInvoicingConfigured, type StatusUpdate } from "@/lib/pa-client";
 import { getSocietyAccessToken, disconnectSocietyFromSuperPDP } from "@/lib/pa-oauth";
-import { generateFacturXml } from "@/lib/einvoice-generator";
+import { generateFacturXml, InvoiceDataError } from "@/lib/einvoice-generator";
 import { buildEInvoiceExtras, eInvoiceSubmissionBlocker } from "@/lib/einvoicing-data";
 import {
   getChorusProClient,
@@ -158,12 +161,14 @@ export async function submitInvoice(
         society: true,
         tenant: true,
         lines: true,
-        lease: { include: { lot: { include: { building: true } } } },
-        creditNoteFor: { select: { invoiceNumber: true, issueDate: true } },
+        payments: { orderBy: { paidAt: "asc" }, select: { paidAt:true, amount:true } },
+        lease: { include: { lot: { include: { building: true } }, leaseLots: { select: { lot: { select: { buildingId: true } } } } } },
+        creditNoteFor: { select: { invoiceNumber: true, issueDate: true, tenantId:true, societyId:true, leaseId:true, buildingId:true, invoiceType:true } },
       },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
     if (unsafeInvoiceText(invoice)) return { success: false, error: BANK_TEXT_ERROR };
+    if (invoice.status === "ANNULEE") return { success: false, error: VERIFY_PA };
     if (invoice.status === "BROUILLON" || !invoice.invoiceNumber) return { success: false, error: "Impossible de soumettre un brouillon non validé" };
 
     const soc = invoice.society;
@@ -182,6 +187,9 @@ export async function submitInvoice(
       hasPeriod: !!(invoice.periodStart || invoice.periodEnd),
     });
     if (blocker) return { success: false, error: blocker };
+    const clearance = await emissionClearance(societyId, invoiceId, undefined, invoice);
+    if (!clearance) return { success:false, error:HOLD };
+
 
     const tenantSiret =
       invoice.tenant.entityType === "PERSONNE_MORALE"
@@ -196,8 +204,10 @@ export async function submitInvoice(
         ? invoice.tenant.companyAddress
         : invoice.tenant.personalAddress;
 
-    // Générer directement le XML CII (norme EN 16931) — SUPER PDP n'accepte pas le PDF
+    // Transmettre le XML CII du profil EN 16931.
     const xmlString = await generateFacturXml({
+      verifiedServiceLocation: rentalLocation(invoice),
+      reviewedPayment: clearance.mode,
       invoiceNumber: invoice.invoiceNumber,
       invoiceType: invoice.invoiceType,
       issueDate: invoice.issueDate.toISOString(),
@@ -223,11 +233,13 @@ export async function submitInvoice(
       tenant: { name: tenantName, address: tenantAddress ?? null },
       lines: invoice.lines.map((l) => ({
         label: l.label,
+        quantity: l.quantity,
+        unitPrice: l.unitPrice,
         totalHT: l.totalHT,
         vatRate: l.vatRate,
         totalTTC: l.totalTTC,
       })),
-      payments: [],
+      payments: invoice.payments.map(p=>({paidAt:p.paidAt.toISOString(), amount:p.amount})),
       note: invoice.note ?? null,
       ...extras,
     });
@@ -238,6 +250,12 @@ export async function submitInvoice(
     const societyToken = await getSocietyAccessToken(societyId);
 
     const pa = getPAClient()!;
+    if (!await emissionClearance(societyId,invoiceId,clearance.version)) return { success:false, error:HOLD };
+    if (invoice.einvoiceXmlUrl != null && !invoice.einvoiceXmlUrl.startsWith("invoices/")) {
+      return { success: false, error: VERIFY_PA };
+    }
+    const ticket = await reservePA(societyId, invoiceId, invoice.invoiceNumber, context.userId, "PA");
+    if (!ticket) return { success: false, error: VERIFY_PA };
     const result = await pa.submitInvoice(
       xmlBuffer,
       {
@@ -255,8 +273,9 @@ export async function submitInvoice(
           name: tenantName,
           ...(invoice.tenant.vatNumber ? { vatNumber: invoice.tenant.vatNumber } : {}),
         },
+        ...(extras.buyer?.privateIndividual ? { processingRule: "B2C" as const } : {}),
         format: "CII",
-        profile: "BASIC",
+        profile: "EN16931",
         totalHT: invoice.totalHT,
         totalTTC: invoice.totalTTC,
         currency: "EUR",
@@ -264,16 +283,18 @@ export async function submitInvoice(
         mandantSiret: soc.siret,
       },
       societyToken ?? undefined
-    );
-
-    // Stocker le flowId dans la facture
-    await prisma.invoice.update({
-      where: { id: invoiceId },
-      data: {
-        einvoiceXmlUrl: result.flowId,
-        einvoiceGeneratedAt: new Date(),
-      },
+    ).catch(async (error: unknown) => {
+      // Tracer le refus sans autoriser un nouveau dépôt.
+      // Aucun autre résultat ne permet de recommencer.
+      if (error instanceof PAClientError && error.status === 400 &&
+          error.path === "/v1.beta/invoices?processing_rule=B2C" && extras.buyer?.privateIndividual) {
+        await finishPA(ticket, { refusalBy: context.userId });
+      }
+      throw error;
     });
+    if (!result.flowId?.trim()) return { success: false, error: VERIFY_PA };
+
+    await finishPA(ticket, { flowId: result.flowId });
 
     await createAuditLog({
       societyId,
@@ -281,12 +302,13 @@ export async function submitInvoice(
       action: "GENERATE_PDF",
       entity: "Invoice",
       entityId: invoiceId,
-      details: { invoiceNumber: invoice.invoiceNumber, flowId: result.flowId, format: "facturx-basic" },
+      details: { invoiceNumber: invoice.invoiceNumber, flowId: result.flowId, format: "facturx-en16931" },
     });
 
     revalidatePath(`/facturation/${invoiceId}`);
     return { success: true, data: { flowId: result.flowId } };
   } catch (error) {
+    if (error instanceof InvoiceDataError) return { success:false, error:error.message };
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
     if (error instanceof PAClientError)
@@ -598,11 +620,18 @@ export async function submitInvoiceToChorusPro(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
-      include: { society: true, tenant: true },
+      include: { society: true, tenant: true, lines:true, lease:{select:{updatedAt:true}} },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
     if (!invoice.invoiceNumber) return { success: false, error: "Impossible de soumettre un brouillon non validé" };
 
+    if (invoice.status === "ANNULEE") return { success: false, error: VERIFY_PA };
+    if (invoice.status === "BROUILLON" ||
+        (invoice.einvoiceXmlUrl != null && !invoice.einvoiceXmlUrl.startsWith("invoices/"))) {
+      return { success: false, error: VERIFY_PA };
+    }
+    const clearance = await emissionClearance(societyId, invoiceId, undefined, invoice);
+    if (!clearance) return { success:false, error:HOLD };
     // Générer le PDF Factur-X
     const pdfRes = await fetch(`${env.AUTH_URL}/api/invoices/${invoiceId}/facturx`, {
       headers: {
@@ -616,16 +645,20 @@ export async function submitInvoiceToChorusPro(
     const fileName = `${invoice.invoiceNumber.replace(/[^a-zA-Z0-9_-]/g, "_")}.pdf`;
 
     const cpro = getChorusProClient()!;
+    if (!await emissionClearance(societyId,invoiceId,clearance.version)) return { success:false, error:HOLD };
+    // Même réservation que la PA, y compris si une confirmation s'est perdue.
+    // Ne jamais autoriser un nouvel essai après une réponse Chorus incertaine.
+    const ticket = await reservePA(societyId, invoiceId, invoice.invoiceNumber, context.userId, "CHORUS");
+    if (!ticket) {
+      return { success: false, error: VERIFY_PA };
+    }
     const result = await cpro.deposerFluxFacture(pdfBuffer, fileName, "IN_DP_E1_FACTURX");
 
-    // Stocker le numéro de flux dans la facture (réutilise le champ einvoiceXmlUrl)
-    await prisma.invoice.update({
-      where: { id: invoiceId },
-      data: {
-        einvoiceXmlUrl: `cpro:${result.numeroFluxDepot}`,
-        einvoiceGeneratedAt: new Date(),
-      },
-    });
+    if (typeof result?.numeroFluxDepot !== "string" || !result.numeroFluxDepot.trim() ||
+        result.numeroFluxDepot !== result.numeroFluxDepot.trim()) {
+      return { success: false, error: VERIFY_PA };
+    }
+    await finishPA(ticket, { flowId: `cpro:${result.numeroFluxDepot}` });
 
     await createAuditLog({
       societyId,

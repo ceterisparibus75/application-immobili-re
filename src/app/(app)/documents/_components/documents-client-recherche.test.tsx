@@ -108,7 +108,7 @@ describe("Recherche dans le contenu sur le serveur", () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(299); });
     expect(searchCalls()).toEqual([]);
     await act(async () => { await vi.advanceTimersByTimeAsync(1); });
-    expect(searchCalls()).toEqual(["/api/documents/search?q=loyer&mode=contenu&tenantId=t1"]);
+    expect(searchCalls()).toEqual(["/api/documents/search?q=loyer&mode=contenu&societyId=soc&tenantId=t1"]);
     expect(screen.queryByRole("status", { name: /Recherche dans le contenu/ })).toBeNull();
     // « loyer » n'est que dans le texte extrait d'Alpha : trouvé par le serveur.
     expect(screen.getByText("Alpha.pdf")).toBeTruthy();
@@ -152,5 +152,60 @@ describe("Recherche dans le contenu sur le serveur", () => {
     typeSearch("loyer");
     await act(async () => { await vi.advanceTimersByTimeAsync(300); });
     expect(screen.getByText(/Résultats limités dans le contenu des documents : affinez la recherche/)).toBeTruthy();
+  });
+});
+
+describe("CSV GED — contrôle à la remise", () => {
+  const csv = () => button(/^CSV$/);
+  const allow = (items: Item[] = [a,b]) => ({success:true as const, data:items.map(d => ({...d, societyId:"soc", tenantId:"t1"})) as never});
+  const save = vi.fn();
+  beforeEach(() => {
+    document.cookie="active-society-id=soc; path=/";
+    save.mockReset();
+    vi.spyOn(HTMLAnchorElement.prototype,"click").mockImplementation(save);
+    vi.stubGlobal("URL",class extends URL {
+      static createObjectURL = vi.fn(() => "blob:fictif");
+      static revokeObjectURL = vi.fn();
+    });
+  });
+  afterEach(() => {
+    document.cookie="active-society-id=; Max-Age=0; path=/";
+    vi.restoreAllMocks();
+  });
+  it("annule après retrait du droit même si les lignes sont encore visibles",async()=>{
+    vi.mocked(reloadDocuments).mockResolvedValue({success:false,error:"Accès refusé"});
+    renderList();
+    await click(csv());
+    expect(save).not.toHaveBeenCalled();
+    expect(reloadDocuments).toHaveBeenCalledOnce();
+  });
+  it("refuse une pièce disparue ou modifiée et une autre société",async()=>{
+    renderList();
+    for(const result of [allow([a]),allow([a,{...b,fileName:"Changé.pdf"}]),{success:true as const,data:[a,b].map(d=>({...d,societyId:"autre"})) as never}]){
+      vi.mocked(reloadDocuments).mockResolvedValueOnce(result);
+      await click(csv());
+      expect(save).not.toHaveBeenCalled();
+    }
+  });
+  it.each(["onglet","démontage","filtre"])("abandonne une réponse tardive après changement de %s",async cause=>{
+    const late = deferred<ReturnType<typeof allow>>();
+    vi.mocked(reloadDocuments).mockReturnValue(late.promise);
+    const view=renderList();
+    await click(csv());
+    if(cause==="onglet") document.cookie="active-society-id=autre; path=/";
+    if(cause==="démontage") view.unmount();
+    if(cause==="filtre") typeSearch("Alpha");
+    await act(async()=>late.resolve(allow()));
+    expect(save).not.toHaveBeenCalled();
+  });
+  it("conserve le locataire et empêche un double clic",async()=>{
+    const late=deferred<ReturnType<typeof allow>>();
+    vi.mocked(reloadDocuments).mockReturnValue(late.promise);
+    renderList({tenantId:"t1"});
+    await click(csv()); await click(csv());
+    expect(save).not.toHaveBeenCalled();
+    expect(reloadDocuments).toHaveBeenCalledExactlyOnceWith("soc",{tenantId:"t1"});
+    await act(async()=>late.resolve(allow()));
+    expect(save).toHaveBeenCalledOnce();
   });
 });

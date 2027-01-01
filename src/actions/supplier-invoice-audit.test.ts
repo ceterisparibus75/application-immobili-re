@@ -17,6 +17,10 @@ import {
 
 // Scénarios chiffrés de l'audit A41, A42, A43 et A64 (15/12/2026).
 
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => name === "active-society-id" ? { value: SOCIETY_ID } : undefined }),
+}));
+
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
 const INVOICE_ID = "clh3x2z4k0001qh8g7z1y2v3u";
 const ACCOUNT_ID = "clh3x2z4k0002qh8g7z1y2v3v";

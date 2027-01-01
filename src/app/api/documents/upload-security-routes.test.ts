@@ -73,12 +73,21 @@ describe("document upload route security", () => {
     );
   });
 
+  it.each([undefined, "society-2"])("refuse avant stockage si formulaire %s", async societyId => {
+    const response = await createTusUpload(jsonRequest("http://localhost/api/storage/tus-create", {
+      societyId, filename: "bail.pdf", mimeType: "application/pdf", fileSize: 1024, entityFolder: "general",
+    }) as never);
+    expect(response.status).toBe(409);
+    expect(globalThis.fetch).not.toHaveBeenCalled();
+  });
+
   it("refuse une session TUS avec extension incoherente", async () => {
     const response = await createTusUpload(
       jsonRequest("http://localhost/api/storage/tus-create", {
         filename: "payload.exe",
         mimeType: "application/pdf",
         fileSize: 1024,
+        societyId: "society-1",
         entityFolder: "general",
       }) as never
     );
@@ -95,6 +104,7 @@ describe("document upload route security", () => {
         filename: "bail.pdf",
         mimeType: "application/pdf",
         fileSize: 1024,
+        societyId: "society-1",
         entityFolder: "../../secret",
       }) as never
     );

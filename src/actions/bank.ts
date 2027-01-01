@@ -1,6 +1,10 @@
 "use server";
 
+import { createHash } from "node:crypto";
+import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
+import { normalizeLabel } from "@/lib/normalize-label";
+import { toCents } from "@/lib/money-cents";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { encrypt, decrypt } from "@/lib/encryption";
@@ -16,9 +20,8 @@ import { revalidatePath } from "next/cache";
 import type { ActionResult } from "@/actions/society";
 import { applyAutoTag } from "@/lib/transaction-auto-tag";
 import {
-  classifyStatementRows,
+  classifyStatementRows, statementConflict, toDateKey,
   parseStatementDate,
-  toDateKey,
   type StatementImportRow,
 } from "@/lib/bank-statement-import";
 import {
@@ -627,7 +630,94 @@ export type ImportBankStatementResult = {
 
 /** Taille d'un lot d'insertion : chaque lot et le solde sont écrits dans une même transaction. */
 const IMPORT_BATCH_SIZE = 200;
+class ImportConflict extends Error {}
 const MAX_LISTED = 100;
+
+export type StatementReview = {
+  error?: string;
+  possibleLines?: number[];
+  skipped: number[];
+  pairs: { lines:number[]; label:string; date:string; cents:number; present:number; add:number }[];
+  token?: string;
+};
+
+async function reviewStatement(db: Prisma.TransactionClient, societyId:string, bankAccountId:string, userId:string, rows:ImportRow[]) {
+  const dates=rows.flatMap(row=>parseStatementDate(row.transactionDate) ?? []).map(d=>d.getTime());
+  const references=[...new Set(rows.flatMap(r=>r.reference?.trim() || []))];
+  const existing=await db.bankTransaction.findMany({
+    where:{bankAccountId,bankAccount:{societyId},OR:[
+      {transactionDate:{gte:new Date(Math.min(...dates)-2*86400000),lte:new Date(Math.max(...dates)+2*86400000)}},
+      {externalId:{in:references}}, {reference:{in:references}},
+    ]},
+    select:{id:true,transactionDate:true,amount:true,label:true,reference:true,externalId:true,importBatch:true},
+    orderBy:{id:"asc"},
+  });
+  const decisions=classifyStatementRows(rows,existing,existing.flatMap(t =>
+    t.reference?.trim() && !/^(sync-|qonto-sync-)/.test(t.importBatch ?? "") ? [t.reference.trim()] : []));
+  const review:StatementReview={
+    skipped:decisions.flatMap(d=>d.kind==="duplicate"?[d.index]:[]),pairs:[],
+  };
+  review.error=statementConflict(rows,existing) ?? undefined;
+
+  // Une ressemblance déclenche le contrôle. Seule une égalité stricte autorise
+  // la confirmation, avec un plafond de deux débits sur le compte.
+  const incoming=decisions.filter(d=>d.kind==="new");
+  const groups=new Map<string,typeof incoming>();
+  const key=(amount:number,label:string)=>JSON.stringify([toCents(amount),normalizeLabel(label)]);
+  const history=new Map<string,typeof existing>();
+  for(const t of existing){
+    const k=key(t.amount,t.label);
+    if(!history.has(k)) history.set(k,[]);
+    history.get(k)!.push(t);
+  }
+  for(const d of incoming){
+    const k=key(d.amount,d.label);
+    if(!groups.has(k)) groups.set(k,[]);
+    groups.get(k)!.push(d);
+  }
+  const done=new Set<number>();
+  const possibleLines=new Set<number>();
+  const day=(date:Date)=>Date.parse(toDateKey(date))/86400000;
+  for(const d of incoming){
+    if(!d.possibleDuplicate || done.has(d.index)) continue;
+    const k=key(d.amount,d.label);
+    const near=groups.get(k)!.filter(r=>Math.abs(day(r.date)-day(d.date))<=1);
+    const prior=(history.get(k)??[]).filter(r=>Math.abs(day(r.transactionDate)-day(d.date))<=1);
+    for(const r of near) possibleLines.add(r.line);
+    const exact=d.amount<0 && near.length<=2 &&
+      near.every(r=>!r.reference && r.label===d.label && day(r.date)===day(d.date)) &&
+      prior.every(r=>!r.reference && !r.externalId && r.label===d.label && day(r.transactionDate)===day(d.date));
+    if(!exact || prior.length>=2 || near.length+prior.length<2){
+      review.error ??= "Ligne "+d.line+" : doublon possible. "+(exact && prior.length>=2
+        ?"Deux débits sont déjà présents sur le compte."
+        :"Vérifiez les dates, les libellés, les montants et les références sur le relevé original.")+
+        " Import suspendu, aucune opération ajoutée.";
+      for(const r of near) done.add(r.index);
+      continue;
+    }
+    const add=2-prior.length;
+    for(const r of near) done.add(r.index);
+    if(near.length>add) review.skipped.push(near[0].index);
+    review.pairs.push({lines:near.map(r=>r.line),label:d.label,date:toDateKey(d.date),cents:toCents(d.amount),present:prior.length,add});
+  }
+  if(review.error && possibleLines.size) review.possibleLines=[...possibleLines];
+  if(!review.error && review.pairs.length){
+    review.token=createHash("sha256").update(JSON.stringify([societyId,bankAccountId,userId,
+      rows.map(r=>[r.line,r.transactionDate,r.label,r.amount,r.reference,r.amountError]),existing,review.pairs])).digest("hex");
+  }
+  return {decisions,review};
+}
+
+export async function previewBankStatement(societyId:string,bankAccountId:string,rows:ImportRow[]):Promise<StatementReview>{
+  await requireSocietyActionContext(societyId,{minRole:"COMPTABLE",module:"banque",permission:"read"});
+  const {userId}=await requireSocietyActionContext(societyId,{minRole:"COMPTABLE",module:"banque",permission:"write"});
+  const blocked=(error:string)=>({error,pairs:[],skipped:[]});
+  if(!rows.length || rows.length>2000 || !rows.some(r=>parseStatementDate(r.transactionDate)))
+    return blocked("Vérifiez les dates et la limite de 2 000 lignes par import.");
+  const account=await prisma.bankAccount.findFirst({where:{id:bankAccountId,societyId},select:{id:true}});
+  if(!account) return blocked("Compte introuvable");
+  return (await reviewStatement(prisma,societyId,bankAccountId,userId,rows)).review;
+}
 
 /**
  * Importe un relevé bancaire en masse.
@@ -636,18 +726,9 @@ const MAX_LISTED = 100;
  * ignorée explicitement (ligne vide ou de total sans date) ou doublon ; le
  * résultat donne les quatre totaux, dont la somme vaut `totalRows`.
  *
- * Doublons (classement : `classifyStatementRows`, `src/lib/bank-statement-import.ts`) :
- * 1. référence déjà connue du compte (`externalId`, toutes dates) → écartée ;
- * 2. même montant + même libellé à ±1 jour → **importée** et signalée
- *    « doublon possible » (la tolérance de date ne rejette jamais en silence).
- *
- * Solde : chaque lot d'opérations est inséré dans une `prisma.$transaction`
- * qui met aussi le solde à jour — pas d'opération écrite sans son solde.
- * - Compte saisi à la main ou par relevés : `currentBalance` est **recalculé**
- *   (`initialBalance + somme des opérations`, comme `recalculateBankBalance`).
- *   Avec des identifiants stables, la reprise d'un import interrompu (lignes
- *   déjà écrites reconnues comme doublons) donne le même solde qu'un import
- *   d'une traite, et corrige au passage un ancien solde désaccordé.
+ * Toutes les tranches sont atomiques. Une référence stable strictement conforme
+ * est ignorée. Une référence contradictoire ou une ressemblance ambiguë bloque
+ * le fichier entier. Un compte manuel est recalculé dans la transaction.
  * - Compte relié à la banque (Powens, Qonto) : le solde vient de la banque et
  *   peut légitimement différer de la somme des opérations (historique partiel) ;
  *   il est **incrémenté** du montant du lot, dans la même transaction.
@@ -655,23 +736,14 @@ const MAX_LISTED = 100;
 export async function importBankStatement(
   societyId: string,
   bankAccountId: string,
-  rows: ImportRow[]
+  rows: ImportRow[],
+  confirmation?: { token:string; confirmed:true }
 ): Promise<ActionResult<ImportBankStatementResult>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
 
     if (rows.length === 0) return { success: false, error: "Aucune ligne à importer" };
     if (rows.length > 2000) return { success: false, error: "Maximum 2000 lignes par import" };
-
-    // Vérifier que le compte appartient à la société
-    const account = await prisma.bankAccount.findFirst({
-      where: { id: bankAccountId, societyId },
-      select: { id: true, powensAccountId: true, qontoAccountId: true, connectionId: true },
-    });
-    if (!account) return { success: false, error: "Compte introuvable" };
-    // Compte relié à la banque (Powens, Qonto) : le solde vient de la banque et
-    // ne se recalcule pas depuis les opérations (écart légitime possible).
-    const isConnected = !!(account.powensAccountId || account.qontoAccountId || account.connectionId);
 
     // ── Charger les transactions existantes pour dédoublonnage ────────
     const importDates = rows
@@ -685,134 +757,116 @@ export async function importBankStatement(
       };
     }
 
-    const minDate = new Date(Math.min(...importDates.map((d) => d.getTime())));
-    const maxDate = new Date(Math.max(...importDates.map((d) => d.getTime())));
-    // Élargir de ±2 jours pour couvrir les décalages
-    minDate.setDate(minDate.getDate() - 2);
-    maxDate.setDate(maxDate.getDate() + 2);
-
-    const references = Array.from(
-      new Set(rows.map((r) => r.reference?.trim()).filter((r): r is string => !!r))
-    );
-
-    const [existingTxs, knownRefs] = await Promise.all([
-      prisma.bankTransaction.findMany({
-        where: { bankAccountId, transactionDate: { gte: minDate, lte: maxDate } },
-        select: {
-          transactionDate: true,
-          amount: true,
-          label: true,
-          reference: true,
-          externalId: true,
-          importBatch: true,
-        },
-      }),
-      // Références déjà présentes sur le compte, toutes dates confondues : l'index
-      // unique [bankAccountId, externalId] refuserait sinon l'insertion.
-      references.length > 0
-        ? prisma.bankTransaction.findMany({
-            where: { bankAccountId, externalId: { in: references } },
-            select: { externalId: true },
-          })
-        : Promise.resolve([] as Array<{ externalId: string | null }>),
-    ]);
-
-    const decisions = classifyStatementRows(
-      rows,
-      existingTxs ?? [],
-      (knownRefs ?? []).map((t) => t.externalId).filter((id): id is string => !!id)
-    );
-
-    // ── Préparer les insertions ──────────────────────────────────────
-    const batchId = "csv-import-" + String(Date.now());
-    const rejected: ImportRejectedRow[] = [];
-    const ignoredRows: ImportRejectedRow[] = [];
-    let ignored = 0;
-    const possibleDuplicates: ImportPossibleDuplicate[] = [];
-    let possibleDuplicateCount = 0;
-    let skipped = 0;
-    let duplicates = 0;
-    const toCreate: Array<{
-      bankAccountId: string;
-      transactionDate: Date;
-      amount: number;
-      label: string;
-      reference: string | null;
-      externalId: string | null;
-      category: string | null;
-      importBatch: string;
-    }> = [];
-
-    for (const decision of decisions) {
-      if (decision.kind === "ignored") {
-        ignored++;
-        if (ignoredRows.length < MAX_LISTED) ignoredRows.push({ line: decision.line, reason: decision.reason });
-        continue;
-      }
-      if (decision.kind === "invalid") {
-        skipped++;
-        if (rejected.length < MAX_LISTED) rejected.push({ line: decision.line, reason: decision.reason });
-        continue;
-      }
-      if (decision.kind === "duplicate") {
-        duplicates++;
-        continue;
-      }
-      if (decision.possibleDuplicate) {
-        possibleDuplicateCount++;
-        if (possibleDuplicates.length < MAX_LISTED) {
-          possibleDuplicates.push({
-            line: decision.line,
-            transactionDate: toDateKey(decision.date),
-            amount: decision.amount,
-            label: decision.label,
-          });
-        }
-      }
-      toCreate.push({
-        bankAccountId,
-        transactionDate: decision.date,
-        amount: decision.amount,
-        label: decision.label,
-        reference: decision.reference,
-        externalId: decision.reference,
-        category: await applyAutoTag(societyId, decision.label),
-        importBatch: batchId,
+    const outcome = await prisma.$transaction(async tx => {
+      // Une lecture fraîche après attente du verrou voit le fichier concurrent validé.
+      await tx.$queryRaw`SELECT id FROM "BankAccount" WHERE id=${bankAccountId} AND "societyId"=${societyId} FOR UPDATE`;
+      // Vérifier que le compte appartient à la société
+      const account = await tx.bankAccount.findFirst({
+        where: { id: bankAccountId, societyId },
+        select: { id: true, powensAccountId: true, qontoAccountId: true, connectionId: true },
       });
-    }
+      if (!account) throw new ImportConflict("Compte introuvable");
+      // Compte relié à la banque (Powens, Qonto) : le solde vient de la banque et
+      // ne se recalcule pas depuis les opérations (écart légitime possible).
+      const isConnected = !!(account.powensAccountId || account.qontoAccountId || account.connectionId);
 
-    // ── Écrire par lots : opérations + solde dans la même transaction ─
-    let imported = 0;
-    for (let i = 0; i < toCreate.length; i += IMPORT_BATCH_SIZE) {
-      const lot = toCreate.slice(i, i + IMPORT_BATCH_SIZE);
-      const created = await prisma.$transaction(async (tx) => {
-        // Pas de skipDuplicates : les références connues sont déjà écartées ; une
-        // insertion concurrente fait échouer le lot entier (rien d'écrit, solde intact).
-        const result = await tx.bankTransaction.createMany({ data: lot });
-        if (isConnected) {
-          const delta = lot.reduce((sum, row) => sum + row.amount, 0);
-          await tx.bankAccount.update({
-            where: { id: bankAccountId },
-            data: { currentBalance: { increment: delta } },
-          });
-          return result.count;
+      const {decisions,review}=await reviewStatement(tx,societyId,bankAccountId,context.userId,rows);
+      if(review.error) throw new ImportConflict(review.error);
+      if(confirmation || review.pairs.length){
+        if(!review.token || confirmation?.confirmed!==true || confirmation.token!==review.token)
+          throw new ImportConflict("Import suspendu pour doublon possible. Actualisez l’aperçu et vérifiez le relevé original avant de confirmer.");
+      }
+      const skippedIndexes=new Set(review.skipped);
+
+      // ── Préparer les insertions ──────────────────────────────────────
+      const batchId = "csv-import-" + crypto.randomUUID();
+      const rejected: ImportRejectedRow[] = [];
+      const ignoredRows: ImportRejectedRow[] = [];
+      let ignored = 0;
+      const possibleDuplicates: ImportPossibleDuplicate[] = [];
+      const possibleDuplicateCount = 0;
+      let skipped = 0;
+      let duplicates = 0;
+      const toCreate: Array<{
+        bankAccountId: string;
+        transactionDate: Date;
+        amount: number;
+        label: string;
+        reference: string | null;
+        externalId: string | null;
+        category: string | null;
+        importBatch: string;
+      }> = [];
+
+      for (const decision of decisions) {
+        if (decision.kind === "ignored") {
+          ignored++;
+          if (ignoredRows.length < MAX_LISTED) ignoredRows.push({ line: decision.line, reason: decision.reason });
+          continue;
         }
-        const [current, sum] = await Promise.all([
-          tx.bankAccount.findUniqueOrThrow({
-            where: { id: bankAccountId },
-            select: { initialBalance: true },
-          }),
-          tx.bankTransaction.aggregate({ where: { bankAccountId }, _sum: { amount: true } }),
-        ]);
-        await tx.bankAccount.update({
-          where: { id: bankAccountId },
-          data: { currentBalance: (current.initialBalance ?? 0) + (sum._sum.amount ?? 0) },
+        if (decision.kind === "invalid") {
+          skipped++;
+          if (rejected.length < MAX_LISTED) rejected.push({ line: decision.line, reason: decision.reason });
+          continue;
+        }
+        if (decision.kind === "duplicate" || skippedIndexes.has(decision.index)) {
+          duplicates++;
+          continue;
+        }
+        toCreate.push({
+          bankAccountId,
+          transactionDate: decision.date,
+          amount: decision.amount,
+          label: decision.label,
+          reference: decision.reference,
+          externalId: decision.reference,
+          category: null,
+          importBatch: batchId,
         });
-        return result.count;
-      });
-      imported += created;
-    }
+      }
 
+      // Les compteurs de classement appartiennent à la même transaction que le solde.
+      const labels = toCreate.map(row=>normalizeLabel(row.label));
+      const tags = await tx.transactionAutoTag.findMany({
+        where:{societyId,normalizedLabel:{in:[...new Set(labels.filter(l=>l.length>=3))]}},
+        select:{normalizedLabel:true,category:true},
+      });
+      const categories = new Map(tags.map(t=>[t.normalizedLabel,t.category]));
+      const hits = new Map<string,number>();
+      toCreate.forEach((row,i)=>{
+        row.category = categories.get(labels[i]) ?? null;
+        if(row.category) hits.set(labels[i],(hits.get(labels[i]) ?? 0)+1);
+      });
+      for (const [normalizedLabel,increment] of hits) {
+        await tx.transactionAutoTag.update({where:{societyId_normalizedLabel:{societyId,normalizedLabel}},
+          data:{hitCount:{increment}}});
+      }
+      let imported = 0;
+      for (let i=0;i<toCreate.length;i+=IMPORT_BATCH_SIZE) {
+        const lot=toCreate.slice(i,i+IMPORT_BATCH_SIZE);
+        const result=await tx.bankTransaction.createMany({data:lot});
+        if(result.count!==lot.length) throw new ImportConflict("Import incomplet, aucune opération ajoutée.");
+        imported+=result.count;
+      }
+      if(imported) {
+        if(isConnected) {
+          const delta=toCreate.reduce((sum,row)=>sum+toCents(row.amount),0)/100;
+          await tx.bankAccount.update({where:{id:bankAccountId},data:{currentBalance:{increment:delta}}});
+        } else {
+          const current=await tx.bankAccount.findUniqueOrThrow({where:{id:bankAccountId},select:{initialBalance:true}});
+          const sum=await tx.bankTransaction.aggregate({where:{bankAccountId},_sum:{amount:true}});
+          await tx.bankAccount.update({where:{id:bankAccountId},data:{currentBalance:
+            (toCents(current.initialBalance ?? 0)+toCents(sum._sum.amount ?? 0))/100}});
+        }
+      }
+      if(review.pairs.length) await tx.auditLog.create({data:{
+        userId:context.userId,societyId,action:"CREATE",entity:"BankTransaction",entityId:batchId,
+        details:{action:"distinct_debits_confirmed",bankAccountId,
+          pairs:review.pairs.map(({lines,cents,present,add})=>({lines,cents,present,add}))},
+      }});
+      return {batchId,imported,skipped,ignored,duplicates,rejected,ignoredRows,possibleDuplicates,possibleDuplicateCount};
+    }, {isolationLevel:"ReadCommitted",timeout:30000});
+    const {batchId,imported,skipped,ignored,duplicates,rejected,ignoredRows,possibleDuplicates,possibleDuplicateCount}=outcome;
     await createAuditLog({
       societyId,
       userId: context.userId,
@@ -852,6 +906,7 @@ export async function importBankStatement(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof ImportConflict) return {success:false,error:error.message};
     console.error("[importBankStatement]", error);
     return { success: false, error: "Erreur lors de l'import du relevé" };
   }

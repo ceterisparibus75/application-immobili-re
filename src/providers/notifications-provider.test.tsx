@@ -75,6 +75,7 @@ function getCalls() {
 
 describe("NotificationsProvider", () => {
   beforeEach(() => {
+  vi.stubGlobal("performance", { getEntriesByType: () => [{nextHopProtocol:"h2"}], now: () => Date.now() });
     FakeEventSource.instances = [];
     vi.stubGlobal("EventSource", FakeEventSource);
     vi.mocked(useSociety).mockReturnValue({
@@ -96,6 +97,64 @@ describe("NotificationsProvider", () => {
 
   afterEach(() => {
     vi.unstubAllGlobals();
+  });
+
+  it.each(["http/1.1", "", undefined])("relit sans monopoliser de connexion, protocole %s", async nextHopProtocol => {
+    vi.stubGlobal("performance", { getEntriesByType: () => [{nextHopProtocol}], now: () => Date.now() });
+    vi.useFakeTimers({toFake:["setInterval","clearInterval"]});
+    try {
+      const { unmount } = render(<NotificationsProvider><Consumer name="cloche" /></NotificationsProvider>);
+      await act(async () => { await vi.advanceTimersByTimeAsync(30000); });
+      expect(FakeEventSource.instances).toHaveLength(0);
+      expect(getCalls()).toHaveLength(2);
+      unmount();
+      await vi.advanceTimersByTimeAsync(30000);
+      expect(getCalls()).toHaveLength(2);
+    } finally { vi.useRealTimers(); }
+  });
+
+  it.each(["h2", "h3"])("conserve le flux partagé en %s", async nextHopProtocol => {
+    vi.stubGlobal("performance", { getEntriesByType: () => [{nextHopProtocol}], now: () => Date.now() });
+    render(<NotificationsProvider><Consumer name="cloche" /></NotificationsProvider>);
+    await waitFor(() => expect(screen.getByTestId("cloche-size").textContent).toBe("2"));
+    expect(FakeEventSource.instances).toHaveLength(1);
+  });
+
+  it("ne recharge pas la liste de la nouvelle société dans un ancien onglet", async () => {
+    render(<NotificationsProvider><Consumer name="cloche" /></NotificationsProvider>);
+    await waitFor(() => expect(screen.getByTestId("cloche-size").textContent).toBe("2"));
+    document.cookie = "active-society-id=soc-2; path=/";
+    try {
+      fireEvent(document, new Event("visibilitychange"));
+      expect(getCalls()).toHaveLength(1);
+    } finally { document.cookie = "active-society-id=; max-age=0; path=/"; }
+  });
+
+  it.each(["h2", "h3"])("navigation masquée, confirme %s sur la liste locale uniquement", async protocol => {
+    vi.stubGlobal("performance", { getEntriesByType: () => [{nextHopProtocol:""}], now: () => Date.now() });
+    let notify!: (url: string, value: string) => void;
+    const disconnect = vi.fn();
+    vi.stubGlobal("PerformanceObserver", class {
+      constructor(cb: (entries: {getEntries: () => unknown[]}) => void) {
+        notify = (name, nextHopProtocol) => cb({getEntries: () => [{name, nextHopProtocol, initiatorType:"fetch"}]});
+      }
+      observe() {}
+      disconnect = disconnect;
+    });
+    const { unmount } = render(<NotificationsProvider><Consumer name="cloche" /></NotificationsProvider>);
+    await waitFor(() => expect(screen.getByTestId("cloche-size").textContent).toBe("2"));
+    const url = location.origin + "/api/notifications?limit=20";
+    notify("https://example.invalid/api/notifications", protocol);
+    notify(location.origin + "/api/autre", protocol);
+    notify(url, "http/1.1");
+    expect(FakeEventSource.instances).toHaveLength(0);
+    notify(url, protocol);
+    notify(url, protocol);
+    expect(FakeEventSource.instances).toHaveLength(1);
+    expect(disconnect).toHaveBeenCalled();
+    unmount();
+    notify(url, protocol);
+    expect(FakeEventSource.instances).toHaveLength(1);
   });
 
   it("lit la liste une seule fois et ouvre un seul flux pour la cloche et la page", async () => {

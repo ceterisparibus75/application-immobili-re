@@ -1,3 +1,4 @@
+import { ticketQueueWhere, ticketQueueSelect, ticketSignal } from "./ticket-queue";
 import { needsSending } from "./invoice-queue-filters";
 import { parisMidnight } from "@/lib/accounting-dates";
 import { getParisDateParts } from "@/lib/paris-date";
@@ -100,6 +101,8 @@ export function canReceiveWorkItem(access: Access, type: WorkItemType): boolean 
 }
 
 export interface WorkItem {
+  ticketRevision?: string;
+  replyAt?: Date;
   itemKey: string;
   type: WorkItemType;
   title: string;
@@ -119,6 +122,7 @@ export interface WorkItem {
 }
 
 export interface WorkItemStateRow {
+  createdAt?: Date;
   id: string;
   itemKey: string;
   itemType: string;
@@ -210,7 +214,8 @@ export function mergeWorkItemStates(
     } else if (
       state.userId === currentUserId &&
       (state.status === "DONE" || state.status === "IGNORED") &&
-      item.personalStatus === null
+      item.personalStatus === null &&
+      !(item.replyAt && state.createdAt && item.replyAt >= state.createdAt)
     ) {
       item.personalStatus = state.status;
       item.personalReason = state.reason;
@@ -417,9 +422,10 @@ async function scanQueue(
       }),
     scan("ticket_open", (page, after) => prisma.ticket.findMany({
         ...page,
-        where: { societyId, status: { in: ["OUVERT", "EN_ATTENTE"] }, ...after },
+        where: { ...ticketQueueWhere(societyId), ...after },
         select: {
           id: true,
+          ...ticketQueueSelect,
           ticketNumber: true,
           subject: true,
           priority: true,
@@ -427,12 +433,16 @@ async function scanQueue(
           tenant: { select: TENANT_SELECT },
         },
       }), (ticket) => {
+        const signal = ticketSignal(ticket);
+        if (!signal) return null;
         const config = WORK_ITEM_TYPE_CONFIG.ticket_open;
         return {
           itemKey: buildItemKey("ticket_open", ticket.id),
           type: "ticket_open",
           title: ticket.subject,
-          subtitle: `${ticket.ticketNumber} · ${tenantName(ticket.tenant)}`,
+          ticketRevision: signal.ticketRevision,
+          replyAt: signal.replyAt,
+          subtitle: [signal.label, ticket.ticketNumber, tenantName(ticket.tenant)].filter(Boolean).join(" · "),
           href: `/tickets/${ticket.id}`,
           dueDate: null,
           amountCents: null,
@@ -488,7 +498,7 @@ async function loadStates(societyId: string, userId: string, items: WorkItem[], 
           ...(includeAssignments ? [{ status: "ASSIGNED" }] : []),
         ],
       },
-      select: { id: true, itemKey: true, itemType: true, userId: true, status: true, reason: true, assignedById: true },
+      select: { id: true, itemKey: true, itemType: true, userId: true, status: true, reason: true, createdAt: true, assignedById: true },
       orderBy: { createdAt: "asc" },
     });
   } catch (error) {
@@ -532,14 +542,17 @@ export async function watchedAssignmentKeys(societyId: string, userId: string): 
   if (!effective?.permissions.dashboard?.includes("read")) return [];
   const closed = await prisma.workItemState.findMany({
     where: { societyId, userId, itemKey: { in: rows.map(r => r.itemKey) }, status: { in: ["DONE", "IGNORED"] } },
-    select: { itemKey: true },
+    select: { itemKey: true, createdAt: true },
   });
-  const excluded = new Set(closed.map(r => r.itemKey));
+  const excluded = new Map(closed.map(r => [r.itemKey, r.createdAt]));
   const billing = canReadWorkItem(effective, "invoice_send");
   const open = await Promise.all(rows.map(async ({ itemKey }) => {
     const key = parseItemKey(itemKey);
-    return key && !excluded.has(itemKey) && canReadWorkItem(effective, key.type)
-      && await proveWorkItemInSociety(societyId, itemKey, billing);
+    if (!key || !canReadWorkItem(effective, key.type)) return false;
+    const closedAt = excluded.get(itemKey);
+    if (closedAt && key.type !== "ticket_open") return false;
+    const proof = await proveWorkItemInSociety(societyId, itemKey, billing);
+    return proof && (!closedAt || (proof.replyAt && proof.replyAt >= closedAt));
   }));
   return rows.filter((_, index) => open[index]).map(row => row.itemKey);
 }
@@ -575,7 +588,7 @@ export async function proveWorkItemInSociety(
   societyId: string,
   itemKey: string,
   billing = false,
-): Promise<{ type: WorkItemType; entityId: string } | null> {
+): Promise<{ type: WorkItemType; entityId: string; replyAt?: Date } | null> {
   const parsed = parseItemKey(itemKey);
   if (!parsed) return null;
   const { type, entityId } = parsed;
@@ -626,10 +639,11 @@ export async function proveWorkItemInSociety(
     }
     case "ticket_open": {
       const found = await prisma.ticket.findFirst({
-        where: { id: entityId, societyId, status: { in: ["OUVERT", "EN_ATTENTE"] } },
-        select: { id: true },
+        where: { id: entityId, ...ticketQueueWhere(societyId) },
+        select: ticketQueueSelect,
       });
-      return found ? { type, entityId } : null;
+      const signal = found && ticketSignal(found);
+      return signal ? { type, entityId, replyAt: signal.replyAt } : null;
     }
     case "candidate_active": {
       const found = await prisma.candidate.findFirst({

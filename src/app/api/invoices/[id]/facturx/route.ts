@@ -1,8 +1,10 @@
+import { rentalLocation } from "@/lib/rental-location";
+import { emissionClearance, HOLD } from "@/lib/invoice-clearance";
 import { resolveLogoStoragePath } from "@/lib/logo-path";
 /**
  * GET /api/invoices/[id]/facturx
  *
- * Génère et retourne un PDF/A-3b Factur-X (XML CII BASIC embarqué).
+ * Génère un fichier Factur-X avec XML CII EN 16931 embarqué.
  * Structure EN 16931 avec les données exigées par la réforme (SIREN, catégorie
  * d'opération, motif d'exonération, facture d'origine des avoirs) — voir
  * src/lib/einvoice-generator.ts. Refusé pour une quittance (ce n'est pas une facture).
@@ -14,12 +16,11 @@ import { resolveLogoStoragePath } from "@/lib/logo-path";
 
 import { NextRequest, NextResponse } from "next/server";
 import { requireActiveSocietyRouteContext } from "@/lib/api-society";
-import { resolveInvoicePreviousBalance } from "@/lib/tenant-balances";
 import { prisma } from "@/lib/prisma";
 import { resolveInvoiceBankDetails } from "@/lib/invoice-bank-details";
 import { renderToBuffer } from "@react-pdf/renderer";
 import { InvoicePdf } from "@/lib/invoice-pdf";
-import { generateFacturX } from "@/lib/einvoice-generator";
+import { generateFacturX, InvoiceDataError } from "@/lib/einvoice-generator";
 import { buildEInvoiceExtras, tenantSiren } from "@/lib/einvoicing-data";
 import { createClient } from "@supabase/supabase-js";
 import { createHash, randomUUID } from "node:crypto";
@@ -70,8 +71,8 @@ export async function GET(
         tenant: true,
         lines: true,
         payments: { orderBy: { paidAt: "asc" } },
-        creditNoteFor: { select: { invoiceNumber: true, issueDate: true } },
-        lease: { include: { lot: { include: { building: true } } } },
+        creditNoteFor: { select: { invoiceNumber: true, issueDate: true, tenantId:true, societyId:true, leaseId:true, buildingId:true, invoiceType:true } },
+        lease: { include: { lot: { include: { building: true } }, leaseLots: { select: { lot: { select: { buildingId: true } } } } } },
       },
     });
     if (!invoice)
@@ -83,9 +84,16 @@ export async function GET(
     if (invoice.invoiceType === "QUITTANCE")
       return NextResponse.json({ error: { code: "NOT_AN_INVOICE", message: "Une quittance n'est pas une facture : aucun Factur-X n'est généré" } }, { status: 400 });
 
+    if (invoice.invoiceType === "DEPOT_DE_GARANTIE")
+      return NextResponse.json({ error: { code: "NOT_AN_INVOICE", message: "Un dépôt de garantie ne donne pas lieu à un Factur-X." } }, { status: 400 });
+    const eInvoiceExtras = buildEInvoiceExtras(invoice);
+    if (!eInvoiceExtras.buyer?.siren && !eInvoiceExtras.buyer?.privateIndividual)
+      return NextResponse.json({ error: { code: "MISSING_BUYER_ID", message: "Identifiant de l’acheteur manquant." } }, { status: 400 });
     const soc = invoice.society;
 
     // 5. Coordonnées bancaires (substitution usufruitier si démembrement)
+    const clearance = await emissionClearance(context.societyId,id,undefined,invoice);
+    if (!clearance) return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
     const bankDetails = await resolveInvoiceBankDetails(
       context.societyId,
       {
@@ -140,10 +148,7 @@ export async function GET(
       }
     }
 
-    // 7. Solde précédent : figé au premier envoi, sinon solde du compte locataire du jour.
-    const previousBalance = await resolveInvoicePreviousBalance(context.societyId, invoice);
-
-    // 8. Construction des données PDF
+    // La situation du compte locataire ne fait pas partie du net de cette pièce.
     const lot = invoice.lease?.lot;
     const lotLabel = lot
       ? `${lot.number} - ${lot.building.addressLine1 ?? ""}, ${lot.building.postalCode ?? ""} ${lot.building.city ?? ""}`
@@ -159,9 +164,11 @@ export async function GET(
         ? invoice.tenant.companyAddress
         : invoice.tenant.personalAddress;
 
-    const eInvoiceExtras = buildEInvoiceExtras(invoice);
+
     const pdfData = {
+      verifiedServiceLocation: rentalLocation(invoice),
       invoiceNumber: invoice.invoiceNumber,
+      reviewedPayment: clearance?.mode,
       invoiceType: invoice.invoiceType,
       issueDate: invoice.issueDate.toISOString(),
       dueDate: invoice.dueDate.toISOString(),
@@ -170,7 +177,7 @@ export async function GET(
       totalHT: invoice.totalHT,
       totalVAT: invoice.totalVAT,
       totalTTC: invoice.totalTTC,
-      previousBalance,
+      previousBalance: 0,
       isAvoir: invoice.invoiceType === "AVOIR",
       leaseType: invoice.lease?.leaseType ?? null,
       society: soc
@@ -224,7 +231,7 @@ export async function GET(
 
     // 9. Génération du PDF standard
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pdfBuffer = await renderToBuffer(React.createElement(InvoicePdf, { data: pdfData }) as any);
+    const pdfBuffer = await renderToBuffer(React.createElement(InvoicePdf, { data: { ...pdfData, ...eInvoiceExtras }, facturX: true }) as any);
 
     // 10. Embedding XML Factur-X dans le PDF → PDF/A-3b
     const facturXBuffer = await generateFacturX(pdfBuffer, {
@@ -239,6 +246,7 @@ export async function GET(
       throw new Error("Document Factur-X incomplet");
     }
     const year = invoice.issueDate.getUTCFullYear();
+    if (clearance && !await emissionClearance(context.societyId,id,clearance.version)) return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
     const path = `invoices/${context.societyId}/${year}/${randomUUID()}_facturx.pdf`;
     const sha256 = createHash("sha256").update(facturXBuffer).digest("hex");
     try {
@@ -274,7 +282,7 @@ export async function GET(
         data: {
           societyId: context.societyId, userId: context.userId, action: "GENERATE_PDF",
           entity: "Invoice", entityId: id,
-          details: { invoiceNumber: invoice.invoiceNumber, format: "facturx-basic", sha256, storagePath: path },
+          details: { invoiceNumber: invoice.invoiceNumber, format: "facturx-en16931", sha256, storagePath: path },
         },
       });
     });
@@ -288,7 +296,10 @@ export async function GET(
         "Cache-Control": "private, max-age=0, no-store",
       },
     });
-  } catch {
+  } catch (error) {
+    if (error instanceof InvoiceDataError) {
+      return NextResponse.json({error:{code:"INVOICE_DATA",message:error.message}}, {status:422});
+    }
     console.error("[facturx] Échec de génération ou de validation en base");
     return NextResponse.json(
       {

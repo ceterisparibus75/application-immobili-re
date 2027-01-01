@@ -26,6 +26,7 @@ import {
 import { collectBuildingData } from "@/lib/valuation/data-collector";
 import { searchDvfTransactions } from "@/lib/valuation/dvf-service";
 import { callClaude, callOpenAI, extractReportData } from "@/lib/valuation/ai-service";
+import { ReportReviewError, reportWarning } from "@/lib/valuation/report-review";
 import type { AiValuationResult } from "@/lib/valuation/types";
 import { consumeAiQuota } from "@/lib/ai-quota";
 import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
@@ -318,7 +319,7 @@ export async function uploadExpertReport(
   societyId: string,
   valuationId: string,
   formData: FormData
-): Promise<ActionResult<{ id: string }>> {
+): Promise<ActionResult<{ id: string; warning?: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write" });
 
@@ -354,21 +355,32 @@ export async function uploadExpertReport(
     let usableArea: number | null = null;
     let methodology: string | null = null;
 
+    let warning: string | null = null;
     try {
-      // Quota IA atteint : le rapport est enregistré sans extraction automatique.
-      const aiQuotaError = await consumeAiQuota(societyId);
-      if (aiQuotaError) throw new Error(aiQuotaError);
-      const extraction = await extractReportData(buffer);
-      extractedData = extraction.result;
-      estimatedValue = extraction.result.valuation.estimatedValue;
-      rentalValue = extraction.result.valuation.rentalValue;
-      pricePerSqm = extraction.result.valuation.pricePerSqm;
-      capRate = extraction.result.valuation.capRate;
-      usableArea = extraction.result.property.totalArea;
-      methodology = extraction.result.valuation.methodsUsed.join(", ") || null;
+      // La lecture locale doit réussir avant le décompte. Aucun appel IA sans accord.
+      const { result } = await extractReportData(buffer, () => consumeAiQuota(societyId));
+      const { valuation: values, property } = result;
+      const numbers = [values.estimatedValue, values.rentalValue, values.pricePerSqm, values.capRate, property.totalArea];
+      if (numbers.some((value) => value !== null && !Number.isFinite(value)) ||
+          !Array.isArray(values.methodsUsed) || !values.methodsUsed.every((m) => typeof m === "string")) {
+        throw new ReportReviewError("failed");
+      }
+      // Affecter les valeurs ensemble pour que tout échec laisse la fiche sans estimation.
+      methodology = values.methodsUsed.join(", ") || null;
+      extractedData = result;
+      estimatedValue = values.estimatedValue;
+      rentalValue = values.rentalValue;
+      pricePerSqm = values.pricePerSqm;
+      capRate = values.capRate;
+      usableArea = property.totalArea;
     } catch (error) {
-      console.error("[uploadExpertReport] Extraction IA échouée:", error);
-      extractedData = { error: "Extraction automatique échouée" };
+      const issue = error instanceof ReportReviewError ? error : new ReportReviewError("failed");
+      extractedData = {
+        error: "Extraction automatique échouée",
+        reviewReason: issue.reason,
+        ...(issue.pages.length && { reviewPages: issue.pages }),
+      };
+      warning = reportWarning(extractedData);
     }
 
     const report = await prisma.expertReport.create({
@@ -408,7 +420,8 @@ export async function uploadExpertReport(
     });
 
     revalidatePath(`/patrimoine/immeubles/${valuation.buildingId}/valorisation`);
-    return { success: true, data: { id: report.id } };
+    revalidatePath(`/patrimoine/immeubles/${valuation.buildingId}/valorisation/${valuationId}`);
+    return { success: true, data: { id: report.id, ...(warning && { warning }) } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };

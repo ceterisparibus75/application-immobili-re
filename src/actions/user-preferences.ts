@@ -10,7 +10,7 @@ import { reportError } from "@/lib/non-blocking-log";
 import { Prisma } from "@/generated/prisma/client";
 import {
   normalizePreferencesForStorage,
-  parseNotificationPreferences,
+  parseNotificationPreferences, samePreferences,
   type NotificationPreferences,
 } from "@/lib/notification-preferences";
 
@@ -18,6 +18,7 @@ import {
 export type DigestFrequency = "daily" | "weekly" | "none";
 
 export interface UserPreferences {
+  accountId: string;
   dailyDigestEnabled: boolean;
   dailyDigestLastSentAt: string | null;
   /** Décision du 16/12/2026 : résumé hebdomadaire et préférences par type et par canal. */
@@ -52,6 +53,7 @@ export async function getMyPreferences(): Promise<ActionResult<UserPreferences>>
     return {
       success: true,
       data: {
+        accountId: context.userId,
         dailyDigestEnabled: user.dailyDigestEnabled,
         dailyDigestLastSentAt: user.dailyDigestLastSentAt?.toISOString() ?? null,
         weeklyDigestEnabled: user.weeklyDigestEnabled,
@@ -101,7 +103,8 @@ export async function toggleDailyDigest(enabled: boolean): Promise<ActionResult<
 export async function saveNotificationPreferences(input: {
   digestFrequency: DigestFrequency;
   notificationPreferences: unknown;
-}): Promise<ActionResult<UserPreferences>> {
+  expected: Pick<UserPreferences, "accountId" | "digestFrequency" | "notificationPreferences">;
+}): Promise<ActionResult<UserPreferences> & { outcome?: "conflict" | "unchanged" | "written" }> {
   try {
     const context = await requireAuthenticatedActionContext();
     if (!["daily", "weekly", "none"].includes(input?.digestFrequency)) {
@@ -109,14 +112,40 @@ export async function saveNotificationPreferences(input: {
     }
     const preferences = normalizePreferencesForStorage(input.notificationPreferences);
     const empty = Object.keys(preferences).length === 0;
-    await prisma.user.update({
-      where: { id: context.userId },
-      data: {
-        dailyDigestEnabled: input.digestFrequency === "daily",
-        weeklyDigestEnabled: input.digestFrequency === "weekly",
-        notificationPreferences: empty ? Prisma.DbNull : (preferences as Prisma.InputJsonValue),
-      },
+    const expected = input.expected;
+    if (expected?.accountId !== context.userId || !expected.notificationPreferences ||
+        !["daily", "weekly", "none"].includes(expected.digestFrequency)) {
+      return { success: false, error: "Rechargez les réglages de votre compte." };
+    }
+    // Sérialiser la comparaison et l’écriture sur le seul compte authentifié.
+    const outcome = await prisma.$transaction(async tx => {
+      await tx.$queryRaw`SELECT "id" FROM "User" WHERE "id" = ${context.userId} FOR UPDATE`;
+      const row = await tx.user.findUnique({
+        where: { id: context.userId },
+        select: { dailyDigestEnabled: true, weeklyDigestEnabled: true, notificationPreferences: true },
+      });
+      if (!row) return "missing";
+      const frequency = digestFrequencyOf(row);
+      if (frequency === input.digestFrequency && samePreferences(row.notificationPreferences, preferences)) {
+        return "unchanged";
+      }
+      if (frequency !== expected.digestFrequency ||
+          !samePreferences(row.notificationPreferences, expected.notificationPreferences)) return "conflict";
+      await tx.user.update({
+        where: { id: context.userId },
+        data: {
+          dailyDigestEnabled: input.digestFrequency === "daily",
+          weeklyDigestEnabled: input.digestFrequency === "weekly",
+          notificationPreferences: empty ? Prisma.DbNull : (preferences as Prisma.InputJsonValue),
+        },
+      });
+      return "written";
     });
+    if (outcome === "missing") return { success: false, error: "Utilisateur introuvable" };
+    if (outcome !== "written") {
+      const current = await getMyPreferences();
+      return { ...current, success: current.success && outcome === "unchanged", outcome };
+    }
     // Journal non bloquant : l'enregistrement est fait, la relecture ci-dessous le confirme.
     try {
       await createAuditLogsForUserSocieties({
@@ -131,7 +160,7 @@ export async function saveNotificationPreferences(input: {
     }
     revalidatePath("/parametres");
     revalidatePath("/notifications/preferences");
-    return await getMyPreferences();
+    return { ...await getMyPreferences(), outcome };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     console.error("[saveNotificationPreferences]", error);

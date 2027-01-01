@@ -395,7 +395,7 @@ describe("markAmortizationLinePaid", () => {
     expect(r.success).toBe(true)
     expect(prismaMock.loanAmortizationLine.update).toHaveBeenCalledWith(
       expect.objectContaining({
-        where: { id: "line-1" },
+        where: expect.objectContaining({ id: "line-1", loanId: "loan-1", AND: expect.objectContaining({ interestPayment: 0.01 }) }),
         data: expect.objectContaining({ isPaid: true, interestPaidAt: expect.any(Date) }),
       })
     )
@@ -1060,6 +1060,38 @@ function existingRows(paidFirst: boolean) {
 }
 
 describe("A21 — régénération : paiement repris seulement si l'échéance est inchangée", () => {
+  it.each(["00:00", "12:00", "23:55"])("renomme sans réécrire les dates ni toucher au tableau à %s UTC", async (hour) => {
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
+    prismaMock.loan.findFirst.mockResolvedValue({
+      ...editLoanExisting, startDate: new Date(`2026-02-03T${hour}:00Z`),
+    } as never)
+    const tx = useSeparateTransactionClient()
+    const { updateLoan } = await importActions()
+    const result = await updateLoan("society-1", "loan-a21", {
+      ...editLoanInput, amount: 12000, label: "Atelier", startDate: "2026-02-03",
+    })
+    expect(result.success).toBe(true)
+    const data = tx.loan.update.mock.calls[0][0].data
+    expect(data.label).toBe("Atelier")
+    expect(data).not.toHaveProperty("startDate")
+    expect(data).not.toHaveProperty("endDate")
+    expect(tx.loanAmortizationLine.deleteMany).not.toHaveBeenCalled()
+    expect(tx.loanAmortizationLine.createMany).not.toHaveBeenCalled()
+  })
+
+  it("recalcule le tableau quand seul le jour de départ change", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
+    prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)
+    const tx = useSeparateTransactionClient()
+    tx.loanAmortizationLine.findMany.mockResolvedValue(existingRows(false) as never)
+    tx.loanAmortizationLine.createMany.mockResolvedValue({ count: 12 } as never)
+    const { updateLoan } = await importActions()
+    const result = await updateLoan("society-1", "loan-a21", { ...editLoanInput, amount: 12000 })
+    expect(result.success).toBe(true)
+    expect(tx.loan.update.mock.calls[0][0].data.startDate).toEqual(new Date("2026-04-15"))
+    expect(tx.loanAmortizationLine.createMany).toHaveBeenCalledTimes(1)
+  })
+
   it("refuse de déplacer une échéance payée et rapprochée (12 000 € → 24 000 €, 03/03 → 15/05)", async () => {
     mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.loan.findFirst.mockResolvedValue(editLoanExisting as never)

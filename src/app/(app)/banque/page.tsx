@@ -284,14 +284,14 @@ export default async function BanquePage() {
         </CardContent>
       </Card>
 
-      <section className="grid gap-6 xl:grid-cols-3">
-        <Card className="border-0 bg-card shadow-brand xl:col-span-2">
+      <section className="grid min-w-0 grid-cols-1 gap-6 xl:grid-cols-3">
+        <Card className="min-w-0 border-0 bg-card shadow-brand xl:col-span-2">
           <CardHeader>
             <CardTitle className="text-base">Comptes et flux</CardTitle>
           </CardHeader>
           <CardContent>
-            <Table>
-              <TableHeader>
+            <Table className="max-md:block max-md:[&_tbody]:block max-md:[&_tr]:block max-md:[&_tr]:py-2 max-md:[&_td]:flex max-md:[&_td]:flex-wrap max-md:[&_td]:justify-between max-md:[&_td]:gap-x-2 max-md:[&_td]:px-0 max-md:[&_td]:py-1 max-md:[&_td]:[overflow-wrap:anywhere]">
+              <TableHeader className="max-md:sr-only">
                 <TableRow>
                   <TableHead>Compte</TableHead>
                   <TableHead>Partenaire</TableHead>
@@ -299,7 +299,7 @@ export default async function BanquePage() {
                   <TableHead className="text-right">Entrées</TableHead>
                   <TableHead className="text-right">Sorties</TableHead>
                   <TableHead className="text-right">À rapprocher</TableHead>
-                  <TableHead></TableHead>
+                  <TableHead><span className="sr-only">Action</span></TableHead>
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -314,18 +314,29 @@ export default async function BanquePage() {
                       </div>
                     </TableCell>
                     <TableCell>
+                      <span className="text-sm font-normal text-muted-foreground md:hidden" aria-hidden="true">Partenaire</span>
                       <Badge variant={statusBadgeVariant(account.status)}>{PROVIDER_LABELS[account.provider]}</Badge>
                     </TableCell>
-                    <TableCell className="text-right font-semibold tabular-nums">{formatCurrency(account.currentBalance)}</TableCell>
-                    <TableCell className="text-right tabular-nums text-success">{formatSignedCurrency(account.periodCredits)}</TableCell>
-                    <TableCell className="text-right tabular-nums text-danger">{formatCurrency(account.periodDebits)}</TableCell>
+                    <TableCell className="text-right font-semibold tabular-nums">
+                      <span className="text-sm font-normal text-muted-foreground md:hidden" aria-hidden="true">Solde</span>
+                      {formatCurrency(account.currentBalance)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-success">
+                      <span className="text-sm font-normal text-muted-foreground md:hidden" aria-hidden="true">Entrées</span>
+                      {formatSignedCurrency(account.periodCredits)}
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums text-danger">
+                      <span className="text-sm font-normal text-muted-foreground md:hidden" aria-hidden="true">Sorties</span>
+                      {formatCurrency(account.periodDebits)}
+                    </TableCell>
                     <TableCell className="text-right">
+                      <span className="text-sm font-normal text-muted-foreground md:hidden" aria-hidden="true">À rapprocher</span>
                       <span className={account.unreconciledCount > 0 ? "font-semibold text-warning" : "text-muted-foreground"}>
                         {account.unreconciledCount}
                       </span>
                     </TableCell>
                     <TableCell className="text-right">
-                      <Button asChild variant="ghost" size="sm">
+                      <Button asChild variant="ghost" size="sm" className="max-md:min-h-11 max-md:w-full max-md:bg-muted">
                         <Link href={`/banque/${account.id}/rapprochement`}>Rapprocher</Link>
                       </Button>
                     </TableCell>
@@ -343,9 +354,9 @@ export default async function BanquePage() {
           </CardContent>
         </Card>
 
-        <Card className="border-0 bg-card shadow-brand">
+        <Card className="min-w-0 border-0 bg-card shadow-brand">
           <CardHeader>
-            <CardTitle className="flex items-center justify-between text-base">
+            <CardTitle className="flex flex-wrap items-center justify-between gap-2 text-base">
               <span>Contrôle comptable</span>
               <Link href="/banque/controle-comptable" className="text-xs font-normal text-muted-foreground hover:text-foreground">
                 Détail
@@ -353,12 +364,12 @@ export default async function BanquePage() {
             </CardTitle>
           </CardHeader>
           <CardContent className="space-y-4">
-            <div className="grid grid-cols-2 gap-3">
-              <div className="rounded-lg bg-muted/50 p-3">
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="rounded-lg bg-muted/50 p-3 [overflow-wrap:anywhere]">
                 <p className="text-xs text-muted-foreground">Solde 512</p>
                 <p className="font-semibold tabular-nums">{formatCurrency(dashboard.accountingControl.accountingBankBalance)}</p>
               </div>
-              <div className="rounded-lg bg-muted/50 p-3">
+              <div className="rounded-lg bg-muted/50 p-3 [overflow-wrap:anywhere]">
                 <p className="text-xs text-muted-foreground">Écart</p>
                 <p className={`font-semibold tabular-nums ${Math.abs(dashboard.accountingControl.bankToAccountingDelta) > 0.01 ? "text-danger" : "text-success"}`}>
                   {formatCurrency(dashboard.accountingControl.bankToAccountingDelta)}
@@ -367,7 +378,7 @@ export default async function BanquePage() {
             </div>
             <div className="space-y-2">
               {dashboard.accountingControl.anomalies.map((anomaly) => (
-                <div key={anomaly.code} className="flex items-center justify-between gap-3 rounded-lg border border-border/70 p-3">
+                <div key={anomaly.code} className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-border/70 p-3">
                   <div className="flex items-center gap-2">
                     {anomaly.severity === "critical" ? (
                       <AlertTriangle className="h-4 w-4 text-danger" />

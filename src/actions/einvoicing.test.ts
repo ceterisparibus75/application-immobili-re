@@ -1,3 +1,4 @@
+import {emissionClearance} from "@/lib/invoice-clearance";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
@@ -25,6 +26,11 @@ const {
   generateFacturXml: vi.fn(),
 }));
 
+// Les scénarios aval utilisent une facture déjà vérifiée. Le contrôle réel est testé sur base jetable.
+vi.mock("@/lib/invoice-clearance", () => ({
+  HOLD: "Envoi suspendu",
+  emissionClearance:vi.fn(async()=>({version:"fixture",mode:"professional",required:true})),
+}));
 vi.mock("next/cache", () => ({ revalidatePath }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/pa-client", () => ({
@@ -84,6 +90,8 @@ const SUPPLIER_INVOICE_ID = "supplier-invoice-1";
 describe("einvoicing actions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+    prismaMock.$queryRaw.mockResolvedValue([{id: INVOICE_ID}]);
+    prismaMock.depositReservation.updateMany.mockResolvedValue({count:1});
     vi.mocked(createClient).mockReset();
     isEInvoicingConfigured.mockReturnValue(true);
     isChorusProConfigured.mockReturnValue(true);
@@ -158,6 +166,7 @@ describe("einvoicing actions", () => {
     getPAClient.mockReturnValue(paClient);
     prismaMock.invoice.findFirst.mockResolvedValue({
       id: INVOICE_ID,
+      payments: [{paidAt:new Date("2026-03-31"),amount:100}],
       invoiceNumber: "F-2026-010",
       invoiceType: "LOYER",
       issueDate: new Date("2026-04-01"),
@@ -189,6 +198,7 @@ describe("einvoicing actions", () => {
       lines: [
         {
           label: "Loyer avril",
+          quantity: 2, unitPrice: 500,
           totalHT: 1000,
           vatRate: 20,
           totalTTC: 1200,
@@ -198,6 +208,9 @@ describe("einvoicing actions", () => {
       creditNoteFor: null,
     } as never);
 
+    vi.mocked(emissionClearance).mockResolvedValueOnce(null);
+    expect(await submitInvoice(SOCIETY_ID, INVOICE_ID)).toEqual({success:false,error:"Envoi suspendu"});
+    expect(paClient.submitInvoice).not.toHaveBeenCalled();
     const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
 
     expect(result).toEqual({
@@ -210,6 +223,8 @@ describe("einvoicing actions", () => {
         buyer: expect.objectContaining({ siren: "987654321" }),
         leaseType: "COMMERCIAL_369",
         vatOnDebits: false,
+        lines: [expect.objectContaining({quantity:2,unitPrice:500})],
+        payments: [{paidAt:"2026-03-31T00:00:00.000Z",amount:100}],
       })
     );
     expect(generateFacturXml).toHaveBeenCalled();
@@ -217,6 +232,7 @@ describe("einvoicing actions", () => {
       expect.any(Buffer),
       expect.objectContaining({
         invoiceNumber: "F-2026-010",
+        profile: "EN16931",
         seller: {
           siren: "123456789",
           siret: "12345678901234",
@@ -232,7 +248,7 @@ describe("einvoicing actions", () => {
       undefined // token OAuth par société (null → undefined si non connectée)
     );
     expect(prismaMock.invoice.update).toHaveBeenCalledWith({
-      where: { id: INVOICE_ID },
+      where: expect.objectContaining({ id: INVOICE_ID, societyId: SOCIETY_ID, invoiceNumber: expect.any(String) }),
       data: {
         einvoiceXmlUrl: "flow-456",
         einvoiceGeneratedAt: expect.any(Date),
@@ -428,6 +444,16 @@ describe("einvoicing actions", () => {
     expect(cproClient.consulterCR).toHaveBeenCalledWith("CPP-FLUX-001");
   });
 
+  it.each(["42","cpro:CPP-TEST"," "])("Chorus refuse un flux existant ou ambigu %s", async einvoiceXmlUrl=>{
+    mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
+    prismaMock.invoice.findFirst.mockResolvedValue({id:INVOICE_ID,invoiceNumber:"F-1",einvoiceXmlUrl} as never);
+    const fetch = vi.fn();
+    vi.stubGlobal("fetch",fetch);
+    expect(await submitInvoiceToChorusPro(SOCIETY_ID, INVOICE_ID)).toMatchObject({success:false,error:expect.stringContaining("vérifier")});
+    expect(fetch).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.update).not.toHaveBeenCalled();
+  });
+
   it("submitInvoiceToChorusPro soumet la facture et stocke le numéro de flux", async () => {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
     const cproClient = {
@@ -458,7 +484,7 @@ describe("einvoicing actions", () => {
       "IN_DP_E1_FACTURX"
     );
     expect(prismaMock.invoice.update).toHaveBeenCalledWith({
-      where: { id: INVOICE_ID },
+      where: expect.objectContaining({ id: INVOICE_ID, societyId: SOCIETY_ID, invoiceNumber: expect.any(String) }),
       data: {
         einvoiceXmlUrl: "cpro:CPP-2026-00042",
         einvoiceGeneratedAt: expect.any(Date),
@@ -974,6 +1000,7 @@ describe("einvoicing actions", () => {
         companyName: "Buyer Corp", firstName: null, lastName: null,
         companyAddress: "10 av", personalAddress: null,
       },
+      payments: [],
       lines: [{ label: "Loyer", totalHT: 1000, vatRate: 20, totalTTC: 1200 }],
       lease: null,
     } as never);
@@ -1278,7 +1305,7 @@ describe("einvoicing actions", () => {
 
   // --- submitInvoice — PERSONNE_PHYSIQUE (B37-B44, B50-B51) ---
 
-  it("submitInvoice transmet la facture taxée d'un particulier en B2C (e-reporting, jamais de SIREN fictif 000000000)", async () => {
+  function preparePrivateInvoice() {
     mockAuthSession(UserRole.COMPTABLE, SOCIETY_ID);
     const paClient = { submitInvoice: vi.fn().mockResolvedValue({ flowId: "flow-b2c" }) };
     getPAClient.mockReturnValue(paClient);
@@ -1301,10 +1328,74 @@ describe("einvoicing actions", () => {
         firstName: null, lastName: null,
         companyAddress: null, personalAddress: null,
       },
+      payments: [],
       lines: [{ label: "Loyer", totalHT: 900, vatRate: 20, totalTTC: 1080 }],
       lease: null,
     } as never);
 
+    return paClient;
+  }
+
+  it.each(["coupure","vide","concurrence","refus explicite","intercanaux","Chorus vide","PA incertaine puis Chorus"])("réserve avant dépôt et contrôle la reprise après %s", async mode => {
+    const client = preparePrivateInvoice();
+    const reservations = new Set<string>();
+    let last: string | null = null;
+    let refusal: string | null = null;
+    prismaMock.auditLog.findFirst.mockImplementation((async ({where}: {where:{entity:string,id?:string}}) => {
+      if (where.entity === "PAAttempt") return last ? {id:last} : null;
+      return refusal && where.id===refusal ? {id:refusal} : null;
+    }) as never);
+    prismaMock.auditLog.create.mockImplementation((async ({data}: {data:{entity:string,id:string}}) => {
+      if (data.entity === "PAExplicitRefusal") {
+        refusal = data.id;
+        return {id:refusal};
+      }
+      if (reservations.has(data.id)) throw Object.assign(new Error("déjà réservé"), {code:"P2002"});
+      last = data.id;
+      reservations.add(data.id);
+      return {id:data.id};
+    }) as never);
+    if (mode === "coupure") client.submitInvoice.mockRejectedValueOnce(new PAClientError(502,"/api","incertain"));
+    if (mode === "vide") client.submitInvoice.mockResolvedValueOnce({flowId:" "});
+    if (mode === "refus explicite") client.submitInvoice.mockRejectedValueOnce(Object.assign(
+      new PAClientError(400,"/api","refus"),{status:400,path:"/v1.beta/invoices?processing_rule=B2C"}));
+    const send = () => submitInvoice(SOCIETY_ID,INVOICE_ID);
+    if (["intercanaux","Chorus vide","PA incertaine puis Chorus"].includes(mode)) {
+      const deposit = vi.fn().mockResolvedValue({ numeroFluxDepot: mode === "Chorus vide" ? " " : "CPP-TEST" });
+      getChorusProClient.mockReturnValue({ deposerFluxFacture: deposit });
+      vi.stubGlobal("fetch", vi.fn().mockResolvedValue({ok:true,arrayBuffer:async()=>new ArrayBuffer(512)}));
+      const chorus = () => submitInvoiceToChorusPro(SOCIETY_ID,INVOICE_ID);
+      if (mode === "intercanaux") {
+        const pair = await Promise.all([send(),chorus()]);
+        expect(pair.filter(r=>r.success)).toHaveLength(1);
+      } else if (mode === "Chorus vide") {
+        expect((await chorus()).success).toBe(false);
+        expect(deposit).toHaveBeenCalledTimes(1);
+      } else {
+        client.submitInvoice.mockRejectedValueOnce(new PAClientError(502,"/api","incertain"));
+        expect((await send()).success).toBe(false);
+        expect(client.submitInvoice).toHaveBeenCalledTimes(1);
+      }
+      expect(await chorus()).toMatchObject({success:false,error:expect.stringContaining("vérifier")});
+      expect(await send()).toMatchObject({success:false,error:expect.stringContaining("vérifier")});
+      expect(deposit.mock.calls.length + client.submitInvoice.mock.calls.length).toBe(1);
+      expect(reservations.size).toBe(1);
+      expect(prismaMock.invoice.update).toHaveBeenCalledTimes(mode==="intercanaux"?1:0);
+      return;
+    }
+    const results = mode === "concurrence" ? await Promise.all([send(),send()]) : [await send(),await send()];
+    if (mode === "refus explicite") expect(refusal).toBeTruthy();
+    expect(results.filter(x=>x.success)).toHaveLength(mode==="concurrence" ? 1 : 0);
+    expect(client.submitInvoice).toHaveBeenCalledTimes(1);
+    expect(reservations.size).toBe(1);
+    expect(prismaMock.invoice.update).toHaveBeenCalledTimes(mode==="concurrence" ? 1 : 0);
+    refusal = null; // disparition du refus plus ancien, tentative récente conservée
+    expect(await send()).toMatchObject({success:false,error:expect.stringContaining("vérifier")});
+    expect(client.submitInvoice).toHaveBeenCalledTimes(1);
+  });
+
+  it("submitInvoice transmet la facture taxée d'un particulier en B2C (e-reporting, jamais de SIREN fictif 000000000)", async () => {
+    const paClient = preparePrivateInvoice();
     const result = await submitInvoice(SOCIETY_ID, INVOICE_ID);
     expect(result.success).toBe(true);
     expect(generateFacturXml).toHaveBeenCalledWith(
@@ -1325,6 +1416,7 @@ describe("einvoicing actions", () => {
       periodStart: null, periodEnd: null, totalHT: 900, totalVAT: 0, totalTTC: 900,
       society: { name: "SCI Atlas", addressLine1: "1 rue", postalCode: "75001", city: "Paris", country: "FR", vatNumber: null, vatRegime: "TVA", email: "a@b.fr", siret: "12345678901234" },
       tenant: { entityType: "PERSONNE_PHYSIQUE", siret: null, companyName: null, autoEntrepreneurSiret: null, firstName: "Jeanne", lastName: "Martin", companyAddress: null, personalAddress: null },
+      payments: [],
       lines: [{ label: "Loyer", totalHT: 900, vatRate: 0, totalTTC: 900 }],
       lease: { leaseType: "HABITATION" },
     } as never);
@@ -1359,6 +1451,7 @@ describe("einvoicing actions", () => {
         firstName: "Jean", lastName: "Dupont",
         companyAddress: null, personalAddress: "5 rue du Parc",
       },
+      payments: [],
       lines: [{ label: "Loyer", totalHT: 800, vatRate: 20, totalTTC: 960 }],
       lease: null,
     } as never);
@@ -1397,6 +1490,7 @@ describe("einvoicing actions", () => {
         firstName: null, lastName: null,
         companyAddress: null, personalAddress: null,
       },
+      payments: [],
       lines: [{ label: "Loyer", totalHT: 700, vatRate: 20, totalTTC: 840 }],
       lease: null,
     } as never);
@@ -1417,6 +1511,7 @@ describe("einvoicing actions", () => {
       periodStart: null, periodEnd: null, totalHT: 700, totalVAT: 0, totalTTC: 700,
       society: { name: "SCI", siret: "12345678901234", vatRegime: "TVA" },
       tenant: { entityType: "PERSONNE_MORALE", siret: "98765432100011", companyName: "Corp" },
+      payments: [],
       lines: [{ label: "Loyer", totalHT: 700, vatRate: 0, totalTTC: 700 }],
       lease: { leaseType: "HABITATION" },
     } as never);
@@ -1438,6 +1533,7 @@ describe("einvoicing actions", () => {
       id: INVOICE_ID, invoiceNumber: "Q-1", invoiceType,
       society: { name: "SCI", siret: "12345678901234" },
       tenant: { entityType: "PERSONNE_MORALE", siret: "98765432100011" },
+      payments: [],
       lines: [{ label: "x", totalHT: 100, vatRate: 20, totalTTC: 120 }],
     } as never);
 
@@ -1457,6 +1553,7 @@ describe("einvoicing actions", () => {
       periodStart: null, periodEnd: null, totalHT: -1000, totalVAT: -200, totalTTC: -1200,
       society: { name: "SCI", siret: "12345678901234", vatRegime: "TVA" },
       tenant: { entityType: "PERSONNE_MORALE", siret: "98765432100011", companyName: "Corp" },
+      payments: [],
       lines: [{ label: "Annulation", totalHT: -1000, vatRate: 20, totalTTC: -1200 }],
       lease: { leaseType: "COMMERCIAL_369" },
       creditNoteFor: { invoiceNumber: "SCI-2026-0010", issueDate: new Date("2026-04-01T00:00:00.000Z") },
@@ -1480,6 +1577,7 @@ describe("einvoicing actions", () => {
       periodStart: null, periodEnd: null,
       society: { name: "SCI", siret: "12345678901234", vatRegime: "TVA" },
       tenant: { entityType: "PERSONNE_MORALE", siret: "98765432100011" },
+      payments: [],
       lines: [{ label: "Annulation", totalHT: -100, vatRate: 20, totalTTC: -120 }],
       creditNoteFor: null,
     } as never);
@@ -1514,6 +1612,7 @@ describe("einvoicing actions", () => {
         companyName: "Buyer", firstName: null, lastName: null,
         companyAddress: "10 av", personalAddress: null,
       },
+      payments: [],
       lines: [{ label: "Loyer", totalHT: 600, vatRate: 20, totalTTC: 720 }],
       lease: null,
     } as never);

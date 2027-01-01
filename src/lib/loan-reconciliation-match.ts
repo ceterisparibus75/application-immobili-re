@@ -50,10 +50,13 @@ export function amountMatches(actual: number, expected: number): boolean {
 export const AMBIGUOUS_LOAN_MESSAGE =
   "Plusieurs ventilations possibles. Pointage suspendu. Vérifiez le justificatif détaillé du prêteur.";
 
+export type LoanFee = "interest" | "insurance";
+export const LOAN_FEE_PROMPT = "Vérifiez le justificatif du prêteur et choisissez les intérêts ou l’assurance.";
+
 export function resolveLoanComponentMatch(
   loanLine: LoanLineReconciliationState,
   transactionAmount: number
-): LoanComponentMatch | "ambiguous" | null {
+): LoanComponentMatch | "ambiguous" | "chooseFee" | null {
   const requiredComponents = LOAN_PAYMENT_COMPONENTS.filter((component) =>
     isPositiveAccountingAmount(loanLine[component.amountField])
   );
@@ -82,6 +85,10 @@ export function resolveLoanComponentMatch(
     candidates.push({ components: interestAndInsurance, isFullInstallment: false });
   }
 
+  if (candidates.length === 2 && interestAndInsurance.every(key =>
+    candidates.some(c => c.components.length === 1 && c.components[0] === key)
+  )) return "chooseFee";
+
   return candidates.length > 1 ? "ambiguous" : candidates[0] ?? null;
 }
 
@@ -90,7 +97,7 @@ export function findLoanComponentMatch(
   transactionAmount: number
 ): LoanComponentMatch | null {
   const match = resolveLoanComponentMatch(loanLine, transactionAmount);
-  return match === "ambiguous" ? null : match;
+  return typeof match === "string" ? null : match;
 }
 
 export function isLoanLineFullyPaidAfterMatch(

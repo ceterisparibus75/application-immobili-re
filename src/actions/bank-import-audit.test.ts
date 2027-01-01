@@ -19,6 +19,7 @@ const SOCIETY_ID = "society-1"
 
 describe("importBankStatement — sort de chaque ligne (A237)", () => {
   beforeEach(() => {
+    prismaMock.transactionAutoTag.findMany.mockResolvedValue([])
     mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.bankAccount.findFirst.mockResolvedValue({ id: ACCOUNT_ID } as never)
     prismaMock.bankTransaction.findMany.mockResolvedValue([

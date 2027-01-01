@@ -1,153 +1,99 @@
 "use client";
 
-import { useState, useRef } from "react";
-import { Button } from "@/components/ui/button";
-import { Upload, Loader2, CheckCircle, FileText, X } from "lucide-react";
-import { useRouter } from "next/navigation";
-import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
-import { formatFileSize } from "@/lib/file-size";
+import {useRef,useState} from "react";
+import {useRouter} from "next/navigation";
+import {Button} from "@/components/ui/button";
+import {Input} from "@/components/ui/input";
+import {formatFileSize} from "@/lib/file-size";
+import {parseInsuranceExpiry} from "@/lib/tenant-insurance";
+import {fileIssue} from "./receipt";
 
-export function InsuranceUploadForm() {
-  const router = useRouter();
-  const [file, setFile] = useState<File | null>(null);
-  // A168 : date d'échéance obligatoire, elle déclenche les relances de renouvellement.
-  const [expiresAt, setExpiresAt] = useState("");
-  const [isUploading, setIsUploading] = useState(false);
-  const [error, setError] = useState("");
-  const [success, setSuccess] = useState(false);
-  const fileInputRef = useRef<HTMLInputElement>(null);
-
-  async function handleUpload() {
-    if (!file) return;
-    if (!expiresAt) {
-      setError("Indiquez la date d'échéance figurant sur l'attestation.");
-      return;
-    }
-    setError("");
-    setIsUploading(true);
-
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      formData.append("expiresAt", expiresAt);
-
-      const res = await fetch("/api/portal/upload-insurance", {
-        method: "POST",
-        body: formData,
-      });
-
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error ?? "Erreur lors de l'upload");
-        return;
+export function InsuranceUploadForm({previous}:{previous?:string|null}){
+  const router=useRouter();
+  const picker=useRef<HTMLInputElement>(null);
+  const lock=useRef(false);
+  const [file,setFile]=useState<File|null>(null);
+  const [date,setDate]=useState("");
+  const [review,setReview]=useState(false);
+  const [busy,setBusy]=useState(false);
+  const [error,setError]=useState("");
+  const [receipt,setReceipt]=useState("");
+  const [uncertain,setUncertain]=useState(false);
+  const expiry=parseInsuranceExpiry(date);
+  function select(next:File|null){
+    if(lock.current)return;
+    const issue=next?fileIssue(next):"";
+    setFile(issue?null:next);setDate("");setReview(false);setError(issue);
+    if(picker.current)picker.current.value="";
+  }
+  async function submit(e:React.FormEvent){
+    e.preventDefault();
+    if(!file || lock.current || uncertain || receipt)return;
+    const checked=parseInsuranceExpiry(date);
+    if(!checked.ok){setReview(false);setError(checked.error);return;}
+    if(!review){setReview(true);return;}
+    lock.current=true;setBusy(true);setError("");
+    const controller=new AbortController();
+    const timer=setTimeout(()=>controller.abort(),45000);
+    try{
+      const data=new FormData();
+      data.append("file",file);data.append("expiresAt",date);
+      const response=await fetch("/api/portal/upload-insurance",{method:"POST",body:data,signal:controller.signal});
+      if(response.status===401 || response.status===403){
+        setError("Accès non confirmé. Reconnectez-vous au portail puis vérifiez votre dossier.");
+        setReview(false);return;
       }
-
-      setSuccess(true);
-      router.refresh();
-    } catch {
-      setError("Erreur lors de l'upload");
-    } finally {
-      setIsUploading(false);
+      if(response.status===400 || response.status===413){
+        setError("Dépôt refusé. Vérifiez le contenu du PDF, sa taille et la date indiquée.");
+        setReview(false);return;
+      }
+      if(!response.ok)throw new Error();
+      const confirmation=await response.json();
+      if(confirmation?.success!==true || confirmation.expiresAt!==checked.date.toISOString())throw new Error();
+      setReceipt(date);setFile(null);setDate("");setReview(false);
+    }catch{
+      setUncertain(true);return;
+    }finally{
+      clearTimeout(timer);lock.current=false;setBusy(false);
     }
+    router.refresh();
   }
-
-  function handleFileChange(e: React.ChangeEvent<HTMLInputElement>) {
-    const selected = e.target.files?.[0];
-    if (!selected) return;
-    if (selected.type !== "application/pdf") {
-      setError("Seuls les fichiers PDF sont acceptés");
-      return;
-    }
-    if (selected.size > 10 * 1024 * 1024) {
-      setError("Fichier trop volumineux (max 10 Mo)");
-      return;
-    }
-    setFile(selected);
-    setError("");
-    setSuccess(false);
-  }
-
-  if (success) {
-    return (
-      <div className="flex items-center gap-3 rounded-md bg-success-soft p-4 text-success">
-        <CheckCircle className="h-5 w-5" />
-        <p className="text-sm font-medium">Attestation déposée avec succès</p>
-      </div>
-    );
-  }
-
-  return (
-    <div className="space-y-4">
-      {error && (
-        <p className="text-sm text-destructive">{error}</p>
-      )}
-
-      {!file ? (
-        <div
-          onClick={() => fileInputRef.current?.click()}
-          className="flex flex-col items-center justify-center gap-3 rounded-lg border-2 border-dashed border-muted-foreground/25 p-8 cursor-pointer hover:border-primary/50 hover:bg-accent/50 transition-colors"
-        >
-          <Upload className="h-8 w-8 text-muted-foreground" />
-          <div className="text-center">
-            <p className="text-sm font-medium">Cliquez pour sélectionner un fichier</p>
-            <p className="text-xs text-muted-foreground mt-1">PDF uniquement, 10 Mo max</p>
-          </div>
-        </div>
-      ) : (
-        <div className="flex items-center justify-between rounded-lg border bg-muted/30 p-3">
-          <div className="flex items-center gap-3 min-w-0">
-            <FileText className="h-5 w-5 text-primary shrink-0" />
-            <div className="min-w-0">
-              <p className="text-sm font-medium truncate">{file.name}</p>
-              <p className="text-xs text-muted-foreground">
-                {formatFileSize(file.size)}
-              </p>
-            </div>
-          </div>
-          <Button aria-label="Retirer le fichier" variant="ghost" size="icon" onClick={() => { setFile(null); setError(""); }}>
-            <X className="h-4 w-4" />
-          </Button>
-        </div>
-      )}
-
-      <input
-        ref={fileInputRef}
-        type="file"
-        accept="application/pdf"
-        onChange={handleFileChange}
-        className="hidden"
-      />
-
-      <div className="space-y-1.5">
-        <Label htmlFor="insurance-expires-at">Date d&apos;échéance de l&apos;attestation</Label>
-        <Input
-          id="insurance-expires-at"
-          type="date"
-          required
-          value={expiresAt}
-          onChange={(e) => setExpiresAt(e.target.value)}
-        />
-        <p className="text-xs text-muted-foreground">
-          Indiquée sur l&apos;attestation (« valable jusqu&apos;au »). Vous serez prévenu avant cette date.
-        </p>
-      </div>
-
-      {file && (
-        <Button onClick={handleUpload} disabled={isUploading || !expiresAt} className="w-full">
-          {isUploading ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              Envoi en cours...
-            </>
-          ) : (
-            <>
-              <Upload className="h-4 w-4" />
-              Envoyer l'attestation
-            </>
-          )}
-        </Button>
-      )}
-    </div>
-  );
+  if(receipt)return <div className="space-y-2 rounded-md bg-muted p-4 text-sm">
+    <p role="status">Attestation déposée · échéance enregistrée le {receipt.split("-").reverse().join("/")}.</p>
+    <a className="underline" href="/portal/assurance">Consulter le dossier d’assurance</a>
+  </div>;
+  if(uncertain)return <div className="space-y-2 text-sm">
+    <p role="alert">Dépôt non confirmé. Le fichier a pu être enregistré. Vérifiez la date et la pièce avant tout nouvel envoi.</p>
+    <a className="underline" href="/portal/assurance">Vérifier mon attestation</a>
+  </div>;
+  return <form className="space-y-3" onSubmit={submit}>
+    <fieldset disabled={busy} className="min-w-0 space-y-3">
+      <legend className="sr-only">Attestation d’assurance</legend>
+      <input ref={picker} type="file" accept=".pdf,application/pdf" aria-label="PDF de l’attestation"
+        className="hidden" onChange={e=>{const f=e.target.files?.[0];if(f)select(f);}}/>
+      <Button type="button" className="w-full" variant="outline" onClick={()=>picker.current?.click()}>
+        {file?"Changer de PDF":"Choisir le PDF"}
+      </Button>
+      <p className="text-xs text-muted-foreground">PDF uniquement, 10 Mo maximum. Changer de fichier efface la date saisie.</p>
+      {file && <div className="rounded border p-3 text-sm [overflow-wrap:anywhere]">
+        <p>{file.name} · {formatFileSize(file.size)}</p>
+        <button type="button" className="py-2 underline" onClick={()=>select(null)}>Retirer le fichier</button>
+      </div>}
+      <label className="block text-sm" htmlFor="insurance-expires-at">Date d’échéance de l’attestation</label>
+      <Input id="insurance-expires-at" type="date" disabled={!file||busy} value={date} required
+        aria-invalid={!!date&&!expiry.ok} aria-describedby="expiry-hint"
+        onChange={e=>{setDate(e.target.value);setReview(false);setError("");}}/>
+      <p id="expiry-hint" className="text-sm">{date&&!expiry.ok?expiry.error:"Reprenez la date « valable jusqu’au » figurant sur votre document."}</p>
+      {file && expiry.ok && review && <div className="space-y-1 rounded bg-muted p-3 text-sm">
+        <strong>Vérifiez votre dépôt avant envoi</strong>
+        <p>Échéance choisie · {date.split("-").reverse().join("/")}. Ce dépôt remplace toute attestation précédente.</p>
+        {previous && date<=previous && <p role="alert">La date choisie ne prolonge pas l’échéance enregistrée du {previous.split("-").reverse().join("/")}.</p>}
+      </div>}
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+      <Button type="submit" className="w-full" disabled={busy||!file||!expiry.ok}>
+        {busy?"Envoi en cours…":review?"Confirmer le dépôt":"Vérifier le dépôt"}
+      </Button>
+    </fieldset>
+    <p role="status" className="text-sm">{busy?"Attendez la confirmation avant de quitter cette page.":""}</p>
+  </form>;
 }

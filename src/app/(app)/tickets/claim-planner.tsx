@@ -1,5 +1,6 @@
 "use client";
 
+import { ClaimOverview } from "./claim-overview";
 import { useState } from "react";
 import { type ClaimInvoice, type ClaimDocument, planClaim, sampleClaim } from "./claim-plan";
 
@@ -28,10 +29,16 @@ function DocumentFields({ title, item, update, remove }: {
 
 export function ClaimPlanner() {
   const [claim, setClaim] = useState(sampleClaim);
-  const setBills = (bills: ClaimInvoice[]) => setClaim({ ...claim, bills });
+  const [reset, setReset] = useState(0);
+  const [checked, setChecked] = useState<number[]>([]);
+  const setBills = (bills: ClaimInvoice[]) => {
+    setChecked([]);
+    setClaim({ ...claim, bills });
+  };
   const updateBill = (index: number, patch: Partial<ClaimInvoice>) =>
     setBills(claim.bills.map((bill, i) => i === index ? { ...bill, ...patch } : bill));
   const result = planClaim(claim);
+  const provisional = result.comparisons?.some((_, index) => !checked.includes(index));
   return (
     <details className="rounded-xl border bg-card p-4 text-sm">
       <summary className="cursor-pointer font-semibold">Simuler un sinistre locataire</summary>
@@ -73,6 +80,14 @@ export function ClaimPlanner() {
           <fieldset key={i} className="space-y-3 rounded-lg border p-3">
             <DocumentFields title={`Facture ${i + 1}`} item={bill} update={patch => updateBill(i, patch)}
               remove={() => setBills(claim.bills.filter((_, n) => n !== i))} />
+            <div className="grid gap-3 sm:grid-cols-2">
+              <label>Fournisseur de la facture {i + 1} (facultatif)
+                <input className={field} autoComplete="off" value={bill.supplier ?? ""}
+                  onChange={e => updateBill(i, { supplier: e.target.value })} /></label>
+              <label>Date d’émission de la facture {i + 1} (facultative)
+                <input type="date" className={field} value={bill.issued ?? ""}
+                  onChange={e => updateBill(i, { issued: e.target.value })} /></label>
+            </div>
             {bill.credits.map((credit, j) => (
               <DocumentFields key={j} title={`Avoir ${i + 1}.${j + 1}`} item={credit}
                 update={patch => updateBill(i, { credits: bill.credits.map((c, n) => n === j ? { ...c, ...patch } : c) })}
@@ -99,7 +114,31 @@ export function ClaimPlanner() {
             onChange={e => setClaim({ ...claim, proofReady: e.target.checked })} /> Fin des travaux justifiée</label>
         </div>
         <div aria-live="polite" className="space-y-2 rounded-lg bg-muted p-4">
+          {result.comparisons?.map((group, index) => (
+            <div key={index} className="space-y-2 rounded-lg border bg-background p-3 break-words">
+              <p className="font-semibold">{group.reason === "sameDate"
+                ? "Doublon probable · Même fournisseur, même date et même montant"
+                : group.reason === "credits" ? `Avoirs à comparer sur ${group.parent}`
+                : group.reason === "unknownSupplier" ? "Comparer les factures · Fournisseur manquant"
+                : "Factures à comparer · Même fournisseur, dates différentes ou manquantes"}
+                {" · "}{euros(group.amount)} par pièce</p>
+              <ul>
+                {group.reason === "credits"
+                  ? group.items.map(item => <li key={item.reference}>Avoir {item.reference}</li>)
+                  : group.items.map(item => <li key={item.reference}>
+                      {item.reference} · {item.supplier?.trim() || "Fournisseur inconnu"} · {item.issued?.split("-").reverse().join("/") || "Date inconnue"}
+                      {item.credits.map(c => <span key={c.reference}> · Avoir {c.reference} de {c.amount} €</span>)}
+                    </li>)}
+              </ul>
+              <p>Vérifiez les originaux. Retirez une saisie uniquement en cas de doublon. Sinon, confirmez que les pièces sont distinctes.</p>
+              <label><input type="checkbox" checked={checked.includes(index)}
+                onChange={e => setChecked(e.target.checked ? [...checked, index] : checked.filter(n => n !== index))} />
+                {" "}{group.reason === "credits" ? "Avoirs distincts" : "Dépenses distinctes"} · {group.items.map(item => item.reference).join(", ")}
+              </label>
+            </div>
+          ))}
           {"error" in result ? <p role="alert">{result.error}</p> : <>
+            {provisional && <p className="font-semibold">Total provisoire · Toutes les saisies restent comptées.</p>}
             <p className="text-lg font-semibold">Reste simulé après indemnité · {euros(result.net)}</p>
             <p>{result.invoices.length
               ? <>Factures retenues · {result.invoices.map(euros).join(" + ")}
@@ -111,11 +150,14 @@ export function ClaimPlanner() {
             <p>{claim.refused ? "Solde refusé" : <>Solde promis non reçu · {euros(result.promised)}</>} (non déduit).
               {" "}Franchise indicative de {euros(result.deductible)} déjà incluse dans le calcul de l’indemnité nette.</p>
             <p>{result.contact}</p>
-            <p>Contrôle du {claim.review.split("-").reverse().join("/")} · {result.pending.length
-              ? result.pending.join(", ") : "Pièces indiquées disponibles. Clôture à examiner manuellement."}</p>
+            <p>Contrôle du {claim.review.split("-").reverse().join("/")} · {provisional && "pièces à comparer, "}{result.pending.length
+              ? result.pending.join(", ") : provisional ? "contrôle à terminer." : "Pièces indiquées disponibles. Clôture à examiner manuellement."}</p>
           </>}
         </div>
-        <button type="button" className="underline" onClick={() => setClaim(sampleClaim)}>Réinitialiser l’exemple</button>
+        <ClaimOverview key={reset} claim={claim} provisional={!!provisional}
+          load={saved => { setChecked([]); setClaim(saved); }} />
+        <p>Réinitialiser efface aussi le tableau des sinistres.</p>
+        <button type="button" className="underline" onClick={() => { setReset(reset + 1); setChecked([]); setClaim(sampleClaim); }}>Réinitialiser l’exemple</button>
       </div>
     </details>
   );

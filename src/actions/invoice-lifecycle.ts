@@ -1,4 +1,5 @@
 ﻿"use server";
+import { emissionClearance, HOLD } from "@/lib/invoice-clearance";
 import { ChargeIssueError, checkChargeDraft } from "@/lib/charge-preflight";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 
@@ -17,6 +18,7 @@ import { invoiceRentRefusal, RentIssueError } from "@/lib/rent-issue-check";
 import { findBlockingRentCall, lockLeaseRentCalls, RENT_CALL_GUARD_SELECT, rentCallDuplicateMessage, rentCallGuardWhere } from "@/lib/rent-call-guard";
 import { prisma } from "@/lib/prisma";
 import { reportError } from "@/lib/non-blocking-log";
+import { pendingDocument } from "@/lib/invoice-mail-scope";
 import { lockInvoices, PaymentConflictError } from "@/lib/payment-locks";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
@@ -61,6 +63,7 @@ export async function recordPayment(
   societyId: string,
   input: RecordPaymentInput,
   expectedCents?: number,
+  displayedBalanceCents?: number,
 ): Promise<ActionResult<{ id: string }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
@@ -95,6 +98,12 @@ export async function recordPayment(
           throw new PaymentConflictError("Une quittance ne reçoit pas de paiement : enregistrez-le sur l'appel de loyer correspondant");
         }
 
+        // Sur la fiche, le solde affiché est celui du locataire. La file
+        // conserve son contrôle plus strict sur le net et l'échéance.
+        if (invoice.status === "PAYE" || (displayedBalanceCents !== undefined &&
+            toCents(invoiceOutstanding(invoice, { basis: "locataire" })) !== displayedBalanceCents)) {
+          throw new PaymentConflictError("Le solde a changé ou la facture est soldée. Actualisez la fiche et vérifiez les règlements avant de poursuivre.");
+        }
         if (expectedCents !== undefined) {
           if (!isInvoiceOverdue(invoice, new Date()) || invoice.status === "LITIGIEUX" ||
               toCents(invoiceOutstanding(invoice)) !== expectedCents || toCents(parsed.data.amount) > expectedCents ||
@@ -261,7 +270,7 @@ const MISSING_QUITTANCES_BATCH = 15;
  */
 export async function generateMissingQuittances(
   societyId: string
-): Promise<ActionResult<{ generated: number; failed: number; remaining: number }>> {
+): Promise<ActionResult<{ generated: number; failed: number; remaining: number; repaired?: number; duplicates?: number; deferred?: number }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "facturation", permission: "write" });
 
@@ -289,16 +298,39 @@ export async function generateMissingQuittances(
       }),
       prisma.invoice.findMany({
         where: { societyId, invoiceType: "QUITTANCE", status: { notIn: ["BROUILLON", "ANNULEE"] } },
-        select: { tenantId: true, leaseId: true, periodStart: true, periodEnd: true },
+        select: {
+          id: true, tenantId: true, leaseId: true, periodStart: true, periodEnd: true,
+          status: true, fileUrl: true, sentAt: true, resendEmailId: true, updatedAt: true,
+        },
+        orderBy: [{ updatedAt: "asc" }, { id: "asc" }],
       }),
     ]);
 
-    const periodKey = (row: (typeof quittances)[number]) =>
-      [row.tenantId, row.leaseId, row.periodStart?.toISOString(), row.periodEnd?.toISOString()].join("|");
-    const covered = new Set(quittances.map(periodKey));
-    const missing = paidRentCalls.filter((inv) => !covered.has(periodKey(inv)));
-
-    const batch = missing.slice(0, MISSING_QUITTANCES_BATCH);
+    // Une seule société dans les deux lectures. Ne jamais trancher entre deux reçus.
+    const periodKey = (row: Pick<typeof quittances[number], "tenantId" | "leaseId" | "periodStart" | "periodEnd">) =>
+      JSON.stringify([societyId, row.tenantId, row.leaseId, row.periodStart, row.periodEnd]);
+    const covered = new Map<string, number>();
+    for (const q of quittances) covered.set(periodKey(q), (covered.get(periodKey(q)) ?? 0) + 1);
+    const duplicates = [...covered.values()].filter(n => n > 1).length;
+    const calls = new Map<string, typeof paidRentCalls[number] | null>();
+    for (const inv of paidRentCalls) calls.set(periodKey(inv), calls.has(periodKey(inv)) ? null : inv);
+    const missing = paidRentCalls.filter(inv => !covered.has(periodKey(inv)));
+    const repairs = quittances.flatMap(q => {
+      const inv = calls.get(periodKey(q));
+      return inv && q.leaseId && q.periodStart && q.periodEnd && covered.get(periodKey(q)) === 1 &&
+        q.status === "PAYE" && q.fileUrl === null && !q.sentAt && !q.resendEmailId &&
+        q.updatedAt.getTime() < Date.now() - 15 * 60_000 ? [{ inv, id: q.id }] : [];
+    });
+    const retry = repairs.slice(0, 3);
+    const batch = missing.slice(0, MISSING_QUITTANCES_BATCH - retry.length);
+    let repaired = 0;
+    let deferred = 0;
+    for (const { inv, id } of retry) {
+      const result = await generateAndSendQuittance(societyId, inv.id, settlementDate(inv.payments), context.userId, id);
+      if (result.success) repaired++;
+      else deferred++;
+    }
+    const checks = { ...(duplicates && { duplicates }), ...(repaired && { repaired }), ...(deferred && { deferred }) };
     let generated = 0;
     let failed = 0;
     // Séquentiel : getNextReceiptNumber() alloue les numéros dans l'ordre.
@@ -316,6 +348,7 @@ export async function generateMissingQuittances(
       entityId: societyId,
       details: {
         event: "BULK_MISSING_QUITTANCE_GENERATION",
+        ...checks, retryIds: retry.map(q => q.id),
         generated,
         failed,
         invoiceIds: batch.map((inv) => inv.id),
@@ -326,7 +359,7 @@ export async function generateMissingQuittances(
     revalidateSocietyAnalytics(societyId);
     return {
       success: true,
-      data: { generated, failed, remaining: missing.length - batch.length },
+      data: { generated, failed, ...checks, remaining: missing.length - batch.length + repairs.length - retry.length },
     };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -347,9 +380,10 @@ export async function sendInvoiceToTenant(
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId },
       include: {
-        tenant: { select: { displayName: true, email: true, billingEmail: true, firstName: true, lastName: true, entityType: true, companyName: true } },
-        society: { select: { name: true, signatoryName: true, legalMentions: true } },
-        lines: { select: { label: true, totalTTC: true } },
+        lease:{select:{updatedAt:true}},
+        tenant: { select: { updatedAt:true, displayName: true, email: true, billingEmail: true, firstName: true, lastName: true, entityType: true, companyName: true } },
+        society: { select: { name: true, signatoryName: true, legalMentions: true, vatRegime:true, siret:true } },
+        lines: true,
       },
     });
     if (!invoice) return { success: false, error: "Facture introuvable" };
@@ -375,8 +409,16 @@ export async function sendInvoiceToTenant(
     const { getMandataireBccEmails: getMBcc } = await import("@/lib/tenant-email-routing");
     const mandataireBcc = await getMBcc(invoice.tenantId, "invoice", [to]);
 
+    const clearance = await emissionClearance(societyId, invoiceId, undefined, invoice);
+    if (!clearance) return { success:false, error:HOLD };
+    const pending = await prisma.emailDeliveryProof.findFirst({
+      where: pendingDocument(societyId, invoiceId),
+      select: { id: true },
+    });
+    if (pending) return { success: false, error: "Un envoi reste à confirmer. Consultez la preuve de distribution avant de réessayer." };
     const emailQuotaError = await consumeEmailQuota(societyId);
     if (emailQuotaError) return { success: false, error: emailQuotaError };
+    if (!await emissionClearance(societyId,invoiceId,clearance.version)) return { success:false, error:HOLD };
     const result = await sendInvoiceEmail({
       to,
       tenantName,
@@ -539,7 +581,7 @@ async function transitionBrouillonVersValidee(
   societyId: string,
   invoiceId: string,
   validatedAt: Date,
-  draft: { invoiceType: string; note: string | null; creditNoteForId: string | null; lines: { label: string }[] },
+  draft: { invoiceType: string; updatedAt: Date; note: string | null; creditNoteForId: string | null; lines: { label: string }[] },
 ): Promise<string> {
   const { invoiceType } = draft;
   if (invoiceType === "REGULARISATION_CHARGES" || (invoiceType === "AVOIR" && !draft.creditNoteForId &&
@@ -552,10 +594,11 @@ async function transitionBrouillonVersValidee(
   }
   const number = invoiceType === "AVOIR" ? await getNextCreditNoteNumber(societyId, tx) : await getNextInvoiceNumber(societyId, tx);
   const { count } = await tx.invoice.updateMany({
-    where: { id: invoiceId, societyId, status: "BROUILLON" },
+    where: { id: invoiceId, societyId, status: "BROUILLON", updatedAt: draft.updatedAt },
     data: { status: "VALIDEE", validatedAt, invoiceNumber: number },
   });
   if (count !== 1) throw new DraftAlreadyValidatedError();
+  await tx.depositReservation.create({ data: { societyId, invoiceId, invoiceNumber: number, state: "READY" } });
   await createCustomerInvoiceJournalEntry(tx, societyId, invoiceId);
   return number;
 }
@@ -581,7 +624,7 @@ export async function validateInvoice(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId, status: "BROUILLON" },
-      select: { society: { select: { name: true, signatoryName: true, legalMentions: true } }, tenant: { select: { displayName: true, companyName: true, firstName: true, lastName: true } }, note: true, lines: { select: { label: true } }, id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
+      select: { society: { select: { name: true, signatoryName: true, legalMentions: true } }, tenant: { select: { displayName: true, companyName: true, firstName: true, lastName: true } }, note: true, lines: { select: { label: true } }, id: true, updatedAt: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
     });
     if (!invoice) return { success: false, error: "Facture introuvable ou déjà validée" };
 
@@ -723,7 +766,7 @@ export async function validateBatchInvoices(
 
     const drafts = await prisma.invoice.findMany({
       where: { id: { in: invoiceIds }, societyId, status: "BROUILLON" },
-      select: { society: { select: { name: true, signatoryName: true, legalMentions: true } }, tenant: { select: { displayName: true, companyName: true, firstName: true, lastName: true } }, note: true, lines: { select: { label: true } }, id: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
+      select: { society: { select: { name: true, signatoryName: true, legalMentions: true } }, tenant: { select: { displayName: true, companyName: true, firstName: true, lastName: true } }, note: true, lines: { select: { label: true } }, id: true, updatedAt: true, invoiceNumber: true, invoiceType: true, totalTTC: true, creditNoteForId: true, leaseId: true, periodStart: true, periodEnd: true },
       // Numéros attribués dans l'ordre de création des brouillons (ordre stable et lisible).
       orderBy: [{ createdAt: "asc" }, { id: "asc" }],
     });
@@ -882,44 +925,42 @@ export async function settleAvoir(
 
     const invoice = await prisma.invoice.findFirst({
       where: { id: invoiceId, societyId, invoiceType: "AVOIR" },
-      select: { id: true, status: true, totalTTC: true, creditNoteForId: true },
+      select: { id: true, updatedAt: true, status: true, totalTTC: true, creditNoteForId: true },
     });
     if (!invoice) return { success: false, error: "Avoir introuvable" };
     if (!["VALIDEE", "EN_ATTENTE", "ENVOYEE"].includes(invoice.status)) {
       return { success: false, error: "Cet avoir ne peut pas être soldé dans son état actuel" };
     }
 
-    await prisma.invoice.update({
-      where: { id: invoiceId },
-      data: { status: "PAYE" },
-    });
-
-    // Mettre à jour la facture d'origine si l'avoir la couvre
-    if (invoice.creditNoteForId) {
-      const original = await prisma.invoice.findFirst({
+    const change = await prisma.$transaction(async tx => {
+      if (invoice.creditNoteForId && !await tx.invoice.findFirst({
+        where: { societyId, id: invoice.creditNoteForId }, select: { id: true },
+      })) throw new PaymentConflictError("Facture d’origine introuvable dans cette société.");
+      const ids = invoice.creditNoteForId ? [invoice.id, invoice.creditNoteForId] : [invoice.id];
+      await lockInvoices(tx, ids);
+      const reserved = await tx.invoice.updateMany({
+        where: { id: invoiceId, societyId, invoiceType: "AVOIR", status: invoice.status,
+          updatedAt: invoice.updatedAt, creditNoteForId: invoice.creditNoteForId, totalTTC: invoice.totalTTC },
+        data: { status: "PAYE" },
+      });
+      if (reserved.count !== 1) throw new PaymentConflictError("Cet avoir a changé ou a déjà été soldé. Actualisez sa fiche.");
+      if (!invoice.creditNoteForId) return null;
+      const original = await tx.invoice.findFirst({
         where: { id: invoice.creditNoteForId, societyId },
         select: originBeforeCredit(invoice.id),
       });
-      if (original && !["ANNULEE", "PAYE", "BROUILLON"].includes(original.status)) {
-        const remaining = invoiceOutstanding(original, { basis: "locataire" });
-        // avoir.totalTTC est négatif, il réduit le solde restant
-        const afterAvoir = remaining + invoice.totalTTC;
-        let newStatus: InvoiceStatus | null = null;
-        if (afterAvoir <= 0.01) {
-          newStatus = "PAYE";
-        } else if (afterAvoir < remaining) {
-          newStatus = "PARTIELLEMENT_PAYE";
-        }
-        if (newStatus) {
-          await prisma.invoice.update({
-            where: { id: original.id },
-            data: { status: newStatus },
-          });
-          revalidatePath(`/facturation/${original.id}`);
-          // Webhook (API publique) : la facture d'origine (statut précédent ≠ PAYE) est soldée.
-          if (newStatus === "PAYE") await emitInvoiceEvents(societyId, "invoice.paid", [original.id]);
-        }
-      }
+      if (!original) throw new PaymentConflictError("Facture d’origine introuvable dans cette société.");
+      if (["ANNULEE", "PAYE", "BROUILLON"].includes(original.status)) return null;
+      const remaining = invoiceOutstanding(original, { basis: "locataire" });
+      const after = remaining + invoice.totalTTC;
+      const status = after <= 0.01 ? "PAYE" : after < remaining ? "PARTIELLEMENT_PAYE" : null;
+      if (!status) return null;
+      await tx.invoice.update({ where: { id: original.id, societyId }, data: { status } });
+      return { id: original.id, status };
+    });
+    if (change) {
+      revalidatePath(`/facturation/${change.id}`);
+      if (change.status === "PAYE") await emitInvoiceEvents(societyId, "invoice.paid", [change.id]);
     }
 
     await createAuditLog({
@@ -938,6 +979,7 @@ export async function settleAvoir(
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
     if (error instanceof ForbiddenError) return { success: false, error: error.message };
+    if (error instanceof PaymentConflictError) return { success: false, error: error.message };
     console.error("[settleAvoir]", error);
     return { success: false, error: "Erreur lors du solde de l'avoir" };
   }

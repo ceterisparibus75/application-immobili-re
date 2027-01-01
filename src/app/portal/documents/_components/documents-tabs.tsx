@@ -1,7 +1,7 @@
 "use client";
 
+import { usePortalFilters } from "@/components/portal/portal-filters";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { Card, CardContent } from "@/components/ui/card";
 import { Badge } from "@/components/ui/badge";
 import { Download } from "lucide-react";
 import { formatCurrency, formatDate } from "@/lib/utils";
@@ -56,6 +56,31 @@ function TabCount({ n }: { n: number }) {
 }
 
 export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, quittances, quittanceArchive, initialTab = "baux" }: Props) {
+  const leaseList = usePortalFilters(leases, lease => ({
+    date: lease.startDate,
+    text: [lease.lotName, lease.societyName, ...lease.docs.map(doc => CATEGORY_LABELS[doc.category ?? ""] ?? doc.fileName)].join(" "),
+    tags: [lease.status === "EN_COURS" ? "Baux actifs" : "Autres baux"],
+    downloadable: Boolean(lease.leaseFileHref || lease.docs.length),
+  }), "Début du bail");
+  const documents = usePortalFilters(standaloneGedDocs, doc => ({
+    date: doc.createdAt, text: doc.description ?? doc.fileName,
+    tags: [CATEGORY_LABELS[doc.category ?? ""] ?? "Autres documents"], downloadable: Boolean(doc.href),
+  }), "Dépôt");
+  const billList = usePortalFilters(invoices, inv => ({
+    date: inv.issueDate, text: [inv.invoiceNumber, inv.typeLabel, inv.creditNoteForNumber].join(" "),
+    tags: [
+      inv.invoiceType === "AVOIR" ? "Avoirs" : "Factures",
+      ...(inv.status === "ANNULEE" ? ["Pièces annulées"] : []),
+      ...(inv.remainingDue > 0 ? ["À régler"] : []),
+      ...(inv.displayStatus === "EN_RETARD" ? ["Échéances dépassées"] : []),
+    ],
+    downloadable: inv.hasFile,
+  }), "Émission des factures");
+  const receipts = usePortalFilters(quittances, q => ({
+    date: q.issueDate, text: q.invoiceNumber ?? "",
+    tags: [q.status === "ANNULEE" ? "Quittances annulées" : "Quittances non annulées"],
+    downloadable: Boolean(q.fileUrl),
+  }), "Émission des quittances");
   const totalDue = portalInvoiceRowsTotalDue(invoices);
   const withFile = quittances.filter((q) => q.fileUrl);
   const archive = quittanceArchive ?? {
@@ -80,18 +105,19 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
       </TabsList>
 
       {/* Baux */}
-      <TabsContent value="baux" className="mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
+      <TabsContent value="baux" className="min-w-0 [overflow-wrap:anywhere] mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
+        {leaseList.controls}
         {leases.length === 0 ? (
           <p className="p-6 text-sm text-muted-foreground">Aucun bail enregistré.</p>
         ) : (
           <div className="divide-y">
-            {leases.map((lease) => {
+            {leaseList.visible.map((lease) => {
               const hasDownloads = lease.leaseFileHref || lease.docs.length > 0;
               return (
-                <div key={lease.id} className="flex items-start justify-between gap-4 px-4 py-3">
+                <div key={lease.id} className="flex flex-col sm:flex-row items-start justify-between gap-4 px-4 py-3">
                   <div className="min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
-                      <p className="text-sm font-medium truncate">{lease.lotName}</p>
+                      <p className="text-sm font-medium">{lease.lotName}</p>
                       <Badge variant={lease.status === "EN_COURS" ? "success" : "secondary"} className="shrink-0">
                         {lease.status === "EN_COURS" ? "Actif" : lease.status}
                       </Badge>
@@ -102,17 +128,17 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
                     </p>
                   </div>
                   {hasDownloads && (
-                    <div className="flex items-center gap-1.5 shrink-0 flex-wrap justify-end">
+                    <div className="flex items-center gap-1.5 max-w-full flex-wrap sm:justify-end">
                       {lease.leaseFileHref && (
                         <a href={lease.leaseFileHref} target="_blank" rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent transition-colors">
+                          className="inline-flex max-w-full min-h-11 items-center gap-1 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent transition-colors">
                           <Download className="h-3 w-3" />
                           Bail
                         </a>
                       )}
                       {lease.docs.map((doc) => (
                         <a key={doc.id} href={doc.href} target="_blank" rel="noopener noreferrer"
-                          className="inline-flex items-center gap-1 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent transition-colors">
+                          className="inline-flex max-w-full min-h-11 items-center gap-1 rounded-md border px-2 py-1 text-xs text-primary hover:bg-accent transition-colors">
                           <Download className="h-3 w-3" />
                           {CATEGORY_LABELS[doc.category ?? ""] ?? doc.fileName}
                         </a>
@@ -127,18 +153,19 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
       </TabsContent>
 
       {/* Documents */}
-      <TabsContent value="documents" className="mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
+      <TabsContent value="documents" className="min-w-0 [overflow-wrap:anywhere] mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
+        {documents.controls}
         {standaloneGedDocs.length === 0 ? (
           <p className="p-6 text-sm text-muted-foreground">Aucun document disponible.</p>
         ) : (
           <div className="divide-y">
-            {standaloneGedDocs.map((doc) => (
-              <div key={doc.id} className="flex items-center justify-between px-4 py-3">
+            {documents.visible.map((doc) => (
+              <div key={doc.id} className="flex flex-wrap gap-y-2 items-center justify-between px-4 py-3">
                 <div>
                   <p className="text-sm font-medium">{doc.description ?? doc.fileName}</p>
                   <p className="text-xs text-muted-foreground">{formatDate(new Date(doc.createdAt))}</p>
                 </div>
-                <a href={doc.href} target="_blank" rel="noopener noreferrer" aria-label={`Télécharger ${doc.description ?? doc.fileName}`}>
+                <a className="grid size-11 place-items-center" href={doc.href} target="_blank" rel="noopener noreferrer" aria-label={`Télécharger ${doc.description ?? doc.fileName}`}>
                   <Download className="h-4 w-4 text-primary hover:text-primary/80" />
                 </a>
               </div>
@@ -148,8 +175,8 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
       </TabsContent>
 
       {/* Factures et avoirs (A219) */}
-      <TabsContent value="factures" className="mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
-        <div className="flex items-center justify-between gap-3 px-4 py-3 border-b">
+      <TabsContent value="factures" className="min-w-0 [overflow-wrap:anywhere] mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
+        <div className="flex flex-wrap gap-y-2 items-center justify-between gap-3 px-4 py-3 border-b">
           <p className="text-sm text-muted-foreground">
             Appels de loyer, régularisations, refacturations, dépôt de garantie et avoirs
           </p>
@@ -157,11 +184,15 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
             Reste dû : {formatCurrency(totalDue)}
           </p>
         </div>
+        {billList.controls}
+        {billList.visible.length < invoices.length && (
+          <p className="px-4 pb-3 text-sm">Reste dû sur la sélection · {formatCurrency(portalInvoiceRowsTotalDue(billList.visible))}</p>
+        )}
         {invoices.length === 0 ? (
           <p className="p-6 text-sm text-muted-foreground">Aucune facture.</p>
         ) : (
           <div className="divide-y">
-            {invoices.map((inv) => {
+            {billList.visible.map((inv) => {
               const isCreditNote = inv.invoiceType === "AVOIR";
               const label = inv.invoiceNumber ?? inv.typeLabel;
               return (
@@ -177,7 +208,7 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
                       {isCreditNote && inv.creditNoteForNumber && <> — Déduit de la facture {inv.creditNoteForNumber}</>}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 sm:justify-end">
+                  <div className="flex flex-wrap items-center gap-3 sm:justify-end">
                     <div className="text-right">
                       <p className="text-sm font-medium tabular-nums">{formatCurrency(inv.totalTTC)}</p>
                       {inv.remainingDue > 0 && (
@@ -194,7 +225,7 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
                       <PortalPaymentStatusBadge status={inv.displayStatus} />
                     )}
                     {inv.hasFile && (
-                      <a
+                      <a className="grid size-11 place-items-center"
                         href={`/api/portal/invoices/${inv.id}/pdf`}
                         target="_blank"
                         rel="noopener noreferrer"
@@ -212,19 +243,23 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
       </TabsContent>
 
       {/* Quittances */}
-      <TabsContent value="quittances" className="mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
-        <div className="flex items-center justify-between px-4 py-3 border-b">
+      <TabsContent value="quittances" className="min-w-0 [overflow-wrap:anywhere] mt-0 border border-t-0 rounded-b-lg rounded-tr-lg bg-card">
+        <div className="flex flex-wrap gap-y-2 items-center justify-between px-4 py-3 border-b [&>div]:max-w-full [&>div>div]:flex-wrap">
           <p className="text-sm font-semibold text-muted-foreground">
             {quittances.length} quittance{quittances.length !== 1 ? "s" : ""}
           </p>
           {archive.count > 0 && <QuittancesArchiveButton count={archive.count} years={archive.years} />}
         </div>
+        {receipts.controls}
+        {archive.count > 0 && quittances.length > 0 && (
+          <p className="px-4 text-xs">L’archive reste indépendante des filtres de la liste.</p>
+        )}
         {quittances.length === 0 ? (
           <p className="p-6 text-sm text-muted-foreground">Aucune quittance disponible.</p>
         ) : (
           <div className="divide-y">
-            {quittances.map((inv) => (
-              <div key={inv.id} className="flex items-center justify-between px-4 py-3">
+            {receipts.visible.map((inv) => (
+              <div key={inv.id} className="flex flex-wrap gap-y-2 items-center justify-between px-4 py-3">
                 <div>
                   <p className="text-sm font-medium">{inv.invoiceNumber}</p>
                   <p className="text-xs text-muted-foreground">
@@ -233,14 +268,14 @@ export default function DocumentsTabs({ leases, standaloneGedDocs, invoices, qui
                       : formatDate(new Date(inv.issueDate))}
                   </p>
                 </div>
-                <div className="flex items-center gap-3">
+                <div className="flex flex-wrap items-center gap-3">
                   {/* A222 : une quittance annulée est signalée comme telle. */}
                   {inv.status === "ANNULEE" && <Badge variant="secondary" className="shrink-0">Annulée</Badge>}
                   <span className="text-sm font-medium tabular-nums">
                     {formatCurrency(inv.totalTTC ?? inv.totalHT)}
                   </span>
                   {inv.fileUrl && (
-                    <a href={`/api/portal/invoices/${inv.id}/pdf`} target="_blank" rel="noopener noreferrer">
+                    <a className="grid size-11 place-items-center" aria-label={`Télécharger la quittance ${inv.invoiceNumber ?? formatDate(new Date(inv.issueDate))}`} href={`/api/portal/invoices/${inv.id}/pdf`} target="_blank" rel="noopener noreferrer">
                       <Download className="h-4 w-4 text-primary hover:text-primary/80" />
                     </a>
                   )}

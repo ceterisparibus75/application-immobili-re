@@ -76,3 +76,20 @@ describe("Portail — tableau de bord", () => {
     expect(content).not.toContain("soit");
   });
 });
+
+it("accueil fictif · facture passée et paiement partiel, périmètre de la session",async()=>{
+  requirePortalAuth.mockResolvedValue({tenantId:"tenant-1",societyId:"society-1",email:"tenant@test.fr"});
+  prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
+  prismaMock.tenant.findMany.mockResolvedValue([{...TENANT_ROW,leases:[]}] as never);
+  prismaMock.invoice.findMany.mockResolvedValue([{
+    invoiceNumber:"FAC-TEST",invoiceType:"APPEL_LOYER",status:"ENVOYEE",totalTTC:100,
+    dueDate:new Date("2000-01-01"),payments:[{amount:40}],creditNotes:[],
+  }] as never);
+  const {container}=render(await PortalDashboardPage());
+  expect(text(container)).toContain("Dates passées60,00");
+  expect(text(container)).toContain("Aucune connue");
+  expect(text(container)).toContain("FAC-TEST");
+  expect(prismaMock.invoice.findMany).toHaveBeenLastCalledWith(expect.objectContaining({
+    where:expect.objectContaining({societyId:"society-1",tenantId:{in:["tenant-1"]}}),
+  }));
+});

@@ -1,5 +1,6 @@
 "use client";
 
+import { readActiveSocietyCookie } from "@/lib/active-society-cookie";
 import { VersionReview } from "./version-review";
 import { classificationIssue } from "@/lib/document-classification";
 import { quotedCsvText } from "@/lib/export-csv";
@@ -1050,6 +1051,7 @@ function DetailsPanel({ doc, societyId, datarooms, onClose, onRefresh, onEditDir
           <FileTypeIcon mimeType={doc.mimeType} className="flex-shrink-0 text-muted-foreground" />
           <div className="min-w-0">
             <p className="text-sm font-semibold truncate">{doc.fileName}</p>
+            <Link prefetch={false} className="text-xs underline" href={{pathname:"/baux/revue",query:{piece:doc.id,societe:societyId}}}>Examiner avec les baux</Link>
             {doc.userTags && doc.userTags.length > 0 && (
               <div className="flex flex-wrap gap-1 mt-0.5">
                 {doc.userTags.slice(0, 5).map(tag => (
@@ -1253,7 +1255,12 @@ function InfoRow({ label, value }: { label: string; value: string }) {
   );
 }
 
-export function DocumentsClient({ explorer = false, initialDocuments, initialDocumentId, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId }: {
+export function DocumentsClient(props: Parameters<typeof ScopedDocuments>[0]) {
+  const { societyId, tenantId, buildingId, lotId, leaseId, initialDocumentId } = props;
+  return <ScopedDocuments key={JSON.stringify([societyId, tenantId, buildingId, lotId, leaseId, initialDocumentId])} {...props} />;
+}
+
+function ScopedDocuments({ explorer = false, initialDocuments, initialDocumentId, societyId, datarooms, buildingId: initBuildingId, lotId: _initLotId, leaseId: _initLeaseId, tenantId }: {
   explorer?: boolean;
   initialDocuments: DocumentItem[];
   /** Document ouvert à l'arrivée : lien de la recherche globale (A206) ou d'une notification, ex. dépôt d'un locataire (A217). */
@@ -1294,7 +1301,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
     const timer = setTimeout(async () => {
       try {
         // Mode « contenu seul » (revue R15) : identifiants des documents dont le texte extrait correspond.
-        const params = new URLSearchParams({ q: contentQuery, mode: "contenu" });
+        const params = new URLSearchParams({ q: contentQuery, mode: "contenu", societyId });
         if (tenantId) params.set("tenantId", tenantId);
         const res = await fetch(`/api/documents/search?${params.toString()}`, { signal: controller.signal });
         const body = await res.json().catch(() => null) as { ids?: string[]; limited?: boolean; error?: string; contentSearchAllowed?: boolean } | null;
@@ -1307,7 +1314,7 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
       }
     }, 300);
     return () => { clearTimeout(timer); controller.abort(); };
-  }, [contentActive, contentQuery, tenantId]);
+  }, [contentActive, contentQuery, tenantId, societyId]);
   const [bulkDeleteReport, setBulkDeleteReport] = useState<{ deleted: number; refused: { fileName: string; reason: string }[] } | null>(null);
   const { widths: colWidths, startResize } = useColResize();
   const editDirty = useRef(false);
@@ -1469,11 +1476,23 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
     await refresh();
   };
 
+  const exportPending = useRef(false);
+  const exportView = useRef({ active: false });
+  useEffect(() => {
+    const view = { active: true };
+    exportView.current = view;
+    return () => { view.active = false; };
+  }, [sorted, societyId, tenantId]);
+  const canDeliver = (view: { active: boolean }) =>
+    view.active && view === exportView.current && readActiveSocietyCookie(document.cookie) === societyId;
+
   const handleBulkDownload = () => {
+    const view = exportView.current;
     const ids = visibleSelection;
     const docs = ids.map(id => findDocumentById(documents, id)).filter(Boolean) as DocumentItem[];
     docs.forEach((d, i) => {
       setTimeout(() => {
+        if (!canDeliver(view)) return;
         const a = document.createElement("a");
         const file = currentDocumentFile(d);
         a.href = documentFileHref(file, { download: true });
@@ -1483,20 +1502,45 @@ export function DocumentsClient({ explorer = false, initialDocuments, initialDoc
     });
   };
 
-  const exportCsv = () => {
+  const exportCsv = async () => {
+    if (exportPending.current) return;
+    const view = exportView.current;
+    const refuse = () => toast.error("Export annulé. Vérifiez la société et actualisez les documents.");
+    if (!canDeliver(view)) return refuse();
+    exportPending.current = true;
     const header = ["Nom", "Catégorie", "Immeuble", "Lot", "Locataire", "Taille", "Expiration", "Ajouté le", "Tags"];
-    const rows = sorted.map(d => [
+    const row = (d: DocumentItem) => [
       d.fileName, getCategoryLabel(d.category),
       d.building?.name ?? "", d.lot?.number ?? "", getTenantLabel(d),
       d.fileSize ? formatFileSize(d.fileSize) : "",
       d.expiresAt ? new Date(d.expiresAt).toLocaleDateString("fr-FR") : "",
       new Date(d.createdAt).toLocaleDateString("fr-FR"),
       (d.userTags ?? []).join(", "),
-    ]);
-    const csv = [header, ...rows].map(r => r.map(c => quotedCsvText(String(c ?? ""))).join(",")).join("\n");
-    const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
-    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
-    a.download = "documents.csv"; a.click();
+    ];
+    try {
+      const result = await reloadDocuments(societyId, tenantId ? { tenantId } : undefined);
+      if (!canDeliver(view) || !result.success || !Array.isArray(result.data)) return refuse();
+      const fresh = new Map(result.data.map(d => [d.id, d]));
+      if (fresh.size !== result.data.length) return refuse();
+      const rows: ReturnType<typeof row>[] = [];
+      for (const shown of sorted) {
+        const current = fresh.get(shown.id);
+        if (!current || current.societyId !== societyId || (tenantId && current.tenantId !== tenantId)) return refuse();
+        const fields = row(current as DocumentItem);
+        if (JSON.stringify(fields) !== JSON.stringify(row(shown))) return refuse();
+        rows.push(fields);
+      }
+      const csv = [header, ...rows].map(r => r.map(c => quotedCsvText(String(c ?? ""))).join(",")).join("\n");
+      const url = URL.createObjectURL(new Blob([csv], { type: "text/csv;charset=utf-8;" }));
+      const link = document.createElement("a");
+      link.href = url;
+      link.download = "documents.csv";
+      try { link.click(); } finally { setTimeout(() => URL.revokeObjectURL(url), 1000); }
+    } catch {
+      refuse();
+    } finally {
+      exportPending.current = false;
+    }
   };
   const DropArea = explorer ? ExplorerDrop : PlainArea;
   const allSelected = sorted.length > 0 && sorted.every(d => selectedIds.has(d.id));

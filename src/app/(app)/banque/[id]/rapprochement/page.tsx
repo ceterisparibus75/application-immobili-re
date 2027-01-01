@@ -75,7 +75,7 @@ export default async function RapprochementPage({
         <div className="flex flex-wrap items-center gap-3">
           <Button variant="outline" size="sm" asChild><Link href="/charges/controle">Contrôle des charges</Link></Button>
           <Badge variant="secondary">{transactions.length} transaction{transactions.length !== 1 ? "s" : ""} à rapprocher</Badge>
-          <Badge variant="secondary">{totalRight} élément{totalRight !== 1 ? "s" : ""} attendus</Badge>
+          <Badge variant="secondary">{totalRight} élément{totalRight !== 1 ? "s" : ""} attendu{totalRight !== 1 ? "s" : ""}</Badge>
         </div>
       </div>
 
@@ -106,7 +106,11 @@ export default async function RapprochementPage({
         <SupplierHistory societyId={societyId} bankAccountId={id} />
       </Suspense>
       <Suspense fallback={<ReconciledItemsSkeleton />}>
-        <ReconciledItemsSection promise={reconciledPromise} societyId={societyId} />
+        <ReconciledItemsSection
+          promise={reconciledPromise}
+          societyId={societyId}
+          remaining={new Map(transactions.map(t => [t.id, t.remainingAmount]))}
+        />
       </Suspense>
     </div>
   );
@@ -116,9 +120,11 @@ type ReconciledItems = Awaited<ReturnType<typeof getReconciledItems>>;
 
 async function ReconciledItemsSection({
   promise,
+  remaining,
   societyId,
 }: {
   promise: Promise<ReconciledItems>;
+  remaining: Map<string, number>;
   societyId: string;
 }) {
   const reconciled = await promise;
@@ -128,27 +134,34 @@ async function ReconciledItemsSection({
   return (
     <Card>
       <CardHeader>
-        <CardTitle>Rapprochements effectués ({reconciled.length})</CardTitle>
+        <CardTitle>Règlements affectés ({reconciled.length})</CardTitle>
       </CardHeader>
       <CardContent>
         <div className="divide-y">
           {reconciled.map((r) => (
             <div key={r.id} className="flex items-center justify-between py-3 flex-wrap gap-2">
-              <div className="space-y-0.5">
+              <div className="min-w-0 space-y-1 [overflow-wrap:anywhere]">
                 <p className="text-sm font-medium">{r.transaction.label}</p>
                 <p className="text-xs text-muted-foreground">
                   {formatDate(r.transaction.transactionDate)} ·{" "}
                   {r.payment.invoice.tenant?.companyName ??
                     `${r.payment.invoice.tenant?.firstName ?? ""} ${r.payment.invoice.tenant?.lastName ?? ""}`.trim()}
                 </p>
+                <p className="text-sm tabular-nums">
+                  Affecté : {formatCurrency(r.amount)} sur {formatCurrency(r.transaction.amount)}
+                </p>
+                {!r.transaction.isReconciled && remaining.has(r.transaction.id) && (
+                  <p className="text-sm font-medium tabular-nums">
+                    Reste à affecter : {formatCurrency(remaining.get(r.transaction.id)!)}
+                  </p>
+                )}
               </div>
-              <div className="flex items-center gap-3">
-                <span className={`text-sm font-medium tabular-nums ${r.transaction.amount >= 0 ? "text-success" : "text-destructive"}`}>
-                  {r.transaction.amount >= 0 ? "+" : ""}{formatCurrency(r.transaction.amount)}
-                </span>
-                <Badge variant="success" className="text-xs">Rapproché</Badge>
+              <div className="flex min-w-0 max-w-full flex-wrap items-center gap-2">
+                <Badge variant={r.transaction.isReconciled ? "success" : "warning"} className="text-xs">
+                  {r.transaction.isReconciled ? "Virement rapproché" : "Virement partiel"}
+                </Badge>
                 {r.transaction.journalEntryId && (
-                  <Badge variant="outline" className="gap-1 text-xs">
+                  <Badge role="status" variant="outline" className="gap-1 text-xs">
                     <FileText className="h-3 w-3" />
                     Écriture de banque générée
                   </Badge>

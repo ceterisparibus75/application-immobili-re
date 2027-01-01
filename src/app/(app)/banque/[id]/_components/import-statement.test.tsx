@@ -5,7 +5,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const importBankStatement = vi.fn();
+const preview = vi.fn<() => Promise<import("@/actions/bank").StatementReview>>(async()=>({skipped:[],pairs:[]}));
 vi.mock("@/actions/bank", () => ({
+  previewBankStatement: () => preview(),
   importBankStatement: (...args: unknown[]) => importBankStatement(...args),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
@@ -27,6 +29,7 @@ async function chargerFichier() {
   await screen.findByText("Mapping des colonnes");
   fireEvent.click(screen.getByRole("button", { name: /Vérifier et continuer/ }));
   await screen.findByText("Vérification avant import");
+  await screen.findByText("Actualiser l’aperçu");
 }
 
 describe("ImportStatement — montants illisibles", () => {
@@ -96,4 +99,32 @@ describe("ImportStatement — montants illisibles", () => {
     expect(await screen.findByText("Ligne 2 : montant « abc » illisible.")).toBeInTheDocument();
     expect(screen.queryByText("Vérification avant import")).not.toBeInTheDocument();
   });
+});
+
+it("affiche les lignes à vérifier, exige une confirmation et la réinitialise à l’actualisation",async()=>{
+ const debit={Date:"02/02/2026",Libellé:"EAU",Montant:"-91,00"};
+ parseImportFile.mockResolvedValue({headers:Object.keys(debit),rows:[debit,debit],lineNumbers:[2,3]});
+ const pair={lines:[2,3],label:"EAU",date:"2026-02-02",cents:-9100,present:0,add:2};
+ preview.mockResolvedValueOnce({skipped:[],pairs:[pair],token:"initial"})
+   .mockResolvedValueOnce({skipped:[0],pairs:[{...pair,present:1,add:1}],token:"nouveau"})
+   .mockResolvedValueOnce({skipped:[],pairs:[],error:"Deux débits sont déjà présents sur le compte."});
+ importBankStatement.mockReset().mockRejectedValueOnce(new Error("réponse perdue"));
+ await chargerFichier();
+ expect(screen.getByText(/Doublon possible · lignes 2 et 3/)).toBeInTheDocument();
+ const submit=()=>screen.getByRole("button",{name:/^Importer /});
+ const check=()=>screen.getByRole("checkbox",{name:/deux débits distincts/});
+ expect(submit()).toBeDisabled();
+ fireEvent.click(check());
+ expect(submit()).toBeEnabled();
+ fireEvent.click(screen.getByText("Actualiser l’aperçu"));
+ await screen.findByText(/Un seul sera ajouté/);
+ expect(check()).not.toBeChecked();
+ expect(submit()).toBeDisabled();
+ expect(submit()).toHaveTextContent("Importer 1 transaction");
+ fireEvent.click(check());
+ fireEvent.click(submit());
+ await screen.findByText(/Deux débits sont déjà présents/);
+ expect(submit()).toBeDisabled();
+ expect(importBankStatement).toHaveBeenCalledTimes(1);
+ expect(importBankStatement.mock.calls[0][3]).toEqual({token:"nouveau",confirmed:true});
 });

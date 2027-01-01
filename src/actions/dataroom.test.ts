@@ -34,7 +34,12 @@ import {
 import { hashDataroomShareToken } from "@/lib/dataroom-share-token";
 import { createAuditLog } from "@/lib/audit";
 
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => name === "active-society-id" ? selected ? { value: selected } : undefined : undefined }),
+}));
+
 const SOCIETY_ID = "society-1";
+let selected: string | undefined = SOCIETY_ID;
 const DATAROOM_ID = "dr-1";
 const DOC_ID = "doc-1";
 // Jeton au format réel (256 bits base64url) : un jeton mal formé ne déclenche aucune requête.
@@ -65,6 +70,20 @@ const buildDataroom = (overrides = {}) => ({
 
 describe("createDataroom", () => {
   const validInput = { name: "Dossier Vente Immeuble A", purpose: "VENTE" as const };
+
+  it.each([undefined, "society-2"])("refuse le rattachement si la société active vaut %s", async (active) => {
+    selected = active;
+    try {
+      mockAuthSession(UserRole.GESTIONNAIRE);
+      const single = await addDocumentToDataroom(SOCIETY_ID, DATAROOM_ID, DOC_ID);
+      const batch = await addDocumentsToDataroom(SOCIETY_ID, DATAROOM_ID, [DOC_ID, "doc-2"]);
+      expect(single).toMatchObject({ success: false, error: expect.stringContaining("Société active") });
+      expect(batch).toMatchObject({ success: false, error: expect.stringContaining("Société active") });
+      expect(prismaMock.dataroomDocument.createManyAndReturn).not.toHaveBeenCalled();
+    } finally {
+      selected = SOCIETY_ID;
+    }
+  });
 
   it("erreur si non authentifié", async () => {
     mockUnauthenticated();

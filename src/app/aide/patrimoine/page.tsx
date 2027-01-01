@@ -141,11 +141,44 @@ export default function PatrimoinePage() {
         <p>
           Suivez toutes les interventions techniques sur vos immeubles : plomberie, électricité, toiture, ravalement, etc. Chaque intervention comporte un titre, une description, une date planifiée, un coût estimé et un statut d'avancement.
         </p>
-        <HelpStep number={1} title="Planifier une intervention">
-          <p>Depuis la fiche immeuble, section <strong>Interventions</strong>, cliquez sur <strong>Nouvelle intervention</strong>. Le champ <strong>Lot concerné</strong> vaut <strong>Tout l&apos;immeuble</strong> par défaut ; choisissez un lot pour que l&apos;intervention entre dans la synthèse fiscale de ce lot.</p>
+        <HelpStep number={1} title="Rattacher un prestataire">
+          <p>Sur la fiche immeuble, choisissez <strong>Ajouter</strong> dans les interventions récentes.
+            Sélectionnez le lot ou tout l’immeuble. Si vous avez accès aux contacts, vous pouvez choisir un prestataire actif de la société.
+            Il ne reçoit aucun message.</p>
         </HelpStep>
-        <HelpStep number={2} title="Suivre l'avancement">
-          <p>Mettez à jour le statut au fur et à mesure : planifiée, en cours, terminée, annulée. Vous pouvez ajouter le coût réel une fois l'intervention terminée.</p>
+        <HelpStep number={2} title="Repérer les retards">
+          <p>Ouvrez <strong>Échéancier et suivi</strong>. Une date prévue dépassée sans réalisation signale un retard.
+            Les interventions sans date figurent dans « À planifier ». Les dates sont lues en heure de Paris.</p>
+          <p>Dépliez un prestataire pour voir son historique sur cet immeuble. Le délai mesure les jours entre la saisie
+            et la réalisation. Le retard compare la réalisation à la date prévue. Une avance vaut zéro jour de retard.</p>
+        </HelpStep>
+        <HelpStep number={3} title="Contrôler les coûts et les passages">
+          <p>Dans Échéancier et suivi, ouvrez <strong>Coûts et points à vérifier</strong>. Choisissez une année et un lot.
+            Une réalisation datée remplace la prévision pour le classement annuel. « Tout l’immeuble » regroupe les interventions
+            sans lot. La sélection initiale couvre aussi les lots. Les totaux incluent toutes les lignes sélectionnées, y compris les estimations.</p>
+          <p>Les montants manquants sont signalés et exclus. Une dépense non marquée payée reste à vérifier.
+            Le contrôle des passages repère un même prestataire prévu plusieurs fois le même jour dans cet immeuble,
+            même sur des lots différents. Vérifiez les horaires avec le planning avant toute décision.</p>
+        </HelpStep>
+        <HelpStep number={4} title="Préparer les contrôles">
+          <p>Dans le calendrier préventif, choisissez une fréquence sur la dernière réalisation de chaque entretien.
+            Comparez les dates proposées aux expirations enregistrées des diagnostics. Les fréquences disparaissent au rechargement.
+            Elles ne créent ni rendez-vous ni relance.</p>
+          <p>Pour comparer des sinistres fictifs, ouvrez le simulateur dans Tickets. Nommez chaque dossier et ajoutez
+            le calcul au tableau. Reprenez un dossier et remplacez son calcul après modification. Un montant attendu ne réduit pas
+            le reste à charge. Le rechargement efface les simulations.</p>
+        </HelpStep>
+        <HelpStep number={5} title="Repérer les retours rapprochés">
+          <p>Dans Échéancier et suivi, ouvrez <strong>Interventions répétées et remplacement</strong>.
+            Choisissez la période et le délai maximal entre deux jours de passage. Vérifiez le matériel concerné,
+            car le rapprochement repose sur le lot et le titre. Les entretiens périodiques figurent aussi dans la liste.</p>
+          <p>Comparez ensuite un devis de remplacement au coût de plusieurs réparations futures sur douze mois.
+            Les coûts passés restent dans l’historique. La simulation temporaire ne passe aucune commande.</p>
+        </HelpStep>
+        <HelpStep number={6} title="Suivre les indemnités attendues">
+          <p>Dans Tickets, indiquez le solde promis et, si elle est connue, la date annoncée du versement.
+            Ajoutez le calcul au tableau. Choisissez la date de suivi fictive pour repérer les promesses à vérifier.
+            Seules les sommes saisies comme reçues diminuent le reste à charge.</p>
         </HelpStep>
       </HelpSection>
 

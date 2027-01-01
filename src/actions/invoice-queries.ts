@@ -262,6 +262,7 @@ export async function getInvoiceById(societyId: string, invoiceId: string) {
       lease: {
         select: {
           id: true,
+          updatedAt: true,
           leaseType: true,
           lot: {
             select: {

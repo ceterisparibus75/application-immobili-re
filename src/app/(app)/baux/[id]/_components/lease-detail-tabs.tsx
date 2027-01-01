@@ -20,6 +20,7 @@ import {
   ShieldAlert,
 } from "lucide-react";
 import { ChargeProvisions } from "./charge-provisions";
+import { RentPreview } from "@/components/lease-projections";
 import { CommercialReview } from "./commercial-review";
 import { LeaseIndexationPanel, type IndexationClauses, type UpcomingRent } from "./lease-indexation-panel";
 import { RentRevisions } from "./rent-revisions";
@@ -232,6 +233,7 @@ type DocumentsData = {
 };
 
 export type LeaseDetailTabsProps = {
+  splitStorage?: boolean;
   initialTab?: "contrat" | "loyer";
   leaseId: string;
   societyId: string;
@@ -277,6 +279,7 @@ export function LeaseDetailTabs(props: LeaseDetailTabsProps) {
 
 function LeaseTabs({
   initialTab = "contrat",
+  splitStorage = false,
   leaseId,
   societyId,
   lotId,
@@ -547,8 +550,9 @@ function LeaseTabs({
           </CardContent>
         </Card>
 
+        <RentPreview key={JSON.stringify([societyId,leaseId,contrat.currentRentHT])} initial={contrat.currentRentHT} period={contrat.freqPeriodLabel}/>
         {contrat.commercial369 && (
-          <CommercialReview key={JSON.stringify([societyId, leaseId])} contract={contrat} />
+          <CommercialReview trial={splitStorage ? {societyId,leaseId} : undefined} key={JSON.stringify([societyId, leaseId])} contract={contrat} />
         )}
 
         {/* Révisions de loyer */}
@@ -631,6 +635,7 @@ function LeaseTabs({
               </p>
             )}
             <LeasePdfUpload
+              societyId={societyId}
               leaseId={leaseId}
               currentFileUrl={pdfHref}
               onRegistered={(href) => {

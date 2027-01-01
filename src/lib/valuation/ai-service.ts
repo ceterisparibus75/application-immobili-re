@@ -1,5 +1,7 @@
 import Anthropic from "@anthropic-ai/sdk";
 import OpenAI from "openai";
+import { DOCUMENT_FULLTEXT_MAX_PAGES, isPdfFileError, readReportPdf } from "@/lib/document-fulltext";
+import { REPORT_TEXT_LIMIT, ReportReviewError } from "./report-review";
 import { logAiCall } from "@/lib/ai-logger";
 import { jsonrepair } from "jsonrepair";
 import { env } from "@/lib/env";
@@ -182,19 +184,28 @@ export async function callOpenAIRentValuation(
 // ============================================================
 
 export async function extractReportData(
-  pdfBuffer: Buffer
+  pdfBuffer: Buffer,
+  authorize: () => Promise<string | null>,
 ): Promise<{ result: ExtractedReportData; rawResponse: string }> {
-  assertAnthropicKey();
-
-  let textContent = "";
-  try {
-    // eslint-disable-next-line @typescript-eslint/no-require-imports
-    const pdfParse = require("pdf-parse") as (buf: Buffer) => Promise<{ text: string }>;
-    const parsed = await pdfParse(pdfBuffer);
-    textContent = parsed.text;
-  } catch {
-    // pdf-parse peut échouer sur certains PDFs
+  if (!pdfBuffer.length) throw new ReportReviewError("unreadable");
+  const report = await readReportPdf(pdfBuffer).catch((error: unknown) => {
+    throw new ReportReviewError(isPdfFileError(error) ? "unreadable" : "unavailable");
+  });
+  if (report.pageCount > DOCUMENT_FULLTEXT_MAX_PAGES) throw new ReportReviewError("pages");
+  if (!report.complete) throw new ReportReviewError("unreadable");
+  if (report.characters > REPORT_TEXT_LIMIT || report.text.length > REPORT_TEXT_LIMIT) {
+    throw new ReportReviewError("length");
   }
+  // Contrôler aussi les pages qui associent texte et image, même si le
+  // texte est très court. Pas de transmission élargie au PDF entier.
+  if (report.drawingPages.length || (report.pagesWithText && report.hasImage)) {
+    const pages = [...report.imagePages, ...report.drawingPages].sort((a, b) => a - b);
+    throw new ReportReviewError("mixed", pages);
+  }
+  if (!report.pagesWithText && !report.hasImage) throw new ReportReviewError("empty");
+  const textContent = report.text;
+  assertAnthropicKey();
+  if (await authorize()) throw new ReportReviewError("refused");
 
   const client = new Anthropic({ apiKey: env.ANTHROPIC_API_KEY, maxRetries: 0 /* essais : withRetry */ });
   const start = Date.now();
@@ -211,7 +222,7 @@ export async function extractReportData(
       messages: [
         {
           role: "user",
-          content: `Voici le contenu textuel extrait du rapport d'expertise PDF :\n\n${textContent.substring(0, 50000)}`,
+          content: `Voici le contenu textuel extrait du rapport d'expertise PDF :\n\n${textContent}`,
         },
       ],
     })

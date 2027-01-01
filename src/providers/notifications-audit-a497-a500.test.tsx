@@ -43,6 +43,7 @@ const { db, prefsStore, prefActions } = vi.hoisted(() => {
   const read = () => ({
     success: true,
     data: {
+      accountId: "u1",
       dailyDigestEnabled: prefsStore.digestFrequency === "daily",
       dailyDigestLastSentAt: null,
       weeklyDigestEnabled: prefsStore.digestFrequency === "weekly",
@@ -161,6 +162,7 @@ function sortRows(list: Row[], orderBy: OrderBy): Row[] {
 let fetcher: ReturnType<typeof vi.fn>;
 
 beforeEach(() => {
+  vi.stubGlobal("performance", { getEntriesByType: () => [{nextHopProtocol:"h2"}], now: () => Date.now() });
   vi.stubGlobal("ReadableStream", NodeStream);
   vi.stubGlobal(
     "EventSource",
@@ -221,6 +223,7 @@ describe("A497 — préférences de notification (décision du 16/12/2026 : rég
     fireEvent.click(screen.getByText("Enregistrer les préférences"));
     await screen.findByText(/Préférences enregistrées à/);
     expect(prefActions.saveNotificationPreferences).toHaveBeenCalledWith({
+      expected: { accountId: "u1", digestFrequency: "daily", notificationPreferences: {} },
       digestFrequency: "weekly",
       notificationPreferences: { TICKET_CREATED: { inApp: false } },
     });
@@ -487,4 +490,17 @@ it("la cloche ouvre les tâches affectées et retire le lien quand elles sont te
   expect(screen.queryByText("Aucune notification")).toBeNull();
   view.rerender(<NotificationsProvider><NotificationBell assigned={0} /></NotificationsProvider>);
   expect(screen.queryByText("Mes tâches assignées")).toBeNull();
+});
+
+it("L06 · ouvrir un avis individuel laisse le compteur de tâches intact", async () => {
+  const link = "/a-traiter?volet=assignees&affectation=attribution1";
+  rows = [{ ...item(1), type: "WORK_ITEM_ASSIGNED", link, title: "Nouvelle tâche assignée" }];
+  patchStatus = 200;
+  render(<NotificationsProvider><NotificationBell assigned={13} /></NotificationsProvider>);
+  const anchor = (await screen.findByText("Nouvelle tâche assignée")).closest("a");
+  expect(anchor?.getAttribute("href")).toBe(link);
+  anchor?.addEventListener("click", event => event.preventDefault());
+  await act(async () => fireEvent.click(anchor!));
+  expect(rows[0].isRead).toBe(true);
+  expect(screen.getByRole("link", { name: /Mes tâches assignées/ }).textContent).toContain("13 tâches");
 });

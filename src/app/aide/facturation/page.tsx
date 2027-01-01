@@ -18,6 +18,9 @@ export default function FacturationPage() {
       title="Facturation et paiements"
       description="Factures automatiques, enregistrement des paiements, relances, prélèvement SEPA et quittances de loyer."
     >
+      <HelpSection id="depot-unique" title="Dépôt à vérifier">
+        <p>Après une interruption, vérifiez le numéro de facture, la société et les événements de la plateforme. Ne changez pas de canal pour réessayer. Un refus ou une ancienne facture sans historique vérifiable demande une revue. La purge annuelle ne débloque pas un dépôt.</p>
+      </HelpSection>
       <HelpSection id="facturier" title="Facturier achats et ventes">
         <p>Depuis Facturation ou Factures fournisseurs, ouvrez le facturier avec les droits de lecture sur ces deux modules. Filtrez par mois, tiers, origine ou statut. Cliquez sur un numéro pour retrouver la fiche. Une quittance ne constitue pas une vente supplémentaire.</p>
         <p>La vue affiche au plus 3 000 lignes par sens. Les doublons possibles associent un même nom de fournisseur et un même numéro dans la vue. Vérifiez le PDF et les écritures avant toute décision.</p>

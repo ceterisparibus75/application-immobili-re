@@ -8,6 +8,7 @@ import { createRequire } from "node:module";
 import { PDFDocument } from "pdf-lib";
 
 import {
+  InvoiceDataError,
   generateFacturXml as generateRawXml,
   generateFacturX,
   resolveVatExemption,
@@ -16,9 +17,9 @@ import {
   type EInvoiceData,
 } from "./einvoice-generator";
 
-// XSD Factur-X 1.07.3 BASIC livré avec node-zugferd
+// XSD Factur-X 1.07.3 EN16931 livré avec node-zugferd
 const require = createRequire(import.meta.url);
-const XSD_BASIC = join(dirname(require.resolve("node-zugferd")), "Factur-X_1.07.3_BASIC.xsd");
+const XSD_EN16931 = join(dirname(require.resolve("node-zugferd")), "Factur-X_1.07.3_EN16931.xsd");
 const HAS_XMLLINT = spawnSync("xmllint", ["--version"]).status === 0;
 
 function validateAgainstXsd(xml: string): void {
@@ -26,7 +27,7 @@ function validateAgainstXsd(xml: string): void {
   const file = join(dir, "factur-x.xml");
   try {
     writeFileSync(file, xml, "utf-8");
-    execFileSync("xmllint", ["--noout", "--schema", XSD_BASIC, file], { stdio: "pipe" });
+    execFileSync("xmllint", ["--noout", "--schema", XSD_EN16931, file], { stdio: "pipe" });
   } finally {
     rmSync(dir, { recursive: true, force: true });
   }
@@ -116,7 +117,7 @@ const DEPOT: EInvoiceData = {
   lines: [{ label: "Dépôt de garantie", totalHT: 2000, vatRate: 0, totalTTC: 2000 }],
 };
 
-describe("generateFacturXml — validité XSD Factur-X 1.07.3 BASIC", () => {
+describe("generateFacturXml — validité XSD Factur-X 1.07.3 EN16931", () => {
   it.skipIf(!HAS_XMLLINT).each([
     ["facture B2B taxée", B2B_TAXED],
     ["loyer exonéré", EXEMPT_RESIDENTIAL],
@@ -268,6 +269,7 @@ describe("generateFacturXml — TVA", () => {
   it("ventilation mixte : une catégorie S sans motif et une catégorie E avec motif", async () => {
     const xml = await generateFacturXml({
       ...B2B_TAXED,
+      totalHT: 1500, totalVAT: 200, totalTTC: 1700,
       lines: [
         { label: "Loyer bureau", totalHT: 1000, vatRate: 20, totalTTC: 1200 },
         { label: "Loyer logement de fonction", totalHT: 500, vatRate: 0, totalTTC: 500 },
@@ -377,9 +379,104 @@ describe("generateFacturX", () => {
     expect(doc.getTitle()).toBe(`Avoir ${AVOIR.invoiceNumber}`);
   });
 
-  it("utilise 'MyGestia' comme auteur si la société est absente", async () => {
-    const result = await generateFacturX(await blankPdf(), { ...EXEMPT_RESIDENTIAL, society: null });
-    const doc = await PDFDocument.load(result);
-    expect(doc.getAuthor()).toBe("MyGestia");
+  it("refuse un vendeur absent sans créer de nom fictif", async () => {
+    await expect(generateFacturX(await blankPdf(), { ...EXEMPT_RESIDENTIAL, society: null })).rejects.toThrow("vendeur");
+  });
+});
+
+describe("EN 16931 — montants et cohérence de la pièce", () => {
+  it("annonce le profil réel et conserve la quantité et le prix au millième", async () => {
+    const xml = await generateFacturXml({
+      ...B2B_TAXED,
+      totalHT: 100, totalVAT: 20, totalTTC: 120,
+      lines: [{ label: "3 index", quantity: 3, unitPrice: 33.333, totalHT: 100, vatRate: 20, totalTTC: 120 }],
+    });
+    expect(xml).toContain("<ram:ID>urn:cen.eu:en16931:2017</ram:ID>");
+    expect(one(xml, "BilledQuantity")).toBe("3");
+    expect(one(xml, "ChargeAmount")).toBe("33.333");
+    expect(one(xml, "LineTotalAmount")).toBe("100");
+  });
+
+  it("porte une remise par quantité négative sans prix négatif", async () => {
+    const xml = await generateFacturXml({
+      ...B2B_TAXED,
+      totalHT: 980, totalVAT: 196, totalTTC: 1176,
+      lines: [B2B_TAXED.lines[0], { label: "Remise", quantity: 2, unitPrice: -10, totalHT: -20, vatRate: 20, totalTTC: -24 }],
+    });
+    expect(all(xml, "BilledQuantity")).toEqual(["1", "-2"]);
+    expect(all(xml, "ChargeAmount")).toEqual(["1000", "10"]);
+    expect(one(xml, "GrandTotalAmount")).toBe("1176");
+  });
+
+  it("avoir signé en base et avoir positif donnent les mêmes montants et quantités", async () => {
+    const negative = await generateFacturXml({
+      ...AVOIR, lines: [{ ...AVOIR.lines[0], quantity: 4, unitPrice: -250 }],
+    });
+    const positive = await generateFacturXml({
+      ...AVOIR, totalHT: 1000, totalVAT: 200, totalTTC: 1200,
+      lines: [{ ...AVOIR.lines[0], quantity: 4, unitPrice: 250, totalHT: 1000, totalTTC: 1200 }],
+    });
+    expect(negative).toBe(positive);
+    expect(one(negative, "BilledQuantity")).toBe("4");
+    expect(one(negative, "ChargeAmount")).toBe("250");
+    expect(negative).not.toContain("DueDateDateTime");
+    expect(one(negative, "SpecifiedTradePaymentTerms")).toContain("aucun paiement demandé");
+  });
+
+  it("ne déduit ni le solde antérieur ni les versements postérieurs de la facture", async () => {
+    const xml = await generateFacturXml({
+      ...B2B_TAXED, previousBalance: 400,
+      payments: [{ paidAt: "2026-09-10", amount: 40.01 }, { paidAt: "2026-10-12", amount: 50 }],
+    });
+    expect(one(xml, "TotalPrepaidAmount")).toBe("40.01");
+    expect(one(xml, "DuePayableAmount")).toBe("1399.99");
+    if (HAS_XMLLINT) validateAgainstXsd(xml);
+  });
+
+  it.each([
+    { lines: [] },
+    { tenant: { name: "---" } },
+    { totalHT: 1199.99 },
+    { payments:[{paidAt:"2026-09-10",amount:1440.01}] },
+    { lines:[{...B2B_TAXED.lines[0],quantity:1,unitPrice:1000.0000001},B2B_TAXED.lines[1]] },
+    { totalVAT: 240.01 },
+    { totalTTC: 1440.01 },
+    { society: { ...SOCIETY, vatNumber: null } },
+    { lines: [{ ...B2B_TAXED.lines[0], quantity: 2, unitPrice: 501 }, B2B_TAXED.lines[1]] },
+    { lines: [{ ...B2B_TAXED.lines[0], quantity: 2 }, B2B_TAXED.lines[1]] },
+    { lines: [{ ...B2B_TAXED.lines[0], vatRate: 10 }, B2B_TAXED.lines[1]] },
+    { lines: [{ ...B2B_TAXED.lines[0], quantity: NaN }, B2B_TAXED.lines[1]] },
+    { issueDate: "inconnue" },
+    { issueDate: "2027-02-29" },
+    { ...AVOIR, precedingInvoice: { number: "F-2", issueDate: "2026-10-02" } },
+    { periodEnd: "2025-12-01" },
+    { ...AVOIR, precedingInvoice: null, periodStart: null, periodEnd: null },
+  ])("suspend une donnée incohérente sans modifier les totaux, cas %#", async overrides => {
+    await expect(generateFacturXml({ ...B2B_TAXED, ...overrides })).rejects.toThrow(InvoiceDataError);
+  });
+
+  it("signale un centime de TVA d’écart entre les lignes et le cumul au même taux", async () => {
+    const line = { label: "Fraction", totalHT: 0.02, vatRate: 20, totalTTC: 0.02 };
+    await expect(generateFacturXml({
+      ...B2B_TAXED, lines: [line, line], totalHT: 0.04, totalVAT: 0, totalTTC: 0.04,
+    })).rejects.toThrow("écart d’arrondi");
+  });
+});
+
+describe("Séparation des circuits au rendu et à la transmission", () => {
+  it.each([
+    { buyer: { privateIndividual: true } },
+    { buyer: { privateIndividual: true, email: " " } },
+    { buyer: { privateIndividual: true, email: "invalide" } },
+    { buyer: { privateIndividual: false, siren: null } },
+    { buyer: { privateIndividual: false, siren: "123" } },
+    { buyer: { privateIndividual: true, siren: "987654321" } },
+    { buyer: { privateIndividual: true, vatNumber: "FR34987654321" } },
+    { buyer: { privateIndividual: true }, tenant: { ...B2B_TAXED.tenant, siren: "987654321" } },
+    { buyer: { privateIndividual: true }, reviewedPayment: "professional" as const },
+  ])("rejette les données incohérentes %j", async fields => {
+    const data = { ...B2B_TAXED, ...fields };
+    await expect(generateRawXml(data)).rejects.toThrow(InvoiceDataError);
+    await expect(generateFacturX(Buffer.alloc(0), data)).rejects.toThrow(InvoiceDataError);
   });
 });

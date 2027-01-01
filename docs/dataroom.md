@@ -43,3 +43,13 @@ Les rappels optionnels sont traités par send-reports après deux puis quatre jo
 Appliquer la migration PostgreSQL 20261226180000_dataroom_invites avant le nouveau code et régénérer le client Prisma. Elle ajoute Dataroom.invitationsOnly à faux par défaut, DataroomInvitation, DataroomEvent et DataroomSignature. Aucun partage existant n’est renouvelé. Vérifier AUTH_URL, le stockage privé, la messagerie et le quota IA sur un environnement de recette. Les nouvelles tables sont supprimées en cascade avec la dataroom. Revenir au code précédent rétablirait les anciennes règles de partage. Suspendre les dossiers concernés avant tout retour arrière.
 
 Voir aussi [les niveaux et le guide des douze lots](dataroom-plus.md).
+
+## Indexer un scan ou reprendre une lecture interrompue
+
+Dans l’assistant documentaire de la dataroom, ouvrez la pièce et choisissez « Indexer le scan (OCR) ». L’original reste dans Documents. L’indexation ajoute seulement du texte à une pièce qui n’en a pas encore. Le résultat doit être vérifié sur l’original, page par page.
+
+- PDF, PNG, JPEG ou WebP, au maximum 15 000 000 octets par pièce. Les pièces bancaires sont exclues. Aucun nombre de pages garanti pour cette commande. La limite de 60 pages de l’extraction locale du texte PDF dans Documents concerne un autre traitement.
+- Si « Lecture impossible » ou « Transcription incomplète » apparaît, aucun texte de cette tentative n’est enregistré. Vérifiez que le fichier s’ouvre, que toutes les pages sont présentes et lisibles, dans le bon sens et sans protection empêchant la lecture. Si nécessaire, conservez l’original et déposez une version plus lisible dans Documents. Vérifiez la version sélectionnée dans la dataroom avant de réessayer.
+- Si « Lecture interrompue » apparaît, vérifiez d’abord dans Documents si la pièce a déjà été indexée. Un retour interrompu ne permet pas de connaître le résultat. Si le texte existe déjà, cette commande ne le remplace pas.
+- Vous pouvez consulter l’original et renseigner manuellement sa description dans Documents. La description est recherchable, sans devenir une transcription. Aucun échec de cette commande ne crée de tâche « À traiter ». Le message reste dans l’assistant jusqu’à la prochaine demande ou à la fermeture.
+- Aucune nouvelle tentative automatique pour ce bouton. Une demande transmise au service peut consommer une unité de quota même si elle échoue. « Relancer la lecture » dans l’onglet IA de Documents concerne le résumé et les métadonnées.

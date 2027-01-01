@@ -20,6 +20,7 @@ type Row = {
   notificationPreferences: unknown;
 };
 let row: Row;
+const expected = { accountId: "u1", digestFrequency: "daily" as const, notificationPreferences: {} };
 
 beforeEach(() => {
   row = { dailyDigestEnabled: true, dailyDigestLastSentAt: null, weeklyDigestEnabled: false, notificationPreferences: null };
@@ -39,6 +40,7 @@ describe("préférences de notification", () => {
 
   it("enregistre l'hebdomadaire et les refus normalisés, renvoie la relecture", async () => {
     const res = await saveNotificationPreferences({
+      expected,
       digestFrequency: "weekly",
       notificationPreferences: { TICKET_CREATED: { inApp: false }, SEPA_PAYMENT_FAILED: { inApp: false } },
     });
@@ -49,13 +51,13 @@ describe("préférences de notification", () => {
 
   it("aucun refus : colonne remise à NULL (comportement par défaut)", async () => {
     row.notificationPreferences = { TICKET_CREATED: { inApp: false } };
-    await saveNotificationPreferences({ digestFrequency: "none", notificationPreferences: {} });
+    await saveNotificationPreferences({ expected: { ...expected, notificationPreferences: { TICKET_CREATED: { inApp: false } } }, digestFrequency: "none", notificationPreferences: {} });
     expect(row.notificationPreferences).toBeNull();
     expect(row).toMatchObject({ dailyDigestEnabled: false, weeklyDigestEnabled: false });
   });
 
   it("refuse une fréquence inconnue sans rien écrire", async () => {
-    const res = await saveNotificationPreferences({ digestFrequency: "mensuel" as never, notificationPreferences: {} });
+    const res = await saveNotificationPreferences({ expected, digestFrequency: "mensuel" as never, notificationPreferences: {} });
     expect(res.success).toBe(false);
     expect(prismaMock.user.update).not.toHaveBeenCalled();
   });

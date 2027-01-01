@@ -16,6 +16,7 @@ interface ExpertReport {
   reportDate: Date;
   reportReference: string | null;
   fileName: string;
+  warning: string | null;
   estimatedValue: number | null;
   methodology: string | null;
   createdAt: Date;
@@ -39,7 +40,8 @@ export function ExpertReportUploader({
     startTransition(async () => {
       const result = await uploadExpertReport(societyId, valuationId, formData);
       if (result.success) {
-        toast.success("Rapport importé et analysé");
+        if (result.data?.warning) toast.warning("Fiche créée sans analyse", { description: result.data.warning });
+        else toast.success("Rapport importé et analysé");
         setShowForm(false);
         formRef.current?.reset();
       } else {
@@ -86,7 +88,12 @@ export function ExpertReportUploader({
               </div>
               <div className="space-y-1.5">
                 <Label className="text-xs font-semibold text-muted-foreground uppercase tracking-wide">Fichier PDF *</Label>
-                <Input name="file" type="file" accept=".pdf" required />
+                <Input name="file" type="file" accept=".pdf" aria-describedby="report-limits" required />
+                <p id="report-limits" className="text-xs text-muted-foreground">
+                  Analyse limitée à 60 pages et 50 000 caractères. Les pages blanches comptent
+                  dans cette limite. Si le rapport combine texte et images, les pages à vérifier
+                  sont indiquées sur la fiche. Un scan sans texte peut être analysé visuellement.
+                </p>
               </div>
               <div className="flex justify-end gap-2">
                 <Button type="button" variant="outline" onClick={() => setShowForm(false)}>
@@ -126,6 +133,11 @@ export function ExpertReportUploader({
                   {report.reportReference && ` — Réf. ${report.reportReference}`}
                 </p>
                 <p className="text-xs text-muted-foreground">{report.fileName}</p>
+                {report.warning && (
+                  <p className="mt-2 text-sm text-warning" role="status">
+                    Analyse à vérifier. {report.warning}
+                  </p>
+                )}
               </div>
               <div className="text-right">
                 {report.estimatedValue && (

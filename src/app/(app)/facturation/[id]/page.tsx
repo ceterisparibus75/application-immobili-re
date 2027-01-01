@@ -6,7 +6,11 @@ import { invoiceOutstanding } from "@/lib/invoice-outstanding";
 import { loadReceiptPayments } from "@/lib/receipt-payments";
 import { AGENCY_QUITTANCE_REFUSAL } from "@/lib/agency-payment";
 import { getInvoiceById } from "@/actions/invoice";
-import { LATE_PAYMENT_MENTION, shouldPrintLatePaymentPenalties } from "@/lib/late-payment-mentions";
+import { isPrivateIndividual, tenantSiren } from "@/lib/einvoicing-data";
+import { InvoiceClearance } from "./_components/invoice-clearance";
+import { inspectClearance, matchesInvoice } from "@/lib/invoice-clearance";
+import { getOptionalSocietyActionContext } from "@/lib/action-society";
+import { paymentText } from "@/lib/late-payment-mentions";
 import { prisma } from "@/lib/prisma";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -105,6 +109,19 @@ export default async function FactureDetailPage({
   ]);
   if (!invoice) notFound();
 
+  const [review,writer] = await Promise.all([
+    inspectClearance(societyId,id),
+    getOptionalSocietyActionContext(societyId,{minRole:"COMPTABLE",module:"facturation",permission:"write"}),
+  ]);
+  if (review && !matchesInvoice(review,invoice)) return <p role="alert">Facture modifiée. Actualisez la page avant de décider.</p>;
+  const paymentContext = {
+    reviewedPayment:review?.mode,
+    invoiceType: invoice.invoiceType,
+    isAvoir: invoice.invoiceType === "AVOIR",
+    leaseType: invoice.lease?.leaseType,
+    buyer: { siren: tenantSiren(invoice.tenant), privateIndividual: isPrivateIndividual(invoice.tenant) },
+  };
+  const payment = paymentText(paymentContext);
   const isPaid = invoice.status === "PAYE";
   const isReceipt = invoice.invoiceType === "QUITTANCE";
   const isDraft = invoice.status === "BROUILLON";
@@ -225,10 +242,16 @@ export default async function FactureDetailPage({
             <p className="max-w-xs text-xs text-muted-foreground">{AGENCY_QUITTANCE_REFUSAL}</p>
           )}
 
+          {review?.required && <InvoiceClearance key={review.version} id={id} societyId={societyId}
+            canWrite={!!writer} identified={!!review.kind} approvedAt={review.approvedAt}
+            quality={review.decision?.quality} version={review.version}/>}
+          {!isReceipt && !paymentContext.buyer.siren && !paymentContext.buyer.privateIndividual && (
+            <p className="max-w-xs text-sm">Factur-X indisponible. Vérifiez le SIREN ou le SIRET du destinataire.</p>
+          )}
           <InvoiceMoreActionsMenu
             invoiceId={invoice.id}
             societyId={societyId}
-            showFacturX={!isDraft}
+            showFacturX={!isDraft && !isReceipt && invoice.invoiceType !== "DEPOT_DE_GARANTIE" && !!(paymentContext.buyer.siren || paymentContext.buyer.privateIndividual)}
             einvoice={
               isEInvoicingConfigured() && !isDraft
                 ? {
@@ -414,13 +437,7 @@ export default async function FactureDetailPage({
                 {invoice.society.vatRegime === "FRANCHISE" && (
                   <p className="font-medium text-foreground">TVA non applicable — art. 293 B du CGI</p>
                 )}
-                {shouldPrintLatePaymentPenalties({
-                  invoiceType: invoice.invoiceType,
-                  isAvoir: invoice.invoiceType === "AVOIR",
-                  leaseType: invoice.lease?.leaseType ?? null,
-                }) && (
-                  <p>{LATE_PAYMENT_MENTION}</p>
-                )}
+                {payment && <p>{payment}</p>}
                 {invoice.society.legalMentions && (
                   <p className="whitespace-pre-wrap">{invoice.society.legalMentions}</p>
                 )}

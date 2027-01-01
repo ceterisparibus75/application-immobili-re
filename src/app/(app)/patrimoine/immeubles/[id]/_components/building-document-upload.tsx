@@ -8,10 +8,10 @@ import { useRouter } from "next/navigation";
 
 type Props = {
   buildingId: string;
-  societyId?: string;
+  societyId: string;
 };
 
-export function BuildingDocumentUpload({ buildingId }: Props) {
+export function BuildingDocumentUpload({ buildingId, societyId }: Props) {
   const [uploading, setUploading] = useState(false);
   const inputRef = useRef<HTMLInputElement>(null);
   const router = useRouter();
@@ -21,6 +21,7 @@ export function BuildingDocumentUpload({ buildingId }: Props) {
     try {
       const formData = new FormData();
       formData.append("file", file);
+      formData.append("societyId", societyId);
       formData.append("buildingId", buildingId);
       formData.append("category", "document_immeuble");
 

@@ -122,3 +122,22 @@ describe("sendMail avec le vrai SDK Resend", () => {
     expect(proofMocks.markEmailDeliveryProofUncertain).not.toHaveBeenCalled()
   })
 })
+
+it.each(["Invoice", "INVOICE", "RECEIPT"])("suspend %s sans réservation avant toute remise", async entityType => {
+  const request = vi.fn()
+  vi.stubGlobal("fetch", request)
+  proofMocks.createEmailDeliveryProof.mockRejectedValueOnce(new Error("réservation refusée"))
+  const result = await sendMail("test@example.org", "Essai", "Essai", undefined, undefined, undefined,
+    { ...ctx, entityType, invoiceId: "i" })
+  expect(result.error).toMatch(/Envoi suspendu/)
+  expect(request).not.toHaveBeenCalled()
+})
+
+it("préserve une facture incertaine après une coupure", async () => {
+  vi.stubGlobal("fetch", cases.coupure)
+  const result = await sendMail("test@example.org", "Essai", "Essai", undefined, undefined, undefined,
+    { ...ctx, entityType: "INVOICE", invoiceId: "i" })
+  expect(result.uncertain).toBe(true)
+  expect(proofMocks.markEmailDeliveryProofUncertain).toHaveBeenCalledOnce()
+  expect(proofMocks.markEmailDeliveryProofFailed).not.toHaveBeenCalled()
+})

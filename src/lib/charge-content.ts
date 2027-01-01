@@ -19,6 +19,8 @@ const topics = [
 ];
 const forbiddenCommercial = /grosses reparations|travaux (?:de l |relevant de l )?article 606|honoraires de gestion des loyers|locaux vacants/;
 const flatRate = /\b(?:forfait (?:mensuel |annuel )?(?:de |pour |sur )?charges|charges (?:sont |seront )?(?:fixees )?(?:au forfait|forfaitaires|forfaitisees|sous forme de forfait)|sans regularisation)\b/;
+// Une exclusion globale concerne aussi les postes qui ne sont pas nommés.
+const noCharges = /^(?:(?:bail|location|contrat|loyer)\s+)?(?:sans charges?(?: locatives?| recuperables?)?|aucune charge(?: locative)?(?: recuperable| refacturable| a la charge du locataire)?|(?:les )?charges(?: locatives)? (?:non recuperables|non refacturables|a la charge (?:exclusive )?du (?:bailleur|proprietaire))|pas de charges(?: recuperables)?)$/;
 const owner = /\b(?:a la charge (?:exclusive )?du (?:bailleur|proprietaire)|supporte[e]?s? par le (?:bailleur|proprietaire)|non recuperables?|non refacturables?|incombent? au (?:bailleur|proprietaire)|(?:bailleur|proprietaire) (?:supporte(?:ra)?|prend(?:ra)? en charge)|(?:locataire|preneur) ne (?:supporte(?:ra)?|paie(?:ra)?|rembourse(?:ra)?) pas|ne (?:sera |sont |seront )?pas (?:imput|recuper|refactur)|exclu(?:e|es|s)?|sauf|a l exception)\b/;
 const occupant = /\b(?:a la charge (?:exclusive )?du (?:locataire|preneur)|(?:le )?(?:locataire|preneur) (?:supporte(?:ra)?|paie(?:ra)?|regle(?:ra)?|rembourse(?:ra)?|acquitte(?:ra)?|prend(?:ra)? en charge)|(?:supporte[e]?s?|paye[e]?s?) par le (?:locataire|preneur)|refacture[e]?s? au (?:locataire|preneur))\b/;
 const methods = [
@@ -42,12 +44,14 @@ export function inspectClause(files: ClauseFile[], type: string, start: string, 
   if (topics.filter(t => t.test(name)).length > 1 && !/eau chaude/.test(name))
     doubts.push("Plusieurs natures de dépenses dans la même catégorie.");
   if (residential && (!topic || /assurance|gardien|ascenseur/.test(name))) doubts.push("Vérifier la rubrique du décret 87-713.");
+  let globalExclusion = false;
   let positive = false, excluded = false, fixed = false, provisions = false, amendmentExclusion = false;
   for (const file of files) {
     if (!file.text?.trim() || file.text.length >= 100000) doubts.push("Bail ou avenant illisible ou potentiellement tronqué.");
     if (file.amendment && (!file.effective || file.effective > start)) doubts.push("Vérifier la date d’effet et les périodes de l’avenant.");
     const text = normalize(file.text ?? "");
     for (const sentence of text.split(/[;!?]|\.(?:\s|$)/)) {
+      if (noCharges.test(sentence.trim())) globalExclusion = true;
       if (flatRate.test(sentence)) {
         if (/aucun forfait|pas de forfait|hors forfait/.test(sentence)) doubts.push("Portée du forfait à vérifier.");
         else fixed = true;
@@ -79,7 +83,8 @@ export function inspectClause(files: ClauseFile[], type: string, start: string, 
       if (/\b(?:plafond|maximum|limite|franchise|dans la limite)\b/.test(sentence)) doubts.push("Plafond ou franchise à vérifier.");
     }
   }
-  if (fixed && !provisions) blocks.push("Forfait ou absence de régularisation dans le contrat.");
+  if (globalExclusion) blocks.push("Bail sans charges récupérables. Vérifier la clause et ses avenants avant décompte.");
+  if (fixed) blocks.push("Forfait ou absence de régularisation dans le contrat.");
   if (fixed && provisions) doubts.push("Forfait et provisions mentionnés ensemble.");
   if (excluded && (!positive || amendmentExclusion)) blocks.push("Clause d’exclusion ou poste à la charge du bailleur.");
   if (excluded && positive && !amendmentExclusion) doubts.push("Clauses contradictoires entre bail et avenants.");

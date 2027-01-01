@@ -1,268 +1,148 @@
 "use client";
 
-import { useState, useEffect, useRef } from "react";
-import { useRouter } from "next/navigation";
+import { useRef, useState } from "react";
+import { z } from "zod";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
-import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
-import {
-  Card,
-  CardContent,
-} from "@/components/ui/card";
-import {
-  Dialog,
-  DialogContent,
-  DialogDescription,
-  DialogHeader,
-  DialogTitle,
-  DialogTrigger,
-} from "@/components/ui/dialog";
-import { Plus, MessageSquare, Loader2, Clock } from "lucide-react";
-import {
-  TICKET_CATEGORIES,
-  TICKET_CATEGORY_LABELS,
-} from "@/validations/ticket";
-import { TicketPriorityBadge, TicketStatusBadge } from "@/components/ui/status-badge";
+import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { TICKET_CATEGORIES, TICKET_CATEGORY_LABELS, TICKET_PRIORITIES, TICKET_PRIORITY_LABELS, createTicketSchema } from "@/validations/ticket";
+import { TicketList } from "./ticket-list";
 
-type Ticket = {
-  id: string;
-  ticketNumber: string;
-  subject: string;
-  category: string;
-  priority: string;
-  status: string;
-  createdAt: string;
-  _count: { messages: number };
-};
+const empty = { subject: "", description: "", location: "", category: "MAINTENANCE", priority: "NORMALE" };
+const receiptSchema = z.object({ id: z.string().regex(/^[a-zA-Z0-9_-]+$/), ticketNumber: z.string().trim().min(1) });
+const uncertain = "Envoi non confirmé. Vérifiez la liste avant de renvoyer votre demande pour éviter un doublon.";
+const field = "block min-h-11 w-full rounded-md border bg-background px-2 text-base";
 
 export default function PortalTicketsPage() {
-  const router = useRouter();
-  const [tickets, setTickets] = useState<Ticket[]>([]);
-  const [loading, setLoading] = useState(true);
-  const [dialogOpen, setDialogOpen] = useState(false);
+  const [revision, refresh] = useState(0);
+  const [draft, setDraft] = useState(empty);
+  const [receipt, setReceipt] = useState<z.infer<typeof receiptSchema> | null>(null);
+  const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState("");
-
-  const didMount = useRef(false);
-
-  useEffect(() => {
-    if (didMount.current) return;
-    didMount.current = true;
-
-    let cancelled = false;
-    (async () => {
-      try {
-        const res = await fetch("/api/portal/tickets");
-        if (res.ok && !cancelled) {
-          const json = await res.json();
-          setTickets(json.data ?? []);
-        }
-      } catch {
-        // ignore
-      }
-      if (!cancelled) setLoading(false);
-    })();
-    return () => { cancelled = true; };
-  }, []);
-
-  async function refreshTickets() {
-    const res = await fetch("/api/portal/tickets");
-    if (res.ok) {
-      const json = await res.json();
-      setTickets(json.data ?? []);
-    }
+  const [invalid, setInvalid] = useState("");
+  const sending = useRef(false);
+  const attempt = useRef<string | null>(null);
+  const dirty = Object.keys(empty).some(k => draft[k as keyof typeof empty] !== empty[k as keyof typeof empty]);
+  function reset() {
+    attempt.current = null;
+    setDraft(empty);
+    setError("");
+    setInvalid("");
+    setOpen(false);
   }
-
-  async function handleCreate(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
+  function bind(key: keyof typeof empty) {
+    return {
+      name: key, value: draft[key],
+      onChange: (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>) => {
+        attempt.current = null;
+        setDraft({ ...draft, [key]: e.target.value });
+        if (invalid === key) { setInvalid(""); setError(""); }
+      },
+    };
+  }
+  async function submit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault();
+    if (sending.current) return;
+    const parsed = createTicketSchema.safeParse({
+      ...draft, subject: draft.subject.trim(), description: draft.description.trim(), location: draft.location.trim() || null,
+    });
+    if (!parsed.success) {
+      const issue = parsed.error.issues[0]!;
+      const key = String(issue.path[0]);
+      setInvalid(key);
+      setError(issue.message);
+      const input = event.currentTarget.elements.namedItem(key);
+      if (input instanceof HTMLElement) input.focus();
+      return;
+    }
+    sending.current = true;
     setCreating(true);
     setError("");
-
-    const formData = new FormData(e.currentTarget);
-    const data = {
-      subject: formData.get("subject") as string,
-      description: formData.get("description") as string,
-      category: formData.get("category") as string,
-      priority: (formData.get("priority") as string) || "NORMALE",
-      location: (formData.get("location") as string) || null,
-    };
-
+    setReceipt(null);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
     try {
       const res = await fetch("/api/portal/tickets", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(data),
+        method: "POST", headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.current ??= crypto.randomUUID() },
+        signal: controller.signal, body: JSON.stringify(parsed.data),
       });
-      const json = await res.json();
-
-      if (res.ok) {
-        setDialogOpen(false);
-        void refreshTickets();
+      if (res.status === 401) {
+        setError("Session expirée. Conservez votre texte avant de vous reconnecter.");
+      } else if (res.status === 400) {
+        const json = await res.json();
+        setError(typeof json?.error === "string" && json.error ? json.error : "Vérifiez les informations saisies.");
       } else {
-        setError(json.error ?? "Erreur");
+        if (res.status !== 201) throw new Error();
+        const data = receiptSchema.parse((await res.json()).data);
+        setReceipt(data);
+        reset();
+        refresh(i => i + 1);
       }
     } catch {
-      setError("Erreur de connexion");
+      setError(uncertain);
+      refresh(i => i + 1);
+    } finally {
+      window.clearTimeout(timer);
+      sending.current = false;
+      setCreating(false);
     }
-    setCreating(false);
   }
 
-  return (
-    <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Mes demandes</h1>
-          <p className="text-muted-foreground">
-            Signalez un probleme ou faites une demande a votre gestionnaire.
-          </p>
-        </div>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button>
-              <Plus className="mr-2 h-4 w-4" />
-              Nouvelle demande
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle>Nouvelle demande</DialogTitle>
-              <DialogDescription>
-                Decrivez votre probleme ou votre demande. Votre gestionnaire sera notifie immediatement.
-              </DialogDescription>
-            </DialogHeader>
-
-            {error && (
-              <div className="rounded-md bg-destructive/10 p-3 text-sm text-destructive">{error}</div>
-            )}
-
-            <form onSubmit={handleCreate} className="space-y-4">
-              <div className="space-y-2">
-                <Label htmlFor="subject">Sujet *</Label>
-                <Input
-                  id="subject"
-                  name="subject"
-                  required
-                  maxLength={200}
-                  placeholder="Ex: Fuite d'eau salle de bain"
-                />
-              </div>
-
-              <div className="grid gap-4 sm:grid-cols-2">
-                <div className="space-y-2">
-                  <Label htmlFor="category">Catégorie *</Label>
-                  <select
-                    id="category"
-                    name="category"
-                    required
-                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    {TICKET_CATEGORIES.map((cat) => (
-                      <option key={cat} value={cat}>
-                        {TICKET_CATEGORY_LABELS[cat]}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div className="space-y-2">
-                  <Label htmlFor="priority">Priorité</Label>
-                  <select
-                    id="priority"
-                    name="priority"
-                    defaultValue="NORMALE"
-                    className="flex h-9 w-full rounded-md border border-input bg-transparent px-3 py-1 text-sm shadow-sm focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-                  >
-                    <option value="BASSE">Basse</option>
-                    <option value="NORMALE">Normale</option>
-                    <option value="HAUTE">Haute</option>
-                    <option value="URGENTE">Urgente</option>
-                  </select>
-                </div>
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="location">Localisation (optionnel)</Label>
-                <Input
-                  id="location"
-                  name="location"
-                  placeholder="Ex: Salle de bain, cuisine..."
-                />
-              </div>
-
-              <div className="space-y-2">
-                <Label htmlFor="description">Description *</Label>
-                <Textarea
-                  id="description"
-                  name="description"
-                  required
-                  rows={5}
-                  maxLength={5000}
-                  placeholder="Décrivez votre problème en détail..."
-                />
-              </div>
-
-              <div className="flex justify-end gap-2 pt-2">
-                <Button type="button" variant="outline" onClick={() => setDialogOpen(false)}>
-                  Annuler
-                </Button>
-                <Button type="submit" disabled={creating}>
-                  {creating && <Loader2 className="mr-2 h-4 w-4 animate-spin" />}
-                  Envoyer
-                </Button>
-              </div>
-            </form>
-          </DialogContent>
-        </Dialog>
+  return <div className="space-y-6">
+    <div className="flex flex-wrap items-center justify-between gap-3">
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Mes demandes</h1>
+        <p className="text-muted-foreground">Signalez un problème ou contactez votre gestionnaire.</p>
       </div>
-
-      {loading ? (
-        <div className="flex justify-center py-12">
-          <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-        </div>
-      ) : tickets.length === 0 ? (
-        <Card>
-          <CardContent className="flex flex-col items-center justify-center py-12">
-            <MessageSquare className="h-12 w-12 text-muted-foreground/40 mb-4" />
-            <p className="text-muted-foreground mb-2">Aucune demande</p>
-            <p className="text-sm text-muted-foreground mb-4">
-              Vous n&apos;avez pas encore cree de demande.
-            </p>
-          </CardContent>
-        </Card>
-      ) : (
-        <div className="space-y-3">
-          {tickets.map((ticket) => (
-            <Card
-              key={ticket.id}
-              className="cursor-pointer hover:bg-accent/50 transition-colors"
-              onClick={() => router.push(`/portal/tickets/${ticket.id}`)}
-            >
-              <CardContent className="py-4">
-                <div className="flex items-start justify-between gap-4">
-                  <div className="space-y-1 min-w-0 flex-1">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-mono text-muted-foreground">
-                        {ticket.ticketNumber}
-                      </span>
-                      <TicketStatusBadge status={ticket.status} className="text-xs" />
-                      <TicketPriorityBadge status={ticket.priority} className="text-xs" />
-                    </div>
-                    <p className="font-medium truncate">{ticket.subject}</p>
-                    <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                      <span className="flex items-center gap-1">
-                        <Clock className="h-3 w-3" />
-                        {new Date(ticket.createdAt).toLocaleDateString("fr-FR")}
-                      </span>
-                      <span>{TICKET_CATEGORY_LABELS[ticket.category] ?? ticket.category}</span>
-                      <span>{ticket._count.messages} message{ticket._count.messages > 1 ? "s" : ""}</span>
-                    </div>
-                  </div>
-                </div>
-              </CardContent>
-            </Card>
-          ))}
-        </div>
-      )}
+      <Dialog open={open} onOpenChange={value => { if (!sending.current) setOpen(value); }}>
+        <DialogTrigger asChild><Button className="min-h-11">{dirty ? "Reprendre le brouillon" : "Nouvelle demande"}</Button></DialogTrigger>
+        <DialogContent className="max-h-[90dvh] max-w-lg overflow-y-auto p-4 sm:p-6">
+          <DialogHeader>
+            <DialogTitle>Nouvelle demande</DialogTitle>
+            <DialogDescription>Fermer conserve votre saisie sur cette page. La quitter ou la recharger efface le brouillon.</DialogDescription>
+          </DialogHeader>
+          <form onSubmit={submit} noValidate className="min-w-0 space-y-3">
+            <fieldset disabled={creating} className="min-w-0 space-y-3">
+              <label className="block">Sujet *
+                <Input {...bind("subject")} required maxLength={200} className={field} aria-invalid={invalid === "subject"}
+                  aria-describedby={invalid === "subject" ? "ticket-error" : undefined} placeholder="Ex. Fuite sous le lavabo" />
+              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="min-w-0">Catégorie *
+                  <select {...bind("category")} required className={field}>
+                    {TICKET_CATEGORIES.map(k => <option key={k} value={k}>{TICKET_CATEGORY_LABELS[k]}</option>)}
+                  </select>
+                </label>
+                <label className="min-w-0">Priorité
+                  <select {...bind("priority")} className={field}>
+                    {TICKET_PRIORITIES.map(k => <option key={k} value={k}>{TICKET_PRIORITY_LABELS[k]}</option>)}
+                  </select>
+                </label>
+              </div>
+              <label className="block">Localisation (facultatif)
+                <Input {...bind("location")} maxLength={200} className={field} placeholder="Ex. Salle de bain" />
+              </label>
+              <label className="block">Description *
+                <Textarea {...bind("description")} required rows={4} maxLength={5000} className="text-base"
+                  aria-invalid={invalid === "description"} aria-describedby={invalid === "description" ? "ticket-error" : "ticket-count"}
+                  placeholder="Depuis quand et dans quelles circonstances ?" />
+              </label>
+              <p className="text-xs" id="ticket-count">{draft.description.length} / 5 000 caractères</p>
+            </fieldset>
+            {error && <p id="ticket-error" role="alert" className="text-sm text-destructive [overflow-wrap:anywhere]">{error}</p>}
+            {creating && <p role="status">Envoi en cours…</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              {dirty && <Button disabled={creating} variant="ghost" type="button" onClick={reset}>Effacer le brouillon</Button>}
+              <Button disabled={creating} variant="outline" type="button" onClick={() => setOpen(false)}>Fermer</Button>
+              <Button type="submit" disabled={creating}>Envoyer</Button>
+            </div>
+          </form>
+        </DialogContent>
+      </Dialog>
     </div>
-  );
+    {receipt && <p role="status" className="[overflow-wrap:anywhere]">Demande enregistrée. <a className="underline" href={`/portal/tickets/${receipt.id}`}>Consulter {receipt.ticketNumber}</a></p>}
+    <TicketList revision={revision} />
+  </div>;
 }

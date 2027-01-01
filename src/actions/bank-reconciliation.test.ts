@@ -983,6 +983,28 @@ describe("getReconciledItems", () => {
     expect(r).toEqual([]);
   });
 
+  it("distingue les 600 € affectés du virement de 1 000 € encore partiel", async () => {
+    mockAuthSession(UserRole.LECTURE);
+    prismaMock.bankReconciliation.findMany.mockResolvedValue([{
+      id: RECONCIL_ID,
+      amount: 600,
+      transaction: { id: TX_ID, amount: 1000, isReconciled: false, journalEntryId: null },
+    }] as never);
+    const [item] = await getReconciledItems(SOCIETY_ID, ACCOUNT_ID);
+    expect(item.amount).toBe(600);
+    expect(item.transaction).toMatchObject({ amount: 1000, isReconciled: false });
+    expect(prismaMock.bankReconciliation.findMany).toHaveBeenCalledWith(
+      expect.objectContaining({
+        select: expect.objectContaining({
+          amount: true,
+          transaction: expect.objectContaining({
+            select: expect.objectContaining({ amount: true, isReconciled: true }),
+          }),
+        }),
+      })
+    );
+  });
+
   it("retourne les rapprochements", async () => {
     mockAuthSession(UserRole.LECTURE);
     prismaMock.bankReconciliation.findMany.mockResolvedValue([
@@ -1435,6 +1457,54 @@ describe("reconcileWithLoanLine", () => {
     });
   });
 
+  it.each(["interest", "insurance"] as const)("choisit %s puis la part restante, sans doublon", async first => {
+    const second = first === "interest" ? "insurance" : "interest";
+    const date = new Date("2027-01-02");
+    const line = {
+      id: LOAN_LINE_ID, isPaid: false, principalPayment: 100, interestPayment: 0.01,
+      insurancePayment: 0.01, totalPayment: 100.02, principalPaidAt: date,
+      interestPaidAt: null, insurancePaidAt: null,
+    };
+    const debit = buildTransaction({ amount: -0.01, transactionDate: date, journalEntryId: null });
+    prismaMock.bankTransaction.findFirst.mockResolvedValue(debit as never);
+    prismaMock.loanAmortizationLine.findFirst.mockResolvedValue(line as never);
+    prismaMock.$transaction.mockImplementation(async (fn: ((tx: typeof prismaMock) => Promise<unknown>) | unknown[]) =>
+      Array.isArray(fn) ? fn : fn(prismaMock));
+    prismaMock.journalEntry.create.mockResolvedValue({ id: JOURNAL_ID } as never);
+    for (const id of ["bank", "capital", "interest", "insurance", "bank", "capital", "interest", "insurance"]) {
+      prismaMock.accountingAccount.upsert.mockResolvedValueOnce({ id } as never);
+    }
+    const point = (tx: string, fee?: "interest" | "insurance") =>
+      reconcileWithLoanLine(SOCIETY_ID, tx, LOAN_LINE_ID, fee);
+    expect((await point("A", "principal" as never)).success).toBe(false);
+    expect((await point("A", first)).success).toBe(true);
+    const firstUpdate = prismaMock.loanAmortizationLine.update.mock.calls[0][0].data;
+    expect(firstUpdate).toMatchObject({ isPaid: false, [first + "BankTransactionId"]: "A" });
+    expect(firstUpdate).not.toHaveProperty(second + "PaidAt");
+    prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({ ...line, ...firstUpdate } as never);
+    prismaMock.bankTransaction.findFirst.mockResolvedValueOnce(null);
+    expect(createAuditLog).toHaveBeenCalledWith(expect.objectContaining({
+      details: expect.objectContaining({ selectedFee: first, components: [first] }),
+    }));
+    expect((await point("A", first)).success).toBe(false);
+    expect((await point("B", first)).success).toBe(false);
+    expect(prismaMock.journalEntry.create).toHaveBeenCalledTimes(1);
+    expect((await point("B")).success).toBe(true);
+    const secondUpdate = prismaMock.loanAmortizationLine.update.mock.calls[1][0].data;
+    expect(secondUpdate).toMatchObject({ isPaid: true, [second + "BankTransactionId"]: "B" });
+    expect(secondUpdate).not.toHaveProperty(first + "BankTransactionId");
+    prismaMock.bankTransaction.findFirst.mockResolvedValueOnce(null);
+    prismaMock.loanAmortizationLine.findFirst.mockResolvedValue(null);
+    expect((await point("B")).success).toBe(false);
+    expect((await point("C")).success).toBe(false);
+    expect(prismaMock.loanAmortizationLine.update).toHaveBeenCalledTimes(2);
+    expect(prismaMock.journalEntry.create.mock.calls.map(([args]) => args.data.lines?.create)).toEqual(
+      [first, second].map(accountId => [
+        expect.objectContaining({ accountId, debit: 0.01, credit: 0 }),
+        expect.objectContaining({ accountId: "bank", credit: 0.01, debit: 0 }),
+      ]));
+  });
+
   it("refuse le débit ambigu avant toute écriture", async () => {
     prismaMock.bankTransaction.findFirst.mockResolvedValue(buildTransaction({ amount: -0.01, journalEntryId: null }) as never);
     prismaMock.loanAmortizationLine.findFirst.mockResolvedValue({
@@ -1527,7 +1597,7 @@ describe("reconcileWithLoanLine", () => {
       })
     );
     expect(prismaMock.loanAmortizationLine.update).toHaveBeenCalledWith({
-      where: { id: LOAN_LINE_ID, isPaid: false, principalPaidAt: null, interestPaidAt: null, insurancePaidAt: null },
+      where: { id: LOAN_LINE_ID, isPaid: false, principalPayment: 6509.68, interestPayment: 2716.09, insurancePayment: 0, totalPayment: 9225.77, principalPaidAt: null, interestPaidAt: null, insurancePaidAt: null },
       data: {
         interestPaidAt: transactionDate,
         interestBankTransactionId: TX_ID,
@@ -1575,7 +1645,7 @@ describe("reconcileWithLoanLine", () => {
 
     expect(r.success).toBe(true);
     expect(prismaMock.loanAmortizationLine.update).toHaveBeenCalledWith({
-      where: { id: LOAN_LINE_ID, isPaid: false, principalPaidAt: null, interestPaidAt, insurancePaidAt: null },
+      where: { id: LOAN_LINE_ID, isPaid: false, principalPayment: 6509.68, interestPayment: 2716.09, insurancePayment: 0, totalPayment: 9225.77, principalPaidAt: null, interestPaidAt, insurancePaidAt: null },
       data: {
         principalPaidAt,
         principalBankTransactionId: TX_ID,

@@ -277,6 +277,7 @@ async function createReportInvoice(
     },
   });
 
+  await tx.depositReservation.create({ data: { societyId, invoiceId: invoice.id, invoiceNumber, state: "READY" } });
   // Règlements (virement net et part de l'agence) datés du début de la
   // période : l'agence a encaissé le loyer pour cette période ; même date que
   // l'écriture d'encaissement par l'agence. Le virement reçu en banque garde

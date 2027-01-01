@@ -23,6 +23,8 @@ export async function createNotification(input: {
   // Créer une notification pour un tiers est réservé aux gestionnaires.
   await requireSocietyActionContext(input.societyId, { minRole: "GESTIONNAIRE", module: "relances", permission: "write" });
 
+  if (input.type === "WORK_ITEM_ASSIGNED") throw new Error("Avis réservé aux affectations");
+
   // Anti-IDOR : le destinataire doit être membre (ou propriétaire) de cette société.
   await assertUserMemberOfSociety(input.societyId, input.userId);
 
@@ -107,7 +109,7 @@ export async function deleteNotification(
   if (!context) return;
 
   await prisma.notification.deleteMany({
-    where: { id: notificationId, userId: context.userId, societyId },
+    where: { type: { not: "WORK_ITEM_ASSIGNED" }, id: notificationId, userId: context.userId, societyId },
   });
 
   revalidatePath("/notifications");

@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { triggerEventWorkflows } from "@/lib/workflow-engine";
 import { prisma } from "@/lib/prisma";
 import { createInternalNotification as createNotification } from "@/lib/notifications-internal";
@@ -20,14 +21,19 @@ import type { ActionResult } from "@/actions/society";
  * quel client avec un tenantId arbitraire.
  */
 
-// ── Generation numero de ticket ─────────────────────────────────
+// Un nouvel envoi explicite garde son identifiant jusqu’à modification du texte
+// ou réception de l’accusé. La clé primaire existante garantit l’unicité en base.
+function submissionId(parts: string[]) {
+  return "c" + createHash("sha256").update(JSON.stringify(parts)).digest("hex").slice(0, 24);
+}
 
 // ── Creation ticket depuis le portail locataire ──────────────────
 
 export async function createTicketFromPortal(
   tenantId: string,
   societyId: string,
-  input: CreateTicketInput
+  input: CreateTicketInput,
+  attempt: string | null = null,
 ): Promise<ActionResult<{ id: string; ticketNumber: string }>> {
   try {
     const parsed = createTicketSchema.safeParse(input);
@@ -61,9 +67,16 @@ export async function createTicketFromPortal(
       : (`${tenant.firstName ?? ""} ${tenant.lastName ?? ""}`.trim() || (tenant.email ?? "Locataire"));
 
     const year = new Date().getUTCFullYear();
-    const { ticket, ticketNumber } = await prisma.$transaction(async (tx) => {
+    const requestId = attempt ? submissionId(["ticket", societyId, tenantId, attempt, JSON.stringify(data)]) : null;
+    const { ticket, ticketNumber, existing } = await prisma.$transaction(async (tx) => {
       // Numéro unique toutes sociétés confondues. Le verrou est libéré au commit.
       await tx.$executeRaw`SELECT pg_advisory_xact_lock(74144, ${year}::int)`;
+      if (requestId) {
+        const previous = await tx.ticket.findFirst({
+          where: { id: requestId, societyId, tenantId }, select: { id: true, ticketNumber: true },
+        });
+        if (previous) return { ticket: previous, ticketNumber: previous.ticketNumber, existing: true };
+      }
       const pattern = "^TK-" + year + "-[0-9]+$";
       const [row] = await tx.$queryRaw<{ next: bigint }[]>`
         SELECT COALESCE(MAX(substring("ticketNumber" FROM 9)::bigint), 0) + 1 AS next
@@ -72,6 +85,7 @@ export async function createTicketFromPortal(
       const ticketNumber = "TK-" + year + "-" + String(row.next).padStart(4, "0");
       const ticket = await tx.ticket.create({
         data: {
+          ...(requestId ? { id: requestId } : {}),
           societyId,
           tenantId,
           ticketNumber,
@@ -95,8 +109,9 @@ export async function createTicketFromPortal(
         },
       });
 
-      return { ticket, ticketNumber };
+      return { ticket, ticketNumber, existing: false };
     });
+    if (existing) return { success: true, data: { id: ticket.id, ticketNumber } };
 
     await triggerEventWorkflows("ticket.created", {
       societyId, entityType: "Ticket", entityId: ticket.id,
@@ -138,7 +153,8 @@ export async function createTicketFromPortal(
 export async function addTicketMessageFromPortal(
   tenantId: string,
   societyId: string,
-  input: CreateTicketMessageInput
+  input: CreateTicketMessageInput,
+  attempt: string | null = null,
 ): Promise<ActionResult<{ id: string }>> {
   try {
     const parsed = createTicketMessageSchema.safeParse(input);
@@ -157,23 +173,35 @@ export async function addTicketMessageFromPortal(
       ? (ticket.tenant.companyName ?? "Locataire")
       : `${ticket.tenant.firstName ?? ""} ${ticket.tenant.lastName ?? ""}`.trim() || "Locataire";
 
-    const message = await prisma.ticketMessage.create({
-      data: {
-        ticketId: ticket.id,
-        authorType: "TENANT",
-        authorId: tenantId,
-        authorName: tenantName,
-        content: parsed.data.content,
-      },
+    const data = {
+      ticketId: ticket.id, authorType: "TENANT" as const, authorId: tenantId,
+      authorName: tenantName, content: parsed.data.content,
+    };
+    const requestId = attempt ? submissionId(["message", societyId, tenantId, ticket.id, attempt, parsed.data.content]) : null;
+    const message = await prisma.$transaction(async tx => {
+      if (requestId) {
+        const inserted = await tx.ticketMessage.createMany({
+          data: [{ ...data, id: requestId }], skipDuplicates: true,
+        });
+        if (!inserted.count) {
+          const previous = await tx.ticketMessage.findFirst({
+            where: { id: requestId, ticketId: ticket.id, authorType: "TENANT", authorId: tenantId },
+            select: { id: true },
+          });
+          if (!previous) throw new Error("Accusé de réception introuvable");
+          return { id: previous.id, existing: true };
+        }
+      }
+      const id = requestId ?? (await tx.ticketMessage.create({ data })).id;
+      if (ticket.status === "EN_ATTENTE" || ticket.status === "RESOLU") {
+        await tx.ticket.update({
+          where: { id: ticket.id },
+          data: { status: "EN_COURS", resolvedAt: null, resolvedBy: null },
+        });
+      }
+      return { id, existing: false };
     });
-
-    // Reouvrir si le ticket etait en attente
-    if (ticket.status === "EN_ATTENTE" || ticket.status === "RESOLU") {
-      await prisma.ticket.update({
-        where: { id: ticket.id },
-        data: { status: "EN_COURS", resolvedAt: null, resolvedBy: null },
-      });
-    }
+    if (message.existing) return { success: true, data: { id: message.id } };
 
     // Notifier le gestionnaire assigne
     if (ticket.assignedToId && await prisma.userSociety.findUnique({

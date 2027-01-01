@@ -8,6 +8,7 @@ export const MAINTENANCE_NATURES = [
 
 export const createMaintenanceSchema = z.object({
   buildingId: z.string().cuid(),
+  contactId: z.string().cuid().optional(),
   lotId: z.string().cuid().optional().nullable(),
   title: z.string().min(2, "Le titre est requis").max(200),
   description: z.string().optional(),
@@ -22,7 +23,7 @@ export const createMaintenanceSchema = z.object({
   nature: z.enum(MAINTENANCE_NATURES).optional(),
 });
 
-export const updateMaintenanceSchema = createMaintenanceSchema.partial().extend({
+export const updateMaintenanceSchema = createMaintenanceSchema.omit({ contactId: true }).partial().extend({
   id: z.string().cuid(),
 });
 

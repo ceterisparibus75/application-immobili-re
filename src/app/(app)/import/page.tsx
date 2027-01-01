@@ -1,5 +1,6 @@
 "use client";
 
+import { Neighbors, SourceReview } from "@/components/baux/review-entry";
 import { incompatibleCategory } from "@/lib/document-classification";
 import { useState, useEffect, useRef, useTransition } from "react";
 import { useRouter } from "next/navigation";
@@ -60,10 +61,14 @@ import {
 import { checkNumberFields, numberOr } from "@/lib/number-input";
 
 export default function ImportPage() {
+  const { activeSociety, isLoading } = useSociety();
+  if (isLoading || !activeSociety) return <p role="status">Vérification de la société…</p>;
+  return <SocietyImport key={activeSociety.id} societyId={activeSociety.id} />;
+}
+
+function SocietyImport({ societyId }: { societyId: string }) {
   const confirmEndOfPeriod = useConfirm();
   const router = useRouter();
-  const { activeSociety } = useSociety();
-  const societyId = activeSociety?.id;
 
   const [step, setStep] = useState<"upload" | "review" | "success">("upload");
   const [isPending, startTransition] = useTransition();
@@ -75,6 +80,7 @@ export default function ImportPage() {
   const [dragging, setDragging] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
 
+  const [original,remember]=useState<BailForm>();
   const [form, setForm] = useState<ReviewForm>(emptyReview());
   const [buildings, setBuildings] = useState<BuildingOption[]>([]);
   const [tenants, setTenants] = useState<TenantOption[]>([]);
@@ -102,7 +108,7 @@ export default function ImportPage() {
       return;
     }
     setIsRetryingArchive(true);
-    const outcome = await archiveImportedLeasePdf(selected, { leaseId: result.leaseId, lotId: result.lotId });
+    const outcome = await archiveImportedLeasePdf(selected, { societyId, leaseId: result.leaseId, lotId: result.lotId });
     setArchive(outcome.ok ? { status: "ok" } : { status: "failed", error: outcome.error });
     setIsRetryingArchive(false);
   }
@@ -218,7 +224,8 @@ export default function ImportPage() {
         setAnalyzeError((data.error as string) ?? "Erreur lors de l'analyse");
         return;
       }
-      setForm(aiToForm(data as Record<string, unknown>));
+      const extracted=aiToForm(data as Record<string, unknown>);
+      remember(extracted.bail);setForm(extracted);
       setStep("review");
     } catch (err) {
       const msg = err instanceof Error ? err.message : "Erreur lors de l'analyse";
@@ -310,7 +317,7 @@ export default function ImportPage() {
         // A209 : bail créé ; l'archivage du PDF est un second résultat, affiché à part.
         setArchive(file ? { status: "pending" } : { status: "none" });
         if (file) {
-          const outcome = await archiveImportedLeasePdf(file, { leaseId: res.data.leaseId, lotId: res.data.lotId });
+          const outcome = await archiveImportedLeasePdf(file, { societyId, leaseId: res.data.leaseId, lotId: res.data.lotId });
           setArchive(outcome.ok ? { status: "ok" } : { status: "failed", error: outcome.error });
         }
         setResult(res.data);
@@ -563,6 +570,8 @@ export default function ImportPage() {
                 onToggleExisting={() => { setUseExistingTenant((v) => !v); setExistingTenantId(""); }}
                 onExistingChange={setExistingTenantId}
               />
+              {file && original && file.type==="application/pdf" && <SourceReview key={societyId} file={file} initial={original} current={form.bail}/>}
+              {useExistingLot && <Neighbors societyId={societyId} lots={[existingLotId]} date={form.bail.startDate} months={form.bail.durationMonths}/>}
               <SectionBail form={form.bail} onChange={updateBail} agencies={agencies} />
             </div>
           </div>

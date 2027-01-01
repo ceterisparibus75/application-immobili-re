@@ -392,3 +392,40 @@ describe("Contrôle des échéances et écarts", () => {
     expect(calculate(entities, today, { entity: "B" }, false, true).yesterday.plannedReceipts).toBe(10000);
   });
 });
+
+describe("Décisions quotidiennes de trésorerie", () => {
+  function semaine() {
+    const e = company();
+    e.rows = [
+      { id: "travaux", day: "2026-01-02", kind: "works", label: "Plomberie", amount: -125000, open: -125000 },
+      { id: "loyer", day: "2026-01-05", kind: "rent", label: "Loyer attendu", amount: 80000, open: 80000, linked: "bail" },
+    ];
+    return e;
+  }
+  it.each([true, false])("repère le découvert avant le loyer malgré une clôture positive, semaines %s", weekly => {
+    const r = calculate([semaine()], today, {}, false, weekly);
+    expect(r.projection[0].balance).toBe(55000);
+    expect(r.cash.firstNegative).toEqual({day: "2026-01-02", balance: -25000});
+    expect(r.cash.low).toEqual(r.cash.firstNegative);
+  });
+  it("distingue la première alerte du besoin maximal si le loyer est décalé", () => {
+    const e = semaine();
+    e.rows.push({id:"assurance",day:"2026-01-06",kind:"insurance",label:"Assurance",amount:-2000,open:-2000});
+    const r = calculate([e], today, {}, true, true);
+    expect(r.cash.low).toEqual({day:"2026-01-06",balance:-27000});
+    expect(r.cash.firstNegative?.balance).toBe(-25000);
+    expect(forecast(e).cash.low?.balance).toBe(-25000);
+  });
+  it("ne donne pas de point bas si le solde de départ manque", () => {
+    const e = semaine();
+    e.accounts[0].booked=null;
+    expect(forecast(e).cash).toEqual({low:null,firstNegative:null});
+  });
+  it("ne déduit ni le capital réglé ni une seconde fois une réservation", () => {
+    const e = company();
+    e.rows=[{id:"capital",day:today,kind:"principal",label:"Capital réglé",amount:-90000,open:0},
+      {id:"reste",day:today,kind:"insurance",label:"Assurance",amount:-2000,open:-2000}];
+    e.plan.events=[{...event("artisan",-50000),reserved:true}];
+    expect(forecast(e).cash.low?.balance).toBe(48000);
+  });
+});

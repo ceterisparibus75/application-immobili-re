@@ -71,3 +71,49 @@ it("établit l’état locatif au loyer en vigueur et en dates civiles de Paris"
   const [item]=await roomLeaseInventory("s","dr",["immeuble"],[]);
   expect(item).toMatchObject({start:"2025-04-01",end:"2032-01-01",rent:750});
 });
+
+it.each(["Page 1\nILLISIBLE\nFIN_OCR", "Début\nFIN_OCR\nSuite\nFIN_OCR", "ILLISIBLE.\nFIN_OCR"])(
+  "ne publie aucun index ambigu pour %s", async (answer) => {
+    vi.mocked(chatWithDocument).mockResolvedValue(answer);
+    prismaMock.document.updateMany.mockResolvedValue({ count: 1 });
+    expect((await read()).error).toMatch(/incomplète/);
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  },
+);
+
+it("ne divulgue pas le rejet simulé du fournisseur et permet une reprise explicite", async () => {
+  vi.mocked(chatWithDocument).mockRejectedValueOnce(
+    Object.assign(new Error("UnsupportedContent TEST-INTERNE"), { status: 400 }),
+  );
+  const result = await read();
+  expect(result.error).toMatch(/Aucun texte enregistré/);
+  expect(result.error).not.toMatch(/UnsupportedContent|TEST-INTERNE/);
+  expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  expect(consumeAiQuota).toHaveBeenCalledTimes(1);
+  vi.mocked(chatWithDocument).mockResolvedValueOnce("Page fictive\r\nFIN_OCR");
+  prismaMock.document.updateMany.mockResolvedValue({ count: 1 });
+  expect((await read()).answer).toContain("Page fictive");
+  expect(prismaMock.document.updateMany).toHaveBeenCalledTimes(1);
+  expect(prismaMock.document.updateMany.mock.calls[0][0].data).toEqual({ fullText: "Page fictive" });
+});
+
+it("refuse avant lecture une pièce absente de la société et de la dataroom", async () => {
+  prismaMock.document.findFirst.mockResolvedValueOnce(null);
+  await readRoomDocument("B", "roomB", "docA", "ocr", "");
+  expect(prismaMock.document.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+    where: { id: "docA", societyId: "B", deletedAt: null, dataroomDocuments: { some: { dataroomId: "roomB" } } },
+  }));
+  expect(consumeAiQuota).not.toHaveBeenCalled();
+  expect(chatWithDocument).not.toHaveBeenCalled();
+  expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+});
+
+it.each([{ fileSize: 15000001 }, { mimeType: "image/tiff" }, { fullText: "Texte existant" }])(
+  "écarte avant quota %j", async (change) => {
+    prismaMock.document.findFirst.mockResolvedValueOnce({ ...doc, ...change } as never);
+    expect((await read()).error).toBeTruthy();
+    expect(consumeAiQuota).not.toHaveBeenCalled();
+    expect(chatWithDocument).not.toHaveBeenCalled();
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+  },
+);

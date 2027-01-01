@@ -4,10 +4,13 @@ import { publicPageMetadata } from "@/lib/seo";
 import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { prisma } from "@/lib/prisma";
-import { isSocietyBillingExempt } from "@/lib/plan-limits";
+import { readSocietyBillingExemption } from "@/lib/plan-limits";
 import { Navbar } from "@/components/landing/navbar";
 import { Footer } from "@/components/landing/footer";
 import { SiteVitrine } from "@/components/landing/site-vitrine";
+
+// La compilation est volontairement hors base. Lire les disponibilités à la demande.
+export const dynamic = "force-dynamic";
 
 const LOT_TYPE_LABELS: Record<string, string> = {
   LOCAL_COMMERCIAL: "Local commercial",
@@ -25,7 +28,7 @@ const LOT_TYPE_LABELS: Record<string, string> = {
 
 /**
  * Page publique (indexée) : seuls les lots vacants des sociétés du groupe
- * mandataire (exemptées de facturation, cf. `isSocietyBillingExempt`) sont
+ * mandataire (exemptées de facturation, cf. `readSocietyBillingExemption`) sont
  * publiés. Les lots des sociétés clientes ne doivent jamais apparaître ici,
  * faute d'un indicateur « publié » choisi par chaque client.
  *
@@ -40,7 +43,7 @@ async function getVacantLots() {
       distinct: ["societyId"],
     });
     const exemptions = await Promise.all(
-      societies.map(async ({ societyId }) => ((await isSocietyBillingExempt(societyId)) ? societyId : null))
+      societies.map(async ({ societyId }) => ((await readSocietyBillingExemption(societyId)) ? societyId : null))
     );
     const publishableSocietyIds = exemptions.filter((id): id is string => id !== null);
     if (publishableSocietyIds.length === 0) return [];
@@ -59,7 +62,7 @@ async function getVacantLots() {
       take: 50,
     });
   } catch {
-    return [];
+    return null;
   }
 }
 
@@ -81,13 +84,18 @@ export default async function LocauxPage() {
         <div className="mb-10">
           <h1 className="text-3xl font-bold mb-2">Locaux disponibles</h1>
           <p className="text-muted-foreground">
-            {lots.length > 0
+            {lots && lots.length > 0
               ? `${lots.length} ${lots.length > 1 ? "locaux disponibles" : "local disponible"}`
               : "Consultez nos disponibilités"}
           </p>
         </div>
 
-        {lots.length === 0 ? (
+        {lots === null ? (
+          <p role="status" className="py-12 text-center text-muted-foreground">
+            Nous ne pouvons pas vérifier les disponibilités pour le moment. Réessayez plus tard ou{" "}
+            <Link href="/contact" className="underline">contactez-nous</Link>.
+          </p>
+        ) : lots.length === 0 ? (
           <div className="text-center py-24 space-y-4">
             <Building2 className="h-12 w-12 text-muted-foreground mx-auto" />
             <h2 className="text-xl font-semibold">Aucun local disponible en ce moment</h2>

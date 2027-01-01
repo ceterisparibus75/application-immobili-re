@@ -25,7 +25,7 @@ const v2 = (overrides: Record<string, unknown> = {}) => ({
   aiSummary: "Loyer porté à 900 euros", aiTags: ["avenant"], aiStatus: "done", ...overrides,
 });
 const search = async (q: string) => {
-  const res = await GET({ nextUrl: new URL(`http://x/api/documents/search?q=${encodeURIComponent(q)}`) } as never);
+  const res = await GET({ nextUrl: new URL(`http://x/api/documents/search?societyId=society-1&q=${encodeURIComponent(q)}`) } as never);
   return (await res.json()).documents as Array<{ id: string; aiSummary: string | null; analyzedVersionNumber: number | null }>;
 };
 
@@ -71,7 +71,7 @@ describe("GET /api/documents/search — dernière version analysée", () => {
 
   it("recherche sur serveur : filtre locataire, jokers échappés, saisie bornée, 50 résultats au plus", async () => {
     prismaMock.document.findMany.mockResolvedValue([] as never);
-    await GET({ nextUrl: new URL("http://x/api/documents/search?q=" + encodeURIComponent("100%_x") + "&tenantId=t1") } as never);
+    await GET({ nextUrl: new URL("http://x/api/documents/search?societyId=society-1&q=" + encodeURIComponent("100%_x") + "&tenantId=t1") } as never);
     const args = prismaMock.document.findMany.mock.calls[0][0] as { where: { tenantId?: string; OR: Array<Record<string, { contains?: string }>> }; take: number };
     expect(args.where.tenantId).toBe("t1");
     expect(args.where.OR.find((c) => "fileName" in c)!.fileName.contains).toBe("100\\%\\_x");
@@ -80,7 +80,7 @@ describe("GET /api/documents/search — dernière version analysée", () => {
     expect(args.take).toBe(150);
 
     prismaMock.document.findMany.mockClear();
-    await GET({ nextUrl: new URL("http://x/api/documents/search?q=" + "a".repeat(500)) } as never);
+    await GET({ nextUrl: new URL("http://x/api/documents/search?societyId=society-1&q=" + "a".repeat(500)) } as never);
     const long = prismaMock.document.findMany.mock.calls[0][0] as { where: { tenantId?: string; OR: Array<Record<string, { contains?: string }>> } };
     expect(long.where.tenantId).toBeUndefined();
     expect(long.where.OR.find((c) => "fileName" in c)!.fileName.contains).toHaveLength(200);
@@ -113,7 +113,7 @@ describe("GET /api/documents/search?mode=contenu — contenu seul (revue R15, d�
     requireSocietyAccess.mockResolvedValue(undefined);
   });
   const contenu = async (q: string, extra = "") => {
-    const res = await GET({ nextUrl: new URL(`http://x/api/documents/search?mode=contenu&q=${encodeURIComponent(q)}${extra}`) } as never);
+    const res = await GET({ nextUrl: new URL(`http://x/api/documents/search?societyId=society-1&mode=contenu&q=${encodeURIComponent(q)}${extra}`) } as never);
     return res.json() as Promise<{ ids: string[]; limited: boolean }>;
   };
 
@@ -138,4 +138,13 @@ describe("GET /api/documents/search?mode=contenu — contenu seul (revue R15, d�
     expect(res.ids).toHaveLength(500);
     expect(res.limited).toBe(true);
   });
+});
+
+it.each(["", "&societyId=s2", "&societyId=s1&societyId=s2"])("refuse une recherche hors contexte %s", async extra => {
+  vi.clearAllMocks();
+  requireActiveSocietyRouteContext.mockResolvedValue({ societyId: "s1", userId: "u" });
+  const result = await GET({ nextUrl: new URL("http://x/api/documents/search?q=bail" + extra) } as never);
+  expect(result.status).toBe(409);
+  expect(searchDocumentContent).not.toHaveBeenCalled();
+  expect(prismaMock.document.findMany).not.toHaveBeenCalled();
 });

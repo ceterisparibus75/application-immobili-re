@@ -323,13 +323,18 @@ export function RoomAssistant({
       try {
         const result = await readRoomDocument(societyId, room.id, doc.id, mode, question);
         if (result.error) {
+          if (mode === "ocr") setAnswer(result.error);
           toast.error(result.error);
           return;
         }
         setAnswer(result.answer ?? "");
         if (mode === "classify" && result.answer && result.answer.length <= 120) setFolder(result.answer.trim());
       } catch {
-        toast.error("Lecture interrompue. Réessayez plus tard.");
+        const message = mode === "ocr"
+          ? "Lecture interrompue. Vérifiez le texte de la pièce dans Documents avant toute nouvelle tentative."
+          : "Lecture interrompue. Réessayez plus tard.";
+        if (mode === "ocr") setAnswer(message);
+        toast.error(message);
       }
     });
   }

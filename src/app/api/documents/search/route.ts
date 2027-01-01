@@ -43,6 +43,9 @@ export async function GET(req: NextRequest) {
 
   const { societyId } = context;
   const params = req.nextUrl.searchParams;
+  if (params.getAll("societyId").length !== 1 || params.get("societyId") !== societyId) {
+    return NextResponse.json({ error: "Société active différente ou absente. Rechargez la page." }, { status: 409 });
+  }
   const contentOnly = params.get("mode") === "contenu";
 
   const q = (params.get("q")?.trim() ?? "").slice(0, MAX_QUERY_LENGTH);

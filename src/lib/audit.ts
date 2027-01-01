@@ -39,23 +39,28 @@ type UserSocietyAuditLogParams = Omit<AuditLogParams, "societyId"> & {
   societyIds?: string[];
 };
 
+// Pour les remises qui exigent une trace avant réponse. Propager tout échec.
+export async function writeRequiredAuditLog(params: AuditLogParams) {
+  await prisma.auditLog.create({
+    data: {
+      societyId: params.societyId,
+      userId: params.userId,
+      action: params.action,
+      entity: params.entity,
+      entityId: params.entityId,
+      details: params.details ? JSON.parse(JSON.stringify(params.details)) : undefined,
+      ipAddress: params.ipAddress,
+    },
+  });
+}
+
 /**
  * Enregistre une action dans le journal d'audit.
  * Appeler cette fonction après chaque action sensible (CRUD, export, envoi email, etc.)
  */
 export async function createAuditLog(params: AuditLogParams) {
   try {
-    await prisma.auditLog.create({
-      data: {
-        societyId: params.societyId,
-        userId: params.userId,
-        action: params.action,
-        entity: params.entity,
-        entityId: params.entityId,
-        details: params.details ? JSON.parse(JSON.stringify(params.details)) : undefined,
-        ipAddress: params.ipAddress,
-      },
-    });
+    await writeRequiredAuditLog(params);
   } catch (error) {
     // L'audit ne doit pas bloquer l'action principale. L'échec reste journalisé,
     // avec l'écriture visée : `userId` doit être un vrai User.id ou rien

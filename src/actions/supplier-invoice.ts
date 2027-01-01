@@ -1,4 +1,7 @@
 "use server";
+
+import { cookies } from "next/headers";
+import { ACTIVE_SOCIETY_COOKIE } from "@/lib/active-society-cookie";
 import { guardPayment, PaymentConflict } from "@/lib/supplier-payment-check";
 
 import { checkChargeDuplicate, DuplicateCharge, type Duplicate } from "@/lib/charge-duplicate";
@@ -390,6 +393,9 @@ export async function updateSupplierInvoiceData(
 ): Promise<ActionResult<{ alerted: boolean }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "charges", permission: "write" });
+    if (!societyId || (await cookies()).get(ACTIVE_SOCIETY_COOKIE)?.value !== societyId) {
+      return { success: false, error: "Société active différente ou absente. Actualisez la page avant de réessayer." };
+    }
 
     const parsed = updateSupplierInvoiceDataSchema.safeParse(input);
     if (!parsed.success) {

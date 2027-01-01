@@ -1,3 +1,5 @@
+import { DueCalendar } from "./due-calendar";
+import { dayOf, openItems } from "./agenda";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
@@ -56,10 +58,10 @@ export default async function PortalDashboardPage() {
   // Montant dû : règle unique des impayés, paiements ET avoirs émis déduits (A99).
   const unpaidCandidates = await prisma.invoice.findMany({
     where: portalUnpaidInvoiceWhere(portal.societyId, tenantIds),
-    select: PORTAL_UNPAID_INVOICE_SELECT,
+    select: { ...PORTAL_UNPAID_INVOICE_SELECT, invoiceNumber: true },
     orderBy: { dueDate: "asc" },
   });
-  const { amountDue, invoiceCount: unpaidInvoiceCount, nextDueDate } = portalAmountDue(unpaidCandidates);
+  const { amountDue, invoiceCount: unpaidInvoiceCount } = portalAmountDue(unpaidCandidates);
 
   const firstTenant = tenants[0];
   const tenantName =
@@ -135,11 +137,10 @@ export default async function PortalDashboardPage() {
             )}
             <div>
               <p className="text-xs uppercase tracking-wider text-muted-foreground">Montant dû</p>
-              <p className="text-2xl font-bold tabular-nums">{formatCurrency(amountDue)}</p>
+              <p className="text-2xl font-bold tabular-nums [overflow-wrap:anywhere]">{formatCurrency(amountDue)}</p>
               {amountDue > 0.005 ? (
                 <p className="text-xs text-danger">
                   {unpaidInvoiceCount} facture{unpaidInvoiceCount > 1 ? "s" : ""} en attente de règlement
-                  {nextDueDate ? ` — prochaine échéance le ${formatDate(nextDueDate)}` : ""}
                 </p>
               ) : (
                 <p className="text-xs text-success">Vous êtes à jour de vos règlements.</p>
@@ -158,6 +159,10 @@ export default async function PortalDashboardPage() {
           </div>
         </div>
       </div>
+
+      {unpaidInvoiceCount > 0 && (
+        <DueCalendar items={openItems(unpaidCandidates)} today={dayOf(new Date())} />
+      )}
 
       <div className="grid gap-6 lg:grid-cols-3">
         {/* Left column: Leases + Insurance */}

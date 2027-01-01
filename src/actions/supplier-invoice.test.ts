@@ -24,7 +24,12 @@ import {
   getSupplierPaymentDashboard,
 } from "./supplier-invoice";
 
+vi.mock("next/headers", () => ({
+  cookies: async () => ({ get: (name: string) => name === "active-society-id" ? selected ? { value: selected } : undefined : undefined }),
+}));
+
 const SOCIETY_ID = "clh3x2z4k0000qh8g7z1y2v3t";
+let selected: string | undefined = SOCIETY_ID;
 const INVOICE_ID = "clh3x2z4k0001qh8g7z1y2v3u";
 const ACCOUNT_ID = "clh3x2z4k0002qh8g7z1y2v3v";
 const BANK_ACCOUNT_ID = "clh3x2z4k0003qh8g7z1y2v3w";
@@ -1236,6 +1241,17 @@ describe("updateSupplierInvoiceData — cloisonnement des rattachements (anti-ID
     const result = await updateSupplierInvoiceData(SOCIETY_ID, { id: INVOICE_ID, [field]: FOREIGN_ID });
     expect(result).toEqual({ success: false, error: message });
     expect(prismaMock.supplierInvoice.update).not.toHaveBeenCalled();
+  });
+
+  it.each([undefined, "society-2"])("refuse le rattachement si la société active vaut %s", async (active) => {
+    selected = active;
+    try {
+      const result = await updateSupplierInvoiceData(SOCIETY_ID, { id: INVOICE_ID, buildingId: FOREIGN_ID });
+      expect(result).toMatchObject({ success: false, error: expect.stringContaining("Société active") });
+      expect(prismaMock.supplierInvoice.updateMany).not.toHaveBeenCalled();
+    } finally {
+      selected = SOCIETY_ID;
+    }
   });
 
   it("accepte des rattachements de la société", async () => {

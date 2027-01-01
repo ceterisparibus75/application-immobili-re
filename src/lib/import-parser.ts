@@ -135,7 +135,8 @@ function readCell(cell: ParserCell): { value: ImportCellValue; text: string } {
  */
 export async function parseImportFile(
   buffer: Buffer,
-  filename: string
+  filename: string,
+  csvReader: "node" | "browser" = "node",
 ): Promise<ParsedImportFile> {
   const isExcel = detectImportFormat(buffer, filename) === "xlsx";
 
@@ -143,6 +144,25 @@ export async function parseImportFile(
 
   if (isExcel) {
     await workbook.xlsx.load(buffer as unknown as ExcelJS.Buffer);
+  } else if (csvReader === "browser") {
+    // Dans le navigateur, le lecteur CSV d’ExcelJS dépend de stream.Readable (Node).
+    // Garder les cellules en texte et le même traitement des en-têtes et lignes vides.
+    const Papa = await import("papaparse");
+    const text = buffer.toString("utf-8").replace(/^\uFEFF/, "");
+    const parsed = Papa.parse<string[]>(text, {
+      delimiter: detectDelimiter(text),
+      skipEmptyLines: false,
+      dynamicTyping: false,
+    });
+    if (parsed.errors.length) {
+      const row = parsed.errors[0].row;
+      throw new ImportFileError(
+        "CSV illisible" + (row === undefined ? "" : " à la ligne " + (row + 1)) +
+        ". Vérifiez les guillemets et le séparateur avant de reprendre.",
+      );
+    }
+    const sheet = workbook.addWorksheet("Relevé");
+    sheet.addRows(parsed.data);
   } else {
     // CSV parsing
     let csvString = buffer.toString("utf-8");

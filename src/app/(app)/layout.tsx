@@ -1,3 +1,4 @@
+import { SessionProvider } from "@/providers/session-provider";
 import { getOptionalAccessibleActiveSocietyId } from "@/lib/active-society";
 import { auth } from "@/lib/auth";
 import { isHalfLoggedSession } from "@/lib/auth-jwt";
@@ -109,28 +110,33 @@ export default async function AppLayout({
   };
 
   return (
-    <SocietyProvider initialSocieties={societies}>
-      <NotificationsProvider>
-      <IdleTimeoutProvider>
-        <KeyboardShortcutsProvider>
-          <ConfirmDialogProvider>
-          <SkipToContent />
-          <KeyboardFocusIndicator />
-          <div className="flex flex-col h-screen overflow-hidden">
-            <TopNav navigationFeatures={navigationFeatures} />
-            <Header navigationFeatures={navigationFeatures} />
-            <SubscriptionBanner />
-            <DemoSocietyBanner />
-            <Breadcrumb />
-            <main id="main-content" className="flex-1 overflow-y-auto px-6 py-6 lg:px-8" role="main">
-              <PageTransition>{children}</PageTransition>
-            </main>
-          </div>
-          <OnboardingWizard />
-          </ConfirmDialogProvider>
-        </KeyboardShortcutsProvider>
-      </IdleTimeoutProvider>
-      </NotificationsProvider>
-    </SocietyProvider>
+    <SessionProvider session={{
+      expires: session.expires,
+      user: { id: session.user.id, email: session.user.email, name: session.user.name, image: session.user.image },
+    }}>
+      <SocietyProvider initialSocieties={societies}>
+        <NotificationsProvider>
+        <IdleTimeoutProvider>
+          <KeyboardShortcutsProvider>
+            <ConfirmDialogProvider>
+            <SkipToContent />
+            <KeyboardFocusIndicator />
+            <div className="flex flex-col h-screen overflow-hidden">
+              <TopNav navigationFeatures={navigationFeatures} />
+              <Header navigationFeatures={navigationFeatures} />
+              <SubscriptionBanner />
+              <DemoSocietyBanner />
+              <Breadcrumb />
+              <main id="main-content" className="flex-1 overflow-y-auto px-6 py-6 lg:px-8" role="main">
+                <PageTransition>{children}</PageTransition>
+              </main>
+            </div>
+            <OnboardingWizard />
+            </ConfirmDialogProvider>
+          </KeyboardShortcutsProvider>
+        </IdleTimeoutProvider>
+        </NotificationsProvider>
+      </SocietyProvider>
+    </SessionProvider>
   );
 }

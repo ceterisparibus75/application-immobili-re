@@ -1,3 +1,5 @@
+import type { Prisma } from "@/generated/prisma/client";
+import { activeEvidence } from "./recipient-scope";
 import { isDangerousFileContent, isAllowedDocumentMimeType, verifyDocumentMagicBytes } from "./document-upload-security";
 import { isBankDocument, bankMetadata } from "@/lib/bank-document";
 import { NextResponse } from "next/server";
@@ -36,35 +38,60 @@ export function leaseHasFile(lease: { leaseFileStoragePath?: string | null; leas
 
 export type PortalFile = { path: string; fileName: string };
 
-const VERSION_SELECT = { ...bankMetadata, id: true, fileUrl: true, versionNumber: true, mimeType: true };
+const VERSION_SELECT = { ...bankMetadata, id: true, societyId: true, tenantId: true, leaseId: true,
+  fileUrl: true, versionNumber: true, mimeType: true, expiresAt: true } as const;
+const documentSelect = { ...VERSION_SELECT, createdAt: true,
+  versions: { where: { deletedAt: null }, select: VERSION_SELECT } } as const;
 
-/**
- * Fichier actuel (dernière version, `currentDocumentFile`) d'un document visible par
- * le locataire de la session, ou null. Mêmes critères que la page Documents : société
- * de la session, hors corbeille, document original (pas une version), rattaché au
- * locataire ou à l'un de ses baux non supprimés.
- */
-export async function resolvePortalDocumentFile(
-  portal: PortalTenantContext,
-  documentId: string,
-): Promise<PortalFile | null> {
-  const doc = await prisma.document.findFirst({
-    where: {
-      id: documentId,
-      societyId: portal.societyId,
-      deletedAt: null,
-      versionOf: null,
-      OR: [
-        { tenantId: portal.tenantId },
-        { lease: { tenantId: portal.tenantId, societyId: portal.societyId, deletedAt: null } },
-      ],
-    },
-    select: { ...VERSION_SELECT, versions: { where: { deletedAt: null }, select: VERSION_SELECT } },
+function recipientDocuments({ societyId, tenantId }: PortalTenantContext) {
+  const lease = { tenantId, societyId, deletedAt: null };
+  return {
+    societyId, deletedAt: null, versionOf: null,
+    OR: [{ tenantId }, { lease }],
+    AND: [
+      { OR: [{ tenantId: null }, { tenantId }] },
+      { OR: [{ leaseId: null }, { lease }] },
+    ],
+  };
+}
+
+async function project(portal: PortalTenantContext, docs: Prisma.DocumentGetPayload<{ select: typeof documentSelect }>[]) {
+  if (!docs.length) return [];
+  const { societyId, tenantId, email } = portal;
+  const grants = await prisma.portalDocumentGrant.findMany({
+    where: { societyId, tenantId, email: email.trim().toLowerCase(), documentId: { in: docs.map(d => d.id) } },
   });
-  if (!doc || doc.storagePath?.includes("/reprise-interne-") || isBankDocument(doc)) return null;
-  const current = currentDocumentFile(doc);
-  const path = current.storagePath ?? extractSocietyStoragePath(current.fileUrl, portal.societyId);
-  return path && !path.includes("/reprise-interne-") ? { path, fileName: current.fileName } : null;
+  const allowed = new Map(grants.filter(g => activeEvidence(g, portal)).map(g => [g.documentId, g.versionId]));
+  return docs.flatMap(doc => {
+    if (doc.societyId !== societyId || (doc.tenantId && doc.tenantId !== tenantId)) return [];
+    if (!allowed.has(doc.id) || isBankDocument(doc) || doc.storagePath?.includes("/reprise-interne-")) return [];
+    const current = currentDocumentFile(doc);
+    const matches = [doc, ...doc.versions].filter(v => v.versionNumber === current.versionNumber);
+    if (matches.length !== 1 || current.id !== allowed.get(doc.id)) return [];
+    const version = matches[0];
+    if (version.societyId !== societyId || (version.tenantId && version.tenantId !== tenantId) ||
+        (version.leaseId && version.leaseId !== doc.leaseId) ||
+        [doc, version].some(v => v.expiresAt && v.expiresAt.getTime() <= Date.now()) ||
+        [doc, version].some(v => /^(?:note|commentaire|interne|prive|privé|facture|quittance)(?:$|[ _-])/i.test(v.category?.trim() ?? ""))) return [];
+    const path = extractSocietyStoragePath(current.storagePath ?? current.fileUrl, societyId);
+    if (!path || path.includes("/reprise-interne-")) return [];
+    return [{ id: doc.id, versionId: current.id, path, fileName: current.fileName,
+      leaseId: doc.leaseId, category: doc.category, description: null, createdAt: doc.createdAt }];
+  });
+}
+
+export async function recipientSummary(portal: PortalTenantContext) {
+  const docs = await prisma.document.findMany({
+    where: recipientDocuments(portal), select: documentSelect, orderBy: { createdAt: "desc" },
+  });
+  return project(portal, docs);
+}
+
+export async function resolvePortalDocumentFile(portal: PortalTenantContext, documentId: string) {
+  const doc = await prisma.document.findFirst({
+    where: { id: documentId, ...recipientDocuments(portal) }, select: documentSelect,
+  });
+  return doc ? (await project(portal, [doc]))[0] ?? null : null;
 }
 
 /** Contrat d'un bail du locataire de la session (non supprimé), ou null. */

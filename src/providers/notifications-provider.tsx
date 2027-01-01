@@ -1,9 +1,11 @@
 "use client";
 
+import { readActiveSocietyCookie } from "@/lib/active-society-cookie";
+
 /**
  * Liste des notifications partagée par la cloche de l'en-tête et la page /notifications.
  *
- * Une seule lecture de `/api/notifications` et un seul flux SSE (`/api/notifications/stream`)
+ * Une seule lecture de `/api/notifications` et au plus un flux SSE (`/api/notifications/stream`)
  * pour toute l'application connectée : la cloche et la page lisaient chacune la même liste,
  * et une notification marquée lue sur la page restait non lue dans la cloche jusqu'au
  * retour sur l'onglet. Une page qui a besoin de plus d'éléments que la cloche (20) le
@@ -114,6 +116,11 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
 
   const fetchNotifications = useCallback(async () => {
     if (!societyId) return;
+    const stillActive = () => {
+      const current = readActiveSocietyCookie(document.cookie);
+      return !current || current === societyId;
+    };
+    if (!stillActive()) return;
     const limit = limitRef.current;
     try {
       const res = await fetch(`/api/notifications?limit=${limit}`);
@@ -123,6 +130,7 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
         urgent?: Notification[];
         meta: { unreadCount: number; urgentUnreadCount?: number };
       };
+      if (!stillActive()) return;
       setNotifications(json.data);
       setUnreadCount(json.meta.unreadCount);
       setUrgentNotifications(json.urgent ?? json.data.filter((n) => !n.isRead && notificationUrgency(n.type) === "urgent"));
@@ -147,31 +155,60 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
   useEffect(() => {
     if (!societyId) return;
     startedRef.current = true;
-    void fetchNotifications();
 
-    const es = new EventSource("/api/notifications/stream");
-    esRef.current = es;
-    es.onmessage = (e) => {
-      const data = JSON.parse(e.data) as {
-        type: string;
-        unreadCount?: number;
-        urgentUnreadCount?: number;
-        notifications?: Notification[];
-      };
-      if (data.unreadCount !== undefined) setUnreadCount(data.unreadCount);
-      if (data.urgentUnreadCount !== undefined) setUrgentUnreadCount(data.urgentUnreadCount);
-      if (data.notifications?.length) {
-        const incoming = data.notifications;
-        setNotifications((prev) => mergeStreamNotifications(prev, incoming, limitRef.current));
-        const urgent = incoming.filter((n) => notificationUrgency(n.type) === "urgent");
-        if (urgent.length) {
-          setUrgentNotifications((prev) => mergeStreamNotifications(prev, urgent, DEFAULT_NOTIFICATIONS_LIMIT));
+    // En HTTP/1.x, six flux persistants peuvent occuper toutes les connexions
+    // de l’origine. Utiliser alors la relecture visible au même rythme que le flux.
+    const navigation = performance.getEntriesByType?.("navigation")[0] as PerformanceNavigationTiming | undefined;
+    // Le navigateur peut masquer le protocole. Ne réserver une connexion
+    // persistante que lorsque le multiplexage est confirmé.
+    let disposed = false;
+    let observer: PerformanceObserver | undefined;
+    function openStream(protocol?: string) {
+      if (disposed || esRef.current || (protocol !== "h2" && protocol !== "h3")) return;
+      const active = readActiveSocietyCookie(document.cookie);
+      if (active && active !== societyId) return;
+      observer?.disconnect();
+      const es = new EventSource("/api/notifications/stream");
+      esRef.current = es;
+      es.onmessage = (e) => {
+        const data = JSON.parse(e.data) as {
+          type: string;
+          unreadCount?: number;
+          urgentUnreadCount?: number;
+          notifications?: Notification[];
+        };
+        if (data.unreadCount !== undefined) setUnreadCount(data.unreadCount);
+        if (data.urgentUnreadCount !== undefined) setUrgentUnreadCount(data.urgentUnreadCount);
+        if (data.notifications?.length) {
+          const incoming = data.notifications;
+          setNotifications((prev) => mergeStreamNotifications(prev, incoming, limitRef.current));
+          const urgent = incoming.filter((n) => notificationUrgency(n.type) === "urgent");
+          if (urgent.length) {
+            setUrgentNotifications((prev) => mergeStreamNotifications(prev, urgent, DEFAULT_NOTIFICATIONS_LIMIT));
+          }
         }
-      }
-    };
-    // Le serveur ferme volontairement le flux avant la limite Vercel ;
-    // EventSource reconnecte automatiquement avec le retry transmis.
-    es.onerror = () => {};
+      };
+      // Le serveur ferme volontairement le flux avant la limite Vercel ;
+      // EventSource reconnecte automatiquement avec le retry transmis.
+      es.onerror = () => {};
+
+    }
+    openStream(navigation?.nextHopProtocol);
+    // Une navigation servie par le service worker peut masquer le protocole.
+    // Seules les nouvelles lectures de la liste sur cette origine font foi.
+    if (!navigation?.nextHopProtocol && typeof PerformanceObserver !== "undefined") {
+      observer = new PerformanceObserver((entries) => {
+        for (const entry of entries.getEntries()) {
+          const resource = entry as PerformanceResourceTiming;
+          if (resource.initiatorType !== "fetch") continue;
+          const url = new URL(resource.name);
+          if (url.origin === location.origin && url.pathname === "/api/notifications")
+            openStream(resource.nextHopProtocol);
+        }
+      });
+      observer.observe({entryTypes: ["resource"]});
+    }
+    void fetchNotifications();
 
     // Repli seulement quand le flux est coupé et l'onglet visible : le flux interroge
     // déjà la base toutes les 30 s.
@@ -187,7 +224,9 @@ export function NotificationsProvider({ children }: { children: React.ReactNode 
     document.addEventListener("visibilitychange", onVisible);
     return () => {
       startedRef.current = false;
-      es.close();
+      disposed = true;
+      observer?.disconnect();
+      esRef.current?.close();
       esRef.current = null;
       clearInterval(fallback);
       document.removeEventListener("visibilitychange", onVisible);

@@ -84,6 +84,10 @@ describe("Portail — page Documents (cloisonnement)", () => {
   });
 
   it("A221 — bail et documents : liens vers les routes du portail, jamais l'URL signée enregistrée", async () => {
+    prismaMock.portalDocumentGrant.findMany.mockResolvedValue(["doc-bail","doc-libre","doc-confidentiel"].map(id => ({
+      societyId: "society-1", tenantId: "tenant-1", email: "tenant@test.fr", documentId: id,
+      versionId: id, grantedAt: new Date(0), expiresAt: null, revokedAt: null, evidenceId: "preuve",
+    })));
     const signed = "https://supabase.test/storage/v1/object/sign/documents/documents/society-1/x.pdf?token=perime";
     prismaMock.tenant.findFirst.mockResolvedValue(TENANT_ROW as never);
     prismaMock.tenant.findMany.mockResolvedValue([{ id: "tenant-1" }] as never);
@@ -95,9 +99,9 @@ describe("Portail — page Documents (cloisonnement)", () => {
       },
     ] as never);
     prismaMock.document.findMany.mockResolvedValue([
-      { id: "doc-bail", fileName: "dpe.pdf", fileUrl: signed, category: "diagnostic", description: null, createdAt: new Date("2026-01-01"), leaseId: "lease-1" },
+      { id: "doc-bail", fileName: "dpe.pdf", societyId: "society-1", storagePath: "documents/society-1/x.pdf", versions: [], versionNumber: 1, fileUrl: signed, category: "diagnostic", description: null, createdAt: new Date("2026-01-01"), leaseId: "lease-1" },
       { id: "doc-confidentiel", fileName: "secret.pdf", versions: [{ category: "rib" }], createdAt: new Date(), leaseId: null },
-      { id: "doc-libre", fileName: "courrier.pdf", fileUrl: signed, category: "courrier", description: null, createdAt: new Date("2026-01-02"), leaseId: null },
+      { id: "doc-libre", fileName: "courrier.pdf", societyId: "society-1", storagePath: "documents/society-1/x.pdf", versions: [], versionNumber: 1, fileUrl: signed, category: "courrier", description: null, createdAt: new Date("2026-01-02"), leaseId: null },
     ] as never);
     prismaMock.invoice.findMany.mockResolvedValue([] as never);
 

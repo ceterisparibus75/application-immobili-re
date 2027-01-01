@@ -1,3 +1,4 @@
+import { DocumentScope } from "../_components/document-scope";
 import { getFullSession } from "@/lib/auth-session";
 import { cookies } from "next/headers";
 import { redirect } from "next/navigation";
@@ -80,14 +81,16 @@ export default async function NouveauDocumentPage({ searchParams }: NouveauDocum
   }));
 
   return (
-    <UploadDocumentForm
-      societyId={societyId}
-      buildings={buildings}
-      lots={lotOptions}
-      leases={leaseOptions}
-      tenants={tenantOptions}
-      initialTenantId={initialTenantId}
-      dropKey={params.drop}
-    />
+    <DocumentScope key={JSON.stringify([societyId, initialTenantId, params.drop])} societyId={societyId}>
+      <UploadDocumentForm
+        societyId={societyId}
+        buildings={buildings}
+        lots={lotOptions}
+        leases={leaseOptions}
+        tenants={tenantOptions}
+        initialTenantId={initialTenantId}
+        dropKey={params.drop}
+      />
+    </DocumentScope>
   );
 }

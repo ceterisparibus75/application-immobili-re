@@ -119,6 +119,8 @@ export interface FlowParty {
 }
 
 export interface SubmitInvoiceMetadata {
+  /** Circuit confirmé par la revue. Ne jamais le déduire d’un identifiant absent. */
+  processingRule?: "B2C";
   invoiceNumber: string;
   issueDate: string;         // ISO 8601 date (YYYY-MM-DD)
   seller: FlowParty;
@@ -369,21 +371,62 @@ export class PAClient {
       }
     }
 
-    const res = await fetch(`${this.baseUrl}/v1.beta/invoices`, {
+    // SUPER PDP vérifie la concordance du circuit calculé avant mise en file.
+    // Ne jamais réessayer sans processing_rule après un refus.
+    const b2c = metadata.processingRule === "B2C";
+    if (b2c && (metadata.buyer.siren?.trim() || metadata.buyer.siret?.trim())) {
+      throw new PAClientError(400, "/v1.beta/invoices", "Identité incompatible avec le circuit particulier.");
+    }
+    const route = b2c ? "/v1.beta/invoices?processing_rule=B2C" : "/v1.beta/invoices";
+    const uncertain = "Dépôt à vérifier dans la plateforme avant toute nouvelle tentative.";
+    // Le contrat accepte le XML brut. Ne jamais essayer un second encodage après un refus.
+    const directXml = b2c && metadata.format === "CII";
+    if (directXml) headers["Content-Type"] = "application/xml";
+    const res = await fetch(this.baseUrl + route, {
       method: "POST",
       headers,
-      body: formData,
+      body: directXml ? new Uint8Array(fileBuffer) : formData,
+      ...(b2c ? { redirect: "error" as const } : {}),
+    }).catch((error: unknown) => {
+      if (b2c) throw new PAClientError(502, route, uncertain);
+      throw error;
     });
 
+    if (b2c && res.status !== 200) {
+      const problem = res.status === 400 ? await res.json().catch(() => null) : null;
+      if (problem?.http_status_code === 400 && typeof problem.message === "string" &&
+          problem.message.trim() && Object.keys(problem).every(k => ["http_status_code", "message", "code"].includes(k))) {
+        throw new PAClientError(400, route, "Dépôt particulier refusé. Vérifier la qualification et les données de la facture.");
+      }
+      throw new PAClientError(res.status === 400 ? 502 : res.status, route, uncertain);
+    }
     if (!res.ok) {
       const body = await res.text().catch(() => "");
       throw new PAClientError(res.status, "/v1.beta/invoices", body);
     }
 
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const data = (await res.json()) as any;
+    const data = await res.json().catch(() => null);
+    const id = data?.id === undefined ? data?.flowId : data.id;
+    const validId = b2c
+      ? Number.isSafeInteger(data?.id) && data.id > 0
+      : (Number.isSafeInteger(id) && id > 0) ||
+        (typeof id === "string" && id.trim().length > 0 && id === id.trim());
+    const validRule = b2c ? data?.processing_rule === "B2C"
+      : data?.processing_rule === undefined || ["B2B", "B2BInt"].includes(data.processing_rule);
+    const states = data?.events;
+    const validEvents = states === undefined || (Array.isArray(states) &&
+      states.every(event => event && ["api:uploaded", "api:validated", "api:accepted"].includes(event.status_code)
+        && (event.invoice_id === undefined || String(event.invoice_id) === String(id))));
+    if (!validId || (data.flowId !== undefined && (typeof data.flowId !== "string" && typeof data.flowId !== "number" || String(data.flowId) !== String(id))) ||
+        !validRule ||
+        (data.processingRule !== undefined && data.processingRule !== data.processing_rule) ||
+        (data.direction !== undefined && data.direction !== "out") ||
+        (data.en_invoice?.number !== undefined && data.en_invoice.number !== metadata.invoiceNumber) ||
+        data.error != null || data.status !== undefined || data.status_code !== undefined || !validEvents) {
+      throw new PAClientError(502, route, uncertain);
+    }
     return {
-      flowId: data.id ?? data.flowId ?? "",
+      flowId: String(id),
       status: "DEPOSEE",
       depositedAt: data.created_at ?? new Date().toISOString(),
     };

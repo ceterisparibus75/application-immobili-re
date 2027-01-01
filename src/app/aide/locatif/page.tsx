@@ -170,6 +170,7 @@ export default function LocatifPage() {
           <p>Cliquez sur <strong>Nouveau locataire</strong>. Renseignez l'identité (personne physique : nom, prénom, date de naissance ; personne morale : raison sociale, SIRET), les coordonnées (email, téléphone) et l'adresse.</p>
         </HelpStep>
         <HelpStep number={2} title="Documents du locataire">
+          <p>Sur son accueil, le locataire peut ouvrir « Mes échéances » si un montant reste dû. « Combien prévoir ? » compare un budget temporaire aux factures émises jusqu’au jour choisi, dates passées comprises. Les filtres du détail ne modifient pas cette simulation. Aucun paiement n’est lancé. Actualisez après un règlement.</p>
           <p>Joignez les pièces justificatives : pièce d'identité, justificatif de domicile, attestation d'assurance, fiches de paie, etc. L'assurance est suivie avec alerte d'expiration automatique.</p>
           <p className="mt-2">Le locataire dépose lui-même son attestation d'assurance depuis le portail, en indiquant obligatoirement sa date d'échéance : c'est cette date qui déclenche les relances avant expiration. Une nouvelle attestation remplace la précédente, avec sa propre échéance, et l'ancien fichier est supprimé. Une attestation déposée avant cette règle, sans date, apparaît « Échéance à renseigner » dans la colonne Assurance de la liste des locataires : saisissez vous-même la date depuis la carte « Attestation d'assurance » de la fiche du locataire (bouton « Ouvrir l'attestation » pour la lire), ou laissez faire la relance : le locataire reçoit un courriel l'invitant à la redéposer avec sa date, au plus une fois par mois. La même carte permet de corriger une échéance mal saisie (mêmes contrôles qu'au portail : date ni passée, ni à plus de 3 ans). Le locataire consulte son attestation depuis le portail à tout moment (le lien ne périme plus).</p>
           <p className="mt-2">Tout autre document que le locataire envoie depuis le portail (justificatif, courrier, RIB…) arrive dans la GED avec la catégorie <strong>Transmis par le locataire</strong>, rattaché à sa fiche et à son bail en cours. Les administrateurs et gestionnaires de la société reçoivent une notification qui ouvre directement le document. Si l'envoi échoue, le locataire voit un message d'erreur et le document n'est pas considéré comme transmis.</p>
@@ -424,6 +425,11 @@ export default function LocatifPage() {
             <p>Lors de la création du bail, vous pouvez renseigner les informations du garant : nom, prénom, adresse et profession. Ces informations sont conservées dans la fiche bail et accessibles à tout moment.</p>
           </div>
         </div>
+      </HelpSection>
+      <HelpSection id="portail-profil-assurance" title="Portail locataire · coordonnées et assurance">
+        <p>Dans Mon profil, corrigez les coordonnées puis relisez les valeurs avant confirmation. Rétablissez un champ ou annulez toutes les modifications. Pour supprimer une coordonnée, voyez avec le gestionnaire.</p>
+        <p>Dans Assurance ou Envoyer un document, choisissez un PDF de 10 Mo maximum. Vérifiez la date de fin et le fichier avant de confirmer le remplacement. Une échéance le jour même reste signalée comme telle jusqu’à minuit à Paris.</p>
+        <p>En cas de réponse interrompue, vérifiez la fiche ou la pièce enregistrée avant de recommencer. Une absence de confirmation ne signifie pas que le dépôt a échoué.</p>
       </HelpSection>
     </HelpPageLayout>
   );

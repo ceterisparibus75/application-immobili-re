@@ -36,6 +36,9 @@ self.addEventListener("fetch", (event) => {
   if (
     event.request.method !== "GET" ||
     url.origin !== self.location.origin ||
+    // Laisser le navigateur mesurer le protocole de la liste et gérer le flux.
+    url.pathname === "/api/notifications" ||
+    url.pathname === "/api/notifications/stream" ||
     url.pathname.startsWith("/api/auth/") ||
     url.pathname.startsWith("/monitoring")
   ) {

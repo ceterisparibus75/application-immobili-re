@@ -1,8 +1,8 @@
 /**
- * Générateur Factur-X (ZUGFeRD / CII) — Profil BASIC
+ * Générateur Factur-X (ZUGFeRD / CII) — Profil EN16931
  *
- * Produit un PDF/A-3b avec XML CII embarqué, conforme à la norme EN 16931
- * et aux données exigées par la réforme française de la facturation
+ * Prépare un PDF avec XML CII embarqué pour validation EN 16931 et
+ * contrôle des données de la réforme française de la facturation
  * électronique (art. 289 bis du CGI, art. 41 septies D de l'annexe IV au CGI).
  *
  * Données réglementaires portées (tableau DGFiP « données de facture », août 2026,
@@ -19,19 +19,23 @@
  * Utilise node-zugferd (https://github.com/jslno/node-zugferd).
  */
 
+import { z } from "zod";
+import { invoiceAdvance } from "./invoice-advance";
+import { roundCents as round, hasSubCentFraction } from "./invoice-rounding";
 import { MAX_BATCH_ITEMS } from "@/lib/collection-limit";
 import { zugferd } from "node-zugferd";
-import { BASIC } from "node-zugferd/profile/basic";
+import { EN16931 } from "node-zugferd/profile/en16931";
 import { createProfile } from "node-zugferd/profile";
 import type { InvoicePdfData } from "@/lib/invoice-pdf";
 import { resolveVatExemption, sirenFrom, type VatExemption } from "@/lib/vat-exemption";
-import { MENTION_ESCOMPTE, MENTION_INDEMNITE, MENTION_PENALITES } from "@/lib/late-payment-mentions";
+import { normalizeFacturXmp } from "./facturx-xmp";
+import { paymentNotes } from "@/lib/late-payment-mentions";
 
 // Règles partagées avec le PDF lisible (src/lib/vat-exemption.ts) : réexportées ici.
 export { resolveVatExemption, sirenFrom, type VatExemption };
 
 // ---------------------------------------------------------------------------
-// Profil BASIC corrigé
+// Profil EN16931 corrigé
 // ---------------------------------------------------------------------------
 
 /**
@@ -41,21 +45,29 @@ export { resolveVatExemption, sirenFrom, type VatExemption };
  * On complète le schéma du profil (fusion `defu` : seules les clés absentes sont
  * ajoutées) pour que le bloc SpecifiedLegalOrganization de l'acheteur soit émis.
  */
-const BASIC_FR = createProfile({
-  ...BASIC,
+const agreement = EN16931.schema.transaction.shape.tradeAgreement;
+const buyer = agreement.shape.buyer;
+const organization = buyer.shape.organization;
+const EN16931_FR = createProfile({
+  ...EN16931,
   schema: {
-    ...BASIC.schema,
+    ...EN16931.schema,
     transaction: {
-      ...BASIC.schema.transaction,
+      ...EN16931.schema.transaction,
       shape: {
-        ...BASIC.schema.transaction.shape,
+        ...EN16931.schema.transaction.shape,
         tradeAgreement: {
+          ...agreement,
           shape: {
+            ...agreement.shape,
             buyer: {
+              ...buyer,
               shape: {
+                ...buyer.shape,
                 organization: {
+                  ...organization,
                   key: "BT-47-00",
-                  shape: { registrationIdentifier: { key: "BT-47" } },
+                  shape: { ...organization.shape, registrationIdentifier: { type: "object", key: "BT-47" } },
                 },
               },
             },
@@ -63,18 +75,18 @@ const BASIC_FR = createProfile({
         },
       },
     },
-  } as typeof BASIC.schema,
+  },
 });
 
-// Instance partagée (profil BASIC — lignes de détail + ventilation TVA).
+// Instance partagée (profil EN16931 — lignes de détail + ventilation TVA).
 // Validation XSD désactivée ici (dépendance Java facultative) : les tests valident
-// le XML produit contre le XSD Factur-X 1.07.3 BASIC fourni par node-zugferd.
-const invoicer = zugferd({ profile: BASIC_FR as typeof BASIC, strict: false, logger: { disabled: true } });
+// le XML produit contre le XSD Factur-X 1.07.3 EN16931 fourni par node-zugferd.
+const invoicer = zugferd({ profile: EN16931_FR as typeof EN16931, strict: false, logger: { disabled: true } });
 
 /**
- * Type inféré depuis le profil BASIC.
+ * Type inféré depuis le profil EN16931.
  */
-type BasicSchema = typeof invoicer.$Infer.Schema;
+type InvoiceSchema = typeof invoicer.$Infer.Schema;
 type VatCategory = "S" | "E" | "O";
 
 // ---------------------------------------------------------------------------
@@ -83,7 +95,7 @@ type VatCategory = "S" | "E" | "O";
 
 /**
  * Données propres à la facture électronique, en complément des données du PDF.
- * Toutes facultatives : sans elles le XML reste valide mais incomplet pour la réforme.
+ * À compléter selon le destinataire et la nature de la pièce.
  */
 export type EInvoiceExtras = {
   /** Acheteur (locataire) — identifiants pour BT-47, BT-48, BT-49. */
@@ -109,7 +121,7 @@ export type EInvoiceExtras = {
 export type EInvoiceData = InvoicePdfData & EInvoiceExtras;
 
 /**
- * Convertit les données de la facture MyGestia en structure Factur-X BASIC
+ * Convertit les données de la facture MyGestia en structure Factur-X EN16931
  * puis embed le XML CII dans le buffer PDF fourni.
  *
  * @param pdfBuffer - Buffer du PDF généré par @react-pdf/renderer
@@ -133,7 +145,7 @@ export async function generateFacturX(
     },
   });
 
-  return Buffer.from(pdfA);
+  return normalizeFacturXmp(pdfA, true);
 }
 
 /**
@@ -176,27 +188,39 @@ export function lineVatCategory(vatRate: number, exemption: VatExemption): VatCa
 }
 
 // ---------------------------------------------------------------------------
-// Construction du schéma BASIC selon les types node-zugferd
+// Construction du schéma EN16931 selon les types node-zugferd
 // ---------------------------------------------------------------------------
 
-/** Mentions de paiement entre professionnels : même texte que le PDF (late-payment-mentions.ts). */
-const NOTES_B2B = [
-  { subjectCode: "PMD", content: MENTION_PENALITES },
-  { subjectCode: "PMT", content: MENTION_INDEMNITE },
-  { subjectCode: "AAB", content: MENTION_ESCOMPTE },
-] as const;
+type SchemaLine = InvoiceSchema["transaction"]["line"][number];
+type SchemaVat = NonNullable<InvoiceSchema["transaction"]["tradeSettlement"]["vatBreakdown"]>[number];
+type CountryCode = InvoiceSchema["transaction"]["tradeAgreement"]["seller"]["postalAddress"]["countryCode"];
 
-type SchemaLine = BasicSchema["transaction"]["line"][number];
-type SchemaVat = NonNullable<BasicSchema["transaction"]["tradeSettlement"]["vatBreakdown"]>[number];
-type CountryCode = BasicSchema["transaction"]["tradeAgreement"]["seller"]["postalAddress"]["countryCode"];
+/** Seuls les messages fixes de cette classe peuvent être présentés à l’écran. */
+export class InvoiceDataError extends Error {}
 
-export function buildSchema(data: EInvoiceData): BasicSchema {
-  if (data.lines.length > MAX_BATCH_ITEMS) throw new Error("Trop de lignes pour la génération Factur-X");
+export function buildSchema(data: EInvoiceData): InvoiceSchema {
+  if (data.lines.length > MAX_BATCH_ITEMS) throw new InvoiceDataError("Trop de lignes pour la génération Factur-X");
+  const place = data.verifiedServiceLocation;
+  if (place && (place.countryCode !== "FR" || !/^\d{5}$/.test(place.postCode) ||
+    ![place.line1,place.city].every(v => typeof v === "string" && v.trim() === v && v.length > 0 && v.length <= 70 && !/[\r\n]/.test(v))))
+    throw new InvoiceDataError("Factur-X : lieu de prestation à vérifier.");
   const soc = data.society;
+  if (!soc?.name?.trim() || !data.tenant.name?.trim() || /^[-—]+$/.test(data.tenant.name.trim()) || !data.invoiceNumber.trim() || !data.lines.length)
+    throw new InvoiceDataError("Factur-X : vendeur, acheteur, numéro et lignes obligatoires.");
+  if (data.isAvoir !== (data.invoiceType === "AVOIR"))
+    throw new InvoiceDataError("Factur-X : nature de l’avoir incohérente.");
+  if (data.isAvoir && !data.precedingInvoice?.number.trim() && !(data.periodStart && data.periodEnd))
+    throw new InvoiceDataError("Factur-X : facture d’origine ou période de l’avoir manquante.");
+  if (!data.issueDate || !data.dueDate || (data.precedingInvoice && (!data.precedingInvoice.number.trim() || !data.precedingInvoice.issueDate))
+    || [data.issueDate, data.dueDate, data.periodStart, data.periodEnd, data.precedingInvoice?.issueDate]
+      .some(d => d != null && !validInvoiceDate(d))
+    || (data.precedingInvoice && data.precedingInvoice.issueDate.slice(0, 10) > data.issueDate.slice(0, 10))
+    || (data.periodStart && data.periodEnd && Date.parse(data.periodStart) > Date.parse(data.periodEnd)))
+    throw new InvoiceDataError("Factur-X : dates à vérifier.");
 
   // 380 = facture commerciale, 381 = avoir. Un avoir porte des montants positifs :
   // c'est le code 381 qui en donne le sens (les lignes d'avoir sont négatives en base).
-  const typeCode: BasicSchema["typeCode"] = data.isAvoir ? "381" : "380";
+  const typeCode: InvoiceSchema["typeCode"] = data.isAvoir ? "381" : "380";
   const sign = data.isAvoir && data.totalTTC < 0 ? -1 : 1;
 
   const exemption = resolveVatExemption({
@@ -205,13 +229,29 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
     leaseType: data.leaseType,
   });
 
-  const lines = data.lines.map((l) => ({
-    label: l.label,
-    totalHT: round(l.totalHT * sign),
-    vatAmount: round((l.totalTTC - l.totalHT) * sign),
-    vatRate: l.vatRate,
-    category: lineVatCategory(l.vatRate, exemption),
-  }));
+  const lines = data.lines.map((l) => {
+    const quantity = l.quantity ?? 1;
+    // Anciennes lignes forfaitaires sans détail unitaire. Ne jamais inventer
+    // un prix moyen quand une quantité multiple a été renseignée.
+    const unitPrice = l.unitPrice ?? (quantity === 1 ? l.totalHT : NaN);
+    if (!l.label.trim() || !Number.isFinite(quantity) || !quantity || !Number.isFinite(unitPrice)
+      || !Number.isFinite(l.vatRate) || l.vatRate < 0 || !isMoney(l.totalHT) || !isMoney(l.totalTTC)
+      || Number(quantity.toFixed(6)) !== quantity || Number(unitPrice.toFixed(6)) !== unitPrice
+      || Number(l.vatRate.toFixed(2)) !== l.vatRate
+      || round(quantity * unitPrice) !== round(l.totalHT)
+      || round(l.totalHT * l.vatRate / 100) !== round(l.totalTTC - l.totalHT))
+      throw new InvoiceDataError("Factur-X : vérifier désignation, quantité, prix et TVA de chaque ligne.");
+    return {
+      label: l.label,
+      // BT-146 est positif ou nul. Le sens d’une remise est porté par BT-129.
+      unitPrice: Math.abs(unitPrice),
+      quantity: quantity * (unitPrice < 0 ? -1 : 1) * sign,
+      totalHT: round(l.totalHT * sign),
+      vatAmount: round((l.totalTTC - l.totalHT) * sign),
+      vatRate: l.vatRate,
+      category: lineVatCategory(l.vatRate, exemption),
+    };
+  });
   const hasOutOfScope = lines.some((l) => l.category === "O");
 
   const vatBreakdown = computeVatBreakdown(lines);
@@ -219,16 +259,47 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
   const taxTotal = round(vatBreakdown.reduce((sum, v) => sum + v.vatAmount, 0));
   const grandTotal = round(lineTotal + taxTotal);
 
+  if (![data.totalHT, data.totalVAT, data.totalTTC].every(isMoney) ||
+    round(data.totalHT * sign) !== lineTotal || round(data.totalVAT * sign) !== taxTotal ||
+    round(data.totalTTC * sign) !== grandTotal)
+    throw new InvoiceDataError("Factur-X : les totaux de la facture diffèrent du détail.");
+  if (hasOutOfScope && vatBreakdown.length !== 1)
+    throw new InvoiceDataError("Factur-X : la TVA hors champ ne peut pas être mélangée aux autres catégories.");
+  if (vatBreakdown.some(v => round(v.basisHT * v.vatRate / 100) !== v.vatAmount))
+    throw new InvoiceDataError("Factur-X : écart d’arrondi entre TVA par ligne et TVA par taux à vérifier.");
+  // BT-113 porte uniquement les versements antérieurs ou simultanés à l’émission.
+  // Les règlements ultérieurs du compte locataire ne réécrivent pas la pièce.
+  const paid = invoiceAdvance(data);
+  if (data.payments.some(p => !validInvoiceDate(p.paidAt) || !isMoney(p.amount))
+    || !isMoney(paid) || paid < 0 || paid > grandTotal || (data.isAvoir && paid !== 0))
+    throw new InvoiceDataError("Factur-X : montants déjà réglés à vérifier.");
+
   const sellerSiren = sirenFrom(soc?.siret);
-  const buyerSiren = sirenFrom(data.buyer?.siren);
+  const buyerSiren = data.buyer?.privateIndividual ? null : sirenFrom(data.buyer?.siren);
   const sellerVat = hasOutOfScope ? null : cleanVatNumber(soc?.vatNumber);
+  // Même garde pour le PDF et l’envoi CII, y compris hors des routes HTTP.
+  if (data.buyer?.privateIndividual === false && !buyerSiren) {
+    throw new InvoiceDataError("Identifiant professionnel de l’acheteur manquant ou invalide.");
+  }
+  if (data.buyer?.privateIndividual && (data.buyer.siren?.trim() || data.buyer.vatNumber?.trim() ||
+      data.tenant.siren?.trim() || data.reviewedPayment === "professional")) {
+    throw new InvoiceDataError("Identité ou clause incompatible avec le circuit particulier.");
+  }
+  // Sans BT-49 vérifié, conserver le dossier en attente plutôt que d’émettre
+  // un document auquel la plateforme appliquerait les contrôles professionnels.
+  const buyerEmail = data.buyer?.email?.trim();
+  if (data.buyer?.privateIndividual && !z.string().email().safeParse(buyerEmail).success) {
+    throw new InvoiceDataError("Vérifiez l’adresse électronique de facturation du particulier avant émission.");
+  }
   const buyerVat = hasOutOfScope ? null : cleanVatNumber(data.buyer?.vatNumber);
+  if (!hasOutOfScope && !sellerVat)
+    throw new InvoiceDataError("Factur-X : identifiant fiscal ou numéro de TVA du vendeur requis.");
   const buyerAddress = splitFrenchAddress(data.tenant.address);
 
   const notes: Array<{ content: string; subjectCode: string }> = [];
   if (buyerSiren) {
     notes.push({ subjectCode: "BAR", content: "B2B" });
-    notes.push(...NOTES_B2B);
+    notes.push(...paymentNotes(data));
   } else if (data.buyer?.privateIndividual) {
     // Documentation SUPER PDP « E-reporting » : facture B2C repérée par BAR = B2C.
     notes.push({ subjectCode: "BAR", content: "B2C" });
@@ -247,7 +318,7 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
       // Accord commercial (vendeur / acheteur)
       tradeAgreement: {
         seller: {
-          name: soc?.name ?? "—",
+          name: soc.name,
           // BT-30 : SIREN du vendeur, schéma 0002 (G1.63)
           ...(sellerSiren
             ? { organization: { registrationIdentifier: { value: sellerSiren, schemeIdentifier: "0002" } } }
@@ -282,16 +353,20 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
           // BT-49 : adresse électronique de l'acheteur
           ...(buyerSiren
             ? { electronicAddress: { value: buyerSiren, schemeIdentifier: "0225" } }
-            : data.buyer?.email
-            ? { electronicAddress: { value: data.buyer.email, schemeIdentifier: "EM" } }
+            : buyerEmail
+            ? { electronicAddress: { value: buyerEmail, schemeIdentifier: "EM" } }
             : {}),
           // BT-48 : TVA intracommunautaire de l'acheteur
           ...(buyerVat ? { taxRegistration: { vatIdentifier: buyerVat } } : {}),
         },
       },
 
-      // Livraison : sans objet pour une prestation de services (BG-13 vide)
-      tradeDelivery: {},
+      // CII D22B impose le conteneur. Sans lieu vérifié, conserver R008 comme
+      // avertissement visible (FNFE-MPE, France_RFE #18). Ni pays présumé
+      // ni adresse du payeur ni date de facture ne prouvent le lieu ou la livraison.
+      tradeDelivery: place ? { shipTo: { postalAddress: {
+        line1: place.line1, postCode: place.postCode, city: place.city, countryCode: place.countryCode,
+      } } } : {},
 
       // Règlement financier
       tradeSettlement: {
@@ -331,7 +406,8 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
             currencyCode: "EUR",
           },
           grandTotalAmount: grandTotal,
-          duePayableAmount: grandTotal,
+          ...(paid ? { paidAmount: paid } : {}),
+          duePayableAmount: round(grandTotal - paid),
         },
 
         // BG-3 : facture d'origine d'un avoir (BT-25 / BT-26)
@@ -346,10 +422,10 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
             }
           : {}),
 
-        // Conditions de paiement (BT-9)
-        paymentTerms: {
-          dueDate: new Date(data.dueDate),
-        },
+        // L’avoir ne demande pas le règlement d’une nouvelle facture.
+        paymentTerms: data.isAvoir
+          ? { description: "Avoir : aucun paiement demandé au destinataire." }
+          : { dueDate: new Date(data.dueDate) },
       },
 
       // Lignes de détail (BG-25)
@@ -364,14 +440,14 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
         // Prix unitaire net (BT-146)
         tradeAgreement: {
           netTradePrice: {
-            chargeAmount: invoiceLine.totalHT,
+            chargeAmount: invoiceLine.unitPrice,
           },
         },
 
         // Quantité facturée (BT-129)
         tradeDelivery: {
           billedQuantity: {
-            amount: 1,
+            amount: invoiceLine.quantity,
             unitMeasureCode: "C62", // unité sans dimension
           },
         },
@@ -389,15 +465,22 @@ export function buildSchema(data: EInvoiceData): BasicSchema {
         },
       })) as SchemaLine[],
     },
-  } as BasicSchema;
+  } as InvoiceSchema;
 }
 
 // ---------------------------------------------------------------------------
 // Utilitaires internes
 // ---------------------------------------------------------------------------
 
-function round(n: number): number {
-  return Math.round(n * 100) / 100;
+function validInvoiceDate(value: string): boolean {
+  // Date.parse accepte notamment un 31 février, qu’il roulerait en mars.
+  const day = value.slice(0, 10);
+  return /^\d{4}-\d{2}-\d{2}(?:T|$)/.test(value) && Number.isFinite(Date.parse(value))
+    && Number.isFinite(Date.parse(day)) && new Date(day).toISOString().slice(0, 10) === day;
+}
+
+function isMoney(value: number): boolean {
+  return Number.isSafeInteger(Math.round(value * 100)) && !hasSubCentFraction(value);
 }
 
 function cleanVatNumber(value: string | null | undefined): string | null {

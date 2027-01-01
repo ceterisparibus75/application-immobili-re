@@ -690,7 +690,7 @@ describe("uploadExpertReport", () => {
     prismaMock.expertReport.create.mockResolvedValue({ id: "report-2" } as never);
 
     const result = await uploadExpertReport(SOCIETY_ID, VALUATION_ID, makeFormData());
-    expect(result).toEqual({ success: true, data: { id: "report-2" } });
+    expect(result).toEqual({ success: true, data: { id: "report-2", warning: expect.stringContaining("non aboutie") } });
     expect(prismaMock.expertReport.create).toHaveBeenCalledWith(
       expect.objectContaining({
         data: expect.objectContaining({ estimatedValue: null }),

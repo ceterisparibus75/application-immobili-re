@@ -56,6 +56,15 @@ it("contrôle les pièces, preuves, changements concurrents et retraits avant é
     expect((await save("other")).error).toContain("immeuble");
     expect((await save("/documents?documentId=facture")).error).toBe("");
     expect((await save("facture")).error).toContain("modifié");
+    const before = await db.document.findUniqueOrThrow({ where: { id: "bail" } });
+    for (const fullText of ["Bail sans charges.", "Charges au forfait.", "Forfait de charges. Provisions sur charges."]) {
+      await db.document.update({ where: { id: "bail" }, data: { fullText } });
+      const refusal = await finalizeChargeReport(societyId, "r");
+      expect(refusal.error).toBeTruthy();
+      expect((await load()).isFinalized).toBe(false);
+      expect(await db.invoice.count()).toBe(0);
+    }
+    await db.document.update({ where: { id: "bail" }, data: { fullText: before.fullText } });
     expect((await finalizeChargeReport(societyId, "r")).success).toBe(true);
     await db.chargeRegularization.update({ where: { id: "r" }, data: { finalizedAt: new Date("2023-01-01") } });
     expect(await chargeRefusal(db, societyId, await load(), false)).toBe("");

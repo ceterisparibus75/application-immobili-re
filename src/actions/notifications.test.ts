@@ -130,7 +130,7 @@ describe("notifications actions", () => {
       data: { isRead: true, readAt: expect.any(Date) },
     });
     expect(prismaMock.notification.deleteMany).toHaveBeenCalledWith({
-      where: { id: "notif-1", userId: "user-1", societyId: "society-1" },
+      where: { type: { not: "WORK_ITEM_ASSIGNED" }, id: "notif-1", userId: "user-1", societyId: "society-1" },
     });
     expect(revalidatePath).toHaveBeenCalledWith("/notifications");
   });

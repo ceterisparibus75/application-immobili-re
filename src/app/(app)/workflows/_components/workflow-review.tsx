@@ -1,5 +1,6 @@
 "use client";
 
+import { WorkflowReviewLive, type InspectAction } from "./workflow-review-live";
 import { useState } from "react";
 import { WorkflowReviewDemo } from "./workflow-review-demo";
 import type { ReviewProposal } from "@/lib/workflow-review-proposal";
@@ -10,7 +11,7 @@ const outcomes = {
   rejected: "Faire examiner le refus et sa cause par le responsable avant toute nouvelle tentative.",
 };
 
-export function WorkflowReview({ proposal }: { proposal: ReviewProposal }) {
+export function WorkflowReview({ proposal, inspectAction }: { proposal: ReviewProposal; inspectAction?: InspectAction }) {
   const [demo, setDemo] = useState(false);
   const [choice, setChoice] = useState<keyof typeof outcomes>();
   const [decision, setDecision] = useState("");
@@ -25,7 +26,7 @@ export function WorkflowReview({ proposal }: { proposal: ReviewProposal }) {
             setDecision("");
           }} /> Essayer sur des exemples fictifs
         </label>
-        {demo ? <WorkflowReviewDemo /> : <>
+        {demo ? <WorkflowReviewDemo /> : inspectAction ? <WorkflowReviewLive inspectAction={inspectAction} /> : <>
         <p>Journal de cette exécution · étape {proposal.position} · {proposal.channel} · début le {proposal.started} (Paris). Résultat non enregistré.</p>
         <p>{proposal.check}</p>
         <p className="text-muted-foreground">Simulation locale. Aucun envoi, blocage ou changement de statut. Actualisez la page si le dossier a changé.</p>

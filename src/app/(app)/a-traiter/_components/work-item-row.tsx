@@ -1,6 +1,7 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { AssignmentPicker } from "./assignment-picker";
+import { useId, useRef, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
 import {
@@ -28,6 +29,7 @@ import type { WorkItemType, WorkItemUrgency } from "@/lib/work-queue";
 
 export interface WorkItemRowData {
   itemKey: string;
+  ticketRevision?: string;
   type: WorkItemType;
   typeLabel: string;
   title: string;
@@ -94,55 +96,78 @@ const DUE_TONE_STYLE = {
   neutral: "bg-muted text-muted-foreground",
 } as const;
 
-export function WorkItemRow({
-  societyId,
-  item,
-  canAct,
-  actionHref,
-  actionLabel,
-  members,
-}: {
+type RowProps = {
   societyId: string;
   item: WorkItemRowData;
   canAct: boolean;
   actionHref?: string;
   actionLabel?: string;
   members: { id: string; name: string }[];
-}) {
+};
+
+export function WorkItemRow(props: RowProps) {
+  const { item, societyId, canAct } = props;
+  // Keep the draft across a refresh of the same occurrence only.
+  const scope = JSON.stringify([societyId, item.itemKey, item.assignmentId, item.ticketRevision, item.personalStatus, canAct]);
+  return <ScopedRow key={scope} {...props} />;
+}
+
+function ScopedRow({ societyId, item, canAct, actionHref, actionLabel, members }: RowProps) {
   const router = useRouter();
   const [pending, startTransition] = useTransition();
   const [error, setError] = useState<string | null>(null);
-  const [more, setMore] = useState(false);
-  const [ignoreOpen, setIgnoreOpen] = useState(false);
+  const [mode, setMode] = useState<"assign" | "options" | "ignore" | "remove" | null>(null);
   const [reason, setReason] = useState("");
-  const [assignOpen, setAssignOpen] = useState(false);
-  const [assigneeId, setAssigneeId] = useState<string>("");
+  const reasonHint = useId();
+  const assignTrigger = useRef<HTMLButtonElement>(null);
+  const optionsTrigger = useRef<HTMLButtonElement>(null);
+  const busy = useRef(false);
+  const assignOpen = mode === "assign";
+  const more = mode === "options" || mode === "ignore" || mode === "remove";
+
+  function changeMode(next: typeof mode) {
+    if (busy.current || pending) return;
+    if (!next) (assignOpen ? assignTrigger : optionsTrigger).current?.focus();
+    setError(null);
+    setReason("");
+    setMode(next);
+  }
 
   const Icon = TYPE_ICONS[item.type];
 
   function run(action: () => Promise<{ success: boolean; error?: string }>) {
+    if (busy.current || pending) return;
+    busy.current = true;
     setError(null);
     startTransition(async () => {
-      const result = await action().catch(() => ({
-        success: false,
-        error: "Réponse indisponible. Rechargez la page pour vérifier le résultat.",
-      }));
-      if (!result.success) {
-        setError(result.error ?? "Erreur inattendue");
+      try {
+        const result = await action();
+        if (!result.success) {
+          setError(result.error ?? "Erreur inattendue");
+          return;
+        }
+      } catch {
+        setError("Réponse indisponible. Rechargez la page pour vérifier le résultat.");
         return;
+      } finally {
+        busy.current = false;
       }
-      setMore(false);
-      setIgnoreOpen(false);
-      setAssignOpen(false);
+      setMode(null);
       setReason("");
-      setAssigneeId("");
       window.dispatchEvent(new Event("work-queue:changed"));
       router.refresh();
     });
   }
 
   return (
-    <div data-queue-editing={ignoreOpen || assignOpen || pending || undefined} className="rounded-lg px-2 py-2.5 hover:bg-accent/30 transition-colors">
+    <div data-queue-editing={mode === "ignore" || mode === "remove" || assignOpen || pending || undefined}
+      aria-busy={pending}
+      onKeyDown={event => {
+        if (event.key === "Escape" && mode && !pending) {
+          event.preventDefault();
+          changeMode(null);
+        }
+      }} className="rounded-lg px-2 py-2.5 hover:bg-accent/30 transition-colors">
       <div className="flex flex-wrap items-center gap-3">
         <div className={`flex h-7 w-7 shrink-0 items-center justify-center rounded-lg ${URGENCY_ICON_STYLE[item.urgency]}`}>
           <Icon className="h-3.5 w-3.5" />
@@ -208,12 +233,12 @@ export function WorkItemRow({
               </Button>}
               {canAct && <>
                 <Button variant="outline" size="sm" className="h-8 text-xs" disabled={pending}
-                  aria-expanded={assignOpen} onClick={() => { setAssignOpen(!assignOpen); setMore(false); setIgnoreOpen(false); }}>
+                  ref={assignTrigger} aria-expanded={assignOpen} onClick={() => changeMode(assignOpen ? null : "assign")}>
                   <UserPlus className="size-3.5" /> {item.assignedToName ? "Réassigner" : "Assigner"}
                 </Button>
                 <Button variant="ghost" size="sm" className="h-8 w-8 text-muted-foreground" disabled={pending}
                   aria-label="Autres options de suivi" aria-expanded={more}
-                  onClick={() => { setMore(!more); setAssignOpen(false); setIgnoreOpen(false); }}>
+                  ref={optionsTrigger} onClick={() => changeMode(more ? null : "options")}>
                   <Ellipsis className="size-4" />
                 </Button>
               </>}
@@ -221,24 +246,26 @@ export function WorkItemRow({
           )}
         </div>
       )}
-      {canAct && more && !item.personalStatus && <div className="mt-2 flex flex-wrap gap-2 sm:pl-10">
+      {canAct && mode === "options" && !item.personalStatus && <div className="mt-2 flex flex-wrap gap-2 sm:pl-10">
         <Button variant="ghost" size="sm" disabled={pending}
-          onClick={() => run(() => setWorkItemState(societyId, { itemKey: item.itemKey, action: "done" }))}>
+          onClick={() => run(() => setWorkItemState(societyId, { itemKey: item.itemKey, ticketRevision: item.ticketRevision, action: "done" }))}>
           <Check className="size-3" /> Déjà traité
         </Button>
-        <Button variant="ghost" size="sm" disabled={pending} onClick={() => setIgnoreOpen(!ignoreOpen)}>
+        <Button variant="ghost" size="sm" disabled={pending} onClick={() => changeMode("ignore")}>
           <X className="size-3" /> Ignorer
         </Button>
-        {item.assignedToName && <Button variant="ghost" size="sm" disabled={pending}
-          onClick={() => run(() => assignWorkItem(societyId, { itemKey: item.itemKey, expectedAssignmentId: item.assignmentId, assigneeId: null }))}>
+        {item.assignmentId && item.assignedToName && <Button variant="ghost" size="sm" disabled={pending}
+          onClick={() => changeMode("remove")}>
           Retirer l’assignation
         </Button>}
       </div>}
 
-      {canAct && !item.personalStatus && ignoreOpen && (
-        <div className="mt-2 pl-10 flex items-center gap-2 flex-wrap">
+      {canAct && !item.personalStatus && mode === "ignore" && (
+        <div className="mt-2 sm:pl-10 flex items-center gap-2 flex-wrap">
           <input
             type="text"
+            disabled={pending}
+            aria-describedby={reasonHint}
             value={reason}
             onChange={(e) => setReason(e.target.value)}
             aria-label="Motif pour ignorer la tâche"
@@ -246,6 +273,9 @@ export function WorkItemRow({
             maxLength={500}
             className="h-8 max-w-full w-64 rounded-md border border-border bg-background px-2 text-sm"
           />
+          <span id={reasonHint} className="text-xs text-muted-foreground">
+            {reason.length}/500 · Ce motif concerne votre suivi personnel.
+          </span>
           <Button
             variant="outline"
             size="sm"
@@ -255,6 +285,7 @@ export function WorkItemRow({
               run(() =>
                 setWorkItemState(societyId, {
                   itemKey: item.itemKey,
+                  ticketRevision: item.ticketRevision,
                   action: "ignore",
                   reason: reason.trim(),
                 }),
@@ -263,44 +294,32 @@ export function WorkItemRow({
           >
             Confirmer
           </Button>
-          <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setIgnoreOpen(false)}>
+          <Button variant="ghost" size="sm" className="h-8 text-xs" disabled={pending} onClick={() => changeMode(null)}>
             Annuler
           </Button>
         </div>
       )}
 
+      {canAct && !item.personalStatus && mode === "remove" && item.assignmentId && (
+        <div className="mt-3 space-y-2 rounded-lg border p-3 text-sm sm:ml-10">
+          <p className="break-words">Retirer l’affectation de {item.assignedToName} ? La tâche restera ouverte sans responsable.</p>
+          <div className="flex flex-wrap gap-2">
+            <Button type="button" variant="outline" disabled={pending}
+              onClick={() => run(() => assignWorkItem(societyId, {
+                itemKey: item.itemKey, expectedAssignmentId: item.assignmentId, assigneeId: null,
+              }))}>Confirmer le retrait</Button>
+            <Button type="button" variant="ghost" disabled={pending} onClick={() => changeMode(null)}>Annuler</Button>
+          </div>
+        </div>
+      )}
       {canAct && !item.personalStatus && assignOpen && (
-        <div className="mt-2 pl-10 flex items-center gap-2 flex-wrap">
-          <select
-            aria-label="Responsable de la tâche"
-            value={assigneeId}
-            onChange={(e) => setAssigneeId(e.target.value)}
-            className="h-8 max-w-full rounded-md border border-border bg-background px-2 text-sm"
-          >
-            <option value="">{members.length ? "Choisir un membre…" : "Aucun membre habilité"}</option>
-            {members.map((member) => (
-              <option key={member.id} value={member.id}>
-                {member.name}
-              </option>
-            ))}
-          </select>
-          <Button
-            variant="outline"
-            size="sm"
-            className="h-8 text-xs"
-            disabled={pending || !members.some(member => member.id === assigneeId)}
-            onClick={() =>
-              run(() => assignWorkItem(societyId, { itemKey: item.itemKey, expectedAssignmentId: item.assignmentId, assigneeId }))
-            }
-          >
-            Confirmer
-          </Button>
-          <Button variant="ghost" size="sm" className="h-8 text-xs" onClick={() => setAssignOpen(false)}>
-            Annuler
-          </Button>
-        </div>
+        <AssignmentPicker members={members} previous={item.assignedToName} pending={pending}
+          cancel={() => changeMode(null)}
+          confirm={assigneeId => run(() => assignWorkItem(societyId, {
+            itemKey: item.itemKey, expectedAssignmentId: item.assignmentId, assigneeId,
+          }))} />
       )}
-
+      {pending && <p role="status" className="mt-2 text-sm">Enregistrement en cours…</p>}
       {error && <p role="alert" className="mt-1 pl-10 text-xs text-danger">{error}</p>}
     </div>
   );

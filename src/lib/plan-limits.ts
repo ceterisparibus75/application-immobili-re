@@ -38,18 +38,23 @@ import {
  * Non configuré (env absente) → aucune société n'est exemptée.
  */
 export async function isSocietyBillingExempt(societyId: string): Promise<boolean> {
-  if (!normalizeSiret(env.PA_MANDATAIRE_SIRET)) return false;
-
   try {
-    const soc = await prisma.society.findUnique({
-      where: { id: societyId },
-      select: { proprietaire: { select: { siret: true, userId: true } } },
-    });
-    if (!isMandataireSiret(soc?.proprietaire?.siret)) return false;
-    return await isUserSuperAdmin(soc?.proprietaire?.userId);
+    return await readSocietyBillingExemption(societyId);
   } catch {
     return false;
   }
+}
+
+// La page des disponibilités doit distinguer une panne d’un refus.
+// Les appels de facturation gardent le refus par défaut dans la fonction ci-dessus.
+export async function readSocietyBillingExemption(societyId: string): Promise<boolean> {
+  if (!normalizeSiret(env.PA_MANDATAIRE_SIRET)) return false;
+  const soc = await prisma.society.findUnique({
+    where: { id: societyId },
+    select: { proprietaire: { select: { siret: true, userId: true } } },
+  });
+  if (!isMandataireSiret(soc?.proprietaire?.siret)) return false;
+  return await isUserSuperAdmin(soc?.proprietaire?.userId);
 }
 
 /**

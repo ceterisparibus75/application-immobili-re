@@ -1,4 +1,5 @@
 import { parisDaysBetween, formatDateFr } from "@/lib/paris-date";
+import { PersonalFilters, personalView, type PersonalParams } from "./personal-view";
 import type { Metadata } from "next";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
@@ -46,6 +47,7 @@ function toRowData(item: WorkItem, now: Date, currentUserId: string): WorkItemRo
   const due = dueLabel(item.dueDate, now);
   return {
     itemKey: item.itemKey,
+    ticketRevision: item.ticketRevision,
     type: item.type,
     typeLabel: WORK_ITEM_TYPE_CONFIG[item.type].label,
     title: item.title,
@@ -90,7 +92,7 @@ function workGroup({ type }: WorkItem): keyof typeof groups {
 export default async function WorkQueuePage({
   searchParams,
 }: {
-  searchParams: Promise<{ inclus?: string; page?: string; volet?: string; action?: string }>;
+  searchParams: Promise<PersonalParams & { inclus?: string; page?: string; volet?: string; action?: string; affectation?: string }>;
 }) {
   const headersList = await headers();
   // WQ-9 (revue 26/12/2026) : même garde que /api/work-queue/count
@@ -150,15 +152,22 @@ export default async function WorkQueuePage({
   const assigned = openMine.length;
   const version = assignmentVersion(societyId, userId, openMine.map(item => item.itemKey));
   const group = params.volet && (params.volet === "assignees" || counts.has(params.volet)) ? params.volet : null;
-  const suffix = group ? `&volet=${group}` : "";
-  const filtered = group === "assignees" ? mine : group ? items.filter(item => workGroup(item) === group) : items;
+  // An assignment notification targets one occurrence, independently of any old view filters.
+  const view = personalView(group === "assignees" && !params.affectation ? params : {}, now, groups);
+  const suffix = group ? `&volet=${group}${view.suffix}` : "";
+  const filtered = group === "assignees" ? mine.filter(item => view.matches(item, workGroup(item))) : group ? items.filter(item => workGroup(item) === group) : items;
   const open = filtered.filter(isWorkItemOpen);
   const closed = filtered.filter((item) => !isWorkItemOpen(item));
   const total = [...counts.values()].reduce((sum, count) => sum + count, 0);
   const showClosed = params.inclus === "traites" && closed.length > 0;
-  const size = 50;
+  const size = view.size;
   const totalPages = Math.ceil((open.length + (showClosed ? closed.length : 0)) / size);
-  const requested = Number(params.page);
+  // Un ancien avis ne peut pas ouvrir une nouvelle occurrence de la même tâche.
+  const occurrence = group === "assignees" && typeof params.affectation === "string" && params.affectation
+    ? params.affectation : undefined;
+  const targetIndex = occurrence ? openMine.findIndex(item =>
+    item.assignedTo?.id === occurrence && canExecuteWorkItem(effective, item.type)) : -1;
+  const requested = targetIndex >= 0 ? Math.floor(targetIndex / size) + 1 : Number(params.page);
   const page = Math.max(1, Math.min(totalPages, Number.isSafeInteger(requested) ? requested : 1));
   const start = (page - 1) * size;
   const visibleOpen = open.slice(start, start + size);
@@ -173,7 +182,8 @@ export default async function WorkQueuePage({
   const canRemind = Boolean(effective?.role && hasMinRole(effective.role, "GESTIONNAIRE") && permissions?.relances?.includes("write"));
   const canExecute = (item: WorkItem) => canExecuteWorkItem(effective, item.type);
   const back = pageLink(page);
-  const selected = open.find(item => item.itemKey === params.action && canExecute(item));
+  const panelKey = occurrence ?? params.action;
+  const selected = occurrence ? openMine[targetIndex] : open.find(item => item.itemKey === params.action && canExecute(item));
   function actionHref(item: WorkItem) {
     if (!canExecute(item)) return;
     return `${back}&action=${encodeURIComponent(item.itemKey)}`;
@@ -182,8 +192,8 @@ export default async function WorkQueuePage({
   return (
     <div data-queue-list="" className="space-y-6 max-w-5xl">
       {process.env.MG_SHARED_RECEIPTS==="1" && await (await import("../banque/factures-fournisseurs/reception-commune")).receptionCommune(societyId,true)}
-      <QueueRefresh key={version} version={version} societyId={societyId} assigned={assigned} panel={Boolean(params.action)} />
-      {params.action && <WorkPanel key={params.action} title={selected?.title ?? "Tâche sortie de la file"}
+      <QueueRefresh key={version} version={version} societyId={societyId} assigned={assigned} panel={Boolean(panelKey)} />
+      {panelKey && <WorkPanel key={panelKey} title={selected?.title ?? "Tâche sortie de la file"}
         description={selected?.subtitle ?? "Cette tâche ne figure plus dans votre liste ouverte."}
         back={back} compact={!selected || ["invoice_overdue", "lease_expiring", "rent_revision"].includes(selected.type)}>
         {selected ? <Suspense fallback={<p role="status">Chargement du dossier…</p>}>
@@ -199,13 +209,18 @@ export default async function WorkQueuePage({
           <p className="text-sm text-muted-foreground mt-1">
             {total} tâche{total > 1 ? "s" : ""} ouverte{total > 1 ? "s" : ""} dans cette société
           </p>
-          {group === "assignees" && !params.action && (
-            <QueueFreshness societyId={societyId} assigned={assigned} at={now.toLocaleTimeString("fr-FR", { timeZone: "Europe/Paris" })} />
+          {group === "assignees" && !panelKey && (
+            <>
+              <QueueFreshness societyId={societyId} assigned={assigned} at={now.toLocaleTimeString("fr-FR", { timeZone: "Europe/Paris" })} />
+              <Link href="/notifications/affectations" prefetch={false} className="inline-block py-2 text-sm underline">
+                Historique de mes affectations
+              </Link>
+            </>
           )}
         </div>
         {closed.length > 0 && (
           <Link
-            href={showClosed ? (group ? `/a-traiter?volet=${group}` : "/a-traiter") : `/a-traiter?inclus=traites&page=${Math.floor(open.length / size) + 1}${suffix}#traites`}
+            href={showClosed ? (group ? `/a-traiter?volet=${group}${view.suffix}` : "/a-traiter") : `/a-traiter?inclus=traites&page=${Math.floor(open.length / size) + 1}${suffix}#traites`}
             className="text-sm text-muted-foreground hover:text-foreground underline underline-offset-4"
           >
             {showClosed ? "Masquer les traités" : `Voir mes traités/ignorés (${closed.length})`}
@@ -222,15 +237,18 @@ export default async function WorkQueuePage({
             </Link>
           ))}
       </nav>
+      {group === "assignees" && !panelKey && (
+        <PersonalFilters view={view} count={open.length} total={assigned} includeClosed={showClosed} />
+      )}
       {open.length === 0 && !showClosed && (
         <Card className="border-0 shadow-brand bg-card rounded-xl">
           <CardContent className="flex flex-col items-center gap-3 py-12 text-center">
             <div className="flex h-12 w-12 items-center justify-center rounded-full bg-success-soft">
               <CheckSquare className="h-6 w-6 text-success" />
             </div>
-            <p className="font-medium">Rien à traiter pour le moment</p>
+            <p className="font-medium">{view.filtered ? "Aucune tâche ouverte avec ces filtres" : "Rien à traiter pour le moment"}</p>
             <p className="text-sm text-muted-foreground max-w-md">
-              {group === "assignees" ? "Aucune tâche ouverte ne vous est assignée." : group ? "Aucune tâche ouverte dans ce volet." : "Les nouvelles tâches apparaîtront ici automatiquement."}
+              {view.filtered ? "Modifiez les filtres ou réinitialisez la vue." : group === "assignees" ? "Aucune tâche ouverte ne vous est assignée." : group ? "Aucune tâche ouverte dans ce volet." : "Les nouvelles tâches apparaîtront ici automatiquement."}
             </p>
           </CardContent>
         </Card>

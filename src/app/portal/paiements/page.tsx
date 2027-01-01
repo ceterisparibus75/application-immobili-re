@@ -1,3 +1,4 @@
+import { AccountHistory } from "@/components/portal/account-history";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
@@ -11,7 +12,7 @@ import { PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES } from "@/lib
 import { STATUS_TONE_TEXT_CLASSES, statusDisplay, type StatusTone } from "@/lib/labels/status-tone";
 import { portalVisibleInvoiceWhere } from "@/lib/portal-invoices";
 import { INVOICE_REMAINING_DUE_SELECT } from "@/lib/invoice-unpaid";
-import { portalDisplayedInvoiceStatus, portalInvoiceRemainingDue } from "@/lib/portal-amount-due";
+import { isPortalInvoiceOverdue, portalDisplayedInvoiceStatus, portalInvoiceRemainingDue } from "@/lib/portal-amount-due";
 
 export const metadata = { title: "Historique des paiements" };
 
@@ -68,19 +69,6 @@ export default async function PortalPaiementsPage() {
     orderBy: { issueDate: "desc" },
   });
 
-  // Grouper par mois (YYYY-MM)
-  const byMonth = invoices.reduce(
-    (acc, inv) => {
-      const key = inv.issueDate.toISOString().slice(0, 7);
-      if (!acc[key]) acc[key] = [];
-      acc[key]!.push(inv);
-      return acc;
-    },
-    {} as Record<string, typeof invoices>
-  );
-
-  const months = Object.keys(byMonth).sort((a, b) => b.localeCompare(a));
-
   function monthLabel(key: string): string {
     const [y, m] = key.split("-");
     return new Date(Number(y), Number(m) - 1, 1).toLocaleDateString("fr-FR", {
@@ -93,7 +81,7 @@ export default async function PortalPaiementsPage() {
     <div className="space-y-6">
       <div>
         <h1 className="text-2xl font-bold tracking-tight">Historique des paiements</h1>
-        <p className="text-muted-foreground">Vos 24 derniers mois de loyers et quittances</p>
+        <p className="text-muted-foreground">Appels de loyer et quittances émis sur les 24 derniers mois, regroupés par mois d’émission.</p>
       </div>
 
       {invoices.length === 0 ? (
@@ -107,72 +95,75 @@ export default async function PortalPaiementsPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-8">
-          {months.map((month) => {
-            const items = byMonth[month]!;
-            return (
-              <div key={month}>
-                <h2 className="text-sm font-semibold text-muted-foreground uppercase tracking-wider mb-3">
-                  {monthLabel(month)}
-                </h2>
-                <div className="space-y-2">
-                  {items.map((inv) => {
-                    const displayStatus = portalDisplayedInvoiceStatus(
-                      { status: inv.status, dueDate: inv.dueDate, remainingDue: portalInvoiceRemainingDue(inv) },
-                      now,
-                    );
-                    const cfg = statusDisplay(PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES, displayStatus);
-                    const Icon = TONE_ICONS[cfg.tone] ?? Clock;
-                    const toneText = STATUS_TONE_TEXT_CLASSES[cfg.tone];
-                    const isQuittance = inv.invoiceType === "QUITTANCE";
-                    const address = inv.lease?.lot?.building
-                      ? `${inv.lease.lot.building.name}${inv.lease.lot.building.city ? ` · ${inv.lease.lot.building.city}` : ""}`
-                      : null;
-                    return (
-                      <div
-                        key={inv.id}
-                        className="flex items-center gap-4 rounded-lg border bg-card px-4 py-3"
+        <AccountHistory entries={invoices.map(inv => {
+          const remaining = portalInvoiceRemainingDue(inv);
+          const displayStatus = portalDisplayedInvoiceStatus(
+            { status: inv.status, dueDate: inv.dueDate, remainingDue: remaining },
+            now,
+          );
+          const cfg = statusDisplay(PORTAL_PAYMENT_STATUS_LABELS, PORTAL_PAYMENT_STATUS_TONES, displayStatus);
+          const Icon = TONE_ICONS[cfg.tone] ?? Clock;
+          const toneText = STATUS_TONE_TEXT_CLASSES[cfg.tone];
+          const isQuittance = inv.invoiceType === "QUITTANCE";
+          const address = inv.lease?.lot?.building
+            ? `${inv.lease.lot.building.name}${inv.lease.lot.building.city ? ` · ${inv.lease.lot.building.city}` : ""}`
+            : null;
+          const group = inv.issueDate.toISOString().slice(0, 7);
+          const kind = isQuittance ? "Quittance" : "Appel de loyer";
+          return {
+            group, period: monthLabel(group), kind, location: address ?? "Immeuble non renseigné",
+            status: cfg.label, file: !!inv.fileUrl, remaining,
+            due: remaining > 0 && inv.dueDate ? inv.dueDate.toISOString() : null,
+            overdue: isPortalInvoiceOverdue({ dueDate: inv.dueDate, remainingDue: remaining }, now),
+            search: [inv.invoiceNumber, inv.lease?.society?.name, formatDate(inv.issueDate)].join(" "),
+            card: (
+              <div
+                key={inv.id}
+                className="flex flex-wrap items-center gap-2 rounded-lg border bg-card px-3 py-3 [overflow-wrap:anywhere] sm:gap-4"
+              >
+                <Icon className={`h-5 w-5 shrink-0 ${toneText}`} />
+                <div className="min-w-0 flex-1 basis-40">
+                  <div className="flex items-center gap-2 flex-wrap">
+                    <span className="text-sm font-medium">
+                      {kind}
+                    </span>
+                    <Badge variant="outline" className="max-w-full whitespace-normal text-xs">
+                      {inv.invoiceNumber}
+                    </Badge>
+                    {inv.fileUrl ? (
+                      <a
+                        href={`/api/portal/invoices/${inv.id}/pdf`}
+                        className="text-xs text-primary hover:underline"
+                        aria-label={`Ouvrir le PDF de la pièce ${inv.invoiceNumber} dans un nouvel onglet`}
+                        target="_blank"
+                        rel="noopener noreferrer"
                       >
-                        <Icon className={`h-5 w-5 shrink-0 ${toneText}`} />
-                        <div className="flex-1 min-w-0">
-                          <div className="flex items-center gap-2 flex-wrap">
-                            <span className="text-sm font-medium">
-                              {isQuittance ? "Quittance" : "Appel de loyer"}
-                            </span>
-                            <Badge variant="outline" className="text-xs">
-                              {inv.invoiceNumber}
-                            </Badge>
-                            {inv.fileUrl && (
-                              <a
-                                href={`/api/portal/invoices/${inv.id}/pdf`}
-                                className="text-xs text-primary hover:underline"
-                                target="_blank"
-                                rel="noopener noreferrer"
-                              >
-                                PDF
-                              </a>
-                            )}
-                          </div>
-                          <p className="text-xs text-muted-foreground mt-0.5">
-                            {formatDate(inv.issueDate)}
-                            {address && <> · {address}</>}
-                            {inv.lease?.society?.name && <> · {inv.lease.society.name}</>}
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <p className="text-sm font-semibold tabular-nums">
-                            {formatCurrency(inv.totalTTC)}
-                          </p>
-                          <p className={`text-xs font-medium ${toneText}`}>{cfg.label}</p>
-                        </div>
-                      </div>
-                    );
-                  })}
+                        PDF
+                      </a>
+                    ) : <span className="text-xs text-muted-foreground">PDF indisponible</span>}
+                  </div>
+                  <p className="text-xs text-muted-foreground mt-0.5">
+                    Émission le <time dateTime={inv.issueDate.toISOString()}>{formatDate(inv.issueDate)}</time>
+                    {address && <> · {address}</>}
+                    {inv.lease?.society?.name && <> · {inv.lease.society.name}</>}
+                  </p>
+                </div>
+                <div className="ml-auto min-w-0 text-right">
+                  <p className="text-sm font-semibold tabular-nums">
+                    <span className="sr-only">Montant de la pièce </span>{formatCurrency(inv.totalTTC)}
+                  </p>
+                  {remaining > 0 && (
+                    <div className="text-xs">
+                      <p>Reste dû {formatCurrency(remaining)}</p>
+                      {inv.dueDate && <p>Échéance le <time dateTime={inv.dueDate.toISOString()}>{formatDate(inv.dueDate)}</time></p>}
+                    </div>
+                  )}
+                  <p className={`text-xs font-medium ${toneText}`}>{cfg.label}</p>
                 </div>
               </div>
-            );
-          })}
-        </div>
+            ),
+          };
+        })} />
       )}
 
       <div className="text-center pt-2">

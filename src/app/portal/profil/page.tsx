@@ -37,6 +37,8 @@ export default async function PortalProfilePage() {
         <p className="text-muted-foreground">Mettez à jour vos coordonnées de contact.</p>
       </div>
       <ProfileContactForm
+        key={JSON.stringify([portal.societyId,portal.tenantId])}
+        company={tenant.entityType==="PERSONNE_MORALE"}
         phone={tenant.phone ?? ""}
         mobile={tenant.mobile ?? ""}
         address={address}

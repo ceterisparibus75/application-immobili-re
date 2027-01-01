@@ -32,11 +32,21 @@ function getSupabaseClient() {
  */
 export async function GET(_req: NextRequest, { params }: { params: Promise<{ id: string }> }) {
   try {
-    const routeContext = await requireActiveSocietyRouteContext({ access: { module: "locataires", permission: "read" }, minRole: "COMPTABLE" });
+    const authorize = () => requireActiveSocietyRouteContext({
+      access: { module: "locataires", permission: "read" }, minRole: "COMPTABLE",
+    });
+    const routeContext = await authorize();
     if (routeContext instanceof NextResponse) return routeContext;
     const context = routeContext;
 
     const { id: tenantId } = await params;
+    const refused = () => NextResponse.json({ error: { code: "FORBIDDEN", message: "Accès refusé" } },
+      { status: 403, headers: { "Cache-Control": "private, no-store" } });
+    async function stillAllowed() {
+      const current = await authorize();
+      return !(current instanceof NextResponse) && current.userId === context.userId &&
+        current.societyId === context.societyId;
+    }
 
     const tenant = await prisma.tenant.findFirst({
       where: { id: tenantId, societyId: context.societyId, deletedAt: null },
@@ -46,8 +56,9 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       return NextResponse.json({ error: { code: "NOT_FOUND", message: "Locataire introuvable" } }, { status: 404 });
     }
 
+    if (!await stillAllowed()) return refused();
     const statement = await getTenantAccountStatement(context.societyId, tenantId);
-    if (!statement) {
+    if (!statement || !await stillAllowed()) {
       return NextResponse.json({ error: { code: "FORBIDDEN", message: "Accès refusé" } }, { status: 403 });
     }
 
@@ -123,6 +134,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       }
     }
 
+    if (!await stillAllowed()) return refused();
     const tenantName = getTenantDisplayName(tenant);
     const tenantAddress = getTenantMailingAddress(tenant);
     const issuedAt = new Date().toISOString();
@@ -155,6 +167,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       }) as React.ReactElement<DocumentProps>,
     );
 
+    if (!await stillAllowed()) return refused();
     await createAuditLog({
       societyId: context.societyId,
       userId: context.userId,
@@ -163,6 +176,12 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       entityId: tenantId,
       details: { kind: "tenant_statement", movements: movements.length, balance: summary.balance },
     });
+
+    const current = await prisma.tenant.findFirst({
+      where: { id: tenantId, societyId: context.societyId, deletedAt: null, updatedAt: tenant.updatedAt },
+      select: { id: true },
+    });
+    if (!current || !await stillAllowed()) return refused();
 
     const dateStr = new Date().toISOString().slice(0, 10);
     const fileName = buildStorageFileName(

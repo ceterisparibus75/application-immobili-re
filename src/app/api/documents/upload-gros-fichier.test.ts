@@ -110,6 +110,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
           filename: "test-12mb.pdf",
           mimeType: "application/pdf",
           fileSize: FILE_12MB,
+          societyId: SOCIETY_ID,
           entityFolder: "general",
         })
       )
@@ -127,6 +128,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
           filename: "test-12mb.pdf",
           mimeType: "application/pdf",
           fileSize: FILE_12MB,
+          societyId: SOCIETY_ID,
           entityFolder: "general",
         })
       )
@@ -143,6 +145,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
           filename: "test-12mb.pdf",
           mimeType: "application/pdf",
           fileSize: FILE_12MB,
+          societyId: SOCIETY_ID,
           entityFolder: "general",
         })
       )
@@ -165,6 +168,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
           filename: "test-12mb.pdf",
           mimeType: "application/pdf",
           fileSize: FILE_12MB,
+          societyId: SOCIETY_ID,
           entityFolder: "general",
         })
       )
@@ -532,6 +536,7 @@ describe("Upload fichier 12 Mo dans la GED", () => {
           filename: "contrat-bail-12mb.pdf",
           mimeType: "application/pdf",
           fileSize: FILE_12MB,
+          societyId: SOCIETY_ID,
           entityFolder: "general",
         })
       )

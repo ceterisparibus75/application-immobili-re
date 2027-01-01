@@ -1,5 +1,6 @@
 "use client";
 
+import { ControlePieces } from "./controle-pieces";
 import { matchesIndex, roomStatus } from "@/lib/dataroom-index";
 import { rememberNewShareToken } from "./share-link-handoff";
 import { useConfirm } from "@/components/ui/confirm-dialog";
@@ -220,6 +221,7 @@ export function DataroomList({ societyId, datarooms,tier }: {tier?:import("@/lib
 
   return (
     <div className="space-y-4">
+      <ControlePieces key={societyId} />
       <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-6">
         {[
           ["ALL", "Toutes"],

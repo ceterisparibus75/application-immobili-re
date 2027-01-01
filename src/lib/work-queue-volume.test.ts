@@ -12,7 +12,7 @@ vi.mock("@/lib/permissions", () => ({
 type Query = { where: { id?: { gt: string } }; take: number };
 const id = (n: number) => String(n).padStart(6, "0");
 
-function source(size: number) {
+function source(size: number, ticket = false) {
   return async ({ where, take }: Query) => {
     const start = Number(where.id?.gt ?? 0);
     return Array.from({ length: Math.min(take, size - start) }, (_, index) => {
@@ -20,7 +20,7 @@ function source(size: number) {
       return {
         id: id(n), priority: n === size ? "URGENTE" : "NORMALE",
         building: { id: "building", name: "Les Lilas" }, lease: { id: "bail" },
-        previousRentHT: 100, newRentHT: 120, status: "ENVOYEE", invoiceType: "FACTURE",
+        previousRentHT: 100, newRentHT: 120, messages: [], status: ticket ? "OUVERT" : "ENVOYEE", invoiceType: "FACTURE",
         totalTTC: 120, creditNotes: [], payments: n === size ? [] : [{ amount: 120 }],
       };
     });
@@ -39,7 +39,7 @@ beforeEach(() => {
 });
 
 it("conserve le 51e ticket urgent après 50 traités", async () => {
-  db.ticket.findMany.mockImplementation(source(51) as never);
+  db.ticket.findMany.mockImplementation(source(51, true) as never);
   expect(await countOpenWorkItems("s", "u")).toBe(1);
   expect((await fetchWorkItems("s", "u"))[0]).toMatchObject({ urgency: "urgent", entityId: id(51) });
 });
@@ -47,7 +47,7 @@ it("conserve le 51e ticket urgent après 50 traités", async () => {
 it("parcourt les six sources au-delà d’un lot soldé ou traité et ouvre les bonnes fiches", async () => {
   last = 501;
   for (const model of [db.invoice, db.rentRevision, db.lease, db.diagnostic, db.ticket, db.candidate]) {
-    model.findMany.mockImplementation(source(501) as never);
+    model.findMany.mockImplementation(source(501, model === db.ticket) as never);
   }
   const open = (await fetchWorkItems("s", "u")).filter(isWorkItemOpen);
   expect(open).toHaveLength(6);
@@ -60,7 +60,7 @@ it("parcourt les six sources au-delà d’un lot soldé ou traité et ouvre les 
 
 it("atteint la dernière tâche sur 10 001 sans doublon", async () => {
   last = 10001;
-  db.ticket.findMany.mockImplementation(source(10001) as never);
+  db.ticket.findMany.mockImplementation(source(10001, true) as never);
   const items = await fetchWorkItems("s", "u");
   expect(items).toHaveLength(10001);
   expect(new Set(items.map(item => item.itemKey)).size).toBe(10001);
@@ -69,7 +69,7 @@ it("atteint la dernière tâche sur 10 001 sans doublon", async () => {
 });
 
 it("tolère la table absente, mais signale une panne de lecture", async () => {
-  db.ticket.findMany.mockImplementation(source(1) as never);
+  db.ticket.findMany.mockImplementation(source(1, true) as never);
   db.workItemState.findMany.mockRejectedValueOnce({ code: "P2021" }).mockRejectedValueOnce(new Error("panne"));
   expect(await countOpenWorkItems("s", "u")).toBe(1);
   await expect(countOpenWorkItems("s", "u")).rejects.toThrow("panne");

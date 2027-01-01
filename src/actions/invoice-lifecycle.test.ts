@@ -8,6 +8,11 @@ const supabaseStorageMock = vi.hoisted(() => ({
   download: vi.fn().mockResolvedValue({ data: null }),
 }));
 
+// Les scénarios aval utilisent une facture déjà vérifiée. Le contrôle réel est testé sur base jetable.
+vi.mock("@/lib/invoice-clearance", () => ({
+  HOLD: "Envoi suspendu",
+  emissionClearance:vi.fn(async()=>({version:"fixture",mode:"professional",required:true})),
+}));
 vi.mock("next/cache", () => ({ revalidatePath: vi.fn() }));
 vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefined) }));
 vi.mock("@/lib/email", () => ({
@@ -939,7 +944,16 @@ function makePaidInvoice(overrides = {}) {
   });
 }
 
+// Exécuter la recherche sous verrou et l’attribution du numéro dans la
+// même transaction que le code réel, même si le PDF est simulé.
+function mockReceiptTransaction() {
+  sendReceiptEmailMock.mockClear();
+  prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
+  prismaMock.$queryRaw.mockResolvedValue([{ lastValue: 2, invoicePrefix: "QIT" }] as never);
+}
+
 describe("generateAndSendQuittance", () => {
+  beforeEach(mockReceiptTransaction);
   // L'ecriture comptable automatique de la quittance (point 6) utilise
   // createCustomerInvoiceJournalEntry, qui commence par chercher une
   // ecriture existante par reference. On la fait renvoyer un id non-null
@@ -993,6 +1007,9 @@ describe("generateAndSendQuittance", () => {
     const result = await generateAndSendQuittance(SOCIETY_ID, INVOICE_ID, new Date());
     expect(result.success).toBe(true);
     expect(result.data?.quittanceId).toBe("quittance-existante");
+    expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+    expect(sendReceiptEmailMock).not.toHaveBeenCalled();
   });
 
   it("génère une nouvelle quittance avec succès — PAYE dès la création, sans paiement propre (15/12/2026)", async () => {
@@ -1000,7 +1017,7 @@ describe("generateAndSendQuittance", () => {
     prismaMock.invoice.findFirst
       .mockResolvedValueOnce(makePaidInvoice() as never)
       .mockResolvedValueOnce(null as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1284,7 +1301,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ tenantId: null }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(null as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1305,7 +1322,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(sansPaiement as never)
       // Appel de loyer constaté (même locataire, même période).
       .mockResolvedValueOnce({ payments: [{ paidAt: new Date("2025-01-12T10:00:00Z"), method: "virement", amount: 800 }] } as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
     const result = await generateAndSendQuittance(SOCIETY_ID, INVOICE_ID, new Date());
@@ -1327,7 +1344,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(noEmailQuittance as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1348,7 +1365,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(quittanceWithBank as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1377,7 +1394,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(moralQuittance as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1408,7 +1425,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(moralNullQuittance as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1439,7 +1456,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(physNullQuittance as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1469,7 +1486,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(sparseQuittance as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1490,7 +1507,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(noSocQuittance as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1516,7 +1533,7 @@ describe("generateAndSendQuittance", () => {
       .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
       .mockResolvedValueOnce(null as never)
       .mockResolvedValueOnce(quittanceNullMethod as never);
-    prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+    prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
     prismaMock.payment.create.mockResolvedValue({} as never);
     prismaMock.invoice.update.mockResolvedValue({} as never);
 
@@ -1544,7 +1561,7 @@ describe("generateAndSendQuittance", () => {
         .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
         .mockResolvedValueOnce(null as never)
         .mockResolvedValueOnce(quittanceHttpLogo as never);
-      prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+      prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
       prismaMock.payment.create.mockResolvedValue({} as never);
       prismaMock.invoice.update.mockResolvedValue({} as never);
       prismaMock.document.create.mockResolvedValue({} as never);
@@ -1579,7 +1596,7 @@ describe("generateAndSendQuittance", () => {
         .mockResolvedValueOnce(makePaidInvoice({ lines: [] }) as never)
         .mockResolvedValueOnce(null as never)
         .mockResolvedValueOnce(quittancePngLogo as never);
-      prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+      prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
       prismaMock.payment.create.mockResolvedValue({} as never);
       prismaMock.invoice.update.mockResolvedValue({} as never);
       prismaMock.document.create.mockResolvedValue({} as never);
@@ -1611,7 +1628,7 @@ describe("generateAndSendQuittance", () => {
         .mockResolvedValueOnce(makePaidInvoice({ lines: [], leaseId: null, lease: null }) as never)
         .mockResolvedValueOnce(null as never)
         .mockResolvedValueOnce(quittanceNoLease as never);
-      prismaMock.$transaction.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
+      prismaMock.invoice.create.mockResolvedValueOnce({ id: QUITTANCE_ID } as never);
       prismaMock.payment.create.mockResolvedValue({} as never);
       prismaMock.invoice.update.mockResolvedValue({} as never);
       prismaMock.document.create.mockResolvedValue({} as never);
@@ -1636,6 +1653,7 @@ describe("generateAndSendQuittance", () => {
 // ── Rattrapage des quittances manquantes ───────────────────────
 
 describe("generateQuittanceForPaidInvoice", () => {
+  beforeEach(mockReceiptTransaction);
   it("refuse un utilisateur non authentifié", async () => {
     mockUnauthenticated();
     const result = await generateQuittanceForPaidInvoice(SOCIETY_ID, INVOICE_ID);
@@ -1674,6 +1692,9 @@ describe("generateQuittanceForPaidInvoice", () => {
     const result = await generateQuittanceForPaidInvoice(SOCIETY_ID, INVOICE_ID);
     expect(result.success).toBe(true);
     expect(result.data?.quittanceId).toBe("quittance-existante");
+    expect(prismaMock.$queryRaw).toHaveBeenCalledOnce();
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+    expect(sendReceiptEmailMock).not.toHaveBeenCalled();
   });
 });
 
@@ -1721,6 +1742,7 @@ describe("Loyer encaissé par l'agence de gestion : aucune quittance", () => {
 });
 
 describe("generateMissingQuittances", () => {
+  beforeEach(mockReceiptTransaction);
   it("distingue deux baux du même locataire sur le même mois", async () => {
     mockAuthSession("COMPTABLE", SOCIETY_ID);
     const period = { tenantId: "t", periodStart: new Date("2026-03-01"), periodEnd: new Date("2026-03-31") };
@@ -1805,4 +1827,86 @@ it("refuse un paiement depuis la file si un règlement a modifié le reste dû",
   const result = await recordPayment(SOCIETY_ID, { ...validPaymentInput, amount: 500 }, 80000);
   expect(result.error).toContain("reste dû actualisé");
   expect(prismaMock.payment.create).not.toHaveBeenCalled();
+});
+
+describe("Contrôles de reprise et demandes concurrentes", () => {
+  beforeEach(() => {
+    mockAuthSession("COMPTABLE", SOCIETY_ID);
+    mockReceiptTransaction();
+  });
+
+  it.each(["PAYE", "PARTIELLEMENT_PAYE"])("refuse le paiement sur une ancienne fiche %s", async status => {
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ status, payments: [{ amount: 100 }] }) as never);
+    const result = await recordPayment(SOCIETY_ID, { ...validPaymentInput, amount: 10 }, undefined, 80000);
+    expect(result.error).toMatch(/solde a changé/);
+    expect(prismaMock.payment.create).not.toHaveBeenCalled();
+  });
+
+  it("accepte un petit paiement sur une fiche actualisée", async () => {
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ payments: [{ amount: 100 }] }) as never);
+    prismaMock.payment.create.mockResolvedValue({ id: "p" } as never);
+    const result = await recordPayment(SOCIETY_ID, { ...validPaymentInput, amount: 10 }, undefined, 70000);
+    expect(result.success).toBe(true);
+    expect(prismaMock.payment.create).toHaveBeenCalledOnce();
+  });
+
+  it("bloque une nouvelle demande si la distribution reste incertaine", async () => {
+    prismaMock.invoice.findFirst.mockResolvedValue(makeInvoice({ lines: [] }) as never);
+    prismaMock.emailDeliveryProof.findFirst.mockResolvedValue({ id: "preuve" } as never);
+    expect((await sendInvoiceToTenant(SOCIETY_ID, INVOICE_ID)).error).toMatch(/reste à confirmer/);
+    expect(prismaMock.emailDeliveryProof.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ societyId: SOCIETY_ID, invoiceId: INVOICE_ID,
+        status: { in: ["SENDING", "DELIVERY_DELAYED"] } }),
+    }));
+  });
+
+  it("deux soldes du même avoir, une seule réservation simulée et un seul audit", async () => {
+    vi.mocked(createAuditLog).mockClear();
+    const { settleAvoir } = await import("./invoice-lifecycle");
+    const updatedAt = new Date();
+    prismaMock.invoice.findFirst.mockResolvedValue({ id: INVOICE_ID, status: "VALIDEE",
+      totalTTC: -100, creditNoteForId: null, updatedAt } as never);
+    prismaMock.invoice.updateMany.mockResolvedValueOnce({ count: 1 }).mockResolvedValueOnce({ count: 0 });
+    const results = await Promise.all([settleAvoir(SOCIETY_ID, INVOICE_ID), settleAvoir(SOCIETY_ID, INVOICE_ID)]);
+    expect(results.filter(x => x.success)).toHaveLength(1);
+    expect(results.some(x => x.error?.includes("déjà été soldé"))).toBe(true);
+    expect(prismaMock.invoice.updateMany).toHaveBeenCalledWith(expect.objectContaining({
+      where: expect.objectContaining({ societyId: SOCIETY_ID, updatedAt, status: "VALIDEE" }),
+    }));
+    expect(createAuditLog).toHaveBeenCalledOnce();
+  });
+
+  const stale = { ...makePaidInvoice(), id: "q", fileUrl: null, sentAt: null, updatedAt: new Date(0) };
+  it("signale deux reçus actifs sans inclure un autre bail ni tenter de reprise", async () => {
+    prismaMock.invoice.findMany.mockResolvedValueOnce([makePaidInvoice()] as never)
+      .mockResolvedValueOnce([stale, { ...stale, id: "q2" }, { ...stale, id: "q3", leaseId: "autre" }] as never);
+    expect((await generateMissingQuittances(SOCIETY_ID)).data?.duplicates).toBe(1);
+    expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.delete).not.toHaveBeenCalled();
+  });
+
+  it.each([null, { ...stale, id: "autre" }, { ...stale, updatedAt: new Date() }])(
+    "ne recrée jamais le reçu si la cible disparaît ou change (%#)", async existing => {
+      prismaMock.invoice.findFirst.mockResolvedValueOnce(makePaidInvoice() as never).mockResolvedValueOnce(existing as never)
+        .mockResolvedValueOnce({ id: INVOICE_ID } as never);
+      prismaMock.invoice.count.mockResolvedValue(1);
+      expect((await generateAndSendQuittance(SOCIETY_ID, INVOICE_ID, new Date(), undefined, "q")).success).toBe(false);
+      expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+      expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
+      expect(sendReceiptEmailMock).not.toHaveBeenCalled();
+    });
+
+  it("reprend le fichier ancien avec le même numéro et sans courriel", async () => {
+    process.env.NEXT_PUBLIC_SUPABASE_URL = "https://storage.invalid";
+    process.env.SUPABASE_SERVICE_ROLE_KEY = "fixture";
+    prismaMock.invoice.findMany.mockResolvedValueOnce([makePaidInvoice()] as never).mockResolvedValueOnce([stale] as never);
+    prismaMock.invoice.count.mockResolvedValue(1);
+    prismaMock.invoice.updateMany.mockResolvedValue({ count: 1 });
+    prismaMock.invoice.findFirst.mockResolvedValueOnce(makePaidInvoice() as never).mockResolvedValueOnce(stale as never)
+      .mockResolvedValueOnce({ id: INVOICE_ID } as never).mockResolvedValueOnce(makeFullQuittance("q") as never)
+      .mockResolvedValueOnce(makePaidInvoice() as never).mockResolvedValueOnce({ id: "q" } as never);
+    expect((await generateMissingQuittances(SOCIETY_ID)).data?.repaired).toBe(1);
+    expect(prismaMock.invoice.create).not.toHaveBeenCalled();
+    expect(sendReceiptEmailMock).not.toHaveBeenCalled();
+  });
 });

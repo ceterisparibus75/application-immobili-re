@@ -30,15 +30,15 @@ export function MissingQuittancesButton({ societyId }: { societyId: string }) {
         toast.error(result.error ?? "Erreur lors du rattrapage des quittances");
         return;
       }
-      const { generated, failed, remaining } = result.data;
-      if (generated === 0 && failed === 0) {
+      const { generated, failed, remaining, duplicates, repaired, deferred } = result.data;
+      if (duplicates) toast.warning(`${duplicates} groupe(s) de quittances à vérifier pour la même période. Aucun reçu supprimé.`);
+      if (deferred) toast.warning(`${deferred} reprise(s) à vérifier dans les quittances et les preuves d’envoi.`);
+      if (repaired) toast.success(`${repaired} PDF rétabli(s) sans renvoi.`);
+      if (failed) toast.error(`${failed} échec(s) de traitement`);
+      if (generated) toast.success(`${generated} demande(s) traitée(s). Consultez les preuves pour confirmer les envois.`);
+      if (remaining) toast.info(`${remaining} opération(s) restante(s), relancez le rattrapage.`);
+      if (!generated && !failed && !remaining && !duplicates && !deferred && !repaired) {
         toast.success("Aucune quittance manquante");
-      } else {
-        toast.success(
-          `${generated} quittance${generated > 1 ? "s" : ""} générée${generated > 1 ? "s" : ""} et envoyée${generated > 1 ? "s" : ""}` +
-            (failed > 0 ? ` — ${failed} en échec` : "") +
-            (remaining > 0 ? ` — ${remaining} restante${remaining > 1 ? "s" : ""}, relancez le rattrapage` : "")
-        );
       }
       router.refresh();
     } finally {
@@ -60,6 +60,8 @@ export function MissingQuittancesButton({ societyId }: { societyId: string }) {
           <AlertDialogDescription>
             Une quittance sera créée pour chaque appel de loyer payé qui n&apos;en a pas encore, puis
             envoyée par email au locataire et déposée dans son espace. Traitement par lots de 15.
+            Jusqu’à trois PDF interrompus depuis plus de 15 minutes pourront être rétablis sans renvoi.
+            Les doublons possibles seront signalés sans suppression.
           </AlertDialogDescription>
         </AlertDialogHeader>
         <AlertDialogFooter>

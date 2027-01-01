@@ -6,6 +6,7 @@ import { toCents } from "@/lib/money-cents";
 import { toParisDayKey as date } from "@/lib/paris-date";
 import { isRentDueInMonth, monthsPerPeriod } from "@/lib/lease-periodicity";
 import { invoiceRemainingDue } from "@/lib/invoice-unpaid";
+import { checkLoanSchedule } from "@/lib/loan-schedule-check";
 import { loanOutstandingAt } from "@/lib/loan-outstanding";
 import { defaults, month, planSchema, type Entity, type Kind, type Row } from "./model";
 
@@ -77,10 +78,13 @@ export async function treasurySource(
           id: true,
           buildingId: true,
           loanType: true,
+          lender: true,
+          label: true,
+          startDate: true,
+          endDate: true,
           amount: true,
           currentBalance: true,
           amortizationLines: {
-            where: { dueDate: { lt: end } },
             select: {
               id: true,
               period: true,
@@ -263,7 +267,8 @@ export async function treasurySource(
         futureValue ||
         !!a.lastSyncError ||
         !a.lastSyncAt ||
-        now.getTime() - a.lastSyncAt.getTime() > 48 * 3600000,
+        a.lastSyncAt > now ||
+        now.getTime() - a.lastSyncAt.getTime() >= 48 * 3600000,
     };
   });
   const planRow = (r: Row, paid = false, tx?: string | null) => {
@@ -279,8 +284,20 @@ export async function treasurySource(
   };
   let debt = 0,
     advances = 0;
+  const scheduleIssues: NonNullable<Entity["scheduleIssues"]> = [];
   for (const loan of loans) {
     const building = validBuilding(loan.buildingId);
+    const issues = checkLoanSchedule(loan);
+    if (issues.length) {
+      scheduleIssues.push({
+        loanId: loan.id,
+        label: loan.label,
+        lender: loan.lender,
+        message: loan.amortizationLines.length
+          ? issues.join(". ")
+          : "Prêt sans échéancier. Aucune mensualité incluse.",
+      });
+    }
     if (loan.loanType === "COMPTE_COURANT") advances += toCents(loan.currentBalance ?? 0);
     else debt += toCents(loanOutstandingAt(loan, now).remainingBalance);
     for (const m of loan.movements)
@@ -299,6 +316,8 @@ export async function treasurySource(
         });
       }
     for (const line of loan.amortizationLines) {
+      // Garder la même borne de projection malgré le contrôle du tableau intégral.
+      if (!(line.dueDate < end)) continue;
       for (const kind of ["principal", "interest", "insurance"] as const) {
         const amount = -toCents(
           line[(kind + "Payment") as "principalPayment" | "interestPayment" | "insurancePayment"],
@@ -314,7 +333,7 @@ export async function treasurySource(
               amount,
               mandatory: true,
               building,
-              label: "Échéance " + loan.id,
+              label: loan.label + " · échéance n° " + line.period,
             },
             line.isPaid || !!line[`${kind}PaidAt`],
             line[`${kind}BankTransactionId`],
@@ -524,5 +543,6 @@ export async function treasurySource(
     advances,
     version: raw?.version ?? 0,
     warnings: [...warnings],
+    scheduleIssues,
   };
 }

@@ -22,6 +22,7 @@ import {
 import { Separator } from "@/components/ui/separator";
 import { Badge } from "@/components/ui/badge";
 import { ArrowLeft, Loader2 } from "lucide-react";
+import { Neighbors } from "@/components/baux/review-entry";
 import { useSociety } from "@/providers/society-provider";
 import { getDefaultDepositAmount, getLeaseLegalIssues } from "@/validations/lease-legal";
 import {
@@ -625,6 +626,7 @@ export default function BailRapidePage() {
                 <Input id="durationMonths" type="text" inputMode="numeric" value={durationMonths} onChange={(e) => setDurationMonths(e.target.value)} aria-invalid={errorField === "durationMonths" || undefined} required />
               </div>
               <div className="space-y-2">
+                <Neighbors societyId={activeSociety?.id} lots={selectedLotIds} date={startDate} months={durationMonths}/>
                 <Label htmlFor="startDate">Date de début *</Label>
                 <Input id="startDate" type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
               </div>

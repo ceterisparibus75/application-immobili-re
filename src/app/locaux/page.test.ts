@@ -8,9 +8,9 @@ const mockPrisma = vi.hoisted(() => ({
 const mockExempt = vi.hoisted(() => vi.fn());
 
 vi.mock("@/lib/prisma", () => ({ prisma: mockPrisma }));
-vi.mock("@/lib/plan-limits", () => ({ isSocietyBillingExempt: mockExempt }));
+vi.mock("@/lib/plan-limits", () => ({ readSocietyBillingExemption: mockExempt }));
 
-import LocauxPage from "./page";
+import LocauxPage, { dynamic } from "./page";
 
 beforeEach(() => {
   vi.clearAllMocks();
@@ -49,4 +49,32 @@ describe("/locaux — page publique", () => {
 
     expect(mockPrisma.lot.findMany).not.toHaveBeenCalled();
   });
+});
+
+it("relit les disponibilités à chaque demande sans figer la panne de compilation", async () => {
+  expect(dynamic).toBe("force-dynamic");
+  mockPrisma.building.findMany.mockRejectedValueOnce(new Error("base indisponible"));
+  function pageText(node: unknown): string {
+    if (typeof node === "string") return node;
+    if (Array.isArray(node)) return node.map(pageText).join("");
+    if (node && typeof node === "object" && "props" in node) {
+      return pageText((node.props as { children?: unknown }).children);
+    }
+    return "";
+  }
+  const failure = pageText(await LocauxPage());
+  expect(failure).toContain("Nous ne pouvons pas vérifier");
+  expect(failure).not.toContain("Aucun local disponible");
+  expect(mockPrisma.lot.findMany).not.toHaveBeenCalled();
+  mockPrisma.building.findMany.mockResolvedValueOnce([]);
+  const empty = pageText(await LocauxPage());
+  expect(empty).toContain("Aucun local disponible");
+  expect(empty).not.toContain("Nous ne pouvons pas vérifier");
+});
+
+it("suspend toute liste si la vérification d’une société échoue", async () => {
+  mockPrisma.building.findMany.mockResolvedValueOnce([{ societyId: "A" }, { societyId: "B" }]);
+  mockExempt.mockResolvedValueOnce(true).mockRejectedValueOnce(new Error("lecture impossible"));
+  await LocauxPage();
+  expect(mockPrisma.lot.findMany).not.toHaveBeenCalled();
 });

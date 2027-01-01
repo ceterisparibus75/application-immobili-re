@@ -92,3 +92,39 @@ it("propose l’actualisation de la liste personnelle horodatée", async () => {
   expect(screen.getByText(/Liste à .*Paris/)).toBeVisible();
   expect(screen.getByRole("button", { name: "Actualiser la liste" })).toBeVisible();
 });
+
+const mine = (n: number): WorkItem => ({
+  ...task(n), assignedTo: { id: "my-" + n, name: "Moi", userId: "u" },
+});
+
+it("croise domaine, échéance et priorité avant pagination sans modifier les compteurs", async () => {
+  vi.mocked(fetchWorkItems).mockResolvedValue([
+    ...Array.from({ length: 11 }, (_, n) => mine(n)),
+    { ...mine(11), type: "invoice_send" }, { ...mine(12), urgency: "urgent" },
+    { ...mine(13), dueDate: new Date() }, task(14),
+  ]);
+  const params = { volet: "assignees", priorite: "action", metier: "locatif", echeance: "aucune", taille: "10", page: "2" };
+  render(await WorkQueuePage({ searchParams: Promise.resolve(params) }));
+  expect(screen.getByText("Mes tâches assignées (14)")).toBeVisible();
+  expect(screen.getByText("15 tâches ouvertes dans cette société")).toBeVisible();
+  expect(screen.getByText(/11 sur 14/)).toBeVisible();
+  expect(screen.getByText("Ticket 10")).toBeVisible();
+  expect(screen.queryByText("Ticket 11")).toBeNull();
+  expect(screen.getByText("Précédente")).toHaveAttribute("href",
+    "/a-traiter?page=1&volet=assignees&priorite=action&metier=locatif&echeance=aucune&taille=10");
+  expect(screen.getByText("Réinitialiser la vue")).toHaveAttribute("href", "/a-traiter?volet=assignees");
+  expect(document.querySelector("[data-queue-list] :is(input, select, textarea)")).toBeNull();
+});
+
+it("distingue une sélection vide d’une file vide", async () => {
+  vi.mocked(fetchWorkItems).mockResolvedValue([mine(0)]);
+  render(await WorkQueuePage({ searchParams: Promise.resolve({ volet: "assignees", priorite: "urgent" }) }));
+  expect(screen.getByText("Aucune tâche ouverte avec ces filtres")).toBeVisible();
+  expect(screen.getByText(/0 sur 1/)).toBeVisible();
+});
+
+it("ignore les filtres personnels hors du volet personnel", async () => {
+  render(await WorkQueuePage({ searchParams: Promise.resolve({ priorite: "urgent", taille: "10" }) }));
+  expect(screen.getByText("Page 1 sur 2")).toBeVisible();
+  expect(screen.queryByText(/Filtrer mes tâches/)).toBeNull();
+});

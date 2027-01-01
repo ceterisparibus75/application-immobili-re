@@ -11,6 +11,7 @@ vi.mock("@/lib/audit", () => ({ createAuditLog: vi.fn().mockResolvedValue(undefi
 
 import {
   createMaintenance,
+  maintenanceProviders,
   deleteMaintenance,
   updateMaintenance,
 } from "./maintenance";
@@ -393,4 +394,41 @@ describe("maintenance — cloisonnement immeuble / lot (anti-IDOR)", () => {
     expect(result).toEqual({ success: false, error: "Lot introuvable dans cette société" });
     expect(prismaMock.maintenance.update).not.toHaveBeenCalled();
   });
+});
+
+describe("prestataire à la création", () => {
+  const input = { buildingId: BUILDING_ID, contactId: LOT_ID, title: "Façade", isPaid: false };
+  it("refuse un contact absent du périmètre", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.contact.findFirst.mockResolvedValue(null);
+    expect((await createMaintenance(SOCIETY_ID, input)).success).toBe(false);
+    expect(prismaMock.maintenance.create).not.toHaveBeenCalled();
+  });
+  it("conserve le filtre société et prestataire actif au rattachement", async () => {
+    mockAuthSession(UserRole.GESTIONNAIRE);
+    prismaMock.building.findFirst.mockResolvedValue({ id: BUILDING_ID } as never);
+    prismaMock.contact.findFirst.mockResolvedValue({ id: LOT_ID } as never);
+    prismaMock.maintenance.create.mockResolvedValue({ id: MAINTENANCE_ID } as never);
+    expect((await createMaintenance(SOCIETY_ID, input)).success).toBe(true);
+    expect(prismaMock.maintenance.create.mock.calls[0][0].data.contact).toEqual({
+      connect: { id: LOT_ID, societyId: SOCIETY_ID, isActive: true, contactType: "PRESTATAIRE" },
+    });
+  });
+});
+
+it("ne propose aucun prestataire sans session", async () => {
+  mockUnauthenticated();
+  expect(await maintenanceProviders(SOCIETY_ID)).toEqual([]);
+  expect(prismaMock.contact.findMany).not.toHaveBeenCalled();
+});
+
+it("propose uniquement les prestataires actifs de la société", async () => {
+  mockAuthSession(UserRole.GESTIONNAIRE);
+  prismaMock.contact.findMany.mockResolvedValue([]);
+  await maintenanceProviders(SOCIETY_ID);
+  expect(prismaMock.contact.findMany).toHaveBeenCalledWith(expect.objectContaining({
+    where: { societyId: SOCIETY_ID, isActive: true, contactType: "PRESTATAIRE" },
+    select: { id: true, name: true, company: true },
+  }));
 });

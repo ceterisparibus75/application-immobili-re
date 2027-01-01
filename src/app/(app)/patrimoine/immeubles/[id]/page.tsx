@@ -1,3 +1,5 @@
+import { DivisionPilot } from "./_components/division-pilot";
+import { toParisDayKey } from "@/lib/paris-date";
 import { SaleComparison } from "./_components/sale-comparison";
 import { getBuildingById } from "@/actions/building";
 import { LOT_STATUS_LABELS, LOT_STATUS_TONES } from "@/lib/labels/lot-status";
@@ -180,6 +182,10 @@ export default async function ImmeubleDetailPage({
         />
       </div>
 
+      {building.societyId === societyId && building.id === id && (
+        <DivisionPilot key={JSON.stringify([societyId,id])} society={societyId} building={id} today={toParisDayKey(now)}
+          area={building.totalArea} value={building.marketValue} />
+      )}
       {building.societyId === societyId && building.id === id && (
         <SaleComparison key={JSON.stringify([societyId, id])} />
       )}
@@ -527,8 +533,11 @@ export default async function ImmeubleDetailPage({
       {/* Maintenances récentes */}
       <Card>
         <CardHeader>
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <CardTitle>Interventions récentes</CardTitle>
+            <Button size="sm" variant="outline" asChild>
+              <Link href={`/patrimoine/immeubles/${id}/maintenances`}>Échéancier et suivi</Link>
+            </Button>
             <Button size="sm" variant="outline" asChild>
               <Link href={`/patrimoine/immeubles/${id}/maintenances/nouveau`}>
                 <Plus className="h-4 w-4" />

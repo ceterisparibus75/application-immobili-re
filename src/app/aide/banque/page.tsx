@@ -14,6 +14,14 @@ export default function BanquePage() {
       title="Banque, comptabilité et cash-flow"
       description="Connectez vos comptes bancaires, rapprochez les transactions, gérez votre comptabilité avec export FEC et analysez vos flux de trésorerie."
     >
+      <HelpSection id="suivi-quotidien" title="Vérifier le disponible avant une dépense">
+        <p>Pour Powens et Qonto, comparez la dernière réussite et la dernière tentative.
+        Une réussite absente ou vieille de 48 heures mérite un contrôle du relevé. Une date de fin de
+        consentement proche ne prouve pas une panne.</p>
+        <p>Dans Prévisionnel, vérifiez le premier solde négatif puis le solde de fin de journée le plus bas.
+        Une clôture de semaine positive peut masquer un manque en milieu de semaine.
+        Sur téléphone, touchez le compte en déficit et vérifiez son nom sous les filtres. Dans Banque, la rubrique Comptes et flux regroupe le solde, les entrées, les sorties et le lien Rapprocher par compte. Si un import est incomplet, vérifiez le compte avant de décider.</p>
+      </HelpSection>
       <HelpSection id="comptes" title="Gestion des comptes bancaires">
         <p>
           La page <strong>Banque</strong> affiche tous vos comptes bancaires sous forme de cartes, avec le solde actuel de chaque compte (vert si positif, rouge si négatif) et le nombre de transactions.
@@ -67,7 +75,7 @@ export default function BanquePage() {
           Les montants sont lus comme sur un relevé français ou anglais (« 1 200,50 », « 1.200,50 », « 1,200.50 », « -45,00 », « (12,00) »). Une cellule de montant illisible (« 12a », « 1.200 » ambigu, plus de deux décimales), une date inexistante ou un libellé vide mettent la ligne en erreur : l&apos;aperçu liste ces lignes avec leur numéro et l&apos;import reste bloqué tant que vous n&apos;avez pas coché <strong>Importer sans les lignes en erreur</strong>. Ces lignes sont alors rejetées avec leur motif dans le compte rendu final. Sinon, corrigez le fichier (ou le choix des colonnes) et relancez l&apos;import. En débit / crédit séparés, une ligne qui renseigne les deux colonnes, ou aucune, est en erreur.
         </p>
         <p>
-          Seule une référence bancaire unique déjà présente sur le compte permet d’écarter automatiquement une ligne. Pour rejouer un import, utilisez la colonne de l’identifiant stable du connecteur. Sans cet identifiant, les opérations de même montant et libellé à zéro ou un jour près sont importées et signalées. Vérifiez-les avant de valider la trésorerie.
+          Pour un CSV illisible, vérifiez les guillemets et le séparateur. Après une interruption, actualisez le compte avant de reprendre. Une référence déjà importée est ignorée si le jour, le montant signé et le libellé concordent. Toute contradiction suspend le fichier entier. L’aperçu signale les doublons possibles. Si le relevé original prouve deux débits distincts sans référence avec les mêmes date, libellé et montant, vérifiez le nombre déjà enregistré et cochez la case de chaque paire. Seuls les débits manquants seront ajoutés. Si les deux existent déjà, le fichier reste suspendu. Ne confirmez jamais une simple reprise après coupure. N’inventez aucune référence.
         </p>
       </HelpSection>
 
@@ -75,7 +83,7 @@ export default function BanquePage() {
         <p>Dans Charges, ouvrez « Contrôle mensuel ». Choisissez la période des dépenses et un immeuble. Revenez à tous les immeubles pour voir les débits sans affectation. Comparez les justificatifs avant de traiter une alerte. Un même appel de fonds peut détailler un montant et reprendre ce montant dans son total.</p>
         <p>À l’import, vérifiez l’adresse, les lots, la période et la catégorie par ligne. Un solde antérieur participe au total du PDF mais ne recrée aucune dépense. Les numéros de lots lus servent à vérifier les clés de répartition.</p>
         <p>Depuis la charge, choisissez « Retrouver le règlement en banque ». Ouvrez le justificatif et vérifiez le bénéficiaire, le compte, la date et les montants. Vous pouvez sélectionner un relevé de syndic de la GED pour demander une comparaison IA. Cette lecture consomme une opération IA. Les propositions tiennent compte de rapprochements précédents pour le même fournisseur et le même immeuble.</p>
-        <p>Seul un comptable ou un rôle supérieur peut confirmer. Les postes importés ensemble avec le même PDF sont présentés ensemble. Le montant doit être exact. Un débit partiel ou groupé se vérifie dans Banque. La confirmation enregistre un rapprochement et ne verse jamais d’argent.</p>
+        <p>Un brouillon de banque doit correspondre au fournisseur, au compte bancaire et au justificatif. En cas de doute, vérifiez la pièce et le journal avant de relancer la recherche. Seul un comptable ou un rôle supérieur peut confirmer. Les postes importés ensemble avec le même PDF sont présentés ensemble. Le montant doit être exact. Un débit partiel ou groupé se vérifie dans Banque. La confirmation enregistre un rapprochement et ne verse jamais d’argent.</p>
         <p>Dans « Immeubles et lots », ouvrez un immeuble puis un lot pour comparer son coût annuel, les dépenses réglées, la part locataire et les provisions. Les baux communs gardent une seule ligne de provisions par titulaire. Vérifiez les décomptes existants avant toute facturation.</p>
       </HelpSection>
       <HelpSection id="rapprochement" title="Rapprochement bancaire">

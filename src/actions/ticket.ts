@@ -83,6 +83,7 @@ export async function addTicketMessageFromManager(
 
     revalidatePath(`/tickets/${ticket.id}`);
     revalidatePath("/tickets");
+    revalidatePath("/a-traiter");
     return { success: true, data: { id: message.id } };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -151,6 +152,7 @@ export async function updateTicket(
 
     revalidatePath(`/tickets/${id}`);
     revalidatePath("/tickets");
+    revalidatePath("/a-traiter");
     return { success: true };
   } catch (error) {
     if (error instanceof UnauthenticatedActionError) return { success: false, error: error.message };
@@ -176,6 +178,11 @@ export async function getTickets(societyId: string) {
           lastName: true,
           email: true,
         },
+      },
+      messages: {
+        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+        take: 2,
+        select: { authorType: true, createdAt: true },
       },
       _count: { select: { messages: true } },
     },

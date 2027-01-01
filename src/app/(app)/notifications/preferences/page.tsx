@@ -12,7 +12,7 @@
  * Les alertes obligatoires sont affichées cochées et grisées.
  */
 
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -25,38 +25,26 @@ import {
 import {
   NOTIFICATION_PREFERENCES,
   NOTIFICATION_PREFERENCE_CATEGORIES,
-  samePreferences,
   shouldNotify,
   type NotificationChannel,
   type NotificationPreferenceKey,
-  type NotificationPreferences,
 } from "@/lib/notification-preferences";
+
+import {
+  channelLabels as CHANNEL_LABELS, frequencies, initialFilters, edits,
+  filterPreferences, rebaseDraft, sameChoice, setChannel, type Choice,
+} from "./preference-view";
 
 const LOAD_ERROR = "Impossible de lire vos préférences enregistrées.";
 const SAVE_ERROR = "Les préférences n'ont pas été enregistrées. Réessayez.";
 const NOT_CONFIRMED =
   "L'enregistrement n'a pas été confirmé : la valeur relue diffère de votre choix. Réessayez.";
 
-const CHANNEL_LABELS: Record<NotificationChannel, string> = { inApp: "Application", email: "Courriel" };
-const CHANNELS: NotificationChannel[] = ["inApp", "email"];
-const FREQUENCIES: Array<[DigestFrequency, string]> = [
-  ["daily", "Quotidien (7 h 30 UTC)"],
-  ["weekly", "Hebdomadaire (lundi 7 h 30 UTC)"],
-  ["none", "Aucun résumé"],
-];
-
-interface Choice {
-  digestFrequency: DigestFrequency;
-  notificationPreferences: NotificationPreferences;
-}
+const FREQUENCIES = Object.entries(frequencies) as [DigestFrequency, string][];
+const control = "min-h-11 w-full min-w-0 rounded-md border bg-background px-2 text-sm";
 
 function formatTime(date: Date): string {
-  return date.toLocaleTimeString("fr-FR", { hour: "2-digit", minute: "2-digit", second: "2-digit" });
-}
-
-function sameChoice(a: Choice | null, b: Choice | null): boolean {
-  if (!a || !b) return false;
-  return a.digestFrequency === b.digestFrequency && samePreferences(a.notificationPreferences, b.notificationPreferences);
+  return date.toLocaleTimeString("fr-FR", { timeZone: "Europe/Paris", hour: "2-digit", minute: "2-digit", second: "2-digit" });
 }
 
 export default function NotificationPreferencesPage() {
@@ -64,6 +52,14 @@ export default function NotificationPreferencesPage() {
   const [stored, setStored] = useState<Choice | null>(null);
   const [choice, setChoice] = useState<Choice | null>(null);
   const [loadError, setLoadError] = useState<string | null>(null);
+  const [filters, setFilters] = useState(initialFilters);
+  const [notice, setNotice] = useState("");
+  const account = useRef("");
+  const [checked, setChecked] = useState<Date | null>(null);
+  const [remote, setRemote] = useState<ReturnType<typeof edits>>([]);
+  const [conflict, setConflict] = useState<DigestFrequency | null>(null);
+  const [refreshing, setRefreshing] = useState(false);
+  const busy = useRef(false);
   const [saving, setSaving] = useState(false);
   const [savedAt, setSavedAt] = useState<Date | null>(null);
   const [saveError, setSaveError] = useState<string | null>(null);
@@ -83,6 +79,8 @@ export default function NotificationPreferencesPage() {
           digestFrequency: res.data.digestFrequency,
           notificationPreferences: res.data.notificationPreferences,
         };
+        account.current = res.data.accountId;
+        setChecked(new Date());
         setLoadError(null);
         setStored(value);
         setChoice(value);
@@ -95,31 +93,95 @@ export default function NotificationPreferencesPage() {
     };
   }, [loadAttempt]);
 
+  const dirty = Boolean(stored && choice && !sameChoice(stored, choice));
+  useEffect(() => {
+    if (!dirty) return;
+    function warn(event: BeforeUnloadEvent) {
+      event.preventDefault();
+      event.returnValue = true;
+    }
+    window.addEventListener("beforeunload", warn);
+    return () => window.removeEventListener("beforeunload", warn);
+  }, [dirty]);
+
   const update = (next: Choice) => {
+    if (saving) return;
+    if (next.digestFrequency !== choice?.digestFrequency) setConflict(null);
     setChoice(next);
     setSavedAt(null);
     setSaveError(null);
+    setNotice("");
   };
 
   const toggle = (key: NotificationPreferenceKey, channel: NotificationChannel) => {
-    if (!choice) return;
-    const enabled = shouldNotify(choice.notificationPreferences, key, channel);
-    const entry = { ...(choice.notificationPreferences[key] ?? {}) };
-    if (enabled) entry[channel] = false;
-    else delete entry[channel];
-    const prefs = { ...choice.notificationPreferences };
-    if (Object.keys(entry).length > 0) prefs[key] = entry;
-    else delete prefs[key];
-    update({ ...choice, notificationPreferences: prefs });
+    if (choice) update(setChannel(choice, key, channel, !shouldNotify(choice.notificationPreferences, key, channel)));
   };
 
-  const handleSave = async () => {
-    if (!choice) return;
+  function reconcile(latest: Choice, previous: Choice, draft: Choice) {
+    const next = rebaseDraft(previous, draft, latest);
+    setRemote(edits(previous, latest));
+    if (draft.digestFrequency === latest.digestFrequency) setConflict(null);
+    else if (previous.digestFrequency !== latest.digestFrequency && previous.digestFrequency !== draft.digestFrequency) {
+      setConflict(previous.digestFrequency);
+    }
+    setStored(latest);
+    setChoice(next);
+    setNotice(sameChoice(previous, draft)
+      ? "Réglages actualisés depuis votre compte."
+      : sameChoice(latest, next)
+      ? "Vos choix figurent déjà dans les réglages relus. Aucune écriture supplémentaire."
+      : "Les réglages du compte ont changé. Vos modifications restent en attente. Vérifiez le récapitulatif avant de les enregistrer.");
+  }
+
+  function checkAccount(id: string) {
+    if (id && account.current === id) {
+      setChecked(new Date());
+      return true;
+    }
+    setStored(null);
+    setChoice(null);
+    setConflict(null);
+    setRemote([]);
+    setFilters(initialFilters);
+    setLoadError("Le compte a changé. Rechargez ses réglages avant de continuer.");
+    return false;
+  }
+
+  const handleSave = async (refreshOnly = false) => {
+    if (!choice || !stored || (!refreshOnly && (!dirty || conflict)) || busy.current) return;
+    setRefreshing(refreshOnly);
+    busy.current = true;
     setSaving(true);
+    setNotice("");
     setSavedAt(null);
     setSaveError(null);
     try {
-      const res = await saveNotificationPreferences(choice);
+      const current = await getMyPreferences().catch(() => null);
+      if (!current?.success || !current.data) {
+        setSaveError("Impossible de vérifier les réglages actuels. Aucun changement envoyé.");
+        return;
+      }
+      if (!checkAccount(current.data.accountId)) return;
+      const latest: Choice = {
+        digestFrequency: current.data.digestFrequency,
+        notificationPreferences: current.data.notificationPreferences,
+      };
+      if (!sameChoice(stored, latest)) {
+        reconcile(latest, stored, choice);
+        return;
+      }
+      if (refreshOnly) {
+        setNotice("Réglages du compte inchangés. Aucune écriture.");
+        return;
+      }
+      const res = await saveNotificationPreferences({
+        ...choice, expected: { ...stored, accountId: account.current },
+      });
+      if (res.data && !checkAccount(res.data.accountId)) return;
+      if (res.outcome === "conflict" && res.data) {
+        reconcile({ digestFrequency: res.data.digestFrequency, notificationPreferences: res.data.notificationPreferences }, stored, choice);
+        return;
+      }
       if (!res.success || !res.data) {
         setSaveError(res.error ? `${SAVE_ERROR} (${res.error})` : SAVE_ERROR);
         return;
@@ -129,25 +191,34 @@ export default function NotificationPreferencesPage() {
         digestFrequency: res.data.digestFrequency,
         notificationPreferences: res.data.notificationPreferences,
       };
-      setStored(reread);
       if (!sameChoice(reread, choice)) {
+        reconcile(reread, stored, choice);
         setSaveError(NOT_CONFIRMED);
         return;
       }
-      setSavedAt(new Date());
+      setStored(reread);
+      setChoice(reread);
+      setRemote([]);
+      if (res.outcome === "unchanged") setNotice("Choix déjà enregistrés. Aucune écriture supplémentaire.");
+      else setSavedAt(new Date());
     } catch {
       setSaveError(SAVE_ERROR);
     } finally {
+      setRefreshing(false);
+      busy.current = false;
       setSaving(false);
     }
   };
 
   const ready = stored !== null && choice !== null;
+  const changes = ready ? edits(stored, choice) : [];
+  const filterCount = [filters.category, filters.channel, filters.state].filter(Boolean).length;
+  const visible = ready ? filterPreferences(stored, choice, filters) : [];
   const grouped = Object.entries(NOTIFICATION_PREFERENCE_CATEGORIES).map(([category, label]) => ({
     category,
     label,
-    items: NOTIFICATION_PREFERENCES.filter((p) => p.category === category),
-  }));
+    items: visible.filter((p) => p.category === category),
+  })).filter(group => group.items.length > 0);
 
   return (
     <div className="space-y-6 max-w-3xl">
@@ -156,9 +227,21 @@ export default function NotificationPreferencesPage() {
           Préférences de notification
         </h1>
         <p className="text-sm text-muted-foreground mt-1">
-          Choisissez quelles notifications vous recevez dans l&apos;application et par courriel, et la fréquence du résumé.
+          Ces réglages concernent toutes les sociétés de votre compte. Pour les appliquer, sélectionnez « Enregistrer les préférences ».
         </p>
       </div>
+
+      {ready && <div className="flex flex-wrap items-center gap-3 text-sm">
+        <Button type="button" variant="outline" disabled={saving} onClick={() => void handleSave(true)}>
+          {refreshing ? "Relecture…" : "Relire les réglages"}
+        </Button>
+        {checked && <span>Dernière lecture à {formatTime(checked)} (Paris)</span>}
+        <a href="#modifications" className="underline">Accéder au bilan des réglages</a>
+        {refreshing || (!notice && !saveError && !conflict) ? null :
+          <a role="status" href="#modifications" className="font-medium underline">
+            {conflict ? "Fréquence à arbitrer" : saveError ? "Vérification en échec" : "Voir le résultat de la lecture"}
+          </a>}
+      </div>}
 
       {loadError && (
         <div role="alert" className="flex items-center gap-3 rounded-lg border border-destructive/30 bg-destructive/5 px-4 py-3 text-sm text-destructive">
@@ -213,65 +296,130 @@ export default function NotificationPreferencesPage() {
         </CardContent>
       </Card>
 
-      {ready &&
-        grouped.map((group) => (
-          <Card key={group.category}>
-            <CardHeader>
-              <CardTitle className="text-base">{group.label}</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-0">
-              <div className="grid grid-cols-[1fr_auto_auto] gap-4 items-center pb-2 mb-2 border-b text-xs uppercase tracking-wider text-muted-foreground font-semibold">
-                <span>Notification</span>
-                <span className="w-20 text-center flex items-center justify-center gap-1">
-                  <Bell className="h-3 w-3" /> {CHANNEL_LABELS.inApp}
-                </span>
-                <span className="w-20 text-center flex items-center justify-center gap-1">
-                  <Mail className="h-3 w-3" /> {CHANNEL_LABELS.email}
-                </span>
-              </div>
-              {group.items.map((pref) => (
-                <div key={pref.key} className="grid grid-cols-[1fr_auto_auto] gap-4 items-center py-2.5 border-b last:border-b-0">
-                  <div>
-                    <p className="text-sm font-medium">{pref.label}</p>
-                    <p className="text-xs text-muted-foreground">{pref.description}</p>
-                    {pref.mandatory && (
-                      <p className="text-xs text-muted-foreground mt-0.5">Obligatoire : {pref.mandatory}</p>
-                    )}
-                  </div>
-                  {CHANNELS.map((channel) => (
-                    <div key={channel} className="w-20 flex justify-center">
-                      {pref.channels.includes(channel) ? (
-                        <Checkbox
-                          aria-label={`${pref.label} — ${CHANNEL_LABELS[channel]}`}
-                          checked={shouldNotify(choice.notificationPreferences, pref.key, channel)}
-                          disabled={Boolean(pref.mandatory) || saving}
-                          onCheckedChange={() => toggle(pref.key, channel)}
-                        />
-                      ) : (
-                        <span className="text-xs text-muted-foreground" title="Canal non utilisé pour cette notification">
-                          —
-                        </span>
-                      )}
-                    </div>
-                  ))}
-                </div>
-              ))}
-            </CardContent>
-          </Card>
-        ))}
+      {ready && <section aria-label="Filtrer les notifications" className="space-y-3 rounded-xl border bg-card p-4 text-sm">
+        <label className="grid min-w-0 gap-1">Rechercher un réglage
+          <input type="search" autoComplete="off" maxLength={100} placeholder="Ex. tâche assignée"
+            className={control} value={filters.search} onChange={event => setFilters({ ...filters, search: event.target.value })} />
+        </label>
+        <button type="button" className="min-h-10 underline" onClick={() =>
+          setFilters({ ...initialFilters, search: "Tâche assignée" })}>Afficher le réglage des tâches assignées</button>
+        <details>
+          <summary className="min-h-10 cursor-pointer py-2 font-medium">
+            Domaine, canal et état{filterCount > 0 ? ` · ${filterCount} filtre${filterCount > 1 ? "s" : ""} actif${filterCount > 1 ? "s" : ""}` : ""}
+          </summary>
+          <div className="grid gap-3 sm:grid-cols-3">
+            <label className="grid min-w-0 gap-1">Domaine
+              <select aria-label="Domaine" className={control} value={filters.category} onChange={event => setFilters({ ...filters, category: event.target.value })}>
+                <option value="">Tous les domaines</option>
+                {Object.entries(NOTIFICATION_PREFERENCE_CATEGORIES).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1">Canal
+              <select aria-label="Canal" className={control} value={filters.channel} onChange={event => setFilters({ ...filters, channel: event.target.value })}>
+                <option value="">Tous les canaux</option>
+                {Object.entries(CHANNEL_LABELS).map(([id, name]) => <option key={id} value={id}>{name}</option>)}
+              </select>
+            </label>
+            <label className="grid min-w-0 gap-1">État
+              <select aria-label="État" className={control} value={filters.state} onChange={event => setFilters({ ...filters, state: event.target.value })}>
+                <option value="">Tous les états</option>
+                <option value="mandatory">Obligatoires</option>
+                <option value="optional">Modifiables</option>
+                <option value="on">Activées</option>
+                <option value="off">Désactivées</option>
+                <option value="silent">Tous les canaux désactivés</option>
+                <option value="changed">Modifiées</option>
+              </select>
+            </label>
+          </div>
+        </details>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <span aria-live="polite">{visible.length ? `${visible.length} sur ${NOTIFICATION_PREFERENCES.length} types de notifications` : "Aucun réglage ne correspond."}</span>
+          <button type="button" className="min-h-10 underline" onClick={() => setFilters(initialFilters)}>Effacer les filtres</button>
+        </div>
+        {changes.length > 0 && <a className="block underline" href="#modifications">
+          Voir les modifications en attente ({changes.length})
+        </a>}
+      </section>}
 
-      <div className="flex items-center gap-3">
+      {ready && grouped.map(group => (
+        <Card key={group.category}>
+          <CardHeader><CardTitle className="text-base">{group.label}</CardTitle></CardHeader>
+          <CardContent>
+            {group.items.map(pref => (
+              <div key={pref.key} className="grid gap-2 border-b py-3 last:border-b-0 sm:grid-cols-[1fr_auto] sm:items-center">
+                <div>
+                  <p className="text-sm font-medium">{pref.label}</p>
+                  <p className="text-xs text-muted-foreground">{pref.description}</p>
+                  {pref.key === "WORK_ITEM_ASSIGNED" && <p className="mt-1 text-xs">
+                    Ce choix concerne les prochains avis. Vos tâches et les avis déjà conservés restent accessibles.
+                  </p>}
+                  {pref.mandatory && <p className="mt-1 text-xs text-muted-foreground">Obligatoire : {pref.mandatory}</p>}
+                </div>
+                <div className="flex flex-wrap gap-2">
+                  {pref.channels.filter(channel => !filters.channel || channel === filters.channel).map(channel => {
+                    const Icon = channel === "email" ? Mail : Bell;
+                    const enabled = shouldNotify(choice.notificationPreferences, pref.key, channel);
+                    const changed = enabled !== shouldNotify(stored.notificationPreferences, pref.key, channel);
+                    return <label key={channel} className="flex min-h-11 items-center gap-2 rounded-md border px-2 text-xs">
+                      <Checkbox aria-label={`${pref.label} — ${CHANNEL_LABELS[channel]}`} checked={enabled}
+                        disabled={Boolean(pref.mandatory) || saving} onCheckedChange={() => toggle(pref.key, channel)} />
+                      <Icon className="size-3" />{CHANNEL_LABELS[channel]}
+                      {changed && <span className="font-semibold">Modifié</span>}
+                    </label>;
+                  })}
+                </div>
+              </div>
+            ))}
+          </CardContent>
+        </Card>
+      ))}
+
+      <div id="modifications" className="scroll-mt-24 space-y-3">
+        {ready && remote.length > 0 && <section className="rounded-xl border p-4 text-sm">
+          <h2 className="font-semibold">Derniers changements détectés sur le compte ({remote.length})</h2>
+          <ul>{remote.map(edit => <li key={edit.label}>{edit.label} · {edit.before} → {edit.after}</li>)}</ul>
+        </section>}
+        {ready && conflict && <section role="alert" className="space-y-2 rounded-xl border p-4 text-sm">
+          <h2 className="font-semibold">Deux fréquences différentes. Quel résumé conserver ?</h2>
+          <p>Au départ · {frequencies[conflict]}</p>
+          <p>Sur le compte · {frequencies[stored.digestFrequency]}</p>
+          <p>Votre brouillon · {frequencies[choice.digestFrequency]}</p>
+          <div className="flex flex-wrap gap-2">
+            <Button disabled={saving} variant="outline" onClick={() => update({ ...choice, digestFrequency: stored.digestFrequency })}>
+              Reprendre celle du compte
+            </Button>
+            <Button disabled={saving} variant="outline" onClick={() => setConflict(null)}>Garder mon choix</Button>
+          </div>
+          <p>Cette décision ne lance aucun enregistrement.</p>
+        </section>}
+        {notice && <p role="status" className="rounded-lg border p-3 text-sm">{notice}</p>}
+        {ready && changes.length > 0 && <section className="rounded-xl border bg-card p-4 text-sm">
+          <h2 className="font-semibold">Modifications en attente ({changes.length})</h2>
+          <p>Les réglages masqués par les filtres sont inclus.</p>
+          <ul className="divide-y">
+            {changes.map(edit => <li key={edit.label} className="flex flex-wrap items-center justify-between gap-2 py-2">
+              <div><p>{edit.label}</p><p className="text-muted-foreground">{edit.before} → {edit.after}</p></div>
+              <button type="button" className="min-h-10 underline" disabled={saving} aria-label={`Annuler · ${edit.label}`}
+                onClick={() => update(edit.apply(choice, true))}>Annuler</button>
+            </li>)}
+          </ul>
+          <Button type="button" variant="outline" className="h-auto min-h-11 whitespace-normal" disabled={saving} onClick={() => update(stored)}>Annuler toutes les modifications</Button>
+        </section>}
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
         <Button
           onClick={() => void handleSave()}
-          disabled={!ready || saving || sameChoice(choice, stored)}
-          className="gap-2"
+          disabled={!dirty || saving || Boolean(conflict)}
+          className="h-auto min-h-11 whitespace-normal gap-2"
         >
           <Save className="h-4 w-4" />
-          {saving ? "Enregistrement…" : "Enregistrer les préférences"}
+          {saving && !refreshing ? "Enregistrement…" : "Enregistrer les préférences"}
         </Button>
         {savedAt && (
           <span role="status" className="text-sm text-success animate-fade-in">
-            Préférences enregistrées à {formatTime(savedAt)}
+            Préférences enregistrées à {formatTime(savedAt)} (Paris)
           </span>
         )}
         {saveError && (

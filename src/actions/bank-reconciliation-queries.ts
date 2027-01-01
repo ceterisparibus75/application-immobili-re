@@ -150,6 +150,7 @@ export async function getReconciledItems(societyId: string, bankAccountId: strin
     },
     select: {
       id: true,
+      amount: true,
       transaction: {
         select: {
           id: true,

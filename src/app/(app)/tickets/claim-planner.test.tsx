@@ -183,3 +183,225 @@ it("rapproche trois factures et deux avoirs depuis Tickets, puis retire la factu
   expect(screen.queryByLabelText(/Avoir 1.1/)).toBeNull();
   view.unmount();
 });
+
+const supplierBill = { reference: "F2", amount: "900", supplier: "Atelier Bleu", issued: "2027-01-07", credits: [] };
+const otherBill = { ...supplierBill, reference: "F4", amount: "900,00", supplier: " ATELIER  bleu " };
+
+it.each([
+  [{}, "sameDate"], [{ supplier: "   " }, "unknownSupplier"],
+  [{ issued: "" }, "checkDates"], [{ issued: "2027-01-08" }, "checkDates"],
+  [{ supplier: "Atelier Vert" }, null], [{ amount: "900.01" }, null],
+] as const)("compare les montants bruts avant avoirs %o", (patch, reason) => {
+  const input = { ...sampleClaim, received: "0", bills: [
+    { ...supplierBill, credits: [{ reference: "A", amount: "100" }] }, { ...otherBill, ...patch },
+  ] };
+  const result = planClaim(input);
+  expect(result.comparisons?.map(c => c.reason)).toEqual(reason ? [reason] : []);
+  expect(planClaim(input)).toEqual(result);
+});
+
+it("refuse une date de facture impossible", () => {
+  expect(planClaim({ ...sampleClaim, bills: [supplierBill, { ...otherBill, issued: "2027-02-29" }] }))
+    .toHaveProperty("error", expect.stringContaining("émission"));
+});
+
+it("compare uniquement les avoirs du même montant sous la même facture", () => {
+  const credit = (reference: string) => ({ reference, amount: "100" });
+  const result = planClaim({ ...sampleClaim, received: "0", bills: [
+    { ...supplierBill, credits: [credit("A1"), credit("A2")] },
+    { ...otherBill, amount: "500", credits: [credit("A3")] },
+    { reference: "F5", amount: "100", credits: [] },
+  ] });
+  expect(result).toMatchObject({ net: 120000, comparisons: [
+    { reason: "credits", parent: "F2", amount: 10000, items: [credit("A1"), credit("A2")] },
+  ] });
+});
+
+it("ignore les montants nuls et maintient le blocage des références identiques", () => {
+  const zero = { ...sampleClaim, received: "0", bills: bills("0", "0") };
+  expect(planClaim(zero)).toMatchObject({ comparisons: [], net: 0 });
+  expect(planClaim({ ...zero, bills: [supplierBill, { ...otherBill, reference: " f 2 " }] }))
+    .toHaveProperty("error", expect.stringContaining("distincte"));
+});
+
+it("identifie les trois factures probables sans masquer la ligne sans fournisseur", () => {
+  const result = planClaim({ ...sampleClaim, bills: [supplierBill, otherBill,
+    { ...otherBill, reference: "F5" }, { ...otherBill, reference: "F6", supplier: "" }] });
+  expect(result.comparisons?.map(c => [c.reason, c.items.length])).toEqual([["unknownSupplier", 4], ["sameDate", 3]]);
+});
+
+it("conserve le total provisoire, réouvre la comparaison et recalcule après retrait manuel", async () => {
+  const view = render(await TicketsPage());
+  const change = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.click(screen.getByText("Simuler un sinistre locataire"));
+  change(/Facture 1/, "1350");
+  change(/Facture 2/, "900");
+  fireEvent.click(screen.getByText("Ajouter une facture"));
+  change(/Référence · facture 3/, "F4");
+  change(/Facture 3/, "900,00");
+  expect(screen.getByText(/Comparer les factures · Fournisseur manquant/)).toBeVisible();
+  for (const i of [2, 3]) {
+    change(new RegExp("Fournisseur de la facture " + i), "Atelier Bleu");
+    change(new RegExp("Date d’émission de la facture " + i), "2027-01-07");
+  }
+  expect(screen.getByText(/Doublon probable/)).toBeVisible();
+  expect(screen.getByText(/Total provisoire/)).toBeVisible();
+  fireEvent.click(screen.getByLabelText(/Dépenses distinctes/));
+  expect(screen.queryByText(/Total provisoire/)).toBeNull();
+  expect(screen.getByText(/Reste simulé/)).toHaveTextContent("1 350,00");
+  change(/Référence · facture 3/, "F5");
+  expect(screen.getByText(/Total provisoire/)).toBeVisible();
+  fireEvent.click(screen.getByText("Retirer facture 3"));
+  expect(screen.queryByText(/Total provisoire/)).toBeNull();
+  expect(screen.getByText(/Reste simulé/)).toHaveTextContent("450,00");
+  view.unmount();
+});
+
+it("oublie les confirmations entre sociétés et après réinitialisation", async () => {
+  vi.mocked(requirePageSocietyAccess).mockResolvedValueOnce("fiction-A").mockResolvedValueOnce("fiction-B");
+  const view = render(await TicketsPage());
+  const compare = () => {
+    fireEvent.change(screen.getByLabelText(/Facture 2/), { target: { value: "2250" } });
+    expect(screen.getByLabelText(/Dépenses distinctes/)).not.toBeChecked();
+    fireEvent.click(screen.getByLabelText(/Dépenses distinctes/));
+  };
+  fireEvent.click(screen.getByText("Simuler un sinistre locataire"));
+  compare();
+  fireEvent.click(screen.getByText("Réinitialiser l’exemple"));
+  compare();
+  view.rerender(await TicketsPage());
+  fireEvent.click(screen.getByText("Simuler un sinistre locataire"));
+  expect(screen.queryByLabelText(/Dépenses distinctes/)).toBeNull();
+  compare();
+  view.unmount();
+});
+
+it("rejoue le dossier à trois factures et deux avoirs avec une seconde saisie de F2", () => {
+  const [first, , third] = revisedClaim.bills;
+  const original = { ...revisedClaim, bills: [first, supplierBill, third] };
+  const duplicate = { ...original, bills: [...original.bills, otherBill] };
+  expect(planClaim(duplicate)).toMatchObject({
+    cost: 315000, credits: 15000, net: 135000,
+    comparisons: [{ reason: "sameDate", items: [supplierBill, otherBill] }],
+  });
+  expect(planClaim(original)).toMatchObject({ net: 45000, comparisons: [] });
+});
+
+it("signale deux avoirs identiques même quand ils rendent le reçu supérieur au coût", async () => {
+  const view = render(await TicketsPage());
+  fireEvent.click(screen.getByText("Simuler un sinistre locataire"));
+  for (const n of [1, 2]) {
+    fireEvent.click(screen.getByText("Ajouter un avoir à la facture 1"));
+    fireEvent.change(screen.getByLabelText("Référence · avoir 1." + n), { target: { value: "A" + n } });
+    fireEvent.change(screen.getByLabelText("Avoir 1." + n + " (€)"), { target: { value: "300" } });
+  }
+  expect(screen.getByRole("alert")).toHaveTextContent("Indemnité supérieure");
+  expect(screen.getByText(/Avoirs à comparer sur F1/)).toBeVisible();
+  expect(screen.queryByText(/Reste simulé/)).toBeNull();
+  fireEvent.click(screen.getByText("Retirer avoir 1.2"));
+  expect(screen.getByText(/Reste simulé/)).toHaveTextContent("150,00");
+  view.unmount();
+});
+
+it("additionne deux sinistres, exclut les promesses et remplace au lieu de cumuler", async () => {
+  const view = render(await TicketsPage());
+  const change = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const click = (name: string) => fireEvent.click(screen.getByText(name));
+  click("Simuler un sinistre locataire");
+  change(/Nom du dossier/, "Fuite A");
+  click("Ajouter le calcul");
+  change(/Nom du dossier/, "Fuite B");
+  change(/Facture 1/, "");
+  change(/Solde promis/, "1000");
+  change(/Indemnité reçue/, "800");
+  click("Ajouter le calcul");
+  const total = () => screen.getByText("Total simulé").closest("tr");
+  expect(total()).toHaveTextContent("2 050,00 €");
+  expect(total()).toHaveTextContent("1 000,00 €");
+  expect(screen.getByText(/inclut des estimations/)).toBeVisible();
+  fireEvent.click(screen.getByRole("button", { name: "Reprendre Fuite B" }));
+  change(/Nom du dossier/, " FUITE   b ");
+  change(/Indemnité reçue/, "1800");
+  change(/Solde promis/, "0");
+  click("Remplacer « Fuite B »");
+  expect(total()).toHaveTextContent("1 050,00 €");
+  fireEvent.click(screen.getByRole("button", { name: "Retirer Fuite A du tableau" }));
+  expect(total()).toHaveTextContent("600,00 €");
+  click("Réinitialiser l’exemple");
+  expect(screen.queryByRole("table")).toBeNull();
+  view.unmount();
+});
+
+it("refuse un calcul invalide ou provisoire et efface les dossiers au changement de société", async () => {
+  vi.mocked(requirePageSocietyAccess).mockResolvedValueOnce("A").mockResolvedValueOnce("B");
+  const view = render(await TicketsPage());
+  fireEvent.click(screen.getByText("Simuler un sinistre locataire"));
+  fireEvent.change(screen.getByLabelText(/Nom du dossier/), { target: { value: "Fuite" } });
+  for (const value of ["-1", "2250"]) {
+    fireEvent.change(screen.getByLabelText(/Facture 2/), { target: { value } });
+    expect(screen.getByText("Ajouter le calcul")).toBeDisabled();
+  }
+  fireEvent.click(screen.getByLabelText(/Dépenses distinctes/));
+  fireEvent.click(screen.getByText("Ajouter le calcul"));
+  expect(screen.getByRole("table")).toBeVisible();
+  view.rerender(await TicketsPage());
+  expect(screen.queryByText("Total simulé")).toBeNull();
+  view.unmount();
+});
+
+it("classe les promesses sans déduire les sommes attendues, puis retire le reliquat refusé", async () => {
+  const view = render(await TicketsPage());
+  const change = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  const click = (name: string) => fireEvent.click(screen.getByText(name));
+  click("Simuler un sinistre locataire");
+  change(/Indemnité reçue/, "800");
+  change(/Solde promis/, "1000");
+  for (const [name, due] of [["A", "2027-01-07"], ["B", "2027-01-08"], ["C", "2027-01-09"], ["D", ""]]) {
+    change(/Nom du dossier/, name);
+    change(/Date annoncée du versement/, due);
+    click("Ajouter le calcul");
+  }
+  expect(screen.getByText(/Date dépassée/)).toHaveTextContent("1 000,00 €");
+  expect(screen.getByText(/À la date de suivi/)).toBeVisible();
+  expect(screen.getByText(/À venir/)).toBeVisible();
+  expect(screen.getByText(/Sans date annoncée/)).toBeVisible();
+  expect(screen.getByText("Total simulé").closest("tr")).toHaveTextContent("5 800,00 €");
+  change(/Date de suivi fictive/, "2027-01-10");
+  expect(screen.getByText(/Date dépassée/)).toHaveTextContent("3 000,00 €");
+  fireEvent.click(screen.getByRole("button", { name: "Reprendre A" }));
+  expect(screen.getByLabelText(/Date annoncée du versement/)).toHaveValue("2027-01-07");
+  fireEvent.click(screen.getByLabelText("Indemnité restante refusée"));
+  click("Remplacer « A »");
+  expect(screen.getByText(/Date dépassée/)).toHaveTextContent("2 000,00 €");
+  expect(screen.getByText("Total simulé").closest("tr")).toHaveTextContent("5 800,00 €");
+  view.unmount();
+});
+
+it("refuse une date annoncée antérieure au signalement", async () => {
+  const view = render(await TicketsPage());
+  fireEvent.click(screen.getByText("Simuler un sinistre locataire"));
+  fireEvent.change(screen.getByLabelText(/Solde promis/), { target: { value: "100" } });
+  fireEvent.change(screen.getByLabelText(/Nom du dossier/), { target: { value: "Fuite" } });
+  fireEvent.change(screen.getByLabelText(/Date annoncée du versement/), { target: { value: "2027-01-03" } });
+  expect(screen.getByText("Ajouter le calcul")).toBeDisabled();
+  expect(screen.getByRole("alert")).toHaveTextContent("précéder");
+  view.unmount();
+});
+
+it("ne conserve que le reliquat de la promesse après réception partielle", async () => {
+  const view = render(await TicketsPage());
+  const change = (label: RegExp, value: string) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
+  fireEvent.click(screen.getByText("Simuler un sinistre locataire"));
+  change(/Indemnité reçue/, "800");
+  change(/Solde promis/, "1000");
+  change(/Nom du dossier/, "Eau");
+  change(/Date annoncée du versement/, "2027-01-07");
+  fireEvent.click(screen.getByText("Ajouter le calcul"));
+  fireEvent.click(screen.getByRole("button", { name: "Reprendre Eau" }));
+  change(/Indemnité reçue/, "1200");
+  change(/Solde promis/, "600");
+  fireEvent.click(screen.getByText("Remplacer « Eau »"));
+  expect(screen.getByText(/Date dépassée/)).toHaveTextContent("600,00 €");
+  expect(screen.getByText("Total simulé").closest("tr")).toHaveTextContent("1 050,00 €");
+  view.unmount();
+});

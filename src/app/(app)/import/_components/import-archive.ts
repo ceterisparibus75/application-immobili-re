@@ -9,11 +9,12 @@ export type ArchiveOutcome = { ok: true; documentId: string | null } | { ok: fal
 
 export async function archiveImportedLeasePdf(
   file: File,
-  target: { leaseId: string; lotId: string },
+  target: { societyId: string; leaseId: string; lotId: string },
   fetchImpl: typeof fetch = fetch,
 ): Promise<ArchiveOutcome> {
   const docFd = new FormData();
   docFd.append("file", file);
+  docFd.append("societyId", target.societyId);
   docFd.append("category", "bail");
   docFd.append("leaseId", target.leaseId);
   docFd.append("lotId", target.lotId);

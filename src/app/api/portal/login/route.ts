@@ -116,11 +116,11 @@ export async function POST(req: NextRequest) {
       trustedIp(req.headers) ??
       "127.0.0.1";
     const limiter = getPortalRatelimit();
-    const { success: rateLimitOk } = await limiter.limit(ip);
+    const { success: rateLimitOk, reset } = await limiter.limit(ip);
     if (!rateLimitOk) {
       return NextResponse.json(
         { error: "Trop de tentatives. Réessayez dans quelques minutes." },
-        { status: 429 }
+        { status: 429, headers: { "Retry-After": String(Math.max(1, Math.ceil((reset - Date.now()) / 1000))) } }
       );
     }
 

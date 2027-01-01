@@ -6,7 +6,7 @@ import { verifyDocumentMagicBytes } from "@/lib/document-upload-security";
 import { isSocietyStoragePath, storageViewUrl } from "@/lib/society-storage-path";
 import { revalidatePath } from "next/cache";
 import { prisma } from "@/lib/prisma";
-import type { Prisma } from "@/generated/prisma/client";
+import { Prisma } from "@/generated/prisma/client";
 import { ForbiddenError } from "@/lib/permissions";
 import { createAuditLog } from "@/lib/audit";
 import { assertAccountingAccountInSociety, assertBuildingInSociety } from "@/lib/society-ownership";
@@ -324,9 +324,31 @@ export async function markAmortizationLinePaid(
     });
     if (!line) return { error: "Ligne introuvable" };
 
+    const linked = line.principalBankTransactionId || line.interestBankTransactionId || line.insuranceBankTransactionId;
+    const fullyLinked = linked &&
+      (!isPositiveAccountingAmount(line.principalPayment) || line.principalBankTransactionId) &&
+      (!isPositiveAccountingAmount(line.interestPayment) || line.interestBankTransactionId) &&
+      (!isPositiveAccountingAmount(line.insurancePayment) || line.insuranceBankTransactionId);
+    if (fullyLinked) {
+      return { error: "Cette échéance est déjà rapprochée en banque. Vérifiez le rapprochement avant de modifier le pointage." };
+    }
+
     const paidAt = new Date();
     await prisma.loanAmortizationLine.update({
-      where: { id: lineId },
+      where: {
+        id: lineId, loanId: line.loanId, isPaid: line.isPaid,
+        AND: {
+          principalBankTransactionId: line.principalBankTransactionId,
+          interestBankTransactionId: line.interestBankTransactionId,
+          insuranceBankTransactionId: line.insuranceBankTransactionId,
+          principalPaidAt: line.principalPaidAt,
+          interestPaidAt: line.interestPaidAt,
+          insurancePaidAt: line.insurancePaidAt,
+          principalPayment: line.principalPayment,
+          interestPayment: line.interestPayment,
+          insurancePayment: line.insurancePayment,
+        },
+      },
       data: paid
         ? {
             isPaid: true,
@@ -356,6 +378,9 @@ export async function markAmortizationLinePaid(
     revalidatePath(`/emprunts/${line.loanId}`);
     return { success: true };
   } catch (error) {
+    if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === "P2025") {
+      return { error: "Le pointage a changé. Actualisez l’échéance avant de réessayer." };
+    }
     if (error instanceof UnauthenticatedActionError) return { error: "Non authentifié" };
     if (error instanceof ForbiddenError) return { error: "Accès refusé" };
     throw error;
@@ -429,16 +454,19 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
     if (!existing) return { error: "Emprunt introuvable" };
 
     const d = parsed.data;
-    const startDate = new Date(d.startDate);
-    const endDate = addMonthsClamped(startDate, d.durationMonths);
+    // Même jour ISO que le champ date de la fiche, quelle que soit l’heure importée.
+    const requestedStart = new Date(d.startDate);
+    if (!Number.isFinite(requestedStart.getTime())) return { error: "Date de début invalide" };
+    const dayChanged = requestedStart.toISOString().slice(0, 10) !== existing.startDate.toISOString().slice(0, 10);
+    const startDate = dayChanged ? requestedStart : existing.startDate;
+    const termChanged = dayChanged || d.durationMonths !== existing.durationMonths;
 
     const isCC = existing.loanType === "COMPTE_COURANT";
     const needsRegen = !isCC && (
       Math.abs(d.amount - existing.amount) > 0.01 ||
       Math.abs(d.interestRate - existing.interestRate) > 0.0001 ||
       Math.abs(d.insuranceRate - existing.insuranceRate) > 0.0001 ||
-      d.durationMonths !== existing.durationMonths ||
-      startDate.getTime() !== new Date(existing.startDate).getTime()
+      termChanged
     );
 
     // Mise à jour de l'emprunt et remplacement de l'échéancier : une seule
@@ -453,8 +481,8 @@ export async function updateLoan(societyId: string, loanId: string, data: unknow
           interestRate: d.interestRate,
           insuranceRate: d.insuranceRate,
           durationMonths: d.durationMonths,
-          startDate,
-          endDate,
+          ...(dayChanged && { startDate }),
+          ...(termChanged && { endDate: addMonthsClamped(startDate, d.durationMonths) }),
           purchaseValue: d.purchaseValue ?? null,
           notes: d.notes ?? null,
           partnerName: d.partnerName ?? null,

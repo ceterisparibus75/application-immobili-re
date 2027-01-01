@@ -1,3 +1,4 @@
+import { recipientWarnings } from "./supplier-workbench";
 import {z} from "zod";
 import {reconcile,type Check} from "./reception-controls";
 import {hash} from "./cloud-drive/providers";
@@ -54,6 +55,13 @@ export async function reviewFile(q:ReadSql,{user,active}:Context,decision?:Decis
   const known=[...inventory.values()];
   const plan=collectionPreview({client:user,mailbox:box.box,enabled:true,companies:scoped},
     {client:user,mailbox:box.box,canReview:true,allowed:members.map(m=>m.id)},files.filter(f=>!known.some(k=>k.id===f.id)),known);
+  // Legacy recipient metadata does not distinguish an inferred number from a buyer block.
+  const warnings=recipientWarnings({client:user,mailbox:box.box,enabled:true,companies:scoped},
+    {client:user,mailbox:box.box,canReview:true,allowed:members.map(m=>m.id)},
+    files.filter(f=>!known.some(k=>k.id===f.id)).map(f=>({
+      client:user,mailbox:box.box,id:f.id,item:f.item,role:"primary",
+      blocks:f.recipients.map(r=>({medium:"pdf",origin:"inferred",name:r.name,number:r.siren}))
+    })),known);
   const suggestions=new Map(plan.queues.flatMap(g=>g.rows.map(r=>[r.id,{society:g.society,flags:r.flags.filter(x=>!["rapprochement documentaire requis","contrôle bancaire requis"].includes(x) || r.links.some(l=>l.source==="candidate"))}] as const)));
   const refKey=(value?:string|null)=>value?.normalize("NFKC").toUpperCase().replace(/[^\p{L}\p{N}]/gu,"")??"";
   const items=Array.from(byId,([digest,origins])=>{
@@ -81,7 +89,7 @@ export async function reviewFile(q:ReadSql,{user,active}:Context,decision?:Decis
     const hold=!latest?"Contrôle manquant":checked.flags.length?checked.flags.join(", "):
       previous.length?"Rapprochement antérieur à justifier":null;
     const reason=[issue,hold].filter(Boolean).join(" · ")||null;
-    return {digest,revision,canFile,target:canFile?link.id:null,filing,reason,reference:item?.reference,
+    return {digest,revision,recipientWarning:warnings.get(digest)??"Vérifier la provenance du destinataire",canFile,target:canFile?link.id:null,filing,reason,reference:item?.reference,
       issuer:item?.issuer,kind:item?.kind,cents:item?.cents,currency:item?.currency,date:item?.date,
       occurrences:origins.filter(o=>o.repeated).map(o=>o.position_no),
       count:origins.length,suggested:hint?.society??null,assigned:r.society,

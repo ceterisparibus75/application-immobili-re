@@ -1,3 +1,4 @@
+import {expiryLabel} from "./receipt";
 import { requirePortalAuth } from "@/lib/portal-auth";
 import { resolvePortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
@@ -49,6 +50,7 @@ export default async function PortalAssurancePage() {
         </p>
       </div>
 
+      {!hasInsurance && <p className="text-sm">Aucun dépôt daté dans ce dossier.</p>}
       {hasInsurance && tenantWithInsurance && (
         <Card>
           <CardHeader>
@@ -66,13 +68,12 @@ export default async function PortalAssurancePage() {
             </div>
             {tenantWithInsurance.insuranceExpiresAt ? (
               <p className="text-sm text-muted-foreground">
-                {tenantWithInsurance.insuranceExpiresAt < new Date() ? "Échue le " : "Expire le "}
-                {formatDate(tenantWithInsurance.insuranceExpiresAt)}
+                {expiryLabel(tenantWithInsurance.insuranceExpiresAt)}
               </p>
             ) : (
               <p className="text-sm text-warning">{INSURANCE_EXPIRY_MISSING_MESSAGE}</p>
             )}
-            {tenantWithInsurance.insuranceStoragePath && (
+            {tenantWithInsurance.insuranceStoragePath ? (
               <a
                 href="/api/portal/insurance-file"
                 target="_blank"
@@ -80,9 +81,9 @@ export default async function PortalAssurancePage() {
                 className="inline-flex items-center gap-1.5 text-sm text-primary hover:underline"
               >
                 <ExternalLink className="h-3.5 w-3.5" />
-                Voir le document
+                Voir le document (nouvel onglet)
               </a>
-            )}
+            ) : <p>Le dépôt est daté mais la pièce n’est pas disponible ici. Vérifiez avec votre gestionnaire avant de la remplacer.</p>}
           </CardContent>
         </Card>
       )}
@@ -98,7 +99,8 @@ export default async function PortalAssurancePage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          <InsuranceUploadForm />
+          <InsuranceUploadForm key={JSON.stringify([portal.societyId,portal.tenantId])}
+            previous={tenantWithInsurance?.insuranceExpiresAt?.toISOString().slice(0,10)}/>
         </CardContent>
       </Card>
     </div>

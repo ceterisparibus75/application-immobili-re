@@ -35,7 +35,7 @@ export default async function PortalUploadPage() {
           </CardHeader>
           <CardContent>
             {/* Date d'échéance obligatoire (A168) : même formulaire que la page Assurance. */}
-            <InsuranceUploadForm />
+            <InsuranceUploadForm key={JSON.stringify([portal.societyId,portal.tenantId])}/>
           </CardContent>
         </Card>
 

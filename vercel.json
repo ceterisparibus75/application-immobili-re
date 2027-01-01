@@ -1,4 +1,5 @@
 {
+  "git": {"deploymentEnabled": {"reprise/92-sans-deploiement-20270101": false}},
   "framework": "nextjs",
   "regions": ["dub1"],
   "installCommand": "npm install --legacy-peer-deps",

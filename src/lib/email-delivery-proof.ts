@@ -1,3 +1,4 @@
+import { isDocumentMail, pendingDocument } from "./invoice-mail-scope";
 import { createHash } from "crypto";
 import type { Prisma } from "@/generated/prisma/client";
 import { prisma } from "@/lib/prisma";
@@ -108,8 +109,7 @@ export async function createEmailDeliveryProof(input: {
   errorMessage?: string | null;
 }) {
   const attachment = input.attachments?.[0] ?? null;
-  const proof = await prisma.emailDeliveryProof.create({
-    data: {
+  const data: Prisma.EmailDeliveryProofUncheckedCreateInput = {
       societyId: input.societyId ?? null,
       sentById: input.sentById ?? null,
       entityType: input.entityType,
@@ -134,8 +134,26 @@ export async function createEmailDeliveryProof(input: {
       attachmentSizeBytes: attachment?.content.length ?? null,
       attachmentStoragePath: attachment?.storagePath ?? null,
       evidence: input.evidence,
-    },
-  });
+    };
+  const { societyId, invoiceId } = input;
+  // Réservation courte, jamais de communication avec la messagerie sous verrou.
+  const proof = input.status === "SENDING" && societyId && invoiceId && isDocumentMail(input)
+    ? await prisma.$transaction(async tx => {
+        const key = JSON.stringify(["document-mail", societyId, invoiceId]);
+        await tx.$queryRaw`SELECT 1 FROM pg_advisory_xact_lock(hashtextextended(${key}::text, 0))`;
+        const { status, ...scope } = pendingDocument(societyId, invoiceId);
+        const duplicate = await tx.emailDeliveryProof.findFirst({
+          where: { ...scope, OR: [
+            { status },
+            { status: { in: ["SENT", "DELIVERED"] }, recipientEmail: input.recipientEmail,
+              createdAt: { gte: new Date(Date.now() - 60_000) } },
+          ] },
+          select: { id: true },
+        });
+        if (duplicate) throw new Error("Un envoi récent ou non confirmé existe déjà.");
+        return tx.emailDeliveryProof.create({ data });
+      }, { isolationLevel: "ReadCommitted" })
+    : await prisma.emailDeliveryProof.create({ data });
   if (proof.providerMessageId) {
     // Contre-audit A230 : un événement reçu avant la création (preuve créée
     // après l'envoi) est rejoué ici ; un échec n'empêche pas la preuve d'exister.

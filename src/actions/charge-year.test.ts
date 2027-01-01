@@ -1,3 +1,5 @@
+const active = vi.hoisted(() => ({ value: "society-1" as string | undefined }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => name === "active-society-id" && active.value ? { value: active.value } : undefined }) }));
 import {describe,it,expect,vi} from "vitest";
 import {mockAuthSession} from "@/test/helpers";
 import {prismaMock} from "@/test/mocks/prisma";

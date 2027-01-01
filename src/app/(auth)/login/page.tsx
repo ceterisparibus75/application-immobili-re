@@ -71,7 +71,7 @@ function LoginForm() {
           required
           autoComplete="email"
           disabled={isLoading}
-          className="rounded-xl h-11"
+          className="rounded-xl h-11 text-base md:text-sm"
         />
       </div>
 
@@ -86,7 +86,7 @@ function LoginForm() {
           required
           autoComplete="current-password"
           disabled={isLoading}
-          className="rounded-xl h-11"
+          className="rounded-xl h-11 text-base md:text-sm"
         />
       </div>
 
@@ -98,7 +98,7 @@ function LoginForm() {
         </Link>
       </div>
 
-      <Button type="submit" className="w-full h-11 rounded-xl font-semibold text-sm mt-2" disabled={isLoading}>
+      <Button type="submit" className="w-full h-11 touch-manipulation rounded-xl font-semibold text-sm mt-2" disabled={isLoading}>
         {isLoading ? (
           <>
             <Loader2 className="h-4 w-4 animate-spin mr-2" />

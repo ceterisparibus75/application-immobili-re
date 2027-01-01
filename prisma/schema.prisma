@@ -3642,6 +3642,7 @@ enum PlanId {
 }
 
 enum NotificationType {
+  WORK_ITEM_ASSIGNED
   BAIL_EXPIRING
   INVOICE_OVERDUE
   DIAGNOSTIC_EXPIRING
@@ -3681,6 +3682,7 @@ model Notification {
   society Society @relation(fields: [societyId], references: [id], onDelete: Cascade)
 
   @@index([userId, societyId])
+  @@index([userId, societyId, type, createdAt(sort: Desc), id(sort: Desc)], map: "Notification_assignment_history_idx")
   @@index([userId, isRead])
   @@index([societyId])
   @@index([createdAt])
@@ -5744,4 +5746,44 @@ model PostalLetter {
 
   @@index([societyId, createdAt, id])
   @@index([state, nextCheck])
+}
+
+// État métier distinct du journal annuel, jamais reconstruit par défaut sur historique.
+model DepositReservation {
+  invoiceId     String @id
+  societyId     String
+  invoiceNumber String
+  state         String
+  channel       String?
+  attempt       Int @default(0)
+
+  @@unique([societyId, invoiceNumber])
+}
+
+/// État courant fourni par la GED. Aucun droit déduit du bail.
+model PortalDocumentGrant {
+  societyId String
+  tenantId String
+  email String
+  documentId String
+  versionId String
+  grantedAt DateTime
+  revokedAt DateTime?
+  expiresAt DateTime?
+  evidenceId String
+  @@id([societyId, tenantId, email, documentId])
+}
+
+/// Décision courante par usage, distincte du registre historique par adresse.
+model TenantPurposeDecision {
+  societyId String
+  tenantId String
+  email String
+  purpose String
+  channel String
+  grantedAt DateTime
+  revokedAt DateTime?
+  expiresAt DateTime?
+  evidenceId String
+  @@id([societyId, tenantId, email, purpose, channel])
 }

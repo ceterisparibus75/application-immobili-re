@@ -1,6 +1,6 @@
 "use client";
 
-import { resolveLoanComponentMatch, AMBIGUOUS_LOAN_MESSAGE, isPositiveAccountingAmount } from "@/lib/loan-reconciliation-match";
+import { type LoanFee, LOAN_FEE_PROMPT, resolveLoanComponentMatch, AMBIGUOUS_LOAN_MESSAGE, isPositiveAccountingAmount } from "@/lib/loan-reconciliation-match";
 import { useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -28,7 +28,6 @@ import {
   type ReconciliationCandidate,
   type BankReconciliationSuggestion,
 } from "@/actions/bank-reconciliation";
-import { toast } from "sonner";
 import { useConfirm } from "@/components/ui/confirm-dialog";
 import { formatDate, formatCurrency } from "@/lib/utils";
 
@@ -124,6 +123,35 @@ function tenantLabel(
   );
 }
 
+function LoanFeeChoice({ pending, onConfirm }: {
+  pending: boolean;
+  onConfirm: (fee: LoanFee) => void;
+}) {
+  const [fee, setFee] = useState<LoanFee | null>(null);
+  return (
+    <fieldset disabled={pending} className="max-w-52 space-y-2 text-xs">
+      <legend>{LOAN_FEE_PROMPT}</legend>
+      <label className="block">
+        Part à rapprocher
+        <select className="mt-1 block w-full rounded border bg-background p-1"
+          value={fee ?? ""} onChange={event => {
+            const value = event.target.value;
+            setFee(value === "interest" || value === "insurance" ? value : null);
+          }}>
+          <option value="">Choisir une part</option>
+          <option value="interest">Intérêts</option>
+          <option value="insurance">Assurance</option>
+        </select>
+      </label>
+      <Button size="sm" type="button" disabled={!fee || pending} onClick={() => {
+        if (!fee) return;
+        setFee(null);
+        onConfirm(fee);
+      }}>Rapprocher</Button>
+    </fieldset>
+  );
+}
+
 function LoanComponentStatus({
   label,
   amount,
@@ -180,6 +208,7 @@ export default function ReconciliationClient({
   const [reconcileTargetId, setReconcileTargetId] = useState<string | null>(
     null
   );
+  const [generatedTx, setGeneratedTx] = useState<(typeof transactions)[number] | null>(null);
   const [journalTargetId, setJournalTargetId] = useState<string | null>(null);
   const [selectedTxId, setSelectedTxId] = useState<string | null>(initialId ?? null);
   const [allocationTxId, setAllocationTxId] = useState<string | null>(null);
@@ -200,6 +229,8 @@ export default function ReconciliationClient({
   }
   function toggleTx(id: string) {
     searchBills("");
+    setOperationNotice(null);
+    setGeneratedTx(null);
     setSelectedTxId((p) => (p === id ? null : id));
     setCheckedPaymentIds([]);
   }
@@ -234,19 +265,16 @@ export default function ReconciliationClient({
           const result = await manualReconcileGroup(societyId, { transactionId, paymentIds });
           if (result.success) {
             const message = `${paymentIds.length} règlements rapprochés avec le virement`;
-            toast.success(message);
             setOperationNotice({ type: "success", message });
             setSelectedTxId(focused ? initialId ?? null : null);
             setCheckedPaymentIds([]);
             router.refresh();
           } else {
             const message = result.error ?? "Erreur rapprochement";
-            toast.error(message);
             setOperationNotice({ type: "error", message });
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : "Erreur rapprochement";
-          toast.error(message);
           setOperationNotice({ type: "error", message });
         }
       })();
@@ -268,18 +296,15 @@ export default function ReconciliationClient({
           if (res.success && res.data) {
             setOperationNotice({
               type: "success",
-              message: `${formatCurrency(res.data.creditedAmount)} crédités au compte locataire.`,
+              message: `Virement clôturé — surplus crédité. ${formatCurrency(res.data.creditedAmount)} crédités au compte locataire.`,
             });
-            toast.success("Virement clôturé — surplus crédité");
             router.refresh();
           } else {
             setOperationNotice({ type: "error", message: res.error ?? "Erreur" });
-            toast.error(res.error ?? "Erreur");
           }
         } catch (err) {
           const msg = err instanceof Error ? err.message : "Erreur";
           setOperationNotice({ type: "error", message: msg });
-          toast.error(msg);
         }
       })();
     });
@@ -301,17 +326,14 @@ export default function ReconciliationClient({
                   (n > 1 ? "s" : "") +
                   " effectué" +
                   (n > 1 ? "s" : "");
-            toast.success(message);
             setOperationNotice({ type: "success", message });
             router.refresh();
           } else {
             const message = result.error ?? "Erreur rapprochement automatique";
-            toast.error(message);
             setOperationNotice({ type: "error", message });
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : "Erreur rapprochement automatique";
-          toast.error(message);
           setOperationNotice({ type: "error", message });
         }
       })();
@@ -320,14 +342,15 @@ export default function ReconciliationClient({
 
   function handleGenerateJournalEntry() {
     if (!selectedTxId) return;
+    setOperationNotice(null);
     setJournalTargetId(selectedTxId);
     startTransition(async () => {
       const result = await generateJournalEntry(societyId, selectedTxId);
       if (result.success) {
-        toast.success("Écriture BQUE générée");
+        setGeneratedTx(selectedTx ?? null);
         router.refresh();
       } else {
-        toast.error(result.error ?? "Erreur lors de la génération de l'écriture");
+        setOperationNotice({ type: "error", message: result.error ?? "Erreur lors de la génération de l'écriture" });
       }
       setJournalTargetId(null);
     });
@@ -347,12 +370,12 @@ export default function ReconciliationClient({
 
   async function handleReconcileInline(
     kind: "payment" | "invoice" | "loanLine" | "supplierInvoice" | "balanceAdjustment",
-    rightId: string
+    rightId: string,
+    fee?: LoanFee
   ) {
     const transactionId = selectedTxId;
     if (!transactionId) {
       const message = "Sélectionnez une transaction bancaire avant de rapprocher";
-      toast.error(message);
       setOperationNotice({ type: "error", message });
       return;
     }
@@ -371,7 +394,9 @@ export default function ReconciliationClient({
           } else if (kind === "invoice") {
             result = await reconcileWithInvoice(societyId, transactionId, rightId);
           } else if (kind === "loanLine") {
-            result = await reconcileWithLoanLine(societyId, transactionId, rightId);
+            result = fee
+              ? await reconcileWithLoanLine(societyId, transactionId, rightId, fee)
+              : await reconcileWithLoanLine(societyId, transactionId, rightId);
           } else if (kind === "balanceAdjustment") {
             result = await reconcileWithBalanceAdjustment(societyId, transactionId, rightId);
           } else {
@@ -379,18 +404,15 @@ export default function ReconciliationClient({
           }
           if (result.success) {
             const message = "Rapprochement effectué";
-            toast.success(message);
             setOperationNotice({ type: "success", message });
             setSelectedTxId(focused ? initialId ?? null : null);
-            router.refresh();
+            // L’action revalide déjà la page. Un second chargement concurrence une navigation immédiate.
           } else {
             const message = result.error ?? "Erreur rapprochement";
-            toast.error(message);
             setOperationNotice({ type: "error", message });
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : "Erreur rapprochement";
-          toast.error(message);
           setOperationNotice({ type: "error", message });
         } finally {
           setReconcileTargetId(null);
@@ -403,7 +425,6 @@ export default function ReconciliationClient({
     const transactionId = selectedTxId;
     if (!transactionId) {
       const message = "Sélectionnez une transaction bancaire avant d'appliquer une suggestion";
-      toast.error(message);
       setOperationNotice({ type: "error", message });
       return;
     }
@@ -438,18 +459,15 @@ export default function ReconciliationClient({
 
           if (result.success) {
             const message = "Suggestion appliquée";
-            toast.success(message);
             setOperationNotice({ type: "success", message });
             setSelectedTxId(focused ? initialId ?? null : null);
             router.refresh();
           } else {
             const message = result.error ?? "Impossible d'appliquer la suggestion";
-            toast.error(message);
             setOperationNotice({ type: "error", message });
           }
         } catch (error) {
           const message = error instanceof Error ? error.message : "Impossible d'appliquer la suggestion";
-          toast.error(message);
           setOperationNotice({ type: "error", message });
         } finally {
           setReconcileTargetId(null);
@@ -542,13 +560,15 @@ const KIND_LABELS: Record<string, string> = {
               )
             </>
           ) : (
-            "Sélectionnez une transaction à gauche, puis rapprochez-la à droite."
+            "Sélectionnez une opération, puis choisissez l’élément à rapprocher."
           )}
         </p>
         {operationNotice && (
           <div
+            role={operationNotice.type === "error" ? "alert" : "status"}
+            aria-atomic="true"
             className={
-              "w-full rounded-md border px-3 py-2 text-sm " +
+              "w-full min-w-0 rounded-md border px-3 py-2 text-sm [overflow-wrap:anywhere] " +
               (operationNotice.type === "error"
                 ? "border-destructive/40 bg-destructive/10 text-destructive"
                 : operationNotice.type === "success"
@@ -572,8 +592,8 @@ const KIND_LABELS: Record<string, string> = {
           Rapprochement automatique
         </Button>}
         {selectedTx && (
-          selectedTx.journalEntryId ? (
-            <Badge variant="outline" className="gap-1.5">
+          selectedTx.journalEntryId || generatedTx === selectedTx ? (
+            <Badge role="status" variant="outline" className="gap-1.5">
               <FileText className="h-3.5 w-3.5" />
               Écriture BQUE générée
             </Badge>
@@ -672,6 +692,7 @@ const KIND_LABELS: Record<string, string> = {
                       tx.allocatedTenants?.map(tenant => (
                         <div key={tenant.id} className="px-4 pb-3 flex items-center gap-2 text-xs">
                           <Button
+                            className="h-auto min-h-9 max-w-full whitespace-normal"
                             type="button"
                             variant="outline"
                             size="sm"
@@ -703,7 +724,7 @@ const KIND_LABELS: Record<string, string> = {
                 <Button
                   variant="outline"
                   size="sm"
-                  className="w-full"
+                  className="h-auto min-h-9 w-full whitespace-normal"
                   onClick={() => setAllocationTxId(selectedTx.id)}
                 >
                   <Split className="h-3.5 w-3.5" />
@@ -942,9 +963,9 @@ const KIND_LABELS: Record<string, string> = {
                       return (
                         <div
                           key={line.id}
-                          className="flex items-start justify-between p-4 hover:bg-muted/50 transition-colors"
+                          className="flex flex-col gap-3 p-4 sm:flex-row sm:items-start sm:justify-between hover:bg-muted/50 transition-colors"
                         >
-                          <div className="min-w-0 flex-1">
+                          <div className="min-w-0 [overflow-wrap:anywhere] sm:flex-1">
                             <p className="text-sm font-medium">
                               {line.loan.label}
                             </p>
@@ -958,11 +979,14 @@ const KIND_LABELS: Record<string, string> = {
                               <LoanComponentStatus label="Ass." amount={line.insurancePayment} paidAt={line.insurancePaidAt} />
                             </p>
                           </div>
-                          <div className="flex items-center gap-3 ml-2 shrink-0">
+                          <div className="flex min-w-0 flex-wrap items-center justify-between gap-3 sm:justify-end sm:max-w-[55%]">
                             <span className="text-sm font-medium tabular-nums text-warning">
                               {formatCurrency(line.totalPayment)}
                             </span>
-                            {remainingCents < 0 && (match === "ambiguous"
+                            {remainingCents < 0 && (match === "chooseFee"
+                              ? <LoanFeeChoice key={selectedTxId} pending={reconcileTargetId !== null || isPending}
+                                  onConfirm={fee => handleReconcileInline("loanLine", line.id, fee)} />
+                              : match === "ambiguous"
                               ? <span className="max-w-48 text-xs text-warning">{AMBIGUOUS_LOAN_MESSAGE}</span>
                               : match
                               ? reconcileBtn("loanLine", line.id)

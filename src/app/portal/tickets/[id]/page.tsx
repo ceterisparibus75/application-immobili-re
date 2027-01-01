@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useState, useEffect, useRef } from "react";
 import { useParams } from "next/navigation";
 import { Button } from "@/components/ui/button";
@@ -11,126 +12,121 @@ import {
   CardTitle,
 } from "@/components/ui/card";
 import { ArrowLeft, Loader2, Send, User, Headset } from "lucide-react";
-import Link from "next/link";
+import { z } from "zod";
 import {
-  TICKET_CATEGORY_LABELS,
+  TICKET_CATEGORY_LABELS, TICKET_CATEGORIES, TICKET_STATUSES, TICKET_PRIORITIES,
 } from "@/validations/ticket";
 import { TicketPriorityBadge, TicketStatusBadge } from "@/components/ui/status-badge";
 
-type Message = {
-  id: string;
-  createdAt: string;
-  authorType: string;
-  authorName: string;
-  content: string;
-};
-
-type Ticket = {
-  id: string;
-  ticketNumber: string;
-  subject: string;
-  description: string;
-  category: string;
-  priority: string;
-  status: string;
-  location?: string | null;
-  createdAt: string;
-  resolvedAt?: string | null;
-  messages: Message[];
-};
+const detailSchema = z.object({
+  id: z.string(), ticketNumber: z.string(), subject: z.string(), location: z.string().nullish(),
+  createdAt: z.string().datetime({ offset: true }), status: z.enum(TICKET_STATUSES),
+  priority: z.enum(TICKET_PRIORITIES), category: z.enum(TICKET_CATEGORIES),
+  messages: z.array(z.object({
+    id: z.string(), createdAt: z.string().datetime({ offset: true }), authorType: z.string(),
+    authorName: z.string(), content: z.string(),
+  })),
+});
+type Ticket = z.infer<typeof detailSchema>;
 
 export default function PortalTicketDetailPage() {
-  const params = useParams();
-  const ticketId = params.id as string;
-  const [ticket, setTicket] = useState<Ticket | null>(null);
-  const [loading, setLoading] = useState(true);
-  const [sending, setSending] = useState(false);
-  const [newMessage, setNewMessage] = useState("");
-  const messagesEndRef = useRef<HTMLDivElement>(null);
-  const didMount = useRef(false);
+  const { id } = useParams<{ id: string }>();
+  return <Conversation key={id} ticketId={id} />;
+}
 
-  async function refreshTicket() {
-    try {
-      const res = await fetch(`/api/portal/tickets/${ticketId}`);
-      if (res.ok) {
-        const json = await res.json();
-        setTicket(json.data);
-      }
-    } catch {
-      // ignore
-    }
+function Conversation({ ticketId }: { ticketId: string }) {
+  const [ticket, setTicket] = useState<Ticket | null>(null);
+  const [revision, refresh] = useState(0);
+  const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
+  const [confirmed, setConfirmed] = useState(false);
+  const [sending, setSending] = useState(false);
+  const sendingRef = useRef(false);
+  const attempt = useRef<string | null>(null);
+  const [newMessage, setNewMessage] = useState("");
+  const conversation = useRef<HTMLDivElement>(null);
+
+  function reload() {
+    setTicket(null);
+    setError("");
+    refresh(i => i + 1);
   }
 
   useEffect(() => {
-    if (didMount.current) return;
-    didMount.current = true;
-
-    let cancelled = false;
-    (async () => {
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => {
+      controller.abort();
+      setError("Délai dépassé. La conversation n’a pas pu être chargée.");
+    }, 15000);
+    async function read() {
       try {
-        const res = await fetch(`/api/portal/tickets/${ticketId}`);
-        if (res.ok && !cancelled) {
-          const json = await res.json();
-          setTicket(json.data);
-        }
+        const res = await fetch(`/api/portal/tickets/${encodeURIComponent(ticketId)}`, { cache: "no-store", signal: controller.signal });
+        if (controller.signal.aborted) return;
+        if (res.status === 404) return setError("Demande introuvable.");
+        if (res.status === 401) return setError("Session expirée.");
+        if (!res.ok) throw new Error();
+        const data = detailSchema.parse((await res.json()).data);
+        if (data.id !== ticketId) throw new Error();
+        if (!controller.signal.aborted) setTicket(data);
       } catch {
-        // ignore
+        if (!controller.signal.aborted) setError("Impossible de charger la conversation.");
+      } finally {
+        window.clearTimeout(timer);
       }
-      if (!cancelled) setLoading(false);
-    })();
-    return () => { cancelled = true; };
-  // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+    }
+    void read();
+    return () => { controller.abort(); window.clearTimeout(timer); };
+  }, [ticketId, revision]);
 
   useEffect(() => {
-    messagesEndRef.current?.scrollIntoView({ behavior: "smooth" });
-  }, [ticket?.messages.length]);
+    const box = conversation.current;
+    if (box) box.scrollTop = box.scrollHeight;
+  }, [ticket]);
 
   async function handleSendMessage(e: React.FormEvent) {
     e.preventDefault();
-    if (!newMessage.trim() || !ticket) return;
-
+    if (!newMessage.trim() || !ticket || ticket.status === "FERME" || sendingRef.current) return;
+    sendingRef.current = true;
     setSending(true);
+    setNotice("");
+    setConfirmed(false);
+    const controller = new AbortController();
+    const timer = window.setTimeout(() => controller.abort(), 20000);
     try {
-      const res = await fetch(`/api/portal/tickets/${ticketId}/messages`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
+      const res = await fetch(`/api/portal/tickets/${encodeURIComponent(ticketId)}/messages`, {
+        method: "POST", signal: controller.signal,
+        headers: { "Content-Type": "application/json", "Idempotency-Key": attempt.current ??= crypto.randomUUID() },
         body: JSON.stringify({ content: newMessage.trim() }),
       });
-
-      if (res.ok) {
-        setNewMessage("");
-        void refreshTicket();
-      }
+      if (res.status === 400) return setNotice("Réponse refusée. Vérifiez le texte et l’état de la demande.");
+      if (res.status === 401) return setNotice("Session expirée. Conservez votre réponse avant de vous reconnecter.");
+      if (res.status !== 201) throw new Error();
+      z.object({ id: z.string().trim().min(1) }).parse((await res.json()).data);
+      attempt.current = null;
+      setNewMessage("");
+      setConfirmed(true);
+      reload();
     } catch {
-      // ignore
+      setNotice("Envoi non confirmé. Actualisez la conversation avant de renvoyer votre réponse.");
+    } finally {
+      window.clearTimeout(timer);
+      sendingRef.current = false;
+      setSending(false);
     }
-    setSending(false);
   }
 
-  if (loading) {
-    return (
-      <div className="flex justify-center py-12">
-        <Loader2 className="h-8 w-8 animate-spin text-muted-foreground" />
-      </div>
-    );
-  }
-
-  if (!ticket) {
-    return (
-      <div className="text-center py-12">
-        <p className="text-muted-foreground">Ticket introuvable</p>
-        <Button asChild variant="outline" className="mt-4">
-          <Link href="/portal/tickets">Retour</Link>
-        </Button>
-      </div>
-    );
-  }
+  const acknowledgement = confirmed && <p role="status">Réponse enregistrée.</p>;
+  if (!ticket) return <div className="space-y-3">
+    {acknowledgement}
+    {error ? <><p role="alert">{error}</p><Button onClick={reload}>Réessayer</Button></> :
+      <p role="status">Chargement de la conversation…</p>}
+    <Link className="block underline" href="/portal/tickets">Retour aux demandes</Link>
+  </div>;
 
   const isClosed = ticket.status === "FERME";
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-6 [overflow-wrap:anywhere]">
       {/* Header */}
       <div className="flex items-start gap-4">
         <Button asChild aria-label="Retour" variant="ghost" size="icon">
@@ -138,7 +134,7 @@ export default function PortalTicketDetailPage() {
             <ArrowLeft className="h-4 w-4" />
           </Link>
         </Button>
-        <div className="flex-1">
+        <div className="min-w-0 flex-1">
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-xs font-mono text-muted-foreground">
               {ticket.ticketNumber}
@@ -147,10 +143,10 @@ export default function PortalTicketDetailPage() {
             <TicketPriorityBadge status={ticket.priority} className="text-xs" />
           </div>
           <h1 className="text-xl font-bold tracking-tight mt-1">{ticket.subject}</h1>
-          <div className="flex items-center gap-3 text-xs text-muted-foreground mt-1">
+          <div className="flex flex-wrap items-center gap-3 text-xs text-muted-foreground mt-1">
             <span>{TICKET_CATEGORY_LABELS[ticket.category] ?? ticket.category}</span>
             {ticket.location && <span>- {ticket.location}</span>}
-            <span>Cree le {new Date(ticket.createdAt).toLocaleDateString("fr-FR")}</span>
+            <span>Créée le {new Date(ticket.createdAt).toLocaleDateString("fr-FR")}</span>
           </div>
         </div>
       </div>
@@ -161,7 +157,7 @@ export default function PortalTicketDetailPage() {
           <CardTitle className="text-base">Conversation</CardTitle>
         </CardHeader>
         <CardContent>
-          <div className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
+          <div ref={conversation} role="region" aria-label="Messages" tabIndex={0} className="space-y-4 max-h-[60vh] overflow-y-auto pr-2">
             {ticket.messages.map((msg) => {
               const isTenant = msg.authorType === "TENANT";
               return (
@@ -181,7 +177,7 @@ export default function PortalTicketDetailPage() {
                         : "bg-muted"
                     }`}
                   >
-                    <div className="flex items-center gap-2 mb-1">
+                    <div className="flex flex-wrap items-center gap-2 mb-1">
                       <span className="text-xs font-medium">
                         {msg.authorName}
                       </span>
@@ -204,16 +200,21 @@ export default function PortalTicketDetailPage() {
                 </div>
               );
             })}
-            <div ref={messagesEndRef} />
+
           </div>
 
-          {/* Formulaire de reponse */}
+          {acknowledgement}
+          {notice && <p role="alert">{notice}</p>}
+          <Button type="button" variant="outline" className="mt-3 whitespace-normal" disabled={sending} onClick={() => {
+            setNotice(""); reload();
+          }}>Actualiser la conversation</Button>
+          {isClosed && newMessage && <p className="whitespace-pre-wrap">Brouillon non envoyé · {newMessage}</p>}
           {!isClosed ? (
             <form onSubmit={handleSendMessage} className="mt-4 flex gap-2">
               <Textarea
                 value={newMessage}
-                onChange={(e) => setNewMessage(e.target.value)}
-                placeholder="Ecrivez votre message..."
+                onChange={(e) => { attempt.current = null; setNewMessage(e.target.value); }}
+                aria-label="Votre réponse" disabled={sending} placeholder="Écrivez votre message…"
                 rows={2}
                 className="flex-1 resize-none"
                 maxLength={5000}
@@ -233,7 +234,7 @@ export default function PortalTicketDetailPage() {
             </form>
           ) : (
             <div className="mt-4 rounded-md bg-muted p-3 text-sm text-muted-foreground text-center">
-              Ce ticket est ferme. Vous ne pouvez plus y repondre.
+              Cette demande est fermée. Vous ne pouvez plus y répondre.
             </div>
           )}
         </CardContent>

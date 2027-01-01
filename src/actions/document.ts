@@ -1,5 +1,8 @@
 "use server";
 
+import { cookies } from "next/headers";
+import { ACTIVE_SOCIETY_COOKIE } from "@/lib/active-society-cookie";
+
 import { incompatibleCategory } from "@/lib/document-classification";
 import { documentLink } from "@/lib/society-storage";
 
@@ -101,6 +104,10 @@ type DocumentListFilters = {
   category?: string;
 };
 
+async function isCurrentSociety(societyId: string) {
+  return !!societyId && (await cookies()).get(ACTIVE_SOCIETY_COOKIE)?.value === societyId;
+}
+
 export async function getDocuments(societyId: string, filters?: DocumentListFilters) {
   const context = await getOptionalSocietyActionContext(societyId, { module: "documents", permission: "read" });
   if (!context) return [];
@@ -120,6 +127,7 @@ export async function reloadDocuments(
   try {
     const context = await getOptionalSocietyActionContext(societyId, { module: "documents", permission: "read" });
     if (!context) return { success: false, error: "Accès refusé ou session expirée. Rechargez la page." };
+    if (!(await isCurrentSociety(societyId))) return { success: false, error: "La société active a changé. Rechargez les documents." };
     return { success: true, data: await findSocietyDocuments(societyId, context.userId, filters) };
   } catch (error) {
     console.error("[reloadDocuments]", error);
@@ -204,6 +212,7 @@ export async function updateDocument(
 ): Promise<ActionResult<{ conflict?: true }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
+    if (!(await isCurrentSociety(societyId))) return { success: false, error: "La société active a changé. Rechargez les documents." };
 
     const parsed = updateDocumentSchema.safeParse(input);
     if (!parsed.success) return { success: false, error: parsed.error.errors.map((e) => e.message).join(", ") };
@@ -260,6 +269,7 @@ export async function updateDocument(
 export async function deleteDocument(societyId: string, documentId: string): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "delete" });
+    if (!(await isCurrentSociety(societyId))) return { success: false, error: "La société active a changé. Rechargez les documents." };
 
     const doc = await prisma.document.findFirst({ where: { id: documentId, societyId, deletedAt: null }, include: bankRelations });
     if (doc && isBankDocument(doc)) await requireSocietyActionContext(societyId, { minRole: "ADMIN_SOCIETE", module: "documents", permission: "delete" });
@@ -316,6 +326,7 @@ export async function relaunchDocumentAiReading(
 ): Promise<ActionResult<{ summary: string; tags: string[] }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
+    if (!(await isCurrentSociety(societyId))) return { success: false, error: "La société active a changé. Rechargez les documents." };
 
     const doc = await prisma.document.findFirst({
       where: { id: documentId, societyId, deletedAt: null },
@@ -365,6 +376,7 @@ export async function bulkUpdateCategory(
 ): Promise<ActionResult<{ updated: number }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
+    if (!(await isCurrentSociety(societyId))) return { success: false, error: "La société active a changé. Rechargez les documents." };
     if (!documentIds.length) return { success: false, error: "Aucun document sélectionné" };
     if (!category) return { success: false, error: "Catégorie requise" };
 

@@ -1,5 +1,7 @@
 "use server";
 
+import { notifyAssignment, closeAssignmentNotice } from "@/lib/assignment-notices";
+import { ticketQueueWhere, ticketQueueSelect, ticketSignal } from "@/lib/ticket-queue";
 import { prisma } from "@/lib/prisma";
 import { Prisma } from "@/generated/prisma/client";
 import { ForbiddenError, getEffectivePermissions } from "@/lib/permissions";
@@ -165,6 +167,14 @@ export async function setWorkItemState(
     const { context, proof } = await authorizeWorkItemAction(societyId, itemKey);
 
     await prisma.$transaction(async (tx) => {
+      if (proof.type === "ticket_open" && action !== "reopen") {
+        const current = await tx.ticket.findFirst({
+          where: { id: proof.entityId, ...ticketQueueWhere(societyId) },
+          select: ticketQueueSelect,
+        });
+        const signal = current && ticketSignal(current);
+        if (!signal || signal.ticketRevision !== parsed.data.ticketRevision) throw new AssignmentChangedError();
+      }
       // Au plus une ligne personnelle par item : on retire l'ancien état
       // avant d'écrire le nouveau (l'index unique partiel SQL garantit
       // l'invariant même sous concurrence, WQ-16).
@@ -177,6 +187,12 @@ export async function setWorkItemState(
         },
       });
       if (action !== "reopen") {
+        const assignment = await tx.workItemState.findFirst({
+          where: { societyId, itemKey, userId: context.userId, status: "ASSIGNED" },
+          select: { id: true, userId: true, societyId: true },
+        });
+        if (assignment) await closeAssignmentNotice(tx, assignment,
+          action === "done" ? "Tâche traitée." : "Tâche ignorée.");
         await tx.workItemState.create({
           data: {
             societyId,
@@ -275,7 +291,7 @@ export async function assignWorkItem(
       // Ne pas remplacer une affectation plus récente depuis une page périmée.
       const current = await tx.workItemState.findFirst({
         where: { societyId, itemKey, status: "ASSIGNED" },
-        select: { id: true },
+        select: { id: true, userId: true, societyId: true },
       });
       if ((current?.id ?? null) !== expectedAssignmentId) throw new AssignmentChangedError();
       if (current) {
@@ -283,6 +299,7 @@ export async function assignWorkItem(
           where: { societyId, itemKey, status: "ASSIGNED", id: current.id },
         });
         if (removed.count !== 1) throw new AssignmentChangedError();
+        await closeAssignmentNotice(tx, current, assigneeId ? "Affectation remplacée." : "Affectation retirée.");
       }
       if (assigneeId) {
         // La réassignation rouvre la tâche, même pour le même destinataire.
@@ -293,7 +310,7 @@ export async function assignWorkItem(
             data: { status: `ARCHIVED_${status}` },
           });
         }
-        await tx.workItemState.create({
+        const assignment = await tx.workItemState.create({
           data: {
             societyId,
             itemKey,
@@ -303,6 +320,7 @@ export async function assignWorkItem(
             assignedById: context.userId,
           },
         });
+        await notifyAssignment(tx, assignment);
       }
     }, { isolationLevel: "Serializable" });
 

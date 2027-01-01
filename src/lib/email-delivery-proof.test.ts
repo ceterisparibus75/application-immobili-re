@@ -252,3 +252,15 @@ describe("markEmailDeliveryProofSent", () => {
     expect(prismaMock.emailDeliveryProof.updateMany.mock.calls[0][0].data).not.toHaveProperty("sentAt");
   });
 });
+
+it("partage le verrou et les preuves entre la fiche facture et la route PDF", async () => {
+  prismaMock.$transaction.mockImplementation(async (fn: (tx: typeof prismaMock) => Promise<unknown>) => fn(prismaMock));
+  prismaMock.emailDeliveryProof.findFirst.mockResolvedValueOnce({ id: "ancien" } as never);
+  await expect(createEmailDeliveryProof({ societyId: "s", invoiceId: "i", entityType: "RECEIPT",
+    subject: "Essai", recipientEmail: "test@example.org", html: "Essai", status: "SENDING" })).rejects.toThrow(/envoi récent/);
+  expect(prismaMock.$queryRaw).toHaveBeenCalled();
+  expect(prismaMock.emailDeliveryProof.findFirst).toHaveBeenCalledWith(expect.objectContaining({
+    where: expect.objectContaining({ societyId: "s", invoiceId: "i", entityType: { in: ["Invoice", "INVOICE", "RECEIPT"] } }),
+  }));
+  expect(prismaMock.emailDeliveryProof.create).not.toHaveBeenCalled();
+});

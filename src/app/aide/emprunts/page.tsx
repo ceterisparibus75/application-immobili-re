@@ -16,6 +16,41 @@ export default function EmpruntsPage() {
       title="Évaluations IA et emprunts"
       description="Estimez la valeur de votre patrimoine par intelligence artificielle et gérez vos emprunts bancaires avec tableaux d'amortissement."
     >
+      <HelpSection id="echeances-suivre" title="Quelles échéances vérifier cette semaine ?">
+        <p>Ouvrez Emprunts puis Échéances à suivre. Cliquez sur un prêt pour comparer son tableau avec
+        le relevé. Une date passée sans règlement enregistré ne suffit pas à établir un impayé.</p>
+        <p>Le total couvre aujourd’hui et les 29 jours suivants, hors comptes courants. Si le capital
+        est déjà réglé, seuls les intérêts et l’assurance encore ouverts restent à prévoir.
+        Les montants passés figurent à part. Le pointage bancaire reste une opération distincte. Sur téléphone, faites défiler les fiches par établissement pour comparer le capital emprunté et le restant dû. Sur la fiche du prêt, les actions se trouvent sous le titre sur petit écran.</p>
+      </HelpSection>
+      <HelpSection id="couverture-prets" title="Comment anticiper les débits sur 13 semaines ?">
+        <p>Dans Échéances à suivre, sélectionnez les prêts puis ouvrez Trésorerie des emprunts sur 13 semaines.
+        Indiquez les fonds affectés et la réserve à conserver. Testez un apport et son retard, puis ouvrez
+        les semaines sous la réserve. Les autres flux sont exclus. Provisionnez séparément les dates passées
+        après vérification. Un échéancier incomplet rend le résultat provisoire.</p>
+        <p>La simulation reste locale et disparaît si la sélection de prêts change. Aucun paiement ne part.</p>
+      </HelpSection>
+      <HelpSection id="controle-tableau" title="Pourquoi vérifier mon échéancier ?">
+        <p>Dans Prévisionnel, choisissez « Ouvrir la fiche » sur la ligne du prêt, même si son tableau manque.
+        La société indiquée devient active. Choisissez « Retour au prévisionnel » pour reprendre la société de départ,
+        les filtres, l’horizon, le scénario et les hypothèses en cours. Les modifications restent locales.
+        Actualiser le prévisionnel conserve les réglages et les hypothèses valides dans le stockage temporaire de cet onglet. Une version plus récente du plan garde la priorité. Actualiser la fiche ouverte depuis une alerte conserve aussi le retour dans cet onglet. Dans Suivi des échéances, filtrez par date, sens ou nature et cherchez un libellé. Les totaux portent sur les résultats affichés, avant décalage du scénario. Effacer les filtres conserve la simulation. Dans Emprunts, recherchez un prêt, filtrez le prêteur ou la tâche et classez les prochaines échéances. Le sous-total des lignes connues reste provisoire en cas d’alerte. Dans Prévisionnel, la vue à 30 jours compare les deux minima et indique les jours en négatif. Choisissez une date ou une des trois plus grosses sorties pour lire les mouvements du scénario. Dans Prévisionnel, ouvrez « Tester un mouvement » pour estimer les effets d’une dépense ou d’une entrée supplémentaire sur 30 jours. Choisissez un seuil et une date. L’essai est temporaire et indépendant du plan. Dans Emprunts, ouvrez « Calendrier des prêts sélectionnés » pour examiner les parts encore ouvertes du mois courant aux onze mois suivants. Dans la liste, choisissez capital, intérêts ou assurance, indiquez un minimum en euros et triez les montants. Totaux par jour suit cette sélection. Réinitialiser la liste conserve le périmètre et le scénario. La fiche du prêt sépare les dates passées à vérifier de la prévision sur 30 jours. Les montants issus d’un tableau incomplet sont provisoires. Abandonner ce brouillon revient au dernier plan chargé ou enregistré de la société sélectionnée après confirmation.</p>
+        <p>Si la période 3 suit la période 1, comparez les dates et les montants au document du prêteur.
+        Vérifiez également les doublons, les écarts entre total et composantes et le capital après la dernière ligne.</p>
+        <p>La prévision reste provisoire. Elle reprend les parts ouvertes enregistrées, sans inventer la ligne manquante
+        ni supprimer un doublon. Un intervalle inhabituel peut être prévu au contrat. Contrôlez le relevé avant toute correction.</p>
+      </HelpSection>
+      <HelpSection id="parts-ouvertes" title="Pourquoi le montant à régler est-il plus faible ?">
+        <p>La prochaine date regroupe les parts encore ouvertes du prêt. Sur 1 100 € dont 900 € de capital déjà réglés,
+        il reste par exemple 180 € d’intérêts et 20 € d’assurance. Comparez au relevé en commençant par la date passée la plus ancienne.</p>
+        <p>Dans Prévisionnel, choisissez le compte en déficit et ouvrez « Comprendre le manque » pour vérifier les mouvements du jour le plus bas.
+        Un prêt sans tableau ne fournit aucune mensualité au calcul.</p>
+      </HelpSection>
+      <HelpSection id="renommer-emprunt" title="Comment renommer un prêt ?">
+        <p>Sur la fiche, choisissez Modifier puis changez le libellé. Sur téléphone, faites défiler le formulaire
+        pour atteindre Enregistrer ou Annuler. Renommer seul conserve les dates et le tableau existant.
+        Un changement de date de début peut entraîner un nouveau calcul des échéances.</p>
+      </HelpSection>
       <HelpSection id="evaluation-ia" title="Évaluation IA du patrimoine">
         <p>
           {APP_NAME} intègre un système d'évaluation automatique de la valeur de vos immeubles, basé sur l'intelligence artificielle et les données du marché immobilier.
@@ -58,7 +93,7 @@ export default function EmpruntsPage() {
           ))}
         </div>
         <p>
-          Les emprunts sont regroupés par <strong>prêteur</strong> (banque ou organisme). Pour chaque prêteur, vous voyez le total du capital restant dû, la mensualité globale et le nombre de prêts. Une barre de progression indique visuellement le taux de remboursement.
+          Les emprunts sont regroupés par <strong>prêteur</strong> (banque ou organisme). Pour chaque prêteur, vous voyez le total du capital restant dû, le montant restant à régler sur 30 jours et le nombre de prêts. Une barre de progression indique visuellement le taux de remboursement.
         </p>
         <p>
           Le capital restant dû est le même partout — liste des emprunts, frise « Durée résiduelle » et évaluation IA de l&apos;immeuble : c&apos;est celui de la dernière échéance passée (le capital emprunté si aucune échéance n&apos;est encore tombée). Seule la courbe « Extinction de la dette » montre l&apos;encours <strong>en fin de mois</strong>, après les échéances du mois : son point du mois en cours déduit déjà l&apos;échéance qui reste à payer. Exemple : 20 000 € restant dus le 15 décembre, 10 000 € sur la courbe de décembre si une échéance de 10 000 € tombe le 25.

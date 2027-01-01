@@ -13,7 +13,7 @@ vi.mock("@/actions/supplier-invoice", () => ({ getSupplierPaymentDashboard: () =
   totalToPayCount: 0, totalToPayAmount: 0, overdueCount: 0, overdueAmount: 0, dueSoonCount: 0, submittedCount: 0,
 }) }));
 vi.mock("@/actions/supplier-inbox", () => ({}));
-vi.mock("@/lib/supplier-inbound-import", () => ({ INBOUND_MAX_AUTO_ATTEMPTS: 3 }));
+vi.mock("@/lib/supplier-inbound-import", () => ({ INBOUND_MAX_AUTO_ATTEMPTS: 3, INBOUND_PROCESSING_STALE_MS: 600000, INBOUND_RECEIVED_GRACE_MS: 300000, inboundRetryDelayMs: (n:number) => 900000 * 2 ** Math.max(n-1,0) }));
 vi.mock("./_components/supplier-invoices-filters", () => ({ SupplierInvoicesFilters: () => null }));
 vi.mock("./_components/inbound-retry-button", () => ({ InboundRetryButton: () => null }));
 const date = new Date("2026-03-17T12:00:00Z");
@@ -91,4 +91,16 @@ it.each([
   db.supplierInboxConfig.findUnique.mockClear();
   expect(await page()).not.toHaveTextContent(label);
   expect(db.supplierInboxConfig.findUnique).not.toHaveBeenCalled();
+});
+
+it("la suite de réception conserve les filtres sans exposer la pièce sentinelle", async () => {
+  db.supplierInboundAttachment.findMany.mockResolvedValueOnce(Array.from({length:51},(_,i)=>({
+    id:"P"+i,fileName:"joint-"+i+".pdf",status:"RECEIVED",attempts:0,createdAt:date,senderReviewRequired:false,
+  })) as never);
+  const a=await page({status:"VALIDATED",inboxPage:"2"});
+  expect(a.querySelector("#piece-recue-49")).toHaveTextContent("joint-49.pdf");
+  expect(a).not.toHaveTextContent("joint-50.pdf");
+  const link=a.querySelector('a[href*="inboxPage=3"]');
+  expect(link?.getAttribute("href")).toContain("status=VALIDATED");
+  expect(link?.getAttribute("href")).toContain("#pieces-non-importees");
 });

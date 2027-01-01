@@ -13,9 +13,12 @@ export async function POST(req: NextRequest) {
     const context = await requireActiveSocietyRouteContext({ minRole: "GESTIONNAIRE", access: { module: "documents", permission: "write" } });
     if (context instanceof NextResponse) return context;
 
-    const { filename, mimeType, fileSize, entityFolder } = await req.json() as {
-      filename: string; mimeType: string; fileSize: number; entityFolder: string;
+    const { filename, mimeType, fileSize, entityFolder, societyId } = await req.json() as {
+      filename: string; mimeType: string; fileSize: number; entityFolder: string; societyId?: string;
     };
+    if (!societyId || societyId !== context.societyId) {
+      return NextResponse.json({ error: "Société active différente ou absente. Rechargez la page." }, { status: 409 });
+    }
 
     const metadataValidation = validateDocumentUploadMetadata({ fileName: filename, fileSize, mimeType });
     if (!metadataValidation.ok) {

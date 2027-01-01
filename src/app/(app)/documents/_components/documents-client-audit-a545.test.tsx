@@ -334,3 +334,5 @@ describe("A550 — suppression groupée avec refus", () => {
     expect(screen.getByText("2 sélectionnés")).toBeTruthy();
   });
 });
+
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => name === "active-society-id" ? { value: "soc" } : undefined }) }));

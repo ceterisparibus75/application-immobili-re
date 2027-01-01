@@ -27,6 +27,7 @@ export interface OnboardingStep {
 
 export interface OnboardingProgress {
   steps: OnboardingStep[];
+  /** Compteurs et pourcentage des seules étapes obligatoires. */
   completed: number;
   total: number;
   percent: number;
@@ -63,7 +64,6 @@ export async function getOnboardingProgress(
           siret: true,
           email: true,
           senderStatus: true,
-          ibanEncrypted: true,
         },
       }),
       prisma.lease.count({ where: { societyId, status: "EN_COURS", deletedAt: null } }),
@@ -83,18 +83,19 @@ export async function getOnboardingProgress(
 
     if (!society) return { success: false, error: "Société introuvable" };
 
-    // Profil société complet : SIRET + email de contact (les 2 champs qui
-    // bloquent les factures électroniques EN 16931 — BT-30 + BT-34).
-    const profileDone = Boolean(society.siret && society.email);
+    const missing = [];
+    if (!society.siret?.trim()) missing.push("le SIRET");
+    if (!society.email?.trim()) missing.push("l’adresse de contact");
 
     const steps: OnboardingStep[] = [
       {
         key: "society_profile",
         title: "Complétez le profil société",
-        description: "SIRET + email de contact — obligatoires pour émettre des factures électroniques.",
+        description: missing.length ? "Complétez " + missing.join(" et ") + "." :
+          "SIRET et adresse de contact renseignés.",
         href: `/societes/${societyId}/modifier`,
         ctaLabel: "Compléter le profil",
-        done: profileDone,
+        done: missing.length === 0,
       },
       {
         key: "first_lease",
@@ -134,10 +135,10 @@ export async function getOnboardingProgress(
     ];
 
     const required = steps.filter((s) => !s.optional);
-    const completed = steps.filter((s) => s.done).length;
-    const requiredDone = required.filter((s) => s.done).length;
-    const total = steps.length;
-    const percent = total === 0 ? 0 : Math.round((completed / total) * 100);
+    const completed = required.filter((s) => s.done).length;
+    const total = required.length;
+    const allRequiredDone = completed === total;
+    const percent = allRequiredDone ? 100 : Math.min(99, Math.round((completed / total) * 100));
 
     return {
       success: true,
@@ -146,7 +147,7 @@ export async function getOnboardingProgress(
         completed,
         total,
         percent,
-        allRequiredDone: requiredDone === required.length,
+        allRequiredDone,
       },
     };
   } catch (error) {

@@ -6,6 +6,7 @@ import { Button } from "@/components/ui/button";
 import { FileText, Loader2, Upload, ExternalLink } from "lucide-react";
 
 interface LeasePdfUploadProps {
+  societyId: string;
   leaseId: string;
   currentFileUrl: string | null;
   onRegistered: (href: string) => void;
@@ -24,7 +25,7 @@ function extractErrorMessage(body: unknown): string {
   return JSON.stringify(body);
 }
 
-export function LeasePdfUpload({ leaseId, currentFileUrl: fileUrl, onRegistered }: LeasePdfUploadProps) {
+export function LeasePdfUpload({ societyId, leaseId, currentFileUrl: fileUrl, onRegistered }: LeasePdfUploadProps) {
   const [isUploading, setIsUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
   const [error, setError] = useState("");
@@ -43,6 +44,7 @@ export function LeasePdfUpload({ leaseId, currentFileUrl: fileUrl, onRegistered 
           filename: file.name,
           mimeType: file.type,
           fileSize: file.size,
+          societyId,
           entityFolder: `leases/${leaseId}`,
         }),
       });

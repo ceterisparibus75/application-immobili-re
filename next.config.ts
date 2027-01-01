@@ -62,6 +62,7 @@ const nextConfig: NextConfig = {
     "/api/dataroom/*/workspace": PDF_TEXT_WORKER_FILES,
     "/api/dataroom/*": [...PDF_TEXT_WORKER_FILES,"./src/lib/dataroom-page-worker.mjs","./node_modules/pdfjs-dist/standard_fonts/*","./node_modules/sharp/**/*","./node_modules/@img/sharp*/**/*"],
     "/dataroom/*": [...PDF_TEXT_WORKER_FILES,"./src/lib/dataroom-page-worker.mjs","./node_modules/pdfjs-dist/standard_fonts/*","./node_modules/sharp/**/*","./node_modules/@img/sharp*/**/*"],
+    "/patrimoine/immeubles/*/valorisation/*": PDF_TEXT_WORKER_FILES,
     "/charges/syndics":[...PDF_TEXT_WORKER_FILES,"./node_modules/@sparticuz/chromium/bin/**"],
     "/api/cron/syndic-collect":[...PDF_TEXT_WORKER_FILES,"./node_modules/@sparticuz/chromium/bin/**"],
     ...Object.fromEntries(

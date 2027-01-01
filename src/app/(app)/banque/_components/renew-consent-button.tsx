@@ -37,8 +37,8 @@ export function RenewConsentButton({
   }
 
   return (
-    <div className="inline-flex flex-col items-start gap-1">
-      <Button type="button" variant={variant} size={size} onClick={handleRenew} disabled={isPending}>
+    <div className="inline-flex max-w-full flex-col items-start gap-1">
+      <Button className="max-w-full max-sm:h-auto max-sm:min-h-11 max-sm:w-full max-sm:whitespace-normal max-sm:py-2" type="button" variant={variant} size={size} onClick={handleRenew} disabled={isPending}>
         {isPending ? <Loader2 className="h-4 w-4 animate-spin" /> : <RefreshCw className="h-4 w-4" />}
         {label}
       </Button>

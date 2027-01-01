@@ -15,6 +15,7 @@ const itemKeyField = z
   .max(200, "Clé d'item trop longue");
 
 export const workItemStateSchema = z.object({
+  ticketRevision: z.string().max(512).optional(),
   itemKey: itemKeyField,
   action: z.enum(["done", "ignore", "reopen"]),
   reason: z.string().max(500, "Motif trop long (500 caractères max)").optional(),

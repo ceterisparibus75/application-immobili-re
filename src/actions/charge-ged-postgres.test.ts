@@ -1,4 +1,6 @@
 // @vitest-environment node
+const active = vi.hoisted(() => ({ value: "s1" as string | undefined }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => name === "active-society-id" && active.value ? { value: active.value } : undefined }) }));
 import { expect, it, vi } from "vitest";
 import { createPgliteDatabase } from "@/test/pglite-database";
 import { importChargeInvoice } from "./charge-import";
@@ -25,6 +27,8 @@ it("PostgreSQL · un seul original pour deux immeubles, liens réciproques et re
   const pg = await createPgliteDatabase();
   holder.prisma = pg.prisma;
   try {
+    await pg.prisma.user.create({data:{id:"u",email:"u@example.invalid",passwordHash:"fixture"}});
+    await pg.prisma.userSociety.create({data:{userId:"u",societyId:"s1",role:"ADMIN_SOCIETE"}});
     const lines = [];
     for (const name of ["A", "B"]) {
       const building = await pg.prisma.building.create({ data: {

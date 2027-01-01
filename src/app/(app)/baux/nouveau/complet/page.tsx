@@ -34,6 +34,7 @@ import {
   Loader2,
   Users,
 } from "lucide-react";
+import { Neighbors } from "@/components/baux/review-entry";
 import { useSociety } from "@/providers/society-provider";
 import { cn } from "@/lib/utils";
 import {
@@ -997,7 +998,8 @@ export default function BailCompletPage() {
                   <Input id="durationMonths" type="text" inputMode="numeric" value={durationMonths} onChange={(e) => setDurationMonths(e.target.value)} aria-invalid={errorField === "durationMonths" || undefined} required />
                 </div>
                 <div className="space-y-2">
-                  <Label htmlFor="startDate">Date de début *</Label>
+                  <Neighbors societyId={activeSociety?.id} lots={[...(useExistingLot?[existingLotId]:[]), ...secondaryLotIds]} date={startDate} months={durationMonths}/>
+                <Label htmlFor="startDate">Date de début *</Label>
                   <Input id="startDate" aria-invalid={errorField === "startDate" || undefined} type="date" value={startDate} onChange={(e) => setStartDate(e.target.value)} required />
                 </div>
                 <div className="space-y-2">

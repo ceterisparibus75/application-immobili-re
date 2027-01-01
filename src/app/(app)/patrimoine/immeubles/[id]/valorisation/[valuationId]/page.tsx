@@ -1,3 +1,4 @@
+import { reportWarning } from "@/lib/valuation/report-review";
 export const maxDuration = 90; // DVF télécharge 3 années de CSV en parallèle
 
 import { getValuation } from "@/actions/valuation";
@@ -88,7 +89,10 @@ export default async function ValuationDetailPage({
 
         <TabsContent value="experts" className="mt-4">
           <ExpertReportUploader
-            reports={valuation.expertReports}
+            reports={valuation.expertReports.map(({ extractedData, ...report }) => ({
+              ...report,
+              warning: reportWarning(extractedData),
+            }))}
             valuationId={valuationId}
             societyId={societyId}
           />

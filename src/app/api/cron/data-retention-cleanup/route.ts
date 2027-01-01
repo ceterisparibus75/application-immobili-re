@@ -70,6 +70,7 @@ async function runDataRetentionCleanup() {
   const sixMonthsAgo = new Date(now.getTime() - 180 * 24 * 60 * 60 * 1000);
   const { count: notificationsDeleted } = await prisma.notification.deleteMany({
     where: {
+      type: { not: "WORK_ITEM_ASSIGNED" },
       isRead: true,
       createdAt: { lt: sixMonthsAgo },
     },

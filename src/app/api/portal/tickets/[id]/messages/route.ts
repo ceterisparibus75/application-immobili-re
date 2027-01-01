@@ -14,6 +14,10 @@ export async function POST(
     }
     const { id: ticketId } = await params;
 
+    const attempt = request.headers.get("Idempotency-Key");
+    if (attempt !== null && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(attempt)) {
+      return NextResponse.json({ error: "Référence de demande invalide" }, { status: 400 });
+    }
     const body = (await request.json().catch(() => null)) as { content?: unknown } | null;
     const content = typeof body?.content === "string" ? body.content.trim() : "";
     if (!content) {
@@ -21,7 +25,7 @@ export async function POST(
     }
 
     // Locataire de la session (tenantId du JWT) — le ticket doit lui appartenir.
-    const result = await addTicketMessageFromPortal(portal.tenantId, portal.societyId, { ticketId, content });
+    const result = await addTicketMessageFromPortal(portal.tenantId, portal.societyId, { ticketId, content }, attempt);
     if (!result.success) {
       return NextResponse.json({ error: result.error }, { status: 400 });
     }

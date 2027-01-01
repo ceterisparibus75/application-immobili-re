@@ -105,7 +105,7 @@ export default async function LocataireDetailPage({
 }) {
   const { id } = await params;
   const headersList = await headers();
-  const { societyId, access } = await requirePageSocietyContext(headersList.get("x-society-id"), { module: "locataires", permission: "read" });
+  const { societyId, access, userId } = await requirePageSocietyContext(headersList.get("x-society-id"), { module: "locataires", permission: "read" });
   const canEdit = canManageModule(access, "locataires");
   const [tenant, accountData] = await Promise.all([
     loadTenantDetail(societyId, id),
@@ -370,6 +370,7 @@ export default async function LocataireDetailPage({
           {/* Compte locataire */}
           {accountData && (
             <TenantAccount
+              viewer={JSON.stringify([userId, access.role])}
               tenantId={tenant.id}
               societyId={societyId}
               invoices={accountData.invoices.map((inv) => ({

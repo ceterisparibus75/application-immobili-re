@@ -2,7 +2,7 @@ import { describe, expect, it, vi } from "vitest";
 import { archiveImportedLeasePdf } from "./import-archive";
 
 const pdf = new File(["%PDF"], "bail.pdf", { type: "application/pdf" });
-const target = { leaseId: "lease-1", lotId: "lot-1" };
+const target = { societyId: "soc-1", leaseId: "lease-1", lotId: "lot-1" };
 
 function response(status: number, body: unknown): Response {
   return new Response(JSON.stringify(body), { status, headers: { "Content-Type": "application/json" } });

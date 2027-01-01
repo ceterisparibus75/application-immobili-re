@@ -56,22 +56,22 @@ export function LeaseTimeline({ events }: { events: TimelineEvent[] }) {
 
               {/* Content */}
               <div className="flex-1 min-w-0 pt-0.5">
-                <div className="flex items-start justify-between gap-2">
+                <div className="flex flex-col items-start justify-between gap-2 sm:flex-row [overflow-wrap:anywhere]">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-foreground leading-snug">{event.title}</p>
                     {event.description && (
                       <p className="text-xs text-muted-foreground mt-0.5 leading-relaxed">{event.description}</p>
                     )}
                   </div>
-                  <span className={cn("shrink-0 text-xs font-semibold px-2 py-0.5 rounded-full", STATUS_TONE_BADGE_CLASSES[event.tone])}>
+                  <span className={cn("max-w-full text-xs font-semibold px-2 py-0.5 rounded-full", STATUS_TONE_BADGE_CLASSES[event.tone])}>
                     {event.statusLabel}
                   </span>
                 </div>
-                <p className="text-xs text-muted-foreground mt-1">
+                <time dateTime={event.date} className="block text-xs text-muted-foreground mt-1">
                   {format(new Date(event.date), "dd MMM yyyy", { locale: fr })}
                   {" · "}
                   {formatDistanceToNow(new Date(event.date), { addSuffix: true, locale: fr })}
-                </p>
+                </time>
               </div>
             </div>
           );

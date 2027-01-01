@@ -174,6 +174,7 @@ export type Entity = {
   checkedAt?: string;
   history?: History;
   warnings: string[];
+  scheduleIssues?: { loanId: string; label: string; lender: string; message: string }[];
 };
 export type Scope = { entity?: string; account?: string; bank?: string; building?: string };
 
@@ -446,6 +447,12 @@ export function calculate(entities: Entity[], today: string, scope: Scope, stres
   };
   const periods = windows(today, weekly);
   let balance = initial;
+  // Le solde de fin de semaine peut masquer un découvert entre deux flux.
+  type Point = { day: string; balance: number };
+  const cash: { low: Point | null; firstNegative: Point | null } = {
+    low: null,
+    firstNegative: null,
+  };
   const alerts: { day: string; gap: number; cause: string }[] = [];
   let below = false;
   let minimumSurplus = initial === null ? null : initial - reserve(today);
@@ -464,7 +471,11 @@ export function calculate(entities: Entity[], today: string, scope: Scope, stres
     const startBalance = balance;
     for (let day = p.start; day < p.end; day = shift(day, 1)) {
       const daily = flows.filter((r) => r.day === day);
-      if (balance !== null) balance += sum(daily);
+      if (balance !== null) {
+        balance += sum(daily);
+        if (!cash.low || balance < cash.low.balance) cash.low = { day, balance };
+        if (balance < 0 && !cash.firstNegative) cash.firstNegative = { day, balance };
+      }
       const cause = daily.filter((r) => r.amount < 0).sort((a, b) => a.amount - b.amount)[0]?.label;
       threshold(cause ? day : shift(day, 1), balance, cause ?? "Évolution de la réserve", shift(day, 1));
     }
@@ -548,6 +559,7 @@ export function calculate(entities: Entity[], today: string, scope: Scope, stres
     accounts,
     orphaned,
     initial,
+    cash,
     minimumSurplus,
     reserve: reserve(today),
     projection,

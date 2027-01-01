@@ -4,16 +4,20 @@ import { Badge } from "@/components/ui/badge";
 import { RenewConsentButton } from "./renew-consent-button";
 import type { BankSyncHealthAlert } from "@/lib/bank-sync-health";
 
+const stamp = (d: Date | null) => d
+  ? d.toLocaleString("fr-FR", { timeZone: "Europe/Paris", dateStyle: "short", timeStyle: "short" })
+  : "non renseignée";
+
 const KIND_LABELS: Record<BankSyncHealthAlert["kind"], string> = {
   expired: "Expiré",
   expiring: "Bientôt expiré",
-  stale: "Sync silencieuse",
+  stale: "Solde à vérifier",
   error: "Erreur",
 };
 
 /**
  * Bandeau visible en tête de /banque qui liste les comptes dont la sync est
- * en défaut (consentement expiré/expirant, erreur, ou aucune tentative récente).
+ * en défaut (consentement expiré/expirant, erreur, ou import à vérifier).
  * Renouveler le consentement se fait en un clic quand la connexion Powens
  * est encore identifiée.
  */
@@ -33,14 +37,14 @@ export function SyncHealthBanner({ alerts }: { alerts: BankSyncHealthAlert[] }) 
     <Card className={toneClass}>
       <CardContent className="p-4">
         <div className="flex items-start gap-3">
-          <Icon className={`h-5 w-5 shrink-0 ${iconClass}`} />
-          <div className="min-w-0 flex-1 space-y-3">
+          <Icon className={`hidden h-5 w-5 shrink-0 sm:block ${iconClass}`} />
+          <div className="min-w-0 flex-1 space-y-3 [overflow-wrap:anywhere]">
             <div>
               <p className="text-sm font-semibold">
                 Synchronisation bancaire — {alerts.length} action{alerts.length > 1 ? "s" : ""} requise{alerts.length > 1 ? "s" : ""}
               </p>
               <p className="text-xs text-muted-foreground">
-                Un consentement PSD2 expire tous les 90 jours. Sans renouvellement, les nouvelles opérations n&apos;arrivent plus.
+                Vérifiez la dernière réussite. Une tentative récente ne garantit pas un solde à jour.
               </p>
             </div>
             <div className="space-y-2">
@@ -62,11 +66,19 @@ export function SyncHealthBanner({ alerts }: { alerts: BankSyncHealthAlert[] }) 
                       </Badge>
                     </div>
                     <p className="text-sm">{alert.message}</p>
-                    {alert.detail && (
-                      <p className="text-xs text-muted-foreground line-clamp-2">{alert.detail}</p>
+                    {alert.freshness && alert.kind !== "stale" && (
+                      <p className="text-sm font-medium">{alert.freshness} · Vérifiez le solde.</p>
                     )}
+                    {alert.detail && (
+                      <p className="text-xs text-muted-foreground [overflow-wrap:anywhere]">{alert.detail}</p>
+                    )}
+                    <p className="flex flex-col gap-1 text-xs text-muted-foreground">
+                      Dernière réussite {stamp(alert.lastSyncAt)}
+                      <span>Tentative {stamp(alert.lastSyncAttemptAt)}</span>
+                      {alert.expiresAt && <span>Fin du consentement {stamp(alert.expiresAt)}</span>}
+                    </p>
                   </div>
-                  {alert.connectionId && alert.provider === "POWENS" && (
+                  {alert.connectionId && alert.provider === "POWENS" && alert.kind !== "stale" && (
                     <RenewConsentButton
                       connectionId={alert.connectionId}
                       variant={alert.severity === "danger" ? "default" : "outline"}

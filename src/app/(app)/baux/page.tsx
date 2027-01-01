@@ -8,6 +8,8 @@ import {
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
 import { FileText, Plus, Upload } from "lucide-react";
+import { monthlyEquivalent } from "@/lib/lease-periodicity";
+import { RememberList } from "@/components/baux/list-return";
 import Link from "next/link";
 import { ExportBaux } from "@/components/exports/export-baux";
 import { headers } from "next/headers";
@@ -241,6 +243,7 @@ export default async function BauxPage({ searchParams }: PageProps) {
 
   return (
     <div className="space-y-6">
+      <RememberList societyId={societyId} query={new URLSearchParams(current).toString()}/>
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div>
@@ -254,7 +257,8 @@ export default async function BauxPage({ searchParams }: PageProps) {
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          <ExportBaux societyId={societyId} current={current} />
+          <Link className="text-sm underline" href="/baux/revue">Revue des pièces et charges</Link>
+          <ExportBaux key={JSON.stringify([societyId,current,list.total])} total={list.total} societyId={societyId} current={current} />
           <Button variant="outline" size="sm" asChild>
             <Link href="/baux/import">
               <Upload className="h-4 w-4" />
@@ -295,6 +299,13 @@ export default async function BauxPage({ searchParams }: PageProps) {
                 Aucun bail ne correspond à ces critères. Modifiez la recherche ou réinitialisez les filtres.
               </CardContent>
             </Card>
+          ) : query.sort==="mensuel" ? (
+            <ol className="divide-y rounded-xl border bg-card">
+              {leases.map(l=><li key={l.id}><Link className="flex flex-wrap justify-between gap-2 p-4 hover:bg-muted" href={`/baux/${l.id}`}>
+                <span>{l.leaseNumber} · {tenantName(l.tenant)} · {l.lot.building.name} · {l.status}</span>
+                <strong>{monthlyEquivalent(leaseRentInForce(l,futureRevisions),l.paymentFrequency).toLocaleString("fr-FR",{style:"currency",currency:"EUR"})} HT/mois</strong>
+              </Link></li>)}
+            </ol>
           ) : (
             <BauxViewToggle
               actifsGrouped={actifsGroupedSummary}

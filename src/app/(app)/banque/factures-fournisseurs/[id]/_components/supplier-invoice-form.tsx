@@ -142,7 +142,12 @@ function toDateInput(iso: string | null): string {
   return iso.substring(0, 10);
 }
 
-export function SupplierInvoiceForm({ invoice, societyId, buildings, categories, bankAccounts, tenants, accountingAccounts }: Props) {
+export function SupplierInvoiceForm(props: Props) {
+  // Le formulaire peut aussi être rendu sans la page de détail.
+  return <InvoiceEditor key={JSON.stringify([props.societyId, props.invoice.id])} {...props} />;
+}
+
+function InvoiceEditor({ invoice, societyId, buildings, categories, bankAccounts, tenants, accountingAccounts }: Props) {
   const router = useRouter();
   const confirm = useConfirm();
   const [saving, startSave] = useTransition();
@@ -184,6 +189,9 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
   const [periodStart, setPeriodStart] = useState(toDateInput(invoice.periodStart));
   const [periodEnd, setPeriodEnd] = useState(toDateInput(invoice.periodEnd));
   const [buildingId, setBuildingId] = useState(invoice.buildingId ?? "");
+  const missingBuilding = !!buildingId && !buildings.some((building) => building.id === buildingId);
+  // La validation lit la facture enregistrée, jamais le brouillon affiché.
+  const buildingReady = !!buildingId && !missingBuilding && buildingId === invoice.buildingId;
   const [categoryId, setCategoryId] = useState(invoice.categoryId ?? "");
   const [tenantId, setTenantId] = useState(invoice.tenantId ?? "");
   const [accountingAccountId, setAccountingAccountId] = useState(invoice.accountingAccountId ?? "");
@@ -656,7 +664,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
               <Label htmlFor="buildingId" className="text-xs">Immeuble *</Label>
               <NativeSelect
                 id="buildingId"
-                value={buildingId}
+                value={missingBuilding ? "" : buildingId}
                 onChange={(e) => {
                   setBuildingId(e.target.value);
                   setCategoryId("");
@@ -664,8 +672,18 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
                 disabled={isReadonly || isFinanciallyLocked}
                 options={buildings.map((b) => ({ value: b.id, label: b.name }))}
                 placeholder="Sélectionner un immeuble"
+                aria-invalid={missingBuilding || undefined}
                 className="mt-1 h-8 text-sm"
               />
+              {missingBuilding ? (
+                <p role="alert" className="text-sm text-destructive">
+                  Immeuble indisponible pour cette société. {isFinanciallyLocked
+                    ? "Vérifiez le rattachement de la facture."
+                    : "Sélectionnez un immeuble avant de sauvegarder."}
+                </p>
+              ) : invoice.status === "PENDING_REVIEW" && buildingId && !buildingReady ? (
+                <p className="text-sm text-muted-foreground">Sauvegardez cet immeuble avant de valider.</p>
+              ) : null}
             </div>
 
             <div>
@@ -739,7 +757,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
         {!isReadonly && (
           <Button
             onClick={handleSave}
-            disabled={saving}
+            disabled={saving || (!isFinanciallyLocked && missingBuilding)}
             variant="outline"
             className="w-full"
           >
@@ -759,7 +777,7 @@ export function SupplierInvoiceForm({ invoice, societyId, buildings, categories,
             <div className="flex gap-2">
               <Button
                 onClick={handleValidate}
-                disabled={validating || analyzing}
+                disabled={validating || analyzing || !buildingReady}
                 title={analyzing ? "Analyse IA en cours : attendez la fin avant de valider" : undefined}
                 className="flex-1 gap-1.5 bg-success hover:bg-success/90 text-success-foreground"
               >

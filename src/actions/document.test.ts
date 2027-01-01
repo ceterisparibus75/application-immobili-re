@@ -1,3 +1,5 @@
+const active = vi.hoisted(() => ({ value: "society-1" as string | undefined }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => name === "active-society-id" && active.value ? { value: active.value } : undefined }) }));
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { mockAuthSession, mockUnauthenticated } from "@/test/helpers";
 import { prismaMock } from "@/test/mocks/prisma";
@@ -523,4 +525,21 @@ describe("Confidentialité des pièces bancaires", () => {
       });
     }
   });
+});
+
+it.each([undefined, "society-2"])("bloque les cinq actions GED si société active %s", async value => {
+  mockAuthSession(UserRole.GESTIONNAIRE, undefined, { documents: ["delete"] });
+  vi.clearAllMocks();
+  active.value = value;
+  try {
+    for (const result of await Promise.all([
+      reloadDocuments(SOCIETY_ID), updateDocument(SOCIETY_ID, DOC_ID, { category: "bail" }),
+      deleteDocument(SOCIETY_ID, DOC_ID), bulkUpdateCategory(SOCIETY_ID, [DOC_ID], "bail"),
+      relaunchDocumentAiReading(SOCIETY_ID, DOC_ID),
+    ])) expect(result).toMatchObject({ success: false, error: expect.stringContaining("société active") });
+    expect(prismaMock.document.findMany).not.toHaveBeenCalled();
+    expect(prismaMock.document.findFirst).not.toHaveBeenCalled();
+    expect(prismaMock.document.updateMany).not.toHaveBeenCalled();
+    expect(runDocumentAiReading).not.toHaveBeenCalled();
+  } finally { active.value = SOCIETY_ID; }
 });

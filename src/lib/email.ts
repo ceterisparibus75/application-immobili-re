@@ -1,3 +1,4 @@
+import { isDocumentMail } from "./invoice-mail-scope";
 import { DEMO_EMAIL_BLOCKED_MESSAGE, isDemoEmailAddress, isDemoSociety } from "@/lib/demo-society";
 import { Resend } from "resend";
 import { escapeHtml as esc } from "@/lib/html-escape";
@@ -447,6 +448,7 @@ export async function sendMail(
 ): Promise<EmailResult> {
   let proofId: string | undefined;
   let proofError: string | undefined;
+  const documentMail = isDocumentMail(proofContext);
   let sendStarted = false;
   let responded = false;
   try {
@@ -517,6 +519,9 @@ export async function sendMail(
       proofError = created.proofError;
     }
 
+    if (documentMail && !proofId) {
+      return { success: false, error: "Envoi suspendu. Vérifiez les preuves récentes ou en attente avant de réessayer." };
+    }
     // Preuve impossible à créer avant l'envoi : le tag « preuve en attente »
     // fait conserver par le webhook un événement immédiat (échec, rejet…), qui
     // est rejoué sur la preuve à sa création tardive (contre-audit A230).
@@ -553,7 +558,7 @@ export async function sendMail(
     );
     responded = true;
     const { data, error } = sendResult;
-    const keepPending = options?.keepProofPendingWhenUncertain === true;
+    const keepPending = documentMail || options?.keepProofPendingWhenUncertain === true;
     // Relecture R14 : le SDK Resend ne lève pas d'exception. Coupure réseau, délai dépassé ou
     // réponse illisible → `error.statusCode` null ; erreur du serveur → 5xx. Dans ces cas le
     // courriel a pu partir : issue incertaine. Les 4xx restent un refus.
@@ -651,7 +656,7 @@ export async function sendMail(
     const uncertain = (sendStarted && !responded) || Boolean(options?.retryProofId);
     if (proofId) {
       const failedId = proofId;
-      if (uncertain && options?.keepProofPendingWhenUncertain) {
+      if (uncertain && (documentMail || options?.keepProofPendingWhenUncertain)) {
         await updateProofSafely(() =>
           markEmailDeliveryProofUncertain(failedId, `Issue incertaine (aucune réponse de la messagerie) : ${String(error)}`),
         );

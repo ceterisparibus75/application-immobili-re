@@ -26,13 +26,17 @@ export type PgliteDatabase = {
 
 const MIGRATIONS_DIR = join(process.cwd(), "prisma", "migrations");
 
-export async function createPgliteDatabase(): Promise<PgliteDatabase> {
-  const db = new PGlite({ extensions: { pg_trgm } });
+export async function createPgliteDatabase(dataDir?: string): Promise<PgliteDatabase> {
+  const db = new PGlite({ dataDir, extensions: { pg_trgm } });
   for (const name of readdirSync(MIGRATIONS_DIR).filter((n) => /^\d{14}_/.test(n)).sort()) {
     await db.exec(readFileSync(join(MIGRATIONS_DIR, name, "migration.sql"), "utf8"));
   }
   await db.exec("SET session_replication_role = replica");
 
+  return connectPgliteDatabase(db);
+}
+
+export async function connectPgliteDatabase(db: PGlite): Promise<PgliteDatabase> {
   // Port local tiré au hasard ; nouvel essai s'il est occupé (revue R18).
   let server: PGLiteSocketServer | null = null;
   let port = 0;

@@ -1,10 +1,8 @@
 import { getPortalTenant } from "@/lib/portal-tenant";
 import { prisma } from "@/lib/prisma";
 import Link from "next/link";
-import {
-  Building2, FileText, Home, Shield, LogOut, ReceiptText,
-  MessageSquare, Upload, UserCircle, History,
-} from "lucide-react";
+import { Building2, LogOut } from "lucide-react";
+import { PortalNavigation } from "./portal-navigation";
 import "../globals.css";
 
 import { APP_NAME } from "@/lib/constants";
@@ -14,40 +12,18 @@ import { NOINDEX_METADATA } from "@/lib/seo";
 /** Portail locataire : jamais indexé. */
 export const metadata: Metadata = NOINDEX_METADATA;
 
-/* ------------------------------------------------------------------ */
-/*  Nav links                                                          */
-/* ------------------------------------------------------------------ */
-
-const navLinks = [
-  { href: "/portal/dashboard", label: "Accueil", icon: Home },
-  { href: "/portal/paiements", label: "Historique", icon: History },
-  { href: "/portal/documents", label: "Documents", icon: FileText },
-  { href: "/portal/assurance", label: "Assurance", icon: Shield },
-  { href: "/portal/charges", label: "Charges", icon: ReceiptText },
-  { href: "/portal/upload", label: "Envoyer", icon: Upload },
-  { href: "/portal/tickets", label: "Demandes", icon: MessageSquare },
-  { href: "/portal/profil", label: "Profil", icon: UserCircle },
-];
-
-/* ------------------------------------------------------------------ */
-/*  Portal Nav (branded)                                               */
-/* ------------------------------------------------------------------ */
-
 function PortalNav({ tenantName, initials }: { tenantName: string; initials: string }) {
-  // Deux rangées (18/12/2026) : marque + locataire + déconnexion, puis la navigation.
-  // Sur une seule rangée, les 8 liens débordaient à 1 280 px de large ; la rangée de
-  // navigation passe à la ligne sur grand écran et défile horizontalement sur mobile.
   return (
     <header className="sticky top-0 z-40 border-b border-white/10 bg-brand-gradient shadow-brand-lg">
       <div className="mx-auto flex h-14 max-w-6xl items-center justify-between gap-3 px-4 sm:px-6">
         {/* Brand */}
-        <Link href="/portal/dashboard" className="flex min-w-0 items-center gap-2.5">
+        <Link aria-label="Accueil de l’espace locataire" href="/portal/dashboard" className="flex min-w-0 items-center gap-2.5">
           <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white/20 backdrop-blur">
             <Building2 className="h-4.5 w-4.5 text-white" />
           </div>
-          <div className="hidden sm:block">
+          <div className="min-w-0 truncate">
             <span className="text-sm font-bold text-white">{APP_NAME}</span>
-            <span className="text-xs text-white/80 block -mt-0.5">Espace locataire</span>
+            <span className="hidden sm:block text-xs text-white/80 -mt-0.5">Espace locataire</span>
           </div>
         </Link>
 
@@ -63,31 +39,16 @@ function PortalNav({ tenantName, initials }: { tenantName: string; initials: str
             <button
               type="submit"
               aria-label="Déconnexion"
-              className="flex items-center gap-1.5 rounded-lg px-3 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition-colors"
+              className="flex min-h-11 min-w-11 items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-sm text-white/80 hover:text-white hover:bg-white/10 transition-colors"
             >
               <LogOut className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Déconnexion</span>
+              <span className="text-sm">Déconnexion</span>
             </button>
           </form>
         </div>
       </div>
 
-      {/* Navigation : défilement horizontal sur mobile, retour à la ligne à partir de md */}
-      <nav aria-label="Navigation de l'espace locataire" className="border-t border-white/10">
-        <ul className="mx-auto flex max-w-6xl items-center gap-0.5 overflow-x-auto px-4 py-1.5 sm:px-6 md:flex-wrap md:overflow-visible">
-          {navLinks.map((link) => (
-            <li key={link.href} className="shrink-0">
-              <Link
-                href={link.href}
-                className="flex items-center gap-1.5 whitespace-nowrap rounded-lg px-3 py-1.5 text-xs text-white/80 hover:text-white hover:bg-white/10 transition-colors md:text-sm"
-              >
-                <link.icon className="h-3 w-3 md:h-3.5 md:w-3.5" aria-hidden="true" />
-                {link.label}
-              </Link>
-            </li>
-          ))}
-        </ul>
-      </nav>
+      <PortalNavigation />
     </header>
   );
 }
@@ -150,9 +111,13 @@ export default async function PortalLayout({
   return (
     <html lang="fr" suppressHydrationWarning>
       <body className="min-h-screen bg-background font-sans antialiased">
+        <a href="#contenu-portail" className="sr-only focus:not-sr-only focus:fixed focus:left-2 focus:top-2 focus:z-50 focus:rounded focus:bg-background focus:p-3">
+          Aller au contenu
+        </a>
         <PortalNav tenantName={tenantName} initials={initials} />
-        <main className="mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">{children}</main>
+        <main id="contenu-portail" tabIndex={-1} className="scroll-mt-32 mx-auto max-w-6xl p-4 sm:p-6 lg:p-8">{children}</main>
         <footer className="border-t mt-12 py-6 text-center text-xs text-muted-foreground">
+          <a className="inline-flex min-h-11 items-center underline" href="#contenu-portail">Revenir au début du contenu</a>
           <p>&copy; {new Date().getFullYear()} {APP_NAME} &middot; Espace locataire sécurisé</p>
         </footer>
       </body>

@@ -1,5 +1,6 @@
+import { emissionClearance, HOLD } from "@/lib/invoice-clearance";
 import { invoiceRentRefusal } from "@/lib/rent-issue-check";
-import { archivePdf } from "@/lib/pdf-archive";
+import { archivePdf, PdfReservationConflict } from "@/lib/pdf-archive";
 import { resolveLogoStoragePath } from "@/lib/logo-path";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { NextRequest, NextResponse } from "next/server";
@@ -65,7 +66,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
         lines: true,
         payments: { orderBy: { paidAt: "asc" } },
         creditNoteFor: { select: { invoiceNumber: true, issueDate: true } },
-        lease: { select: { id: true, leaseType: true, lot: { select: { id: true, number: true, building: { select: { name: true, addressLine1: true } } } } } },
+        lease: { select: { id: true, updatedAt:true, leaseType: true, lot: { select: { id: true, number: true, building: { select: { name: true, addressLine1: true } } } } } },
       },
     });
     if (!invoice)
@@ -88,6 +89,8 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
     const soc = invoice.society;
 
     // Coordonnées bancaires (substitution usufruitier si démembrement)
+    const clearance = await emissionClearance(context.societyId,id,undefined,invoice);
+    if (!clearance) return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
     const bankDetails = await resolveInvoiceBankDetails(
       context.societyId,
       {
@@ -153,6 +156,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
 
     const pdfData = {
       invoiceNumber: invoice.invoiceNumber,
+      reviewedPayment: clearance?.mode,
       invoiceType: invoice.invoiceType,
       issueDate: invoice.issueDate.toISOString(),
       dueDate: invoice.dueDate.toISOString(),
@@ -242,7 +246,7 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       ...mandataireBcc,
     ];
     const wasAlreadySent = !!invoice.sentAt;
-    const proofContext = {
+    const contextForProof = {
       societyId: context.societyId,
       sentById: context.userId,
       entityType: isQuittance ? "RECEIPT" : "INVOICE",
@@ -261,10 +265,16 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
       },
     };
 
+    if (clearance && !await emissionClearance(context.societyId,id,clearance.version)) return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
     const emailQuota = await emailQuotaResponse(context.societyId);
     if (emailQuota) return emailQuota;
-    const { path: uploadedStoragePath, sha256 } = await archivePdf(supabase,
+    const { path: uploadedStoragePath, sha256, reservationId } = await archivePdf(supabase,
       env.SUPABASE_STORAGE_BUCKET ?? "documents", invoice, pdfBuffer, pdfFileName, "envoi");
+    if (clearance && !await emissionClearance(context.societyId,id,clearance.version)) return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
+    const proofContext = {
+      ...contextForProof,
+      evidence: { ...contextForProof.evidence, pdfReservationId: reservationId },
+    };
     const emailResult = isQuittance
       ? await sendReceiptEmail({
           to,
@@ -348,6 +358,9 @@ export async function POST(_req: NextRequest, { params }: { params: Promise<{ id
 
     return NextResponse.json({ success: true, emailId: emailResult.emailId, proofId: emailResult.proofId, resent: wasAlreadySent });
   } catch (error) {
+    if (error instanceof PdfReservationConflict) return NextResponse.json({
+      error:{code:"ORIGINAL_CONFLICT",message:"Dépôt suspendu. Vérifiez le dossier et rapprochez la réservation du stockage avant toute reprise."}
+    },{status:409,headers:{"Cache-Control":"private, no-store"}});
     console.error("[send-email]", error);
     return NextResponse.json({ error: { code: "SEND_ERROR", message: "Erreur lors de l'envoi" } }, { status: 500 });
   }

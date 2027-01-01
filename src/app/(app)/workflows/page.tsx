@@ -1,3 +1,6 @@
+import { inspectWorkflow } from "@/actions/workflow-review";
+import { reviewVersion } from "@/lib/workflow-review-live";
+import { getEffectivePermissions } from "@/lib/permissions";
 import { WorkflowReview } from "./_components/workflow-review";
 import { workflowReviewProposal } from "@/lib/workflow-review-proposal";
 import type { Metadata } from "next";
@@ -90,6 +93,9 @@ export default async function WorkflowsPage() {
     })).map((run) => run.workflowId)
   );
 
+  const access = workflows.some(wf => wf.runs[0]?.status === "FAILED")
+    ? await getEffectivePermissions(session.user.id, societyId) : null;
+  const canReview = access?.permissions.parametres?.includes("read");
   const activeCount = workflows.filter((w) => w.isActive).length;
   const totalRuns = workflows.reduce((s, w) => s + w.runCount, 0);
 
@@ -128,6 +134,8 @@ export default async function WorkflowsPage() {
               && latest.createdAt.getTime() > (wf.runs[1]?.createdAt.getTime() ?? -Infinity)
               ? workflowReviewProposal(societyId, latest)
               : null;
+            const revision = proposal && canReview
+              ? reviewVersion(session.user.id, societyId, wf.id, wf.updatedAt, latest) : null;
             const trigger = normalizeTrigger(wf.trigger);
             const steps = normalizeSteps(wf.steps);
             const triggerConfig = TRIGGER_LABELS[trigger.type] ?? TRIGGER_LABELS.manual;
@@ -215,7 +223,8 @@ export default async function WorkflowsPage() {
                   )}
 
                   {proposal && (
-                    <WorkflowReview key={JSON.stringify([societyId, latest.id, proposal])} proposal={proposal} />
+                    <WorkflowReview key={revision ?? JSON.stringify([societyId, latest.id, proposal])} proposal={proposal}
+                      inspectAction={revision ? inspectWorkflow.bind(null, wf.id, revision) : undefined} />
                   )}
 
                   <WorkflowActions

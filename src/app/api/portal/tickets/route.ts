@@ -28,6 +28,10 @@ export async function POST(request: Request) {
       return NextResponse.json({ error: "Non autorisé" }, { status: 401 });
     }
 
+    const attempt = request.headers.get("Idempotency-Key");
+    if (attempt !== null && !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/i.test(attempt)) {
+      return NextResponse.json({ error: "Référence de demande invalide" }, { status: 400 });
+    }
     const body = await request.json().catch(() => null);
     const parsed = createTicketSchema.safeParse(body);
     if (!parsed.success) {
@@ -37,7 +41,7 @@ export async function POST(request: Request) {
       );
     }
 
-    const result = await createTicketFromPortal(portal.tenantId, portal.societyId, parsed.data);
+    const result = await createTicketFromPortal(portal.tenantId, portal.societyId, parsed.data, attempt);
     if (!result.success) {
       return NextResponse.json({ error: result.error }, { status: 400 });
     }

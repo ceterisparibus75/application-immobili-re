@@ -8,7 +8,9 @@ import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 const importBankStatement = vi.fn();
+const preview = vi.fn(async()=>({skipped:[],pairs:[]}));
 vi.mock("@/actions/bank", () => ({
+  previewBankStatement: () => preview(),
   importBankStatement: (...args: unknown[]) => importBankStatement(...args),
 }));
 vi.mock("next/navigation", () => ({ useRouter: () => ({ refresh: vi.fn(), push: vi.fn() }) }));
@@ -39,6 +41,7 @@ async function envoyerFichier(contenu: string, erreurs = true) {
   fireEvent.change(input, { target: { files: [file] } });
   // La lecture du fichier (FileReader) dépasse parfois la seconde par défaut sous charge.
   fireEvent.click(await screen.findByText("Vérifier et continuer", undefined, { timeout: 10000 }));
+  await screen.findByText("Actualiser l’aperçu");
   const submit = await screen.findByRole("button", { name: /^Importer/ }, { timeout: 10000 });
   if (erreurs) {
     const confirmation = await screen.findByRole("checkbox", { name: /Importer sans les/ });

@@ -89,7 +89,7 @@ export type StatementRowDecision =
       label: string;
       reference: string | null;
       amount: number;
-      /** Opération proche (même montant et libellé à un jour près) : importée mais signalée. */
+      /** Opération proche (même montant et libellé à un jour près) : à contrôler avant toute insertion. */
       possibleDuplicate: boolean;
     };
 
@@ -328,4 +328,37 @@ export function buildStatementRows(file: StatementSourceFile, mapping: Statement
     out.push({ transactionDate: "", amount: null, label: "", line });
   }
   return out.sort((a, b) => a.line - b.line);
+}
+
+/** Contrôle avant toute écriture. Une référence n'identifie une reprise que
+ * si le jour, le montant signé et le libellé complet sont aussi identiques.
+ * Ne pas effacer les chiffres du libellé pour cette comparaison. */
+export function statementConflict(rows: StatementImportRow[], existing: ExistingStatementTransaction[]) {
+  const identities = new Map<string, Set<string>>();
+  const fingerprint = (date: Date, amount: number, label: string) =>
+    JSON.stringify([toDateKey(date), Math.round(amount * 100), label.trim().replace(/\s+/g," ").toLowerCase()]);
+  function remember(key: string, value: string) {
+    const values = identities.get(key) ?? new Set<string>();
+    values.add(value);
+    identities.set(key, values);
+  }
+  for (const tx of existing) {
+    const refs = [tx.externalId, isConnectorBatch(tx.importBatch) ? null : tx.reference];
+    for (const ref of refs) if (ref?.trim()) {
+      remember(ref.trim(), fingerprint(tx.transactionDate,tx.amount,tx.label));
+    }
+  }
+  for (const [index,row] of rows.entries()) {
+    const ref = row.reference?.trim();
+    if (!ref) continue;
+    const parsed = classifyStatementRows([row],[])[0];
+    if (parsed.kind !== "new") continue;
+    const value = fingerprint(parsed.date,parsed.amount,parsed.label);
+    const known = identities.get(ref);
+    if (known && (known.size !== 1 || !known.has(value))) {
+      return `Ligne ${row.line ?? index + 1} : référence déjà utilisée avec un montant, une date ou un libellé différent. Import suspendu, aucune opération ajoutée. Vérifiez le relevé.`;
+    }
+    remember(ref,value);
+  }
+  return null;
 }

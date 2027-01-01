@@ -1,5 +1,23 @@
 # CLAUDE.md
 
+## Portail locataire · coordonnées et assurance
+
+[Guide des vingt changements](docs/portail-profil-assurance.md). Les formulaires se réinitialisent au changement de dossier. Le profil n’envoie que les champs modifiés. Le dépôt d’assurance exige une confirmation datée et distingue les réponses incertaines. Aucun nouveau droit ni stockage local.
+
+## Suivi de trésorerie et des prêts
+
+Dans Prévisionnel, chaque prêt signalé dispose du lien « Ouvrir la fiche », y compris sans tableau. Vérifiez la société et le prêteur. La navigation sélectionne cette société. Dans la fiche, choisissez « Retour au prévisionnel » pour reprendre la société initiale, les filtres et la simulation dans le même onglet. Actualiser le prévisionnel conserve aussi les réglages et hypothèses valides dans le stockage temporaire de cet onglet. Seul un enregistrement explicite modifie le plan partagé. Une version plus récente du plan garde la priorité. Actualiser la fiche ouverte depuis une alerte conserve aussi le retour dans cet onglet. Dans Suivi des échéances, filtrez par date, sens ou nature et cherchez un libellé. Les totaux portent sur les résultats affichés, avant décalage du scénario. Effacer les filtres conserve la simulation. Dans Emprunts, recherchez un prêt, filtrez le prêteur ou la tâche et classez les prochaines échéances. Le sous-total des lignes connues reste provisoire en cas d’alerte. Dans Prévisionnel, la vue à 30 jours compare les deux minima et indique les jours en négatif. Choisissez une date ou une des trois plus grosses sorties pour lire les mouvements du scénario. Dans Prévisionnel, ouvrez « Tester un mouvement » pour estimer les effets d’une dépense ou d’une entrée supplémentaire sur 30 jours. Choisissez un seuil et une date. L’essai est temporaire et indépendant du plan. Dans Emprunts, ouvrez « Calendrier des prêts sélectionnés » pour examiner les parts encore ouvertes du mois courant aux onze mois suivants. Dans la liste, choisissez capital, intérêts ou assurance, indiquez un minimum en euros et triez les montants. Totaux par jour suit cette sélection. Réinitialiser la liste conserve le périmètre et le scénario. La fiche du prêt sépare les dates passées à vérifier de la prévision sur 30 jours. Les montants issus d’un tableau incomplet sont provisoires. Abandonner ce brouillon revient au dernier plan chargé ou enregistré de la société sélectionnée après confirmation.
+
+Un échéancier à vérifier rend la prévision provisoire. Comparez les périodes, les dates, les composantes et le capital restant dû au tableau du prêteur. Les lignes payées et celles au-delà de la projection servent au contrôle. Les montants prévus restent fondés sur les parts saisies encore ouvertes. Aucune échéance ne se crée ni ne se supprime automatiquement.
+
+Dans Prévisionnel, ouvrez « Comprendre le manque » sous le minimum négatif pour lire le solde avant les mouvements du jour, les entrées et les sorties du scénario. Si le groupe est positif, choisissez le compte débiteur. Les prêts sans tableau sont signalés et leurs mensualités ne sont pas incluses. Dans Emprunts, vérifiez la date passée la plus ancienne et le détail du prochain montant à régler. Les parts déjà réglées sont exclues.
+
+Sur mobile, faites défiler la fenêtre Modifier pour enregistrer ou annuler. Renommer seul conserve les dates et les échéances. Dans Banque, l’onglet Prêts présente le détail puis le montant et la commande de rapprochement sur petit écran.
+
+Sur téléphone, les avis bancaires affichent séparément les dates de réussite, de tentative et de consentement. Dans le prévisionnel, toucher le compte en déficit affiche son identité complète sous les filtres. Les encours sont regroupés en fiches par établissement sous 768 pixels de largeur. Les flux bancaires suivent la même présentation par compte. Sur petit écran, la fiche du prêt place les actions sous son titre.
+
+[Guide de lecture](docs/tresorerie-groupe.md) pour les imports anciens, le premier découvert projeté et les échéances sur 30 jours. Les indicateurs restent en lecture seule. La date de tentative ne remplace jamais celle du dernier succès. Les montants des échéances passées restent séparés de la fenêtre à venir.
+
 ## Huit simulations de gestion temporaires
 
 Les [notes de version et modes opératoires](docs/recette22.md) couvrent les baux, les emprunts, la facturation, les documents, les sinistres, les envois incertains, les cessions et la reprise de portefeuille. Les exercices restent temporaires. Conserver les contrôles de société des écrans et réinitialiser les hypothèses au changement de dossier. Aucun abonnement, envoi, partage, engagement ni mouvement financier ne doit résulter de ces simulations.
@@ -1887,6 +1905,10 @@ Les 16 scénarios d’isolation entre sociétés se lancent avec `npx vitest run
 
 Depuis Charges → Comptes rendus, générez la facture ou l’avoir à partir du décompte finalisé. La saisie manuelle ne propose plus la régularisation. La validation vérifie le titulaire de la période, le type de document et les montants HT, TVA et TTC. Le contrôle des contrats reconnaît également les PDF déposés depuis la fiche du bail.
 
+## Trésorerie des emprunts sur 13 semaines
+
+Dans Emprunts, [simuler une réserve et un apport retardé](docs/couverture-emprunts.md) sur les seuls débits connus de la sélection. Hypothèses temporaires, sans mouvement ni modification du prévisionnel.
+
 ## Trésorerie groupe
 
 Voir [Prévisionnel et rapprochement des flux](docs/tresorerie-groupe.md) pour les habilitations, les hypothèses, la migration et la recette fictive.
@@ -2080,3 +2102,15 @@ Le formulaire dépend de la société active. Le changement de société réinit
 - À traiter · La liste personnelle suit les changements de nombre observés par la cloche. Terminer la saisie et utiliser « Actualiser la liste » en cas de remplacement à nombre égal. Voir l’aide Tableau de bord. Aucun changement de droits, de fréquence ni de stockage.
 
 - Simulations temporaires uniquement · Emprunts compare les soldes sur 13 semaines et 12 mois. Tickets distingue devis, factures, avoirs et indemnités reçues. Import en masse propose des exemples de reprise et de portail. Automatisation propose trois questions guidées sur exemples fictifs. Aucun envoi ni changement de dossier, de prêt ou de règlement. Voir les aides Emprunts, Démarrage, Automatisation et les questions fréquentes.
+
+## Échéances du portail locataire
+
+Sur l’accueil, [Mes échéances](docs/portail-echeances.md) distingue jours passés, jour de Paris et prochaine date. La sélection détaillée ne change ni le total ni la simulation temporaire. Conserver le périmètre de session et la règle de reste dû du portail. Seuls numéro, nature, jour et centimes sont transmis au calendrier.
+
+### Banque et charges · 30 décembre 2026
+
+[Reprise des imports et contrôle des brouillons](docs/banque-p0.md). L’aperçu compare les lignes au compte. Deux débits identiques sans référence exigent une confirmation par paire, plafonnée à deux sous verrou. Toute ambiguïté non résolue suspend le relevé entier. Revalider les droits, la pièce et le journal en transaction avant rapprochement. Tests ciblés dans `src/test/bank-p0-postgres.test.ts`.
+
+La lecture CSV du relevé bancaire dans le navigateur utilise Papa Parse et conserve les montants, dates et références en texte jusqu’au contrôle des colonnes. Vérifier les guillemets et le séparateur si la lecture est refusée. Le lecteur serveur par défaut et la lecture XLSX sont inchangés.
+
+[Protection durable des dépôts](docs/depot-durable.md) · migration 20261230124200_deposit_reservation et script scripts/20261230_deposit_reservation.sql. Revue obligatoire des anciennes factures et réponses incertaines.

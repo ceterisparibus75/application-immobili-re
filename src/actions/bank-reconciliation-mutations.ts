@@ -34,7 +34,7 @@ import {
   createGroupedReconciliation,
   GROUPED_RECONCILIATION_NOTE,
   createReconciliationRecord,
-  resolveLoanComponentMatch,
+  resolveLoanComponentMatch, LOAN_FEE_PROMPT, type LoanFee, type LoanComponentMatch,
   AMBIGUOUS_LOAN_MESSAGE,
   findOwnPaymentJournalEntry,
   resolvePaymentReconciliationJournalEntry,
@@ -59,7 +59,7 @@ import { revalidateSocietyAnalytics } from "@/lib/revalidate-analytics";
 import { becamePaid, emitPaymentOutcome } from "@/lib/webhooks/business-events";
 import { BANK_PAYMENT_WHERE, reportPaymentGroupsMatching, sumMatchesAmount, toCents, withinOneCent } from "@/lib/agency-payment";
 import { settleAgencyShare } from "@/lib/agency-settlement";
-import { legacyBankEntryWithFees } from "@/lib/accounting-automation";
+import { ensureTenantAccount, legacyBankEntryWithFees } from "@/lib/accounting-automation";
 
 // Mêmes règles que recordPayment (invoice-lifecycle) : aucun encaissement sur
 // une facture en brouillon ou annulée, ni sur un avoir ou une quittance (ce ne
@@ -1170,6 +1170,82 @@ export async function reconcileWithSupplierInvoice(
 
 // ─── Rapprochement avec une reprise de solde ─────────────────────────────────
 
+// Ne jamais remplacer en silence une écriture liée. L'identifiant seul ne
+// prouve ni l'imputation ni la concordance avec le mouvement de banque.
+async function assertLinkedBankDraft(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  movement: { id: string; bankAccountId: string; transactionDate: Date; reference: string | null; amount: number },
+  entryId: string,
+  fiscalYearId: string,
+  expected: { accountId: string; debit: number; credit: number }[],
+) {
+  const conflict = () => new PaymentConflictError(
+    "L’écriture bancaire liée ne correspond pas à ce rapprochement ou n’est plus modifiable. Vérifiez le journal avant de réessayer."
+  );
+  try {
+    await lockDraftJournalEntries(tx, societyId, [entryId], "modifier");
+  } catch (error) {
+    if (error instanceof JournalEntryNotEditableError) throw conflict();
+    throw error;
+  }
+  await lockEntryLines(tx, [entryId]);
+  const current = await tx.bankTransaction.findFirst({
+    where: {
+      id: movement.id, bankAccountId: movement.bankAccountId, bankAccount: { societyId },
+      amount: movement.amount, transactionDate: movement.transactionDate, reference: movement.reference,
+      isReconciled: false, journalEntryId: entryId,
+    },
+    select: { id: true },
+  });
+  const entry = await tx.journalEntry.findFirst({
+    where: {
+      id: entryId, societyId, fiscalYearId, journalType: "BQUE", status: "BROUILLON",
+      isValidated: false, validatedAt: null, entryDate: movement.transactionDate, reference: movement.reference,
+    },
+    select: { lines: { include: { account: { select: { societyId: true, isActive: true } } } } },
+  });
+  if (!current || !entry || entry.lines.length !== expected.length) throw conflict();
+  const remaining = [...balancedLines(expected)];
+  for (const line of entry.lines) {
+    if (line.lettrage || line.letteringCode || line.letteredAt ||
+        line.account.societyId !== societyId || !line.account.isActive) throw conflict();
+    const i = remaining.findIndex(e => e.accountId === line.accountId &&
+      moneyCents(e.debit) === moneyCents(line.debit) && moneyCents(e.credit) === moneyCents(line.credit));
+    if (i < 0) throw conflict();
+    remaining.splice(i, 1);
+  }
+}
+
+async function assertTenantReceiptDraft(
+  tx: Prisma.TransactionClient,
+  societyId: string,
+  transaction: Parameters<typeof assertLinkedBankDraft>[2] & {
+    bankAccount: Parameters<typeof buildBankAccountFallback>[0];
+  },
+  entryId: string,
+  fiscalYearId: string,
+) {
+  const bank = buildBankAccountFallback(transaction.bankAccount);
+  const amount = roundCents(transaction.amount);
+  // Même compte locataire que le générateur BQUE, sans réactiver
+  // de compte inactif pour rendre un brouillon acceptable.
+  const bankLedger = await tx.accountingAccount.findFirst({
+    where: { societyId, code: bank.code, isActive: true }, select: { id: true },
+  });
+  const tenantLedger = await tx.accountingAccount.findFirst({
+    where: { societyId, code: { startsWith: "411" }, isActive: true },
+    orderBy: { code: "asc" }, select: { id: true },
+  });
+  if (!bankLedger || !tenantLedger) {
+    throw new PaymentConflictError("Vérifiez les comptes de l’écriture bancaire liée avant de reprendre.");
+  }
+  await assertLinkedBankDraft(tx, societyId, transaction, entryId, fiscalYearId, [
+    { accountId: bankLedger.id, debit: amount, credit: 0 },
+    { accountId: tenantLedger.id, debit: 0, credit: amount },
+  ]);
+}
+
 export async function reconcileWithBalanceAdjustment(
   societyId: string,
   transactionId: string,
@@ -1223,8 +1299,9 @@ export async function reconcileWithBalanceAdjustment(
       // reprises enregistrés entre-temps sont pris en compte.
       const locked = await lockBankTransaction(tx, transactionId);
       if (locked.isReconciled) throw new PaymentConflictError("Transaction introuvable ou déjà rapprochée");
+      await tx.$queryRaw`SELECT id FROM "TenantBalanceAdjustment" WHERE id = ${adjustmentId} FOR UPDATE`;
       const stillOpen = await tx.tenantBalanceAdjustment.findFirst({
-        where: { id: adjustmentId, societyId, isReconciled: false },
+        where: { id: adjustmentId, societyId, isReconciled: false, amount: adjustment.amount, tenantId: adjustment.tenantId },
         select: { id: true },
       });
       if (!stillOpen) throw new PaymentConflictError("Reprise de solde introuvable ou déjà rapprochée");
@@ -1239,47 +1316,31 @@ export async function reconcileWithBalanceAdjustment(
       // Le journal BQUE n'est créé que si la transaction est entièrement
       // consommée (sinon on aurait plusieurs écritures partielles pour la
       // même tx, cf. reconcileWithInvoice).
-      let entryId: string | null = null;
       if (fullyConsumesTx) {
-        const bankAccountFallback = transaction.bankAccount
-          ? buildBankAccountFallback(transaction.bankAccount)
-          : { code: "512000", label: "Banques", type: "5" };
-
-        const [compte512, compte411] = await Promise.all([
-          upsertAccountingAccount(tx, societyId, bankAccountFallback),
-          upsertAccountingAccount(tx, societyId, { code: "411", label: "Clients", type: "4" }),
-        ]);
-
-        const amount = roundCents(transaction.amount);
+        const bank = buildBankAccountFallback(transaction.bankAccount);
+        const fiscalYearId = await requireOpenFiscalYearIdForDate(tx, societyId, transaction.transactionDate);
+        const amount = roundCents(locked.amount);
         const name = tenantDisplayName(adjustment.tenant);
-
-        // Variante stricte : throw NoOpenFiscalYearError si aucun exercice
-        // n'est ouvert — géré par le catch de l'action.
-        const fiscalYearId = await requireOpenFiscalYearIdForDate(
-          tx,
-          societyId,
-          transaction.transactionDate
-        );
-        const entry = await tx.journalEntry.create({
-          data: {
-            societyId,
-            fiscalYearId,
-            journalType: "BQUE",
-            entryDate: transaction.transactionDate,
-            label: `${adjustment.label} - ${name}`,
-            reference: transaction.reference ?? undefined,
-            lines: {
-              create: balancedLines([
+        let entryId = locked.journalEntryId;
+        if (entryId) {
+          await assertTenantReceiptDraft(tx, societyId, transaction, entryId, fiscalYearId);
+        } else {
+          const compte512 = await upsertAccountingAccount(tx, societyId, bank);
+          const compte411 = await ensureTenantAccount(tx, societyId);
+          const entry = await tx.journalEntry.create({
+            data: {
+              societyId, fiscalYearId, journalType: "BQUE", entryDate: transaction.transactionDate,
+              label: `${adjustment.label} - ${name}`, reference: transaction.reference,
+              lines: { create: balancedLines([
                 { accountId: compte512.id, debit: amount, credit: 0, label: transaction.label },
-                { accountId: compte411.id, debit: 0, credit: amount, label: name },
-              ]),
+                { accountId: compte411.id, debit: 0, credit: amount, label: adjustment.label },
+              ]) },
             },
-          },
-        });
-        entryId = entry.id;
-
+          });
+          entryId = entry.id;
+        }
         await tx.bankTransaction.update({
-          where: { id: transactionId },
+          where: { id: transactionId, isReconciled: false, AND: { journalEntryId: locked.journalEntryId } },
           data: { isReconciled: true, journalEntryId: entryId },
         });
       }
@@ -1511,6 +1572,14 @@ export async function reconcileWithInvoice(
       // Journal BQUE : créé uniquement quand la tx est totalement ventilée
       // (sinon on aurait une écriture partielle puis une autre — pas propre).
       if (fullyConsumesTx) {
+        // Ordre inverse : une reprise a pu précéder cette facture.
+        if (locked.journalEntryId && consumed > 0 && await tx.tenantBalanceAdjustment.findFirst({
+          where: { societyId, reconciledBankTransactionId: transactionId, isReconciled: true },
+          select: { id: true },
+        })) {
+          const year = await requireOpenFiscalYearIdForDate(tx, societyId, transaction.transactionDate);
+          await assertTenantReceiptDraft(tx, societyId, transaction, locked.journalEntryId, year);
+        }
         const journalEntryId = locked.journalEntryId ?? await createBankJournalEntryForTransaction(
           tx,
           societyId,
@@ -1577,7 +1646,8 @@ export async function reconcileWithInvoice(
 export async function reconcileWithLoanLine(
   societyId: string,
   transactionId: string,
-  loanLineId: string
+  loanLineId: string,
+  fee?: LoanFee
 ): Promise<ActionResult> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "COMPTABLE", module: "banque", permission: "write" });
@@ -1585,6 +1655,7 @@ export async function reconcileWithLoanLine(
     const [transaction, loanLine] = await Promise.all([
       prisma.bankTransaction.findFirst({
         where: { id: transactionId, bankAccount: { societyId }, isReconciled: false },
+        include: { bankAccount: { select: { id: true, bankName: true, accountName: true } } },
       }),
       prisma.loanAmortizationLine.findFirst({
         where: { id: loanLineId, isPaid: false, loan: { societyId } },
@@ -1596,8 +1667,17 @@ export async function reconcileWithLoanLine(
       return { success: false, error: "Une échéance de prêt doit être rapprochée avec une transaction bancaire débitrice" };
     }
     const transactionAmount = Math.abs(transaction.amount);
-    const match = resolveLoanComponentMatch(loanLine, transactionAmount);
-    if (match === "ambiguous") return { success: false, error: AMBIGUOUS_LOAN_MESSAGE };
+    const resolved = resolveLoanComponentMatch(loanLine, transactionAmount);
+    if (resolved === "ambiguous") return { success: false, error: AMBIGUOUS_LOAN_MESSAGE };
+    let match: LoanComponentMatch | null;
+    if (resolved === "chooseFee") {
+      if (fee !== "interest" && fee !== "insurance") return { success: false, error: LOAN_FEE_PROMPT };
+      match = { components: [fee], isFullInstallment: false };
+    } else {
+      // Un choix ancien ne doit jamais être reporté sur la part restante.
+      if (fee !== undefined) return { success: false, error: "Choix indisponible. Actualisez le débit et l’échéance." };
+      match = resolved;
+    }
     if (!match) {
       return {
         success: false,
@@ -1606,11 +1686,18 @@ export async function reconcileWithLoanLine(
     }
 
     await prisma.$transaction(async (tx) => {
+      const bank = buildBankAccountFallback(transaction.bankAccount ?? { id: transaction.bankAccountId });
+      if (transaction.journalEntryId) {
+        const locked = await lockBankTransaction(tx, transactionId);
+        if (locked.isReconciled || locked.journalEntryId !== transaction.journalEntryId) {
+          throw new PaymentConflictError("Le débit a changé. Actualisez le rapprochement.");
+        }
+      }
       const [compte512, compte164, compte661, compte616] = await Promise.all([
         tx.accountingAccount.upsert({
-          where: { societyId_code: { societyId, code: "512" } },
+          where: { societyId_code: { societyId, code: bank.code } },
           update: {},
-          create: { societyId, code: "512", label: "Banque", type: "5" },
+          create: { societyId, ...bank },
         }),
         tx.accountingAccount.upsert({
           where: { societyId_code: { societyId, code: "164000" } },
@@ -1670,19 +1757,20 @@ export async function reconcileWithLoanLine(
 
       // Variante stricte : throw NoOpenFiscalYearError si aucun exercice
       // n'est ouvert à la date de la transaction. Catché au niveau de l'action.
-      const loanJournalFiscalYearId = transaction.journalEntryId
-        ? null
-        : await requireOpenFiscalYearIdForDate(
-            tx,
-            societyId,
-            transaction.transactionDate
-          );
+      const loanJournalFiscalYearId = await requireOpenFiscalYearIdForDate(
+        tx, societyId, transaction.transactionDate
+      );
+      if (transaction.journalEntryId) {
+        await assertLinkedBankDraft(
+          tx, societyId, transaction, transaction.journalEntryId, loanJournalFiscalYearId, journalLines
+        );
+      }
       const journalEntry = transaction.journalEntryId
         ? null
         : await tx.journalEntry.create({
             data: {
               societyId,
-              fiscalYearId: loanJournalFiscalYearId!,
+              fiscalYearId: loanJournalFiscalYearId,
               journalType: "BQUE",
               entryDate: transaction.transactionDate,
               label: transaction.label,
@@ -1731,6 +1819,10 @@ export async function reconcileWithLoanLine(
         // Une autre opération peut avoir pointé une composante depuis la lecture.
         where: {
           id: loanLineId, isPaid: false,
+          principalPayment: loanLine.principalPayment,
+          interestPayment: loanLine.interestPayment,
+          insurancePayment: loanLine.insurancePayment,
+          totalPayment: loanLine.totalPayment,
           principalPaidAt: loanLine.principalPaidAt,
           interestPaidAt: loanLine.interestPaidAt,
           insurancePaidAt: loanLine.insurancePaidAt,
@@ -1763,6 +1855,7 @@ export async function reconcileWithLoanLine(
         action: "reconcile_loan_payment",
         journalType: "BQUE",
         components: match.components,
+        ...(fee ? { selectedFee: fee } : {}),
         isFullInstallment: match.isFullInstallment,
       },
     });

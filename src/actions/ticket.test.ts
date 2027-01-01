@@ -321,6 +321,10 @@ describe("ticket queries", () => {
     const r = await getTickets(SOCIETY_ID);
 
     expect(r).toEqual([{ id: TICKET_ID }]);
+    expect(prismaMock.ticket.findMany.mock.calls[0][0]?.include?.messages).toEqual({
+      take: 2, select: { authorType: true, createdAt: true },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
+    });
     expect(prismaMock.ticket.findMany).toHaveBeenCalledWith(
       expect.objectContaining({ where: { societyId: SOCIETY_ID } })
     );

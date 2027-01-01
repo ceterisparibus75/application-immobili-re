@@ -1,3 +1,6 @@
+import {parisDay} from "@/lib/supplier-workbench/purchases";
+import { SupplierDesk } from "./supplier-desk";
+import { visibleGroups, exercises } from "@/lib/supplier-workbench";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import Link from "next/link";
@@ -23,7 +26,8 @@ import {
 import { SupplierInvoicesFilters } from "./_components/supplier-invoices-filters";
 import { SupplierInvoicesEmptyState } from "./_components/supplier-invoices-empty-state";
 import { InboundRetryButton } from "./_components/inbound-retry-button";
-import { INBOUND_MAX_AUTO_ATTEMPTS } from "@/lib/supplier-inbound-import";
+import {retryWindow,inboxHref} from "@/lib/supplier-workbench/inbound-review";
+import { INBOUND_MAX_AUTO_ATTEMPTS, INBOUND_PROCESSING_STALE_MS, INBOUND_RECEIVED_GRACE_MS, inboundRetryDelayMs } from "@/lib/supplier-inbound-import";
 import { requirePageSocietyAccess } from "@/lib/active-society";
 import { SupplierInvoiceStatusBadge } from "@/components/ui/status-badge";
 import { SUPPLIER_PAYMENT_STATUS_LABELS } from "@/lib/labels/supplier-invoice-status";
@@ -75,11 +79,11 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
     prisma.supplierInvoice.findMany({
       where,
       select: {
-        id: true, invoiceNumber: true, supplierName: true, createdAt: true, dueDate: true,
+        id: true, societyId: true, currency: true, invoiceNumber: true, supplierName: true, createdAt: true, dueDate: true,
         amountTTC: true, status: true, paymentStatus: true, reference: true, invoiceDate: true,
         building: { select: { name: true } },
       },
-      orderBy: { createdAt: "desc" },
+      orderBy: [{ createdAt: "desc" }, { id: "desc" }],
       skip,
       take: pageSize,
     }),
@@ -100,7 +104,7 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
       take: 51,
       select: {
         id: true,
-        emailReceivedAt: true,
+        emailReceivedAt: true, createdAt: true, lastAttemptAt: true,
         fileName: true,
         senderEmail: true, senderReviewRequired: true,
         emailSubject: true,
@@ -145,6 +149,23 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
         </Button>
       </div>
 
+      <SupplierDesk key={JSON.stringify([societyId,page,inboxPage,statusFilter,pagination.search,bankAccountIdsFilter])}
+        today={parisDay(now)} purchasePage={page} purchaseTotal={total}
+        groups={visibleGroups(societyId,invoices)} examples={exercises()}
+        purchases={invoices.filter(i=>i.societyId===societyId).map(i=>({
+          ref:i.invoiceNumber||"Référence à vérifier", issuer:i.supplierName||"Fournisseur inconnu",
+          id:i.id, invoiceDay:i.invoiceDate ? parisDay(i.invoiceDate) : null,
+          dueDay:i.dueDate ? parisDay(i.dueDate) : null, building:i.building?.name,
+          order:i.paymentStatus, status:i.status, currency:i.currency, amount:i.amountTTC
+        }))}
+        inboxPage={inboxPage} inboxMore={pendingInbound.length>50}
+        inbox={pendingInbound.slice(0,50).map((p,i)=>({
+          name:p.fileName,state:p.status,attempts:p.attempts,review:p.senderReviewRequired,
+          received:p.emailReceivedAt?formatDate(p.emailReceivedAt):undefined,anchor:"piece-recue-"+i,
+          timing:retryWindow(p,now,{max:INBOUND_MAX_AUTO_ATTEMPTS,grace:INBOUND_RECEIVED_GRACE_MS,
+            stale:INBOUND_PROCESSING_STALE_MS,delay:inboundRetryDelayMs})
+        }))}
+        shared={process.env.MG_SHARED_RECEIPTS==="1"}/>
       {resolvedParams.attribution==="verifier" && <p role="alert">Attribution non confirmée. Relisez la file avant toute nouvelle action.</p>}
       {process.env.MG_SHARED_RECEIPTS==="1" && await (await import("./reception-commune")).receptionCommune(societyId)}
       <section aria-label="Réception par courriel" className="space-y-1 rounded-lg border p-4 text-sm">
@@ -242,11 +263,11 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
               <div>
                 <p id="pieces-non-importees" className="text-sm font-medium text-[var(--color-brand-deep)]">
                   Pièces reçues par courriel non importées · page {inboxPage}
-                  {inboxPage > 1 && <a className="ml-3 underline" href={`?inboxPage=${inboxPage - 1}`}>Précédente</a>}
-                  {pendingInbound.length > 50 && <a className="ml-3 underline" href={`?inboxPage=${inboxPage + 1}`}>Suivante</a>}
+                  {inboxPage > 1 && <a className="ml-3 underline" href={inboxHref(buildPageHref(page),inboxPage-1)}>Précédente</a>}
+                  {pendingInbound.length > 50 && inboxPage < 10000 && <a className="ml-3 underline" href={inboxHref(buildPageHref(page),inboxPage+1)}>Suivante</a>}
                 </p>
                 <p className="text-xs text-muted-foreground">
-                  Un administrateur doit examiner chaque pièce. Ne regroupez pas les documents de plusieurs sociétés dans un même transfert. Pour les pièces acceptées, un nouvel essai automatique a lieu toutes les 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
+                  Un administrateur doit examiner chaque pièce. Ne regroupez pas les documents de plusieurs sociétés dans un même transfert. Après une erreur, le délai minimal entre les essais augmente à partir de 15 minutes ({INBOUND_MAX_AUTO_ATTEMPTS} essais au plus pour la reprise automatique). Vous pouvez aussi relancer l&apos;import d&apos;une pièce en erreur.
                 </p>
               </div>
             </div>
@@ -263,8 +284,8 @@ export default async function FacturesFournisseursPage({ searchParams }: PagePro
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-border/40">
-                  {pendingInbound.slice(0, 50).map((piece) => (
-                    <tr key={piece.id}>
+                  {pendingInbound.slice(0, 50).map((piece,i) => (
+                    <tr key={piece.id} id={"piece-recue-"+i} tabIndex={-1} className="scroll-mt-24 target:bg-warning-soft target:text-warning">
                       <td className="px-4 py-2 text-muted-foreground">{piece.emailReceivedAt ? formatDate(piece.emailReceivedAt) : "Date inconnue"}</td>
                       <td className="px-4 py-2">
                         <span className="block">{piece.senderEmail ?? "—"}</span>

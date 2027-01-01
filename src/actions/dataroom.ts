@@ -1,5 +1,8 @@
 "use server";
 
+import { cookies } from "next/headers";
+import { ACTIVE_SOCIETY_COOKIE } from "@/lib/active-society-cookie";
+
 import {signaturePolicy} from "@/lib/dataroom-signature-policy";
 import {externalGroups} from "@/lib/dataroom-policy";
 import { roomFolder } from "@/lib/dataroom-folders";
@@ -501,6 +504,9 @@ export async function addDocumentsToDataroom(
 ): Promise<ActionResult<{ added: number }>> {
   try {
     const context = await requireSocietyActionContext(societyId, { minRole: "GESTIONNAIRE", module: "documents", permission: "write" });
+    if (!societyId || (await cookies()).get(ACTIVE_SOCIETY_COOKIE)?.value !== societyId) {
+      return { success: false, error: "Société active différente ou absente. Actualisez la page avant de réessayer." };
+    }
     const ids = [...new Set(documentIds.filter((id) => typeof id === "string" && id.length > 0))];
     if (!ids.length) return { success: false, error: "Aucun document sélectionné" };
     if (ids.length > 500) return { success: false, error: "500 documents au plus par ajout" };

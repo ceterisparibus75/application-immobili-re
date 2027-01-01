@@ -27,6 +27,12 @@ export async function GET(req: NextRequest, { params }: { params: Promise<{ id: 
   const download = new URL(req.url).searchParams.get("dl") === "1";
   const response = await servePortalFile(file, portal.societyId, { download });
   if (response.ok) {
+    // Une révocation ou un remplacement peut survenir pendant la lecture du stockage.
+    const stillActive = await resolvePortalTenant(portal);
+    const latest = stillActive && await resolvePortalDocumentFile(stillActive, id);
+    if (!latest || latest.versionId !== file.versionId || latest.path !== file.path || latest.fileName !== file.fileName) {
+      return NextResponse.json({ error: "Document introuvable" }, { status: 404 });
+    }
     await createAuditLog({
       societyId: portal.societyId, action: "EXPORT", entity: "Document", entityId: id,
       details: { event: download ? "PORTAL_DOWNLOAD" : "PORTAL_VIEW", tenantId: portal.tenantId, result: "served" },

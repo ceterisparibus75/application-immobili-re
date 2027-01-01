@@ -70,7 +70,7 @@ export default function PaymentForm({
       paidAt: data.paidAt!,
       method: data.method || null,
       reference: data.reference || null,
-    }, ...(fromQueue && remaining !== undefined ? [toCents(remaining)] : [])).catch(() => ({
+    }, ...(remaining === undefined ? [] : fromQueue ? [toCents(remaining)] : [undefined, toCents(remaining)])).catch(() => ({
       success: false, error: "Réponse indisponible. Vérifiez les règlements avant de réessayer.",
     }));
 

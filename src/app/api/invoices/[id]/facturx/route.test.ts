@@ -1,4 +1,5 @@
 // @vitest-environment node
+import {emissionClearance} from "@/lib/invoice-clearance";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { NextRequest } from "next/server";
 import { createHash } from "node:crypto";
@@ -7,6 +8,11 @@ import { prismaMock } from "@/test/mocks/prisma";
 import { GET } from "./route";
 
 const store = vi.hoisted(() => ({ upload: vi.fn(), download: vi.fn() }));
+// Les scénarios aval utilisent une facture déjà vérifiée. Le contrôle réel est testé sur base jetable.
+vi.mock("@/lib/invoice-clearance", () => ({
+  HOLD: "Envoi suspendu",
+  emissionClearance:vi.fn(async()=>({version:"fixture",mode:"professional",required:true})),
+}));
 vi.mock("@supabase/supabase-js", () => ({ createClient: () => ({ storage: { from: () => store } }) }));
 vi.mock("@/lib/env", () => ({ env: { NEXT_PUBLIC_SUPABASE_URL: "http://localhost", SUPABASE_SERVICE_ROLE_KEY: "test" } }));
 vi.mock("@/lib/api-society", () => ({ requireActiveSocietyRouteContext: () => ({ societyId: "soc1", userId: "user1" }) }));
@@ -41,6 +47,24 @@ describe("Dépôt Factur-X", () => {
     });
     store.download.mockReset().mockImplementation(() => ({ data: new Blob([new Uint8Array(saved)]), error: null }));
   });
+  it.each([{invoiceType:"DEPOT_DE_GARANTIE"}, {tenant:{ entityType:"PERSONNE_MORALE" }}])("refuse avant le dépôt %j", async change => {
+    prismaMock.invoice.findFirst.mockResolvedValue({ ...invoice, ...change } as never);
+    expect((await get()).status).toBe(400);
+    expect(store.upload).not.toHaveBeenCalled();
+  });
+  it("suspend avant archivage si la vérification manque",async()=>{
+    vi.mocked(emissionClearance).mockResolvedValueOnce(null);
+    expect((await get()).status).toBe(409);
+    expect(store.upload).not.toHaveBeenCalled();
+  });
+  it("explique un écart de total sans dépôt ni écriture",async()=>{
+    prismaMock.invoice.findFirst.mockResolvedValue({...invoice,totalTTC:120.01} as never);
+    const response=await get();
+    expect(response.status).toBe(422);
+    expect((await response.json()).error.code).toBe("INVOICE_DATA");
+    expect(store.upload).not.toHaveBeenCalled();
+    expect(prismaMock.invoice.updateMany).not.toHaveBeenCalled();
+  });
   it("relit le PDF hybride avant la transaction et journalise son empreinte", async () => {
     const response = await get();
     expect(response.status).toBe(200);
@@ -56,7 +80,7 @@ describe("Dépôt Factur-X", () => {
       data: { einvoiceXmlUrl: path, einvoiceGeneratedAt: expect.any(Date) },
     });
     expect(prismaMock.auditLog.create.mock.calls[0][0].data.details).toMatchObject({
-      storagePath: path, sha256: createHash("sha256").update(saved).digest("hex"),
+      format:"facturx-en16931", storagePath: path, sha256: createHash("sha256").update(saved).digest("hex"),
     });
   });
   it.each(["refus", "exception", "chemin", "absence", "tronqué", "altéré"])("bloque sans écriture sur %s", async (failure) => {

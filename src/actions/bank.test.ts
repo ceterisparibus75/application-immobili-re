@@ -918,6 +918,7 @@ const validRows: ImportRow[] = [
 
 describe("importBankStatement", () => {
   beforeEach(() => {
+    prismaMock.transactionAutoTag.findMany.mockResolvedValue([])
     mockAuthSession(UserRole.GESTIONNAIRE, undefined, { banque: ["write"] })
     prismaMock.bankAccount.findFirst.mockResolvedValue({ id: ACCOUNT_ID } as never)
     prismaMock.bankTransaction.findMany.mockResolvedValue([])
@@ -989,7 +990,7 @@ describe("importBankStatement", () => {
     )
   })
 
-  it("préserve et signale les opérations sans identifiant malgré une empreinte identique", async () => {
+  it("suspend les opérations sans identifiant malgré une empreinte identique", async () => {
     prismaMock.bankTransaction.findMany.mockResolvedValue([
       {
         transactionDate: new Date("2025-01-15"),
@@ -1002,8 +1003,10 @@ describe("importBankStatement", () => {
     const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
       { transactionDate: "2025-01-15", amount: -500, label: "Virement loyer" },
     ])
-    expect(r.success).toBe(true)
-    expect(r.data).toMatchObject({imported:1, duplicates:0, possibleDuplicateCount:1})
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/doublon possible/)
+    expect(createdRows()).toHaveLength(0)
+    expect(prismaMock.bankAccount.update).not.toHaveBeenCalled()
   })
 
   it("saute les lignes avec des données invalides (label vide)", async () => {
@@ -1022,7 +1025,7 @@ describe("importBankStatement", () => {
       {
         transactionDate: new Date("2025-01-15"),
         amount: -500,
-        label: "Virement",
+        label: "Virement loyer",
         externalId: "REF-123",
       },
     ] as never)
@@ -1035,7 +1038,7 @@ describe("importBankStatement", () => {
     expect(r.data?.imported).toBe(0)
   })
 
-  it("tolérance ±1 jour : importe et signale « doublon possible » (jamais de rejet silencieux)", async () => {
+  it("tolérance ±1 jour : suspend et signale « doublon possible » (jamais de rejet silencieux)", async () => {
     prismaMock.bankTransaction.findMany.mockResolvedValue([
       {
         transactionDate: new Date("2025-01-14"),
@@ -1048,13 +1051,10 @@ describe("importBankStatement", () => {
     const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, [
       { transactionDate: "2025-01-15", amount: -500, label: "Virement loyer", line: 7 },
     ])
-    expect(r.success).toBe(true)
-    expect(r.data?.duplicates).toBe(0)
-    expect(r.data?.imported).toBe(1)
-    expect(r.data?.possibleDuplicateCount).toBe(1)
-    expect(r.data?.possibleDuplicates).toEqual([
-      { line: 7, transactionDate: "2025-01-15", amount: -500, label: "Virement loyer" },
-    ])
+    expect(r.success).toBe(false)
+    expect(r.error).toMatch(/doublon possible/)
+    expect(createdRows()).toHaveLength(0)
+    expect(prismaMock.bankAccount.update).not.toHaveBeenCalled()
   })
 
   it("accepte les dates au format français (dd/MM/yyyy)", async () => {
@@ -1213,13 +1213,17 @@ describe("importBankStatement", () => {
       const pending: typeof store = []
       let pendingDelta = 0
       const tx = {
+        transactionAutoTag: prismaMock.transactionAutoTag,
+        $queryRaw: prismaMock.$queryRaw,
         bankTransaction: {
+          findMany: prismaMock.bankTransaction.findMany,
           createMany: async (args: { data: typeof store }) => {
             pending.push(...args.data)
             return { count: args.data.length }
           },
         },
         bankAccount: {
+          findFirst: prismaMock.bankAccount.findFirst,
           update: async (args: { data: { currentBalance: { increment: number } } }) => {
             pendingDelta += args.data.currentBalance.increment
             if (failNextLot) {
@@ -1259,9 +1263,9 @@ describe("importBankStatement", () => {
     }))
     const r = await importBankStatement(SOCIETY_ID, ACCOUNT_ID, rows)
     expect(r.data?.imported).toBe(450)
-    expect(prismaMock.$transaction).toHaveBeenCalledTimes(3)
+    expect(prismaMock.$transaction).toHaveBeenCalledTimes(1)
     expect(prismaMock.bankTransaction.createMany).toHaveBeenCalledTimes(3)
-    expect(prismaMock.bankAccount.update).toHaveBeenCalledTimes(3)
+    expect(prismaMock.bankAccount.update).toHaveBeenCalledTimes(1)
   })
 
   // ── Audit A31 : dates inexistantes ─────────────────────────────────────

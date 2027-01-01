@@ -116,3 +116,11 @@ it("compare dans Versions une preuve antérieure et un original destiné au part
   fireEvent.change(screen.getByLabelText("Pièce prévue en dataroom"), { target: { value: "c".repeat(64) } });
   expect(screen.getByText(/La pièce prévue en dataroom diffère/)).toBeInTheDocument();
 });
+
+it("remplace les dossiers quand la société change sur la même page", () => {
+  const ui = render(<DocumentsClient societyId="society-1" initialDocuments={[documentItem]} datarooms={[]} />);
+  const other = { ...documentItem, id: "doc-autre", fileName: "Bail B.pdf", storagePath: "documents/society-2/b.pdf", fileUrl: "/demo/b.pdf" };
+  ui.rerender(<DocumentsClient societyId="society-2" initialDocuments={[other]} datarooms={[]} />);
+  expect(screen.queryByText(documentItem.fileName)).toBeNull();
+  expect(screen.getByText("Bail B.pdf")).toBeInTheDocument();
+});

@@ -4,7 +4,7 @@ import { isDangerousFileContent, verifyDocumentMagicBytes, isAllowedDocumentMime
 import { isBankDocument, bankSelection } from "@/lib/bank-document";
 import { prisma } from "@/lib/prisma";
 import { createHash } from "node:crypto";
-import { createAuditLog } from "@/lib/audit";
+import { writeRequiredAuditLog } from "@/lib/audit";
 import { NextRequest, NextResponse } from "next/server";
 import { requireAuthenticatedRouteContext } from "@/lib/api-auth";
 import { createClient } from "@supabase/supabase-js";
@@ -173,11 +173,19 @@ export async function GET(req: NextRequest) {
 
   const [folder, societyId] = cleanPath.split("/");
   if (!(folder === "temp" && societyId === context.userId)) {
-    await createAuditLog({
-      societyId, userId: context.userId, action: "EXPORT", entity: "StorageObject",
-      entityId: createHash("sha256").update(cleanPath).digest("hex"),
-      details: { event: served.attachment ? "DOCUMENT_DOWNLOAD" : "DOCUMENT_VIEW", result: "served" },
-    });
+    try {
+      await writeRequiredAuditLog({
+        societyId, userId: context.userId, action: "EXPORT", entity: "StorageObject",
+        entityId: createHash("sha256").update(cleanPath).digest("hex"),
+        details: { event: served.attachment ? "DOCUMENT_DOWNLOAD" : "DOCUMENT_VIEW", result: "served" },
+      });
+    } catch {
+      console.error("[storage/view] audit unavailable");
+      return new NextResponse(null, {
+        status: 503,
+        headers: { "Cache-Control": "private, no-store" },
+      });
+    }
   }
   return new NextResponse(ab, { headers });
 }

@@ -1,4 +1,7 @@
-import { archivePdf } from "@/lib/pdf-archive";
+import { readInvoiceOriginal } from "@/lib/invoice-original";
+import { getTenantDisplayName } from "@/lib/tenant-format";
+import { emissionClearance, inspectClearance, HOLD } from "@/lib/invoice-clearance";
+import { archivePdf, PdfReservationConflict } from "@/lib/pdf-archive";
 import { resolveLogoStoragePath } from "@/lib/logo-path";
 import { BANK_TEXT_ERROR, unsafeInvoiceText } from "@/lib/bank-coordinates-detection";
 import { NextRequest, NextResponse } from "next/server";
@@ -61,8 +64,40 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
     if (unsafeInvoiceText(invoice)) return NextResponse.json({ error: { code: "BANK_TEXT", message: BANK_TEXT_ERROR } }, { status: 409 });
     const soc = invoice.society;
 
-    // 5. Coordonnées bancaires — substitution éventuelle par celles de
-    // l'usufruitier en cas de démembrement actif sur le lot du bail.
+    const unavailable = () => NextResponse.json({error:{code:"ORIGINAL_UNAVAILABLE",
+      message:"Original non vérifiable. Consultez l’historique des PDF."}},
+      {status:409,headers:{"Cache-Control":"private, no-store"}});
+    if (invoice.id !== id || invoice.societyId !== context.societyId ||
+        invoice.tenant.id !== invoice.tenantId || invoice.tenant.societyId !== context.societyId ||
+        invoice.tenant.deletedAt || (invoice.leaseId && (!invoice.lease || invoice.lease.id !== invoice.leaseId ||
+        invoice.lease.societyId !== context.societyId || invoice.lease.tenantId !== invoice.tenantId ||
+        invoice.lease.deletedAt))) return unavailable();
+    if (invoice.fileUrl || invoice.sentAt || invoice.sentBy || invoice.resendEmailId ||
+        (invoice.invoiceNumber && (invoice.invoiceType === "QUITTANCE" ||
+          !["VALIDEE","EN_ATTENTE"].includes(invoice.status)))) {
+      if (!invoice.invoiceNumber || !invoice.fileUrl || invoice.status === "BROUILLON") return unavailable();
+      const bytes = await readInvoiceOriginal(invoice).catch(()=>null);
+      if (!bytes) return unavailable();
+      const current = await prisma.invoice.findFirst({
+        where:{id,societyId:context.societyId,tenantId:invoice.tenantId,leaseId:invoice.leaseId,
+          updatedAt:invoice.updatedAt,fileUrl:invoice.fileUrl,tenant:{societyId:context.societyId,deletedAt:null},
+          ...(invoice.leaseId && {lease:{societyId:context.societyId,tenantId:invoice.tenantId,deletedAt:null}})},
+        select:{id:true},
+      });
+      const access = await requireActiveSocietyRouteContext({access:{module:"facturation",permission:"read"},minRole:"COMPTABLE"});
+      if (access instanceof NextResponse) return access;
+      if (!current || access.userId !== context.userId || access.societyId !== context.societyId) return unavailable();
+      return new NextResponse(bytes,{headers:{"Content-Type":"application/pdf","Cache-Control":"private, no-store",
+        "Content-Disposition":"inline; filename=archive-"+Buffer.from(id).toString("hex")+".pdf"}});
+    }
+    // Une référence disparue ne doit pas redevenir une première génération.
+    if (invoice.invoiceNumber && await prisma.auditLog.findFirst({
+      where:{societyId:context.societyId,entity:"Invoice",entityId:id,OR:[
+        {action:"SEND_EMAIL"},{action:"GENERATE_PDF",details:{path:["format"],equals:"pdf-version"}},
+      ]},select:{id:true},
+    })) return unavailable();
+    const clearance = !invoice.invoiceNumber ? null : await emissionClearance(context.societyId,id,undefined,invoice);
+    if (invoice.invoiceNumber && !clearance) return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
     const bankDetails = await resolveInvoiceBankDetails(
       context.societyId,
       {
@@ -130,14 +165,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       ? `${lot.number} - ${lot.building.addressLine1 ?? ""}, ${lot.building.postalCode ?? ""} ${lot.building.city ?? ""}`
       : null;
 
-    // Priorité au displayName manuel (co-titulaires, noms d'usage, etc.)
-    // sinon fallback classique companyName / firstName+lastName
-    const tenantName =
-      invoice.tenant.displayName?.trim() ||
-      (invoice.tenant.entityType === "PERSONNE_MORALE"
-        ? (invoice.tenant.companyName ?? "---")
-        : (`${invoice.tenant.firstName ?? ""} ${invoice.tenant.lastName ?? ""}`.trim() || "---"));
-
+    const tenantName = getTenantDisplayName({...invoice.tenant,displayName:null},"---");
     const tenantAddress =
       invoice.tenant.entityType === "PERSONNE_MORALE"
         ? invoice.tenant.companyAddress
@@ -145,6 +173,7 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
 
     const pdfData = {
       invoiceNumber: invoice.invoiceNumber ?? "Prévisualisation",
+      reviewedPayment: clearance?.mode,
       invoiceType: invoice.invoiceType,
       issueDate: invoice.issueDate.toISOString(),
       dueDate: invoice.dueDate.toISOString(),
@@ -204,27 +233,10 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       note: invoice.note ?? null,
     };
 
-    // 8b. Correction de la date d'émission si elle est dans le futur (bug historique)
-    const today = new Date();
-    today.setHours(0, 0, 0, 0);
-    if (!isPreview && invoice.issueDate > today && ["EN_ATTENTE", "EN_RETARD", "PARTIELLEMENT_PAYE"].includes(invoice.status)) {
-      const newIssueDate = new Date();
-      newIssueDate.setHours(0, 0, 0, 0);
-      await prisma.invoice.update({ where: { id }, data: { issueDate: newIssueDate } });
-      pdfData.issueDate = newIssueDate.toISOString();
-      await createAuditLog({
-        societyId: context.societyId,
-        userId: context.userId,
-        action: "UPDATE",
-        entity: "Invoice",
-        entityId: id,
-        details: { field: "issueDate", from: invoice.issueDate.toISOString(), to: newIssueDate.toISOString(), reason: "date future corrigée automatiquement" },
-      });
-    }
-
+    // La consultation conserve la date de la pièce examinée, y compris à date future.
     // 9. Génération du PDF
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    const pdfBuffer = await renderToBuffer(React.createElement(InvoicePdf, { data: pdfData }) as any);
+    const render = () => renderToBuffer(React.createElement(InvoicePdf, { data: pdfData }) as any);
 
     // 10. Upload dans Supabase Storage (si configuré)
     // Nom déterministe pour la compta :
@@ -243,9 +255,20 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
       "pdf",
       "facture"
     );
-    if (!isPreview && !invoice.fileUrl) {
-      await archivePdf(supabase, bucket, invoice, pdfBuffer, pdfFileName, "generation");
+    if (clearance && !await emissionClearance(context.societyId,id,clearance.version)) return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
+    const pdfBuffer = isPreview ? await render() :
+      (await archivePdf(supabase, bucket, invoice, async tx => {
+        const bytes=await render();
+        const state=await inspectClearance(context.societyId,id,tx);
+        if (!state?.mode || state.version!==clearance?.version) throw new PdfReservationConflict();
+        return bytes;
+      }, pdfFileName, "generation")).bytes;
+    if (isPreview && clearance && !await emissionClearance(context.societyId,id,clearance.version)) {
+      return NextResponse.json({error:{code:"REVIEW_REQUIRED",message:HOLD}}, {status:409});
     }
+    const finalAccess = await requireActiveSocietyRouteContext({access:{module:"facturation",permission:"read"},minRole:"COMPTABLE"});
+    if (finalAccess instanceof NextResponse) return finalAccess;
+    if (finalAccess.userId!==context.userId || finalAccess.societyId!==context.societyId) return unavailable();
 
     // 11. Audit log
     if (!isPreview) {
@@ -266,10 +289,13 @@ export async function GET(_req: NextRequest, { params }: { params: Promise<{ id:
         "Content-Type": "application/pdf",
         "Content-Disposition": `inline; filename="${filename}"`,
         "Content-Length": String(pdfBuffer.length),
-        "Cache-Control": isPreview ? "private, no-store" : "private, max-age=300",
+        "Cache-Control": "private, no-store",
       },
     });
   } catch (error) {
+    if (error instanceof PdfReservationConflict) return NextResponse.json({
+      error:{code:"ORIGINAL_CONFLICT",message:"Dépôt suspendu. Vérifiez le dossier et rapprochez la réservation du stockage avant toute reprise."}
+    },{status:409,headers:{"Cache-Control":"private, no-store"}});
     console.error("[pdf]", error);
     return NextResponse.json(
       { error: { code: "PDF_ERROR", message: "Erreur lors de la génération du PDF" } },

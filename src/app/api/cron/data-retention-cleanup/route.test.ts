@@ -59,6 +59,9 @@ describe("GET /api/cron/data-retention-cleanup", () => {
     expect(body.gdprDeleted).toBe(3);
     expect(body.consentDeleted).toBe(7);
     expect(body.notificationsDeleted).toBe(150);
+    expect(prismaMock.notification.deleteMany).toHaveBeenCalledWith({
+      where: { type: { not: "WORK_ITEM_ASSIGNED" }, isRead: true, createdAt: { lt: expect.any(Date) } },
+    });
     expect(body.anonymized).toBe(0);
   });
 

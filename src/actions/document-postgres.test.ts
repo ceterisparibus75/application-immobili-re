@@ -1,4 +1,6 @@
 // @vitest-environment node
+const active = vi.hoisted(() => ({ value: "s1" as string | undefined }));
+vi.mock("next/headers", () => ({ cookies: async () => ({ get: (name: string) => name === "active-society-id" && active.value ? { value: active.value } : undefined }) }));
 // Revue R17 (17/12/2026) : comportement réel sur PostgreSQL embarqué (PGlite, toutes
 // les migrations appliquées) de la modification d'une fiche sous valeurs attendues
 // (B1, I1) et des deux requêtes SQL de la GED (M5) : recherche dans le texte de la

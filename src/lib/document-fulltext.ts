@@ -152,8 +152,20 @@ export function isPdfFileError(error: unknown): boolean {
 /** Chemin du worker d'analyse (fichier tracé dans le paquet : next.config.ts). */
 export const PDF_TEXT_WORKER_PATH = path.join(/* turbopackIgnore: true */ process.cwd(), "src/lib/pdf-text-worker.mjs");
 
+type ReportCoverage = {
+  pageCount: number;
+  complete: boolean;
+  pagesWithText: number;
+  hasImage: boolean;
+  imagePages: number[];
+  drawingPages: number[];
+  blankPages: number[];
+  characters: number;
+};
+
+type PdfResult = { text: string; pages?: string[]; report?: ReportCoverage };
 type WorkerReply =
-  | { ok: true; text: string; pages?: string[] }
+  | ({ ok: true } & PdfResult)
   | { ok: false; name: string; message: string; details?: string };
 
 /**
@@ -177,10 +189,18 @@ export async function readPdfPages(buffer: Buffer, timeoutMs = 5500): Promise<st
   return result.pages ?? [];
 }
 
+/** Lecture bornée avec couverture explicite, réservée aux rapports de valorisation. */
+export async function readReportPdf(buffer: Buffer) {
+  const { text, report } = await parsePdf(buffer, {}, false, true);
+  if (!report) throw new Error("Couverture de lecture indisponible");
+  return { text, ...report };
+}
+
 async function parsePdf(
   buffer: Buffer,
   options: { timeoutMs?: number; maxHeapMb?: number; workerPath?: string },
   includePages: boolean,
+  report = false,
 ) {
   const timeoutMs = options.timeoutMs ?? DOCUMENT_FULLTEXT_PARSE_TIMEOUT_MS;
   const data = buffer.buffer.slice(buffer.byteOffset, buffer.byteOffset + buffer.byteLength) as ArrayBuffer;
@@ -189,7 +209,7 @@ async function parsePdf(
   // alors d'empaqueter tout le projet (tests et outils compris), ce qui fait échouer le build.
   // Le fichier du worker est ajouté au paquet par outputFileTracingIncludes (next.config.ts).
   const worker: Worker = Reflect.construct(Worker, [options.workerPath ?? PDF_TEXT_WORKER_PATH, {
-    workerData: { data, includePages, maxPages: DOCUMENT_FULLTEXT_MAX_PAGES, maxLength: DOCUMENT_FULLTEXT_MAX_LENGTH },
+    workerData: { data, includePages, report, maxPages: DOCUMENT_FULLTEXT_MAX_PAGES, maxLength: DOCUMENT_FULLTEXT_MAX_LENGTH },
     transferList: [data],
     resourceLimits: { maxOldGenerationSizeMb: options.maxHeapMb ?? DOCUMENT_FULLTEXT_PARSE_MAX_HEAP_MB },
     stdout: true,
@@ -200,7 +220,7 @@ async function parsePdf(
   worker.stderr.resume();
   let timer: ReturnType<typeof setTimeout> | undefined;
   try {
-    return await new Promise<{ text: string; pages?: string[] }>((resolve, reject) => {
+    return await new Promise<PdfResult>((resolve, reject) => {
       let settled = false;
       const finish = (fn: () => void) => {
         if (settled) return;
@@ -212,7 +232,7 @@ async function parsePdf(
       }, timeoutMs);
       worker.once("message", (reply: WorkerReply) => {
         // IBAN masqués dès l'extraction (revue de sécurité du 20/12/2026) : jamais stockés en clair.
-        if (reply.ok) return finish(() => resolve({ text: maskIbansInText(reply.text), pages: reply.pages?.map(value => maskIbansInText(value)) }));
+        if (reply.ok) return finish(() => resolve({ report: reply.report, text: maskIbansInText(reply.text), pages: reply.pages?.map(value => maskIbansInText(value)) }));
         const error = new Error(reply.message) as Error & { details?: string };
         error.name = reply.name;
         if (reply.details !== undefined) error.details = reply.details;

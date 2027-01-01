@@ -287,7 +287,7 @@ function EditLoanDialog({
         </div>
       )}
 
-      <DialogFooter>
+      <DialogFooter className="gap-2 sm:space-x-0">
         <Button variant="outline" onClick={onClose} disabled={isPending}>
           Annuler
         </Button>
@@ -348,7 +348,7 @@ export function LoanActionsClient({
 
   return (
     <>
-      <div className="flex items-center gap-2">
+      <div className="flex w-full flex-col gap-2 sm:w-auto sm:flex-row sm:flex-wrap sm:items-center max-sm:[&>button]:min-h-11 max-sm:[&>button]:h-auto max-sm:[&>button]:whitespace-normal">
         <Button
           variant="outline"
           size="sm"
@@ -400,7 +400,7 @@ export function LoanActionsClient({
       </div>
 
       <Dialog open={isEditOpen} onOpenChange={setIsEditOpen}>
-        <DialogContent className="max-w-2xl">
+        <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-2xl overflow-y-auto overscroll-contain">
           <DialogHeader>
             <DialogTitle>{"Modifier l'emprunt"}</DialogTitle>
           </DialogHeader>

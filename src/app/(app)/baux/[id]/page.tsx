@@ -1,3 +1,5 @@
+import { LeaseReturn } from "@/components/baux/list-return";
+import { splitStorageEnabled } from "@/lib/baux-trial";
 import { requirePageSocietyContext } from "@/lib/active-society";
 import { canManageModule } from "@/lib/permissions";
 import { getLeaseById, getLeaseFinancialSummary, getLeaseDocuments } from "@/actions/lease";
@@ -18,7 +20,6 @@ import {
 } from "@/components/ui/card";
 import { Separator } from "@/components/ui/separator";
 import {
-  ArrowLeft,
   Briefcase,
   Building2,
   CheckCircle2,
@@ -42,6 +43,8 @@ import type {
 import { DeleteLeaseButton } from "./_components/delete-lease-button";
 import { RentValuationPanelWrapper } from "./_components/rent-valuation-wrapper";
 import { LeaseTimelineBar } from "./_components/lease-timeline-bar";
+import { LotTimeline } from "@/components/lease-projections";
+import { LeaseReceipt } from "./_components/lease-receipt";
 import { LeaseDetailTabs } from "./_components/lease-detail-tabs";
 import { LeaseIndexationArrearsCard } from "./_components/lease-indexation-arrears-card";
 import { getLeaseTermStatus, naturalPersonLessorOf } from "@/lib/lease-term";
@@ -185,14 +188,11 @@ export default async function BailDetailPage({
 
   return (
     <div className="space-y-6">
+      <Link className="inline-block underline" href={`/baux/${lease.id}/controle`}>Contrôler le dossier, les loyers et la sortie</Link>
       {/* ── Header ────────────────────────────────────────────────────────── */}
       <div className="flex items-start justify-between">
         <div className="flex items-center gap-4">
-          <Button aria-label="Retour aux baux" variant="ghost" size="icon" asChild>
-            <Link href="/baux">
-              <ArrowLeft className="h-4 w-4" />
-            </Link>
-          </Button>
+          <LeaseReturn societyId={societyId}/>
           <div>
             <div className="flex items-center gap-3">
               <h1 className="text-2xl font-bold tracking-tight">
@@ -271,6 +271,7 @@ export default async function BailDetailPage({
         <div className="lg:col-span-2">
           <LeaseDetailTabs
             initialTab={initialTab}
+            splitStorage={splitStorageEnabled()}
             leaseId={lease.id}
             societyId={societyId}
             canManageSignatures={canManageSignatures}
@@ -480,6 +481,9 @@ export default async function BailDetailPage({
               </CardTitle>
             </CardHeader>
             <CardContent className="space-y-4">
+              {lease.leaseLots.length > 1 && <LotTimeline key={JSON.stringify([societyId,lease.id])}
+                lots={lease.leaseLots.map(({lot})=>({id:lot.id,number:String(lot.number)}))}
+                start={lease.startDate.toISOString().slice(0,10)} end={lease.endDate?.toISOString().slice(0,10) ?? ""}/>}
               {lease.leaseLots.map((ll, idx) => (
                 <div key={ll.lot.id} className={idx > 0 ? "border-t pt-3" : ""}>
                   <div className="flex items-center gap-2 mb-1">
@@ -519,6 +523,8 @@ export default async function BailDetailPage({
               )}
             </CardContent>
           </Card>
+
+          <LeaseReceipt societyId={societyId} leaseId={lease.id} tenantId={lease.tenant.id} term={term} />
 
           {/* Récapitulatif financier */}
           {financialSummary && financialSummary.nbFactures > 0 && (

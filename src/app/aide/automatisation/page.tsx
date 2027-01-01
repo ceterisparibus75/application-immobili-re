@@ -17,7 +17,8 @@ export default function AutomatisationPage() {
       description="Workflows automatisés, assistant IA conversationnel, prédiction d'impayés, import intelligent et tickets de maintenance."
     >
       <HelpSection id="workflows" title="Workflows automatisés">
-        <p>Lorsqu’une exécution permet la revue, ouvrez « Assistant · Vérifier sans relancer ». Cocher « Essayer sur des exemples fictifs » efface le choix manuel temporaire. Choisissez un exemple et une des trois questions. En cas de doublon ou de version discordante, le panneau suspend sa réponse. Ce simulateur applique des règles fixes et ne relance aucun envoi.</p>
+        <p>Dans Workflows, ouvrez « Assistant · Vérifier sans relancer » sur la dernière exécution à vérifier. Avec le droit de lecture des paramètres, choisissez une question pour relire le journal. Contrôlez la société, l’heure, l’étape et le canal. Le format v2 désigne le journal. La version de la pièce reste à vérifier dans le dossier. Le silence ne prouve ni remise ni échec.</p>
+        <p>Si la revue est suspendue, actualisez la page et faites vérifier le justificatif avant toute décision. La réponse disparaît après une minute, à la fermeture ou au changement d’onglet. La case « Essayer sur des exemples fictifs » ouvre un exercice séparé. Le constat manuel éventuel reste une simulation. L’assistant ne relance rien et ne modifie aucun statut.</p>
         <p>
           Le module <strong>Workflows</strong> permet de créer, activer, exécuter et suivre des automatisations simples pour votre gestion locative. Depuis le menu <strong>Documents et réglages › Workflows</strong>, vous pouvez configurer un déclencheur, une première étape opérationnelle et consulter l'historique d'exécution.
         </p>
@@ -82,6 +83,96 @@ export default function AutomatisationPage() {
       <HelpSection id="tickets" title="Tickets de maintenance">
         <p>
           Le module <strong>Tickets</strong> centralise toutes les demandes d'intervention technique, qu'elles viennent de vous, de vos gestionnaires ou directement des locataires via le portail.
+        </p>
+        <p>
+          Dans <strong>Tickets locataires</strong>, choisissez <strong>Urgences à suivre</strong> pour afficher
+          les demandes urgentes ouvertes, en cours ou en attente. Le compteur « À suivre » comprend les tickets
+          en attente, en plus des tickets ouverts et en cours indiqués en haut de page. Les raccourcis remplacent les filtres.
+        </p>
+        <p>
+          Choisissez <strong>Réponse à vérifier</strong> pour retrouver les tickets actifs dont le dernier message vient du
+          locataire, du plus ancien message au plus récent. Une réponse hors application reste à vérifier. Les échanges
+          simultanés sont à examiner dans la liste complète. Dans « À traiter », les tickets ouverts ou en attente restent suivis.
+          Un message du locataire sur un ticket résolu ou en attente le remet en cours.
+          Après actualisation, un ticket en cours revient si le locataire a écrit en dernier, même après un traitement
+          personnel ou une mise de côté. En cas d’égalité des heures, vérifiez le fil. L’affectation est conservée.
+          Une réponse du gestionnaire retire le ticket en cours de la file. Traiter ou ignorer la tâche ne change
+          ni le statut du ticket ni le suivi des autres gestionnaires.
+        </p>
+        <p>
+          « Retour depuis 48 h ou plus » sélectionne les derniers messages locataires sur les tickets actifs,
+          selon le temps écoulé au chargement, week-ends compris. Ce seuil est indicatif. « Échanges simultanés »
+          isole les fils à relire. Le tri par priorité départage les demandes de même priorité par création la plus ancienne.
+        </p>
+        <p>
+          Ouvrez « Résolutions et clôtures de la sélection » pour lire le délai moyen des tickets datés,
+          isoler les tickets résolus encore à clôturer après sept jours ou examiner les fermetures sans date de résolution.
+          Ces repères ne changent aucun statut.
+        </p>
+        <p>
+          Dans le calendrier préventif, combinez période et source. Le nombre d’échéances par jour inclut les sources
+          masquées. Vous pouvez retirer une simulation sans perdre les autres.
+          Dans la synthèse des sinistres, rapprochez le brut, les avoirs et le net hors devis.
+          Vérifiez les factures entièrement compensées et les références d’avoirs répétées chez le même fournisseur
+          avant de retenir un total. Deux références différentes peuvent encore désigner la même dépense.
+        </p>
+        <p>
+          La synthèse des tickets actifs regroupe les résultats filtrés par catégorie et par ancienneté de création
+          en périodes de 24 heures. Elle isole aussi les réponses urgentes à vérifier. Cliquez sur un groupe pour
+          limiter la liste, puis quittez-le pour retrouver les filtres. Les groupes peuvent se recouper.
+        </p>
+        <p>
+          Dans les prestataires de l’immeuble, comparez le délai médian et la part des réalisations ponctuelles
+          en tenant compte du nombre de dates exploitables. Vérifiez le prochain passage et isolez les retards en cours.
+        </p>
+        <p>
+          Dans le suivi des indemnités fictives, choisissez une date limite, un pourcentage ou un dossier à écarter.
+          Sans date limite, les promesses non datées sont comprises. Modifier les soldes ou les dates du tableau
+          réinitialise ces hypothèses. Les encaissements saisis restent inchangés.
+        </p>
+        <p>
+          Les dates de création incluent les deux jours sélectionnés à l’heure de Paris. Triez les échanges
+          du plus récent au plus ancien ou repérez les tickets actifs sans message depuis 168 heures.
+          En l’absence de message, la création sert de repère. Actualisez pour recalculer.
+        </p>
+        <p>
+          Dans le relevé des coûts, recherchez les mots du titre et fixez si besoin une fourchette TTC.
+          Les coûts inconnus sont alors exclus. Ouvrez la répartition mensuelle pour voir les montants de la sélection.
+        </p>
+        <p>
+          Dans le tableau fictif des sinistres, consultez le calendrier des contrôles, les soldes promis après un premier
+          versement et le reste à charge des dossiers avec refus. Vous pouvez annuler le dernier ajout, remplacement
+          ou retrait du tableau. La saisie en cours reste inchangée. Réinitialiser efface aussi cette possibilité.
+        </p>
+        <p>
+          Dans « Suivi des demandes actives », repérez les tickets sans gestionnaire, deux messages successifs
+          du locataire ou plusieurs demandes actives du même dossier locataire. Les demandes sont comptées avant
+          les filtres. Un complément peut concerner un autre sujet. L’affectation d’une tâche reste indépendante.
+        </p>
+        <p>
+          Dans « Coûts et points à vérifier », filtrez par prestataire visible et par avancement. La vue des règlements
+          à vérifier retient les réalisations jusqu’à ce jour avec coût positif sans mention de paiement. Vérifiez les pièces.
+          Triez les coûts dans les deux sens. Les montants inconnus apparaissent en dernier.
+        </p>
+        <p>
+          Dans les sinistres fictifs, ouvrez « Pièces et interventions à suivre » pour préparer les justificatifs.
+          Comparez les coûts facturés après avoirs au dernier devis valable. Les jours de retard des promesses
+          sont calculés par rapport à la date de suivi choisie, sans rappel automatique.
+        </p>
+        <p>
+          Dans l’échéancier des interventions, consultez les sept jours à partir d’aujourd’hui, les retards
+          d’au moins sept jours ou les saisies sans date prévue depuis au moins sept jours. Les jours sont calendaires.
+        </p>
+        <p>
+          Dans le tableau fictif des sinistres, comparez factures nettes et estimations. Vérifiez les factures
+          signalées entre dossiers avant de retenir le total. La projection déduit les promesses dossier par dossier,
+          sans transférer un excédent sur un autre sinistre. Seuls les montants reçus diminuent le reste actuel.
+        </p>
+        <p>
+          Recherchez un numéro, un sujet ou un locataire, même sans les accents. Combinez le statut, la priorité et
+          la catégorie, puis triez par date de création. La recherche couvre tous les tickets chargés de la société,
+          y compris ceux au-delà des 50 premiers. « Afficher la suite » ajoute jusqu’à 50 résultats.
+          « Effacer les filtres » rétablit la liste initiale. Ces choix temporaires ne modifient aucun ticket.
         </p>
         <p className="font-semibold text-foreground mt-4 mb-2">Statuts d'un ticket :</p>
         <div className="space-y-2">

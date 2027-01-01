@@ -14,6 +14,7 @@ import { revalidatePath } from "next/cache";
 import { partialDate } from "@/lib/partial-update";
 import type { ActionResult } from "@/actions/society";
 import {
+  getOptionalSocietyActionContext,
   requireSocietyActionContext,
   UnauthenticatedActionError,
 } from "@/lib/action-society";
@@ -29,6 +30,23 @@ async function lotBelongsToBuilding(
     select: { id: true },
   });
   return Boolean(lot);
+}
+
+const providerScope = (societyId: string) => ({
+  societyId, isActive: true, contactType: "PRESTATAIRE" as const,
+});
+
+export async function maintenanceProviders(societyId: string) {
+  const writer = await getOptionalSocietyActionContext(societyId, {
+    minRole: "GESTIONNAIRE", module: "patrimoine", permission: "write",
+  });
+  if (!writer) return [];
+  const reader = await getOptionalSocietyActionContext(societyId, { module: "contacts", permission: "read" });
+  if (reader?.userId !== writer.userId) return [];
+  return prisma.contact.findMany({
+    where: providerScope(societyId), select: { id: true, name: true, company: true },
+    orderBy: [{ name: "asc" }, { id: "asc" }],
+  });
 }
 
 export async function createMaintenance(
@@ -62,9 +80,21 @@ export async function createMaintenance(
       return { success: false, error: "Lot introuvable dans cet immeuble" };
     }
 
+    const provider = data.contactId && { id: data.contactId, ...providerScope(societyId) };
+    if (provider) {
+      const reader = await getOptionalSocietyActionContext(societyId, { module: "contacts", permission: "read" });
+      if (reader?.userId !== context.userId ||
+          !(await prisma.contact.findFirst({ where: provider, select: { id: true } }))) {
+        return { success: false, error: "Prestataire indisponible dans cette société." };
+      }
+    }
+
     const maintenance = await prisma.maintenance.create({
       data: {
-        buildingId: data.buildingId,
+        ...(provider ? {
+          building: { connect: { id: data.buildingId, societyId } },
+          contact: { connect: provider },
+        } : { buildingId: data.buildingId }),
         lotId: data.lotId ?? null,
         title: data.title,
         description: data.description ?? null,

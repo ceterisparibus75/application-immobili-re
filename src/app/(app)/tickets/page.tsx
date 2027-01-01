@@ -4,32 +4,18 @@ import { getTickets } from "@/actions/ticket";
 
 export const metadata: Metadata = { title: "Tickets locataires" };
 
-import { Badge } from "@/components/ui/badge";
-import { TicketPriorityBadge, TicketStatusBadge } from "@/components/ui/status-badge";
+import { TicketList } from "./ticket-list";
 import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
 } from "@/components/ui/card";
-import { ArrowRight, Clock, FileText, MessageSquare, User, Users } from "lucide-react";
+import { ArrowRight, FileText, MessageSquare, Users } from "lucide-react";
 import Link from "next/link";
 import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 import type { TenantEntityType } from "@/generated/prisma/client";
 import { requirePageSocietyAccess } from "@/lib/active-society";
-
-const CATEGORY_LABELS: Record<string, string> = {
-  MAINTENANCE: "Maintenance",
-  PLOMBERIE: "Plomberie",
-  ELECTRICITE: "Électricité",
-  CHAUFFAGE: "Chauffage",
-  NUISANCES: "Nuisances",
-  PARTIES_COMMUNES: "Parties communes",
-  DOCUMENT: "Document",
-  FACTURATION: "Facturation",
-  ASSURANCE: "Assurance",
-  AUTRE: "Autre",
-};
 
 function tenantName(t: { entityType: TenantEntityType; companyName?: string | null; firstName?: string | null; lastName?: string | null }) {
   return t.entityType === "PERSONNE_MORALE"
@@ -37,24 +23,38 @@ function tenantName(t: { entityType: TenantEntityType; companyName?: string | nu
     : `${t.firstName ?? ""} ${t.lastName ?? ""}`.trim() || "—";
 }
 
+function lastExchange(messages: { authorType: string; createdAt: Date }[]) {
+  const [last, before] = messages;
+  if (!last) return null;
+  if (last.createdAt.getTime() === before?.createdAt.getTime()) return "ambiguous";
+  return last.authorType === "TENANT" ? last.createdAt.getTime() : null;
+}
+
+async function loadTicketSnapshot(societyId: string) {
+  const tickets = await getTickets(societyId);
+  const byTenant = new Map<string, number>();
+  for (const ticket of tickets) {
+    if (ticket.tenantId && ["OUVERT", "EN_COURS", "EN_ATTENTE"].includes(ticket.status))
+      byTenant.set(ticket.tenantId, (byTenant.get(ticket.tenantId) ?? 0) + 1);
+  }
+  return { tickets, byTenant, asOf: Date.now() };
+}
+
 export default async function TicketsPage() {
   const headersList = await headers();
   const societyId = await requirePageSocietyAccess(headersList.get("x-society-id"));
   if (!societyId) redirect("/societes");
 
-  const tickets = await getTickets(societyId);
+  const { tickets, byTenant, asOf } = await loadTicketSnapshot(societyId);
 
-  const openCount = tickets.filter((t) => t.status === "OUVERT" || t.status === "EN_COURS").length;
+  const openCount = tickets.filter(t => t.status === "OUVERT" || t.status === "EN_COURS").length;
+  const formatter = new Intl.DateTimeFormat("fr-FR", { timeZone: "Europe/Paris" });
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between">
-        <div>
-          <h1 className="text-2xl font-bold tracking-tight">Tickets locataires</h1>
-          <p className="text-muted-foreground">
-            {openCount} ticket{openCount > 1 ? "s" : ""} ouvert{openCount > 1 ? "s" : ""}
-          </p>
-        </div>
+      <div>
+        <h1 className="text-2xl font-bold tracking-tight">Tickets locataires</h1>
+        <p className="text-muted-foreground">{openCount} en statut ouvert ou en cours sur {tickets.length}</p>
       </div>
 
       <ClaimPlanner key={societyId} />
@@ -90,44 +90,19 @@ export default async function TicketsPage() {
           </CardContent>
         </Card>
       ) : (
-        <div className="space-y-3">
-          {tickets.map((ticket) => (
-            <Link key={ticket.id} href={`/tickets/${ticket.id}`}>
-              <Card className="hover:bg-accent/50 transition-colors cursor-pointer">
-                <CardContent className="py-4">
-                  <div className="flex items-start justify-between gap-4">
-                    <div className="space-y-1 min-w-0 flex-1">
-                      <div className="flex items-center gap-2 flex-wrap">
-                        <span className="text-xs font-mono text-muted-foreground">
-                          {ticket.ticketNumber}
-                        </span>
-                        <TicketStatusBadge status={ticket.status} className="text-xs" />
-                        <TicketPriorityBadge status={ticket.priority} className="text-xs" />
-                        <Badge variant="outline" className="text-xs">
-                          {CATEGORY_LABELS[ticket.category] ?? ticket.category}
-                        </Badge>
-                      </div>
-                      <p className="font-medium truncate">{ticket.subject}</p>
-                      <div className="flex items-center gap-3 text-xs text-muted-foreground">
-                        <span className="flex items-center gap-1">
-                          <User className="h-3 w-3" />
-                          {tenantName(ticket.tenant)}
-                        </span>
-                        <span className="flex items-center gap-1">
-                          <Clock className="h-3 w-3" />
-                          {new Date(ticket.createdAt).toLocaleDateString("fr-FR")}
-                        </span>
-                        <span>
-                          {ticket._count.messages} message{ticket._count.messages > 1 ? "s" : ""}
-                        </span>
-                      </div>
-                    </div>
-                  </div>
-                </CardContent>
-              </Card>
-            </Link>
-          ))}
-        </div>
+        <TicketList asOf={asOf} key={`list-${societyId}`} tickets={tickets.map(ticket => ({
+          id: ticket.id, ticketNumber: ticket.ticketNumber, subject: ticket.subject,
+          priority: ticket.priority, status: ticket.status, category: ticket.category,
+          lastMessage: ticket.messages[0]?.createdAt.getTime() ?? null,
+          unassigned: ticket.assignedToId === null,
+          consecutive: ticket.messages.length === 2 && ticket.messages.every(m => m.authorType === "TENANT") &&
+            ticket.messages[0].createdAt.getTime() > ticket.messages[1].createdAt.getTime(),
+          activeForTenant: byTenant.get(ticket.tenantId) ?? 0,
+          tenantName: tenantName(ticket.tenant), lastTenant: lastExchange(ticket.messages), messages: ticket._count.messages,
+          resolvedAt: ticket.resolvedAt?.getTime() ?? null,
+          closedAt: ticket.closedAt?.getTime() ?? null,
+          createdAt: ticket.createdAt.getTime(), createdLabel: formatter.format(ticket.createdAt),
+        }))} />
       )}
     </div>
   );

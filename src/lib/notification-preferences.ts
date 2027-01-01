@@ -33,6 +33,7 @@ export type NotificationPreferenceKey =
   | "TREASURY_RESERVE"
   | "BANK_CONSENT_EXPIRING"
   | "WEBHOOK_DISABLED"
+  | "WORK_ITEM_ASSIGNED"
   | "WORKFLOW_MESSAGE";
 
 export interface NotificationPreferenceDefinition {
@@ -150,6 +151,13 @@ export const NOTIFICATION_PREFERENCES: NotificationPreferenceDefinition[] = [
     category: "compte",
     channels: ["inApp", "email"],
     mandatory: "Alerte de sécurité et d'intégration",
+  },
+  {
+    key: "WORK_ITEM_ASSIGNED",
+    label: "Tâche assignée",
+    description: "Conserver un avis dans votre historique pour chaque nouvelle affectation",
+    category: "compte",
+    channels: ["inApp"],
   },
   {
     key: "WORKFLOW_MESSAGE",

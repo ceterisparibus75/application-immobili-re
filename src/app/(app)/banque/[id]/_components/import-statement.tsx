@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useCallback } from "react";
+import { useState, useCallback, useEffect, useRef } from "react";
 import { Button } from "@/components/ui/button";
 import { Label } from "@/components/ui/label";
 import { NativeSelect } from "@/components/ui/native-select";
@@ -12,7 +12,7 @@ import {
   ArrowRight, X, ArrowDownLeft, ArrowUpRight, Sparkles, FileText,
 } from "lucide-react";
 import {
-  importBankStatement,
+  importBankStatement, previewBankStatement, type StatementReview,
   type ImportRow,
   type ImportBankStatementResult,
 } from "@/actions/bank";
@@ -54,6 +54,7 @@ export default function ImportStatement({
   societyId: string;
 }) {
   const router = useRouter();
+  const fileInput = useRef<HTMLInputElement>(null);
   const [step, setStep] = useState<Step>("upload");
   const [file, setFile] = useState<ParsedFile | null>(null);
   const [mapping, setMapping] = useState<ColumnMapping>({
@@ -69,6 +70,29 @@ export default function ImportStatement({
   const [importing, setImporting] = useState(false);
   const [result, setResult] = useState<ImportBankStatementResult | null>(null);
   const [isPdf, setIsPdf] = useState(false);
+
+  const [review,setReview]=useState<StatementReview | null>(null);
+  const [checked,setChecked]=useState<number[]>([]);
+  const [revision,setRevision]=useState(0);
+  const [notice,setNotice]=useState("");
+  useEffect(()=>{
+    if(step!=="preview") return;
+    let active=true;
+    previewBankStatement(societyId,bankAccountId,parsedRows).then(data=>{
+      if(active) setReview(data);
+    }).catch(()=>{
+      if(active) setReview({skipped:[],pairs:[],error:"Comparaison impossible. Actualisez l’aperçu avant de poursuivre."});
+    });
+    return ()=>{active=false};
+  },[step,societyId,bankAccountId,parsedRows,revision]);
+
+  function refreshReview(message=""){
+    setNotice(message);
+    setReview(null);
+    setChecked([]);
+    setRevision(n=>n+1);
+  }
+  const ready=review && !review.error && review.pairs.every((_,i)=>checked.includes(i));
 
   // ── Étape 1 : Upload ───────────────────────────────────────────────────
 
@@ -114,12 +138,10 @@ export default function ImportStatement({
     // Flux CSV/XLSX existant
     setIsPdf(false);
     const buffer = await f.arrayBuffer();
-    const base64 = Buffer.from(buffer).toString("base64");
-
     const { parseImportFile } = await import("@/lib/import-parser");
     let result: Awaited<ReturnType<typeof parseImportFile>>;
     try {
-      result = await parseImportFile(Buffer.from(base64, "base64"), f.name);
+      result = await parseImportFile(Buffer.from(buffer), f.name, "browser");
     } catch (error) {
       toast.error(error instanceof Error ? error.message : "Fichier illisible");
       return;
@@ -236,22 +258,30 @@ export default function ImportStatement({
     const local = classifyStatementRows(parsedRows, []);
     const hasErrors = local.some((d) => d.kind === "invalid");
     const hasCandidates = local.some((d) => d.kind === "new" || d.kind === "duplicate");
-    if ((hasErrors && !confirmSkipErrors) || !hasCandidates) return;
+    if (!ready || (hasErrors && !confirmSkipErrors) || !hasCandidates) return;
     setImporting(true);
-    const res = await importBankStatement(societyId, bankAccountId, parsedRows);
-    if (res.success && res.data) {
-      setResult(res.data);
-      setStep("result");
-      if (res.data.imported > 0) {
-        toast.success(`${res.data.imported} transaction${res.data.imported > 1 ? "s" : ""} importée${res.data.imported > 1 ? "s" : ""}`);
+    try {
+      const res = review.token
+        ? await importBankStatement(societyId,bankAccountId,parsedRows,{token:review.token,confirmed:true})
+        : await importBankStatement(societyId, bankAccountId, parsedRows);
+      if (res.success && res.data) {
+        setResult(res.data);
+        setStep("result");
+        if (res.data.imported > 0) {
+          toast.success(`${res.data.imported} transaction${res.data.imported > 1 ? "s" : ""} importée${res.data.imported > 1 ? "s" : ""}`);
+        }
+      } else {
+        refreshReview(res.error ?? "Erreur lors de l’import");
       }
-    } else {
-      toast.error(res.error ?? "Erreur lors de l'import");
+    } catch {
+      refreshReview("Confirmation non reçue. Actualisez le compte et contrôlez les opérations avant de reprendre.");
+    } finally {
+      setImporting(false);
     }
-    setImporting(false);
   }
 
   function handleReset() {
+    refreshReview();
     setStep("upload");
     setFile(null);
     setIsPdf(false);
@@ -306,7 +336,7 @@ export default function ImportStatement({
             onDragOver={(e) => e.preventDefault()}
             onDrop={handleDrop}
             className="border-2 border-dashed border-border/60 rounded-xl p-6 text-center hover:border-[var(--color-brand-blue)]/40 transition-colors cursor-pointer"
-            onClick={() => document.getElementById("csv-upload")?.click()}
+            onClick={() => fileInput.current?.click()}
           >
             <Upload className="h-8 w-8 mx-auto mb-2 text-muted-foreground" />
             <p className="text-sm font-medium text-[var(--color-brand-deep)]">
@@ -320,6 +350,7 @@ export default function ImportStatement({
               PDF analysé automatiquement par IA
             </p>
             <input
+              ref={fileInput}
               id="csv-upload"
               type="file"
               accept=".csv,.xlsx,.xls,.pdf"
@@ -486,10 +517,11 @@ export default function ImportStatement({
     const candidates = localDecisions.filter((d) => d.kind === "new" || d.kind === "duplicate");
     const invalidRows = localDecisions.filter((d) => d.kind === "invalid");
     const ignoredRows = localDecisions.filter((d) => d.kind === "ignored");
-    const candidateRows = candidates.map((d) => parsedRows[d.index]);
+    const skipped = new Set(review?.skipped);
+    const candidateRows = candidates.filter(d=>!skipped.has(d.index)).map((d) => parsedRows[d.index]);
     const totalCredit = candidateRows.reduce((s, r) => s + (r.amount !== null && r.amount > 0 ? r.amount : 0), 0);
     const totalDebit = candidateRows.reduce((s, r) => s + (r.amount !== null && r.amount < 0 ? r.amount : 0), 0);
-    const blocked = invalidRows.length > 0 && !confirmSkipErrors;
+    const blocked = !ready || invalidRows.length > 0 && !confirmSkipErrors;
     const invalidErrors: StatementRowError[] = invalidRows.map((d) => ({ line: d.line, reason: d.kind === "invalid" ? d.reason : "" }));
 
     return (
@@ -508,7 +540,7 @@ export default function ImportStatement({
                     {file.filename} —{" "}
                   </span>
                 )}
-                {parsedRows.length} ligne{parsedRows.length > 1 ? "s" : ""} lue{parsedRows.length > 1 ? "s" : ""} — les doublons exacts seront écartés, les opérations proches d’une opération existante seront importées et signalées
+                {parsedRows.length} ligne{parsedRows.length > 1 ? "s" : ""} lue{parsedRows.length > 1 ? "s" : ""} — les références identiques et concordantes seront écartées. En cas de doute, tout le fichier sera suspendu avant import.
                 {isPdf && (
                   <span className="ml-1 text-[var(--color-brand-blue)]">· extrait par IA</span>
                 )}
@@ -520,8 +552,29 @@ export default function ImportStatement({
           </div>
         </CardHeader>
         <CardContent className="space-y-4">
+          {notice && <p role="alert" className="text-sm text-danger">{notice}</p>}
+          {!review && <p role="status">Comparaison avec les opérations du compte…</p>}
+          {review?.error && <p role="alert" className="rounded-lg border p-3 text-sm text-danger">{review.error}</p>}
+          {review?.possibleLines && <p className="text-sm break-words">Doublons possibles · lignes {review.possibleLines.join(", ")}</p>}
+          {review && !review.error && skipped.size>0 && (
+            <p className="text-sm">Lignes déjà comptées, exclues du total à importer · {review.skipped.map(i=>parsedRows[i].line ?? i+1).join(", ")}</p>
+          )}
+          {review && !review.error && review.pairs.map((pair,i)=>(
+            <div key={i} className="rounded-lg border border-amber-400 bg-amber-50 p-3 text-sm text-amber-950 space-y-2 break-words">
+              <strong>Doublon possible · {pair.lines.length===1?"ligne":"lignes"} {pair.lines.join(" et ")}</strong>
+              <p>{pair.date.split("-").reverse().join("/")} · {pair.label} · {(pair.cents/100).toLocaleString("fr-FR",{style:"currency",currency:"EUR"})} par débit</p>
+              {pair.present===1 && <p>Si vous reprenez un import interrompu, vérifiez qu’il existe bien un second débit sur le relevé.</p>}
+              <p>{pair.present===1?"Un débit figure déjà sur ce compte. Un seul sera ajouté.":"Aucun débit identique sur ce compte. Deux seront ajoutés."}</p>
+              <label className="flex items-start gap-2 py-2">
+                <input type="checkbox" className="mt-1 h-5 w-5 shrink-0" disabled={importing} checked={checked.includes(i)}
+                  onChange={e=>setChecked(e.target.checked?[...checked,i]:checked.filter(n=>n!==i))}/>
+                J’ai vérifié le relevé et je confirme deux débits distincts sans référence.
+              </label>
+            </div>
+          ))}
+          {review && <Button variant="outline" disabled={importing} onClick={()=>refreshReview()}>Actualiser l’aperçu</Button>}
           {/* Résumé */}
-          <div className="grid grid-cols-3 gap-3">
+          {review && !review.error && <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             <div className="bg-muted/80 rounded-lg p-3 text-center">
               <p className="text-xs text-muted-foreground">À importer</p>
               <p className="text-lg font-bold text-[var(--color-brand-deep)]">{candidateRows.length}</p>
@@ -538,7 +591,7 @@ export default function ImportStatement({
                 {totalDebit.toLocaleString("fr-FR", { maximumFractionDigits: 2 })} €
               </p>
             </div>
-          </div>
+          </div>}
 
           {invalidRows.length > 0 && (
             <RowErrorList
@@ -606,14 +659,14 @@ export default function ImportStatement({
           </div>
 
           <div className="flex gap-2">
-            <Button variant="outline" onClick={() => isPdf ? handleReset() : setStep("mapping")} className="flex-1 rounded-lg">
+            <Button variant="outline" disabled={importing} onClick={() => {if(isPdf) handleReset(); else {refreshReview(); setStep("mapping");}}} className="flex-1 rounded-lg">
               Retour
             </Button>
             <Button
               onClick={handleImport}
               disabled={importing || blocked || candidateRows.length === 0}
-              title={blocked ? "Confirmez d'abord l'import sans les lignes en erreur" : undefined}
-              className="flex-1 rounded-lg gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white"
+              title={blocked ? "Vérifiez les alertes de l’aperçu" : undefined}
+              className="flex-1 h-auto whitespace-normal rounded-lg gap-1.5 bg-brand-gradient-soft hover:opacity-90 text-white"
             >
               {importing ? (
                 <>

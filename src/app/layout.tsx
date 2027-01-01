@@ -2,7 +2,6 @@ import type { Metadata, Viewport } from "next";
 import { Inter, JetBrains_Mono } from "next/font/google";
 import Script from "next/script";
 import "./globals.css";
-import { SessionProvider } from "@/providers/session-provider";
 import { ThemeProvider } from "@/providers/theme-provider";
 import { Toaster } from "sonner";
 import * as Sentry from "@sentry/nextjs";
@@ -81,23 +80,21 @@ export default function RootLayout({
   return (
     <html lang="fr" className={`h-full ${inter.variable} ${jetbrainsMono.variable}`} suppressHydrationWarning>
       <body className="min-h-full font-sans antialiased">
-        <SessionProvider>
-          <ThemeProvider>
-            <Sentry.ErrorBoundary
-              fallback={
-                <div className="p-8 text-center text-muted-foreground">
-                  Une erreur inattendue est survenue.
-                </div>
-              }
-            >
-              {children}
-            </Sentry.ErrorBoundary>
-            <Toaster richColors closeButton />
-            <ZendeskWidget />
-            <PwaInstallPrompt />
-            <ConsentAnalytics />
-          </ThemeProvider>
-        </SessionProvider>
+        <ThemeProvider>
+          <Sentry.ErrorBoundary
+            fallback={
+              <div className="p-8 text-center text-muted-foreground">
+                Une erreur inattendue est survenue.
+              </div>
+            }
+          >
+            {children}
+          </Sentry.ErrorBoundary>
+          <Toaster richColors closeButton />
+          <ZendeskWidget />
+          <PwaInstallPrompt />
+          <ConsentAnalytics />
+        </ThemeProvider>
       </body>
       <Script
         id="sw-register"

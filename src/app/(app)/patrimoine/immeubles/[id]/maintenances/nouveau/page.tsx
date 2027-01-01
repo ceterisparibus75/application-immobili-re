@@ -2,7 +2,7 @@
 
 import { useEffect, useState } from "react";
 import { useRouter, useParams } from "next/navigation";
-import { createMaintenance } from "@/actions/maintenance";
+import { createMaintenance, maintenanceProviders } from "@/actions/maintenance";
 import { getBuildingLotOptions } from "@/actions/lot";
 import { NativeSelect } from "@/components/ui/native-select";
 import { LOT_TYPE_LABELS } from "@/lib/lists/lot-list";
@@ -52,6 +52,17 @@ export default function NouvelleMaintenancePage() {
     };
   }, [activeSociety, params.id]);
 
+  const [providers, setProviders] = useState<{ society: string; rows: Awaited<ReturnType<typeof maintenanceProviders>> }>();
+  const society = activeSociety?.id;
+  useEffect(() => {
+    if (!society) return;
+    let current = true;
+    maintenanceProviders(society)
+      .then(rows => { if (current) setProviders({ society, rows }); })
+      .catch(() => { if (current) setProviders(undefined); });
+    return () => { current = false; };
+  }, [society]);
+
   async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
     e.preventDefault();
     if (!activeSociety) {
@@ -76,6 +87,7 @@ export default function NouvelleMaintenancePage() {
 
     const result = await createMaintenance(activeSociety.id, {
       buildingId: params.id,
+      contactId: data.contactId || undefined,
       lotId: data.lotId || null,
       title: data.title,
       description: data.description,
@@ -160,6 +172,18 @@ export default function NouvelleMaintenancePage() {
               </p>
             </div>
 
+            {providers && providers.society === society && providers.rows.length > 0 && (
+              <div className="space-y-2">
+                <Label htmlFor="contactId">Prestataire (facultatif)</Label>
+                <select id="contactId" key={society} name="contactId" className="block w-full rounded-md border bg-background p-2 text-sm">
+                  <option value="">Sans prestataire</option>
+                  {providers.rows.map(contact => <option key={contact.id} value={contact.id}>
+                    {[contact.company, contact.name].filter(Boolean).join(" · ")}
+                  </option>)}
+                </select>
+                <p className="text-sm text-muted-foreground">Ce rattachement ne prévient pas le prestataire.</p>
+              </div>
+            )}
             <div className="space-y-2">
               <Label htmlFor="description">Description</Label>
               <Textarea

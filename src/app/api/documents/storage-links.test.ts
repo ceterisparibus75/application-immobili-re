@@ -30,6 +30,7 @@ afterEach(() => { vi.unstubAllGlobals(); });
 
 it.each(["upload", "upload-stream", "register"])("%s refuse une catégorie libre avant le dépôt", async mode => {
   const form = new FormData();
+  if (mode === "upload") form.set("societyId", "soc-1");
   const category = "hors-catalogue";
   form.set("category", category);
   const request = new NextRequest("http://localhost/api/documents/" + mode, {
@@ -48,6 +49,7 @@ it.each(["upload", "upload-stream", "register"])("%s refuse une catégorie libre
 it.each(["upload", "upload-stream", "bail"])("%s conserve uniquement le chemin ou le lien interne du fichier déposé", async mode => {
   const file = new File(["%PDF-1.7\ncontenu"], "piece.pdf", { type: "application/pdf" });
   const form = new FormData();
+  if (mode === "upload") form.set("societyId", "soc-1");
   form.set("file", file);
   if (mode === "upload") form.set("category", "document_immeuble");
   if (mode === "bail") form.set("leaseId", "lease-1");
@@ -73,4 +75,14 @@ it.each(["upload", "upload-stream", "bail"])("%s conserve uniquement le chemin o
   } else {
     expect(await response.json()).toMatchObject({ document: { fileUrl } });
   }
+});
+
+it.each([[], ["soc-2"], ["soc-1", "soc-2"]].map(ids => ({ ids })))("refuse avant dépôt si société absente, périmée ou multiple $ids", async ({ ids }) => {
+  const form = new FormData();
+  form.set("file", new File(["%PDF-1.7\ncontenu"], "piece.pdf", { type: "application/pdf" }));
+  for (const id of ids) form.append("societyId", id);
+  const response = await upload(new NextRequest("http://localhost/api/documents/upload", { method: "POST", body: form }));
+  expect(response.status).toBe(409);
+  expect(store.upload).not.toHaveBeenCalled();
+  expect(prismaMock.document.create).not.toHaveBeenCalled();
 });

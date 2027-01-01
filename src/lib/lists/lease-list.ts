@@ -38,7 +38,7 @@ export const LEASE_TYPE_LABELS: Record<LeaseType, string> = {
   RURAL: "Rural",
 };
 
-export const LEASE_LIST_SORTS = ["defaut", "debut", "fin", "loyer", "locataire"] as const;
+export const LEASE_LIST_SORTS = ["defaut", "debut", "fin", "loyer", "mensuel", "locataire"] as const;
 export type LeaseListSort = (typeof LEASE_LIST_SORTS)[number];
 
 export function parseLeaseListQuery(raw: RawSearchParams) {
@@ -46,7 +46,7 @@ export function parseLeaseListQuery(raw: RawSearchParams) {
     sorts: LEASE_LIST_SORTS,
     defaultSort: "defaut",
     defaultOrder: "asc",
-    sortDefaultOrders: { debut: "desc", loyer: "desc" },
+    sortDefaultOrders: { debut: "desc", loyer: "desc", mensuel: "desc" },
     filters: {
       statut: enumFilter(labelKeys(LEASE_STATUS_LABELS)),
       type: enumFilter(labelKeys(LEASE_TYPE_LABELS)),
@@ -69,6 +69,9 @@ function leaseTokenClauses(token: string): Prisma.LeaseWhereInput[] {
     { lot: { is: { building: { is: { name: contains } } } } },
     { lot: { is: { building: { is: { city: contains } } } } },
     { lot: { is: { building: { is: { addressLine1: contains } } } } },
+    { leaseLots: { some: { lot: { is: { building: { is: { OR: [
+      { name: contains }, { city: contains }, { addressLine1: contains },
+    ] } } } } } } },
     // Baux multi-lots : un lot secondaire doit aussi être trouvable.
     { leaseLots: { some: { lot: { is: { number: contains } } } } },
   ];
@@ -108,6 +111,7 @@ export function buildLeaseListOrderBy(
       return [{ startDate: order }, { id: order }];
     case "fin":
       return [{ endDate: order }, { id: order }];
+    case "mensuel": return [{ id: order }]; // Ordre final calculé sur les loyers en vigueur.
     case "loyer":
       return [{ currentRentHT: order }, { id: order }];
     case "locataire":
@@ -133,6 +137,8 @@ export const LEASE_SORT_OPTIONS = [
   { sort: "debut", order: "desc", label: "Début (récents d'abord)" },
   { sort: "debut", order: "asc", label: "Début (anciens d'abord)" },
   { sort: "fin", order: "asc", label: "Fin (proches d'abord)" },
+  { sort: "mensuel", order: "desc", label: "Mensuel en vigueur (décroissant)" },
+  { sort: "mensuel", order: "asc", label: "Mensuel en vigueur (croissant)" },
   { sort: "loyer", order: "desc", label: "Loyer (décroissant)" },
   { sort: "loyer", order: "asc", label: "Loyer (croissant)" },
   { sort: "locataire", order: "asc", label: "Locataire (A → Z)" },
